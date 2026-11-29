@@ -184,12 +184,17 @@ test("open work leaves out a PR link a thread or its subagent dismissed from a s
   expect(work.map((thread) => thread.pullRequests.map((pr) => pr.number))).toEqual([[2, 4]]);
 });
 
-test("open work carries the issues a thread and its subthreads link, such as the map it conducts", async () => {
-  const issue = (number: number, title: string) => ({ url: `https://github.com/acme/maps/issues/${number}`, title });
-  const shell = { projects: [], threads: [
+test("--open lists the issues each open top-level thread links itself, not those of its subthreads", async () => {
+  const issue = (number: number, title: string) => ({ tracker: "github", url: `https://github.com/acme/maps/issues/${number}`, key: String(number), title });
+  const t3 = await stub({ ...fixture(), shell: { projects: [], threads: [
     shellThread("mcp:conductor", { title: "Simplify the build", issues: [issue(1, "Map: ship the maps")] }),
-    shellThread("mcp:lane", { lineage: { parentThreadId: "mcp:conductor", rootThreadId: "mcp:conductor" }, issues: [issue(2, "Ship the cache"), issue(1, "Map: ship the maps")] }),
-  ] };
-  const work = await readOpenWork({ getShell: async () => shell } as never);
-  expect(work.map((thread) => thread.issues)).toEqual([[issue(1, "Map: ship the maps"), issue(2, "Ship the cache")]]);
+    shellThread("mcp:lane", { lineage: { parentThreadId: "mcp:conductor", rootThreadId: "mcp:conductor" }, issues: [issue(2, "Ship the cache")] }),
+  ] } });
+  const { output } = await activity(t3, "--open");
+  const reports = JSON.parse(output);
+
+  expect(reports.map((report: { work: { issues: unknown }[] }) => report.work.map((work) => work.issues))).toEqual([
+    [[{ url: "https://github.com/acme/maps/issues/1", title: "Map: ship the maps" }]],
+    [[], []],
+  ]);
 });

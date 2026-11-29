@@ -147,14 +147,29 @@ test("hedge lessons finds a map's stack PRs in the links on its implement ticket
       ] })],
       discussions: {
         "acme/maps#1": { body: "## Decisions so far\n\n- [Ticket 2](https://github.com/acme/maps/issues/2): merged as [acme/app#99](https://github.com/acme/app/pull/99).", comments: [] },
-        "acme/maps#2": { body: "## Done when\n\nTests pass.", comments: [comment(2, "PR https://github.com/acme/app/pull/10, head abc, draft\nPR https://github.com/acme/app/pull/11, head def, draft"), comment(2, "Merged [acme/app#10](https://github.com/acme/app/pull/10).")] },
-        "acme/maps#3": { body: "- [ ] https://github.com/acme/app/pull/12\n\n```\nhttps://github.com/acme/app/pull/98\n```", comments: [] },
+        "acme/maps#2": { body: "## Scope\n\nWaits on https://github.com/acme/infra/pull/3 and builds on https://github.com/acme/app/pull/96.", comments: [comment(2, "PR https://github.com/acme/app/pull/10, head 5176151b2367b8b055950fb85714d1de2b0cf4fd, draft\nDraft: [acme/app#11](https://github.com/acme/app/pull/11), head `a1b2c3d`."), comment(2, "Merged [acme/app#10](https://github.com/acme/app/pull/10) as `9f8e7d6`.")] },
+        "acme/maps#3": { body: "- [ ] https://github.com/acme/app/pull/12\n\n```\nhttps://github.com/acme/app/pull/98 at `9f8e7d6`\n```", comments: [] },
         "acme/maps#4": { body: "Prior art: https://github.com/acme/app/pull/97", comments: [] },
       },
     }),
   });
 
   expect(lines.join("\n").split("\n").slice(2)).toEqual(signals("this-box", log));
+});
+
+test("hedge lessons counts a PR once when the Stacks board and a ticket spell its repository differently", async () => {
+  const home = await temporaryHome();
+  const lines: string[] = [];
+
+  await runLessons(["acme/maps#1"], {
+    ...io(home, lines),
+    ...fixtureFetchers({
+      issues: [issueNode(repository, 1, { children: [issueNode(repository, 2, { labels: ["wayfinder:implement"] })] })],
+      discussions: { "acme/maps#1": { body: "## Stacks\n- Acme/App#12", comments: [] }, "acme/maps#2": { body: "- [x] https://github.com/acme/app/pull/12", comments: [] } },
+    }),
+  });
+
+  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has Acme/App#12.");
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {

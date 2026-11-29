@@ -74,17 +74,15 @@ export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
   const projects = new Map(shell.projects.map((project) => [project.id, project.title]));
   const open = shell.threads.filter((thread) => !thread.deletedAt && !thread.archivedAt && !thread.settledAt);
   const childPullRequests = new Map<string, ShellPullRequest[]>();
-  const childIssues = new Map<string, ShellIssue[]>();
   for (const child of open.filter((thread) => thread.lineage?.parentThreadId)) {
     const root = child.lineage!.rootThreadId ?? child.lineage!.parentThreadId!;
     childPullRequests.set(root, [...childPullRequests.get(root) ?? [], ...linkedPullRequests(child)]);
-    childIssues.set(root, [...childIssues.get(root) ?? [], ...child.issues ?? []]);
   }
   return open.filter((thread) => !thread.lineage?.parentThreadId).map((thread) => ({
     id: thread.id, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.activityRunStatus ?? thread.status, branch: thread.branch ?? null,
     pullRequests: uniqueByUrl([...linkedPullRequests(thread), ...childPullRequests.get(thread.id) ?? []]),
-    issues: uniqueIssues([...thread.issues ?? [], ...childIssues.get(thread.id) ?? []]),
+    issues: uniqueIssues(thread.issues ?? []),
     messages: [], snoozedUntil: thread.snoozedUntil ?? null, waiting: Boolean(thread.pendingRuntimeRequest), updatedAt: lastActivityAt(thread),
   }));
 }

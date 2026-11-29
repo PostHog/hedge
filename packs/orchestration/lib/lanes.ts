@@ -115,7 +115,7 @@ export async function readLaneAttention(
   const lanes = (await Promise.all(tickets.filter(needsLook).map((ticket) => dispatchedLane(ticket, fetchDiscussion))))
     .filter((lane): lane is Lane => Boolean(lane));
   const threadIds = lanes.flatMap((lane) => (lane.threadId ? [lane.threadId] : []));
-  const boxes = threadIds.length ? await readBoxes(threadIds) : [];
+  const boxes = threadIds.length ? await readBoxes(threadIds).catch((error: unknown): BoxReport[] => [{ host: "T3 on this machine", error: error instanceof Error ? error.message : String(error) }]) : [];
   const findings = lanes.flatMap((lane) => {
     const finding = attentionFor(lane, boxes, now, stallMinutes);
     return finding ? [`  #${lane.ticket.number} ${ticketType(lane.ticket) ?? "ticket"} ${finding}`] : [];
@@ -149,7 +149,7 @@ function locatorThread(comment: Comment): string | undefined {
 
 function attentionFor(lane: Lane, boxes: BoxReport[], now: Date, stallMinutes: number): string | undefined {
   const found = boxes.flatMap((box) => (box.threads ?? []).filter((thread) => thread.id === lane.threadId).map((thread) => ({ box, thread })))[0];
-  if (isParked(lane.ticket)) return parkedFinding(lane.threadId, found?.box.host);
+  if (isParked(lane.ticket) && !found?.thread.waitingIn) return parkedFinding(lane.threadId, found, boxes.some((box) => box.error));
   const orphaned = "Reconcile the ticket as an orphaned lane.";
   if (!found) return boxes.some((box) => box.error) ? undefined : `gone: no box has its thread ${lane.threadId}. ${orphaned}`;
   const { box, thread } = found;
@@ -168,9 +168,14 @@ function attentionFor(lane: Lane, boxes: BoxReport[], now: Date, stallMinutes: n
   return `finished: ended its turn with the ticket open. Read its result and act on it.${status} ${where}`;
 }
 
-function parkedFinding(threadId: string | undefined, host: string | undefined): string {
-  if (!threadId) return "parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool.";
-  return `parked: waits on the human. Read its park comment, ask them with the question tool, then send the answer to its thread. Thread ${threadId}${host ? ` on ${host}` : ""}.`;
+function parkedFinding(threadId: string | undefined, found: { box: BoxReport; thread: LaneThread } | undefined, someBoxSilent: boolean): string {
+  const ask = "Read its park comment and ask them with the question tool";
+  const successor = "then reconcile the ticket as an orphaned lane and give the answer to its successor";
+  if (!threadId) return `parked: waits on the human, and no lane record names its thread. ${ask}.`;
+  if (!found && !someBoxSilent) return `parked: waits on the human, and no box has its thread ${threadId}. ${ask}, ${successor}.`;
+  const where = `Thread ${threadId}${found ? ` on ${found.box.host}` : ""}.`;
+  if (found?.thread.gone) return `parked: waits on the human, and its thread is archived or deleted. ${ask}, ${successor}. ${where}`;
+  return `parked: waits on the human. ${ask}, then send the answer to its thread. ${where}`;
 }
 
 export async function runLanes(args: string[], io: LanesIo): Promise<number> {

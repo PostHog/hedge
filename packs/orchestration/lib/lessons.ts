@@ -17,6 +17,8 @@ const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--ro
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
 const pullRequestLink = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/g;
+const checklistLine = /^\s*[-*]\s+\[[ xX]\]\s/;
+const commitSha = /(?<![\w/])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w/])/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -36,14 +38,14 @@ const missShape: Shape<Miss> = {
 export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>): Promise<string> {
   const map = await fetchDiscussion(ref.owner, ref.repo, ref.number);
   const failures = [...failuresIn(map.body, `[map #${ref.number}](${issueLink(ref)})`), ...failuresInComments(map.comments, "map")];
-  const keys = boardKeys(map.body);
+  const keys = new Map(boardKeys(map.body).map((value) => [value.toLowerCase(), value]));
   for (const ticket of await descendants(await fetchIssue(ref.owner, ref.repo, ref.number), fetchIssue)) {
     const [owner, repo] = splitRepository(ticket.repository);
     const ticketDiscussion = await fetchDiscussion(owner, repo, ticket.number);
     failures.push(...failuresInComments(ticketDiscussion.comments, `#${ticket.number}`));
-    if (ticketType(ticket) === "implement") linkedKeys(ticketDiscussion).forEach((value) => keys.add(value));
+    if (ticketType(ticket) === "implement") for (const value of stackLinks(ticketDiscussion)) if (!keys.has(value.toLowerCase())) keys.set(value.toLowerCase(), value);
   }
-  const pullRequests = [...keys].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
+  const pullRequests = [...keys.values()].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
   return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests))].join("\n");
 }
 
@@ -63,13 +65,15 @@ function failureTable(failures: Failure[]): string[] {
   return ["| Tried | What happened | Where |", "| --- | --- | --- |", ...failures.map(({ tried, happened, where }) => `| ${tableCell(tried)} | ${tableCell(happened)} | ${where} |`)];
 }
 
-function boardKeys(mapBody: string): Set<string> {
+function boardKeys(mapBody: string): string[] {
   const board = mapBody.split(/^## Stacks\s*$/m)[1]?.split(/^## /m)[0] ?? "";
-  return new Set([...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`));
+  return [...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`);
 }
 
-function linkedKeys({ body, comments }: Discussion): string[] {
-  return [body, ...comments.map((comment) => comment.body)].flatMap((text) => proseLines(text).flatMap((line) => [...line.matchAll(pullRequestLink)].map((match) => `${match[1]}#${match[2]}`)));
+function stackLinks({ body, comments }: Discussion): string[] {
+  return [body, ...comments.map((comment) => comment.body)]
+    .flatMap((text) => proseLines(text).filter((line) => checklistLine.test(line) || commitSha.test(line.replace(pullRequestLink, ""))))
+    .flatMap((line) => [...line.matchAll(pullRequestLink)].map((match) => `${match[1]}#${match[2]}`));
 }
 
 function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
