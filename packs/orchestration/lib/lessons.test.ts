@@ -193,12 +193,20 @@ test("hedge lessons counts a ticket's PR link only when it is the subject of its
           "Lane update: draft PR [acme/app#27](https://github.com/acme/app/pull/27), head `5176151b2367b8b055950fb85714d1de2b0cf4fd`.",
           "Merged on the steer at the return (\"Merge and install\"): [acme/app#28](https://github.com/acme/app/pull/28), merge commit `5d29fd4`.",
           "The rewrite ([acme/infra#31](https://github.com/acme/infra/pull/31)) changes nothing until head `5d29fd4` ships.",
+          "- [ ] Prior art: https://github.com/acme/infra/pull/32",
+          "- [ ] Depends on: [acme/infra#33](https://github.com/acme/infra/pull/33)",
+          "- [ ] https://github.com/acme/infra/pull/34/files",
+          "- [ ] https://github.com/acme/infra/pull/35#discussion_r1",
+          "Merged https://github.com/acme/infra/pull/36 in `20261129`.",
+          "**PR:** [acme/app#29](https://github.com/acme/app/pull/29), head `abcdef1`.",
+          "- **Merged:** [acme/app#30](https://github.com/acme/app/pull/30), commit `abcdef1`.",
+          "**[acme/app#31](https://github.com/acme/app/pull/31)**, head `abcdef1`.",
         ].join("\n"), comments: [] },
       },
     }),
   });
 
-  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#15, acme/app#14, acme/app#16, acme/app#17, acme/app#18, acme/app#19, acme/app#20, acme/app#22, acme/app#23, acme/app#24, acme/app#25, acme/app#26, acme/app#27, acme/app#28.");
+  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#15, acme/app#14, acme/app#16, acme/app#17, acme/app#18, acme/app#19, acme/app#20, acme/app#22, acme/app#23, acme/app#24, acme/app#25, acme/app#26, acme/app#27, acme/app#28, acme/app#29, acme/app#30, acme/app#31.");
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {

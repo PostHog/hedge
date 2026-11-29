@@ -17,9 +17,9 @@ const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--ro
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
 const pullRequestLink = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/g;
-const lineSubject = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?(?:\*\*|__)?(?:[^[\]<>]{1,120}:\s+)?(?:(?:draft\s+)?PR:?\s+|(?:Draft|Merged|Stack):?\s+)?(?:\[[^\]]*\]\(<?|<)?$/i;
-const checkbox = /\[[ xX]\]\s/;
-const commitAfterLink = /^>?\)?(?:[,:]?\s+(?:head|as|at|in|with|commit|merge|merged|sha|is|draft|open|ready|closed)){0,3}[,:]?\s+(?:`[0-9a-f]{7,40}`|[0-9a-f]{40}(?![\w/])|(?:(?<=(?:commit|sha|head):?\s+)|(?=[0-9a-f]*[a-f]))[0-9a-f]{7,39}(?![\w/]))/i;
+const lineSubject = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?(?:\*\*|__)?(?:[^[\]<>*]{1,120}:(?:\*\*|__)?\s+)?(?:(?:draft\s+)?PR:?\s+|(?:Draft|Merged|Stack):?\s+)?(?:\[[^\]]*\]\(<?|<)?$/i;
+const checklistOpener = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(?:\*\*|__)?(?:\[[^\]]*\]\(<?|<)?$/;
+const commitAfterLink = /^>?\)?(?:\*\*|__)?(?:[,:]?\s+(?:head|as|at|in|with|commit|merge|merged|sha|is|draft|open|ready|closed)){0,3}[,:]?\s+`?(?:[0-9a-f]{40}|(?:(?<=(?:commit|sha|head):?\s+`?)|(?=[0-9a-f]*[a-f]))[0-9a-f]{7,39})(?![\w/])/i;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -79,7 +79,8 @@ function lineStackLinks(line: string): string[] {
   const link = line.match(new RegExp(pullRequestLink.source));
   if (link?.index === undefined) return [];
   const before = line.slice(0, link.index);
-  const counts = lineSubject.test(before) && (checkbox.test(before) || commitAfterLink.test(line.slice(link.index + link[0].length)));
+  const after = line.slice(link.index + link[0].length);
+  const counts = (checklistOpener.test(before) && !/^[/#]/.test(after)) || (lineSubject.test(before) && commitAfterLink.test(after));
   return counts ? [`${link[1]}#${link[2]}`] : [];
 }
 
