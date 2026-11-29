@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### The thread you write in conducts a map
+
+- The pinned `build` skill conducts a map itself, in the thread you wrote
+  in. It prepares research and a prototype without asking, shapes the work
+  with you in one conversation about the important questions, builds with
+  one subthread per ticket, and comes back with the decisions it took, the
+  shape as built, and the proof. A ticket holds the problem, the scope, and
+  a contract where two workers share a seam. It holds no spec.
+- The `architecture` skill is gone, and the Orchestration pack no longer
+  installs it. `orchestration-wayfinder` is now a short hand-over for a map
+  that was charted before this change.
+- Research, prototypes, and reviews run as subthreads of the thread you
+  write in. A sidebar thread starts only for a side fix or when you ask for
+  a new thread.
+- In mode full, the thread decides the important questions of a shape round
+  with the council, gives the go itself, and opens its final report with
+  them. In mode auto and mode supervised, a shape round asks you.
+- The scheduled sweep of a map from before this change finds a hand-over
+  in place of the old flow.
+- The pinned skills call `hedge`, not the `fleet` command line that is
+  gone.
+- A profile still pinned to the previous default of agent-skills follows
+  the new pin.
+
 ### Merge risk grades with Warp's five categories
 
 - The pinned `merge-risk` skill is now a verbatim copy of the one in

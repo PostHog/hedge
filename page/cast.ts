@@ -9,7 +9,7 @@ const hog = (name: string, alt = ""): Art => ({ file: `${name}.png`, alt });
 export const packCast: Record<string, Role> = {
   base: { art: hog("list-hog"), tone: "cream", line: "Every box gets safety rules, the model table, and nightly updates." },
   "pull-requests": { art: hog("builder-hog-03"), tone: "yellow", line: "Every change passes proof, a second-model review and a QA swarm before it merges. Turn on a nightly loop, and it improves one area." },
-  orchestration: { art: hog("professor-hog"), tone: "sky", line: "Big work becomes a map of tickets, one thread each." },
+  orchestration: { art: hog("professor-hog"), tone: "sky", line: "Big work becomes a map that one thread shapes with you." },
   communication: { art: hog("microphone-hog"), tone: "peach", line: "Agents write short, outcome-first updates in a voice you can make yours." },
   memory: { art: hog("reading-hog"), tone: "mint", line: "Every box reads what your agents learn and what you save. Turn on Dream, and it tidies the notes each night." },
   guards: { art: hog("police-hog"), tone: "lilac", line: "Hooks refuse risky shell commands and too-new packages." },
