@@ -306,7 +306,11 @@ describe("the proof and decision commands settle the grant at startup and the re
         writeFileSync(ledger, before);
         return file === "decision.ts" ? { grantLanded, recorded } : { grantLanded, answer };
       };
-      const runs = async (path: string) => Promise.all(calls.map((call) => run(path, call)));
+      const runs = async (path: string) => {
+        const answers = [];
+        for (const call of calls) answers.push(await run(path, call));
+        return answers;
+      };
       expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: overrideRefused }, { grantLanded: false, answer: decideGap(product) }, { grantLanded: false, recorded: "recorded" }]);
       expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: overrideRefused }, { grantLanded: true, answer: decideGap(product) }, { grantLanded: true, recorded: "recorded" }]);
       appendFileSync(ledger, readFileSync(join(landing, "grant.jsonl")));
