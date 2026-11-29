@@ -111,7 +111,11 @@ async function startCommands({ pr, threads }: At) {
   pr.env.HEDGE_SETTINGS = (await threadModeEnv(pr.home, { ...pr.env }, threads)).HEDGE_SETTINGS;
 }
 
-const recordedIn = (home: string, target: Target) => readFileSync(ledgerPath(home), "utf8").split("\n").filter(Boolean).some((line) => JSON.parse(line).decision?.question === gapQuestion(target)) ? "recorded" : "exit 0 without a ledger entry";
+const acceptsGap = (target: Target) => (line: string) => {
+  const { decision } = JSON.parse(line) as { decision?: { mark: string; effect: string; question: string; scope: { prs: string[]; kinds: string[] } } };
+  return decision?.mark === "🤖" && decision.effect === "accept" && decision.question === gapQuestion(target) && decision.scope.prs.includes(`${target.repository}#${target.pr}`) && decision.scope.kinds.includes("prod-shape");
+};
+const recordedIn = (home: string, target: Target) => readFileSync(ledgerPath(home), "utf8").split("\n").filter(Boolean).some(acceptsGap(target)) ? "recorded" : "exit 0 without an accepted gap in the ledger";
 
 async function commandsRead({ pr }: At, target = product) {
   const named = ["--repo", target.repository, "--pr", String(target.pr)];
@@ -274,9 +278,9 @@ describe("the proof and decision commands settle the grant at startup and the re
     expect(await hookReads(at)).toBe("full");
   });
 
-  test("the proof and decision entry files inherit the parent thread's full grant through T3 at startup, over the session's supervised default", async () => {
+  test("each run of the proof and decision entry files reads the grant at its own startup: it inherits the parent's full grant through T3, and an own supervised grant that lands before the next run takes over", async () => {
     const at = await machine({ session: supervised, ...heard("full", "thread-0") });
-    const stub = await startT3Stub({ shell: { projects: [], threads: [thread("thread-0"), thread("thread-1", "thread-0")] } as never });
+    const stub = await startT3Stub({ shell: { projects: [], threads: [thread("thread-0"), thread("thread-1", "thread-0")] }, turnItems: { "thread-1": [] } });
     try {
       mkdirSync(join(at.pr.home, ".t3/userdata"), { recursive: true });
       copyFileSync(join(stub.home, ".t3/userdata/server-runtime.json"), join(at.pr.home, ".t3/userdata/server-runtime.json"));
@@ -286,10 +290,16 @@ describe("the proof and decision commands settle the grant at startup and the re
         return code === 0 ? stdout.trim().split("\n").at(-1) : stderr.trim().replace(/^hedge: /, "");
       };
       const named = ["--repo", product.repository, "--pr", String(product.pr)];
-      expect(await entry("proof.ts", "review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1")).toBe(overrideRefused);
-      expect(await entry("proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason)).toBe(decideGap(product));
-      await entry("decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
-      expect(recordedIn(at.pr.home, product)).toBe("recorded");
+      const runs = async () => ({
+        override: await entry("proof.ts", "review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1"),
+        gap: await entry("proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason),
+        decision: await entry("decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows"),
+      });
+      const { decision, ...inherited } = await runs();
+      expect({ ...inherited, ledger: recordedIn(at.pr.home, product) }).toEqual({ override: overrideRefused, gap: decideGap(product), ledger: "recorded" });
+      expect(decision).toMatch(/\[d-[0-9a-f]+\]/);
+      appendFileSync(ledgerPath(at.pr.home), `${JSON.stringify(grant("supervised", "thread-1", "thread-1", "2026-10-25T09:00:00.000Z"))}\n`);
+      expect(await runs()).toEqual({ override: overrideUnheard, gap: askGap(product), decision: criticalRefused(product) });
     } finally { await stub.stop(); }
   });
 
