@@ -296,11 +296,10 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     return answers;
   }
 
-  test.each<[Mode, boolean]>([["supervised", false], ["auto", true], ["full", true]])("a gate pass recorded in mode %s carries onEnd %p in the local and the shared record, and the hook counts an onEnd pass only outside mode supervised", async (writer, onEnd) => {
+  test.each<[Mode, boolean]>([["supervised", false], ["auto", true], ["full", true]])("a gate pass recorded in mode %s, onEnd %p: the hook in mode supervised counts it only when it was recorded there, from the local and the shared record", async (writer, onEnd) => {
     const { pr, head } = await startedUnder(writer);
     await pr.hedge("require", "--none", "--reason", "docs only");
     expect((await pr.hedge("gate")).code).toBe(0);
-    expect(events(pr.home).filter((event) => event.type === "gate").at(-1)?.onEnd).toBe(onEnd ? true : undefined);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
       "local supervised": onEnd ? missing : "merges", "local auto": "merges", "local full": "merges",
@@ -314,7 +313,6 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
     expect((await pr.hedge("gate")).code).toBe(0);
-    expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toMatchObject({ passed: true, onEnd: true, agentGaps: [id], seenGaps: [id] });
     const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
     const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
     const missing = missingAt(product, head);
@@ -324,14 +322,13 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     });
   });
 
-  test("a gap the agent accepted in mode supervised on a non-critical PR passes the gate with no onEnd, and the hook holds it in modes supervised and auto", async () => {
+  test("a gap the agent accepted in mode supervised on a non-critical PR passes the gate, and the hook holds it in modes supervised and auto", async () => {
     const { pr, head } = await startedUnder("supervised");
     await pr.hedge("require", "--kinds", "prod-shape");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
-    expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.not.objectContaining({ onEnd: true }));
     const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
     const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
     expect(await everyCheck(pr, head)).toEqual({

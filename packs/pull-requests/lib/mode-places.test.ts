@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
@@ -111,12 +111,14 @@ async function startCommands({ pr, threads }: At) {
   pr.env.HEDGE_SETTINGS = (await threadModeEnv(pr.home, { ...pr.env }, threads)).HEDGE_SETTINGS;
 }
 
+const recordedIn = (home: string, target: Target) => readFileSync(ledgerPath(home), "utf8").split("\n").filter(Boolean).some((line) => JSON.parse(line).decision?.question === gapQuestion(target)) ? "recorded" : "exit 0 without a ledger entry";
+
 async function commandsRead({ pr }: At, target = product) {
   const named = ["--repo", target.repository, "--pr", String(target.pr)];
   const failed = (error: Error) => error.message;
   const override = await pr.hedge("review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1").then(() => "started", failed);
   const gap = await pr.hedge("gap", ...named, "--kind", "prod-shape", "--reason", reason).then(({ output }) => output.split("\n").at(-1)!, failed);
-  const decision = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", `${target.repository}#${target.pr}`, "--question", gapQuestion(target), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows").then(({ code, output }) => code === 0 ? "recorded" : output, failed);
+  const decision = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", `${target.repository}#${target.pr}`, "--question", gapQuestion(target), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows").then(({ code, output }) => code === 0 ? recordedIn(pr.home, target) : output, failed);
   const mode = override === overrideRefused && gap === decideGap(target) ? "full"
     : override === overrideUnheard && gap === decideGap(target) ? "auto"
     : override === overrideUnheard && gap === askGap(target) ? "supervised"
@@ -286,7 +288,8 @@ describe("the proof and decision commands settle the grant at startup and the re
       const named = ["--repo", product.repository, "--pr", String(product.pr)];
       expect(await entry("proof.ts", "review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1")).toBe(overrideRefused);
       expect(await entry("proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason)).toBe(decideGap(product));
-      expect(await entry("decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows")).toMatch(/^Recorded|\[d-[0-9a-f]+\]/);
+      await entry("decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+      expect(recordedIn(at.pr.home, product)).toBe("recorded");
     } finally { await stub.stop(); }
   });
 
