@@ -1,17 +1,19 @@
 import { readFileSync, statSync } from "node:fs";
 import { snapshotFile, snapshotText } from "../../base/lib/settings-snapshot.ts";
-import { agentRefusal, hubLedger, sameThread, type AskClass, type Env, type Ledger, type LedgerEvent, type ModeGrant, type Tier } from "./decision-ledger.ts";
-import { askedAbove, askedFor, chainOf, counted, fullHeldAtAuto, grantedBy, grantFor, modeName, modes, sameGrant, settingsMode, stricter, t3Reader, unreadLedger, type Lineage, type Mode, type ResolvedMode, type T3Reader } from "./mode.ts";
+import { agentRefusal, askClasses, brakeDays, brakeOf, hubLedger, sameThread, validEvent, type AskClass, type Brake, type Env, type Ledger, type LedgerEvent, type ModeGrant, type Tier } from "./decision-ledger.ts";
+import { askedAbove, askedFor, chainOf, counted, fullHeldAtAuto, grantedBy, grantFor, grantRowFor, modeName, modes, sameGrant, settingsMode, stricter, t3Reader, unreadLedger, type Lineage, type Mode, type ResolvedMode, type T3Reader } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
 export type Target = { repository?: string; tier: Tier; name?: string };
-export type Action = { kind: "decide"; class: AskClass; kinds?: string[]; prs: Target[] } | { kind: "merge"; repository?: string };
+export type Recording = { recording?: true; council?: true };
+export type Action = ({ kind: "decide"; class: AskClass; kinds?: string[]; prs: Target[] } & Recording) | { kind: "merge"; repository?: string };
 export type Answers = Record<string, ThreadWord[] | null>;
 export type Snapshot = { text: string | null; problem?: string };
 export type SettingsReads = { applied: string | null; current: boolean; session?: string; problem?: string };
-export type Reads = { events: ModeGrant[] | null; lineage: Lineage; answers: Answers; settings: SettingsReads };
+export type Braked = Brake & { class: AskClass };
+export type Reads = { events: ModeGrant[] | null; brakes: Braked[]; lineage: Lineage; answers: Answers; settings: SettingsReads };
 export type Unread = { unread: string };
-export type HoldName = "reads" | "ledger" | "lineage" | "card" | "settings" | "supervised" | "merge word" | "ungraded" | "panel" | "critical";
+export type HoldName = "reads" | "ledger" | "lineage" | "card" | "settings" | "supervised" | "brake" | "council" | "merge word" | "ungraded" | "panel" | "critical";
 export type Hold = { name: HoldName; why: string; step?: string; target?: string };
 export type Authorization = ResolvedMode & { holds: Hold[] };
 type Authority = ResolvedMode & { sources: Hold[] };
@@ -31,19 +33,22 @@ export function authorize(reads: Reads | Unread, action: Action): Authorization 
   const authorities = (repositories.length ? repositories : [undefined]).map((repository) => authorityOf(reads, repository));
   const strictest = authorities.reduce((one, other) => stricter(one.mode, other.mode) === one.mode ? one : other);
   const sources = [...new Map(authorities.flatMap((one) => one.sources).map((hold) => [`${hold.name}: ${hold.why}`, hold])).values()];
-  return { mode: strictest.mode, from: strictest.from, holds: [...sources, ...ruleHolds(strictest.mode, action)] };
+  return { mode: strictest.mode, from: strictest.from, holds: [...sources, ...ruleHolds(strictest.mode, action, reads.brakes)] };
 }
 
-function ruleHolds(mode: Mode, action: Action): Hold[] {
+function ruleHolds(mode: Mode, action: Action, brakes: Braked[]): Hold[] {
   if (action.kind === "merge") return mode === "full" ? [] : [{ name: "merge word", why: `in mode ${mode} a merge waits on the user's merge word for its head` }];
   const supervised = mode === "supervised";
+  const brake = action.recording ? brakes.find((one) => one.class === action.class) : undefined;
   return [...action.prs.flatMap(({ tier, name }): Hold[] => {
     const refusal = agentRefusal(tier, action.class, action.kinds, !supervised);
     const target = name ? { target: name } : {};
     if (refusal === "ungraded") return [{ name: "ungraded", why: "the PR has no Tier line in its merge-risk callout at HEAD", ...target }];
     if (refusal === "panel") return [{ name: "panel", why: `in mode ${mode} a panel gap is the user's to accept`, ...target }];
     return refusal ? [{ name: "critical", why: `the PR is critical at HEAD, and in mode ${mode} an agent decides only process there`, ...target }] : [];
-  }), ...supervised ? [{ name: "supervised" as const, why: "in mode supervised the user decides every ask, so an agent records none alone" }] : []];
+  }), ...supervised ? [{ name: "supervised" as const, why: "in mode supervised the user decides every ask, so an agent records none alone" }] : [],
+  ...brake ? [{ name: "brake" as const, why: `the user reversed decisions ${brake.ids[0]} and ${brake.ids[1]} within ${brakeDays} days`, step: "ask the user, and record their answer with hedge decision lift" }] : [],
+  ...action.council && mode !== "full" ? [{ name: "council" as const, why: "the council decides a read the review arbiter escalates only in mode full" }] : []];
 }
 
 function authorityOf(reads: Reads, repository?: string): Authority {
@@ -68,12 +73,12 @@ function heardGrants(reads: Reads, chain: string[]) {
   let kept = reads.events ?? [];
   const cards: Hold[] = [];
   const notes: string[] = [];
-  for (let grant = grantFor(kept, chain); grant?.mode === "full" && !heard(grant, reads); grant = grantFor(kept, chain)) {
-    const unheard = grant;
+  for (let found = grantRowFor(kept, chain); found?.row.mode === "full" && !heard(found.row, reads); found = grantRowFor(kept, chain)) {
+    const unheard = found.row;
     const said = `the full grant of ${unheard.at.slice(0, 10)} in thread ${unheard.thread} counts not`;
     if (reads.answers[unheard.thread]) notes.push(`${said}: that thread holds no card answer that matches it`);
     else cards.push({ name: "card", why: `${said}: T3 could not read that thread`, step: t3Step });
-    kept = kept.filter((event) => event.mode !== "full" || !sameGrant(event, unheard));
+    kept = kept.filter((event) => event !== unheard && (event.mode !== "full" || !sameGrant(event, unheard)));
   }
   return { kept, cards, notes };
 }
@@ -134,7 +139,8 @@ export async function collectReads({ snapshot, thread, session, current, events:
   const applied = snapshot.text;
   const [threads, fresh] = await Promise.all([threadReads(thread, events, reader), applied === null ? false : current(applied).catch(() => false)]);
   const settings: SettingsReads = { applied, current: fresh, ...session === undefined ? {} : { session }, ...snapshot.problem ? { problem: snapshot.problem } : {} };
-  return { events: events && events.flatMap((event) => event.type === "mode" ? [event] : []), ...threads, settings };
+  const brakes = events ? askClasses.flatMap((one) => { const brake = brakeOf(events, one); return brake ? [{ class: one, ...brake }] : []; }) : [];
+  return { events: events && events.flatMap((event) => event.type === "mode" ? [event] : []), brakes, ...threads, settings };
 }
 
 const withoutAuthority = (text: string) => {
@@ -163,13 +169,21 @@ const oneOf = <T extends string>(value: unknown, allowed: readonly T[]) => { if 
 
 const decodeGrant = (value: unknown): ModeGrant => {
   const row = record(value);
-  if (row.type !== "mode") throw new Malformed();
-  return { type: "mode", mode: oneOf(row.mode, modes), for: text(row.for), words: text(row.words), thread: text(row.thread), message: text(row.message), machine: text(row.machine), at: text(row.at) };
+  if (!validEvent(row) || row.type !== "mode") throw new Malformed();
+  return { type: "mode", mode: row.mode, for: row.for, words: row.words, thread: row.thread, message: row.message, machine: row.machine, at: row.at };
 };
 
 const decodeWord = (value: unknown): ThreadWord => {
   const word = record(value);
   return { thread: text(word.thread), id: text(word.id), text: text(word.text), answered: text(word.answered), at: text(word.at), source: oneOf(word.source, ["question", "typed"] as const) };
+};
+
+const decodeBrake = (value: unknown): Braked => {
+  const brake = record(value);
+  const ids = list(brake.ids).map(text);
+  const at = text(brake.at);
+  if (ids.length !== 2 || !Number.isFinite(Date.parse(at))) throw new Malformed();
+  return { class: oneOf(brake.class, askClasses), ids: [ids[0]!, ids[1]!], at };
 };
 
 const decodeSettings = (value: unknown): SettingsReads => {
@@ -186,6 +200,7 @@ export function decodeReads(value: unknown): Reads | Unread {
     const answers = Object.fromEntries(Object.entries(record(reads.answers)).map(([thread, words]) => [thread, words === null ? null : list(words).map(decodeWord)]));
     return {
       events: reads.events === null ? null : list(reads.events).map(decodeGrant),
+      brakes: list(reads.brakes).map(decodeBrake),
       lineage: { threads: list(lineage.threads).map(text), complete: flag(lineage.complete) },
       answers, settings: decodeSettings(reads.settings),
     };
@@ -203,5 +218,5 @@ export function readsOf(env: Env): Reads | Unread {
 }
 
 export const threadMode = (env: Env, repository?: string) => authorize(readsOf(env), { kind: "merge", repository });
-export const mayDecide = (env: Env, decisionClass: AskClass, prs: Target[], kinds?: string[]) => authorize(readsOf(env), { kind: "decide", class: decisionClass, kinds, prs });
+export const mayDecide = (env: Env, decisionClass: AskClass, prs: Target[], kinds?: string[], recording: Recording = {}) => authorize(readsOf(env), { kind: "decide", class: decisionClass, kinds, prs, ...recording });
 export const decidesAlone = (env: Env, repository?: string) => alone(mayDecide(env, "review", [{ repository, tier: "non-critical" }]));

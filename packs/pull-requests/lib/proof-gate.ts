@@ -202,7 +202,7 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
   }
   const hint = checked.tier === "ungraded"
     ? `judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why>, then grade the PR with merge-risk before you decide it: an agent never decides on an ungraded PR`
-    : !decidesAll(env, head.repository)
+    : autonomyOf(env, () => checked.grade, "proof-gap", ["judge"], head.repository) === "ask"
     ? "judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and ask the user: Hedge lets no agent decide it alone here, and hedge mode show names the hold"
     : `judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and decide it with hedge decision record --mark 🤖 --class proof-gap --kind judge --pr ${refText(head)} --question <q> --answer <a> --rejected <option> --reason <why>`;
   const onlyShape = shapeFailure !== undefined && outcome.lines.filter((line) => /^judge [a-z]+: fail\b/.test(line)).length === 1;

@@ -1138,7 +1138,7 @@ function roundOption(options: Map<string, string>) {
 async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ arbiter: Arbiter; autonomy: () => Autonomy; councilDecides: () => boolean; council?: string; limits: { free: number; ceiling: number }; decision?: Decision }> {
   const autonomy = () => autonomyOf(context.env, () => gradeAt(head, context), "review", undefined, head.repository);
   const full = () => threadMode(context.env, head.repository).mode === "full";
-  const councilDecides = () => full() && autonomy() === "end";
+  const councilDecides = () => autonomyOf(context.env, () => gradeAt(head, context), "review", undefined, head.repository, { council: true }) === "end";
   const council = options.get("--council");
   const rest = { arbiter: arbiterOf(context), autonomy, councilDecides, ...council === undefined ? {} : { council }, limits: { free: numberSetting("pull-requests.freeReviews", context.env), ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");

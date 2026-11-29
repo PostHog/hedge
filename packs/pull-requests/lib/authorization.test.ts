@@ -10,9 +10,9 @@ const card = (mode: ModeGrant["mode"], target = "conductor", thread = target): T
 const chain = { threads: ["lane", "conductor"], complete: true };
 const settings = (values: Record<string, unknown>) => JSON.stringify(values);
 const applied = (values: Record<string, unknown>, session?: Record<string, unknown>) => ({ applied: settings(values), current: true, ...session ? { session: settings(session) } : {} });
-const reads = (changes: Partial<Reads> = {}): Reads => ({ events: [], lineage: chain, answers: {}, settings: applied({ "pull-requests.mode": "auto" }), ...changes });
+const reads = (changes: Partial<Reads> = {}): Reads => ({ events: [], brakes: [], lineage: chain, answers: {}, settings: applied({ "pull-requests.mode": "auto" }), ...changes });
 const merge: Action = { kind: "merge", repository: "own/tools" };
-const decide = (tier: Tier, decisionClass: "review" | "design" | "proof-gap" = "design", kinds?: string[]): Action => ({ kind: "decide", class: decisionClass, prs: [{ repository: "own/tools", tier }], ...kinds ? { kinds } : {} });
+const decide = (tier: Tier, decisionClass: "review" | "design" | "proof-gap" = "design", kinds?: string[]): Extract<Action, { kind: "decide" }> => ({ kind: "decide", class: decisionClass, prs: [{ repository: "own/tools", tier }], ...kinds ? { kinds } : {} });
 const holdsOf = (given: Reads, action: Action = merge) => authorize(given, action).holds.map((hold) => hold.name);
 const heardFull = { events: [grant("full")] as ModeGrant[], answers: { conductor: [card("full")] } };
 
@@ -138,5 +138,29 @@ describe("one check answers what a thread may do", () => {
     const extra = { ...reads(heardFull), events: [{ ...grant("full"), trusted: true }], answers: { conductor: [{ ...card("full"), trusted: true }] }, extra: 1 };
     expect(decodeReads(extra)).toEqual(reads(heardFull));
     expect(authorize(readsOf({ HEDGE_SETTINGS: "{" }), merge).holds.map((hold) => hold.name)).toEqual(["reads"]);
+  });
+
+  test("a grant with an invalid time never decodes, and a rejected grant always leaves the list, so the check ends", () => {
+    const badTime = { ...grant("full"), at: "not a time" };
+    expect(decodeReads({ ...reads(heardFull), events: [badTime] })).toEqual({ unread: expect.stringContaining("malformed") });
+    expect(decodeReads({ ...reads(heardFull), brakes: [{ class: "design", ids: ["d-1"], at }] })).toEqual({ unread: expect.stringContaining("malformed") });
+    const answer = authorize(reads({ events: [badTime], answers: { conductor: [] } }), merge);
+    expect(answer.mode).toBe("auto");
+    expect(answer.holds.map((hold) => hold.name)).toEqual(["merge word"]);
+  });
+
+  test("a brake holds a new decision of its class by name, and a recorded one is weighed without it", () => {
+    const braked = reads({ brakes: [{ class: "design", ids: ["d-1", "d-2"], at }] });
+    const recording: Action = { ...decide("non-critical"), recording: true };
+    expect(authorize(braked, recording).holds).toEqual([{ name: "brake", why: "the user reversed decisions d-1 and d-2 within 28 days", step: "ask the user, and record their answer with hedge decision lift" }]);
+    expect(holdsOf(braked, decide("non-critical"))).toEqual([]);
+    expect(holdsOf(braked, { ...decide("non-critical", "review"), recording: true })).toEqual([]);
+  });
+
+  test("the council counts for a review read only in mode full, as a named hold of the check", () => {
+    const council = (_: Reads): Action => ({ ...decide("non-critical", "review"), recording: true, council: true });
+    expect(holdsOf(reads(), council(reads()))).toEqual(["council"]);
+    expect(holdsOf(reads(heardFull), council(reads(heardFull)))).toEqual([]);
+    expect(holdsOf(reads({ settings: applied({ "pull-requests.mode": "full" }) }), council(reads()))).toEqual([]);
   });
 });

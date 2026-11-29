@@ -70,13 +70,18 @@ export function lineage(threads: ShellThread[], thread: string): Lineage {
 
 const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode" && grantedBy(event.words) === event.mode;
 
-export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & { inherited: boolean }) | undefined {
+export function grantRowFor(events: LedgerEvent[], chain: string[]): { row: ModeGrant; inherited: boolean } | undefined {
   const grants = events.filter(isGrant);
   for (const [index, thread] of chain.entries()) {
     const latest = grants.filter((grant) => sameThread(grant.for, thread)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
-    if (latest) return { ...latest, inherited: index > 0 };
+    if (latest) return { row: latest, inherited: index > 0 };
   }
   return undefined;
+}
+
+export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & { inherited: boolean }) | undefined {
+  const found = grantRowFor(events, chain);
+  return found && { ...found.row, inherited: found.inherited };
 }
 
 export const counted = (chain: Lineage) => chain.complete ? chain.threads : chain.threads.slice(0, 1);

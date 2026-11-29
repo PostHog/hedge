@@ -320,3 +320,26 @@ test("a reversal that another machine wrote with an answer already used counts n
   expect((await pr.decide("list", "--live")).output).toContain(second);
   expect((await decideAlone(pr, "design", "Third design call?")).code).toBe(0);
 });
+
+test("while a class is braked, hedge proof tells the agent to ask the user, since the decision command refuses it alone", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  await brake(pr, "design", "2026-10-10", "2026-10-20");
+  on(pr, "2026-10-21");
+  await expect(decideAlone(pr, "design", "Third design call?")).rejects.toThrow("The design class is braked: the user reversed decisions");
+  on(pr, "2026-10-10");
+  const ids = [];
+  for (const reason of ["First", "Second"]) {
+    ids.push(idIn((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "ci", "--pr", "example/product#42", "--question", `Accept the ci gap? example/product#42: ${reason}`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "Fork CI")).output));
+  }
+  on(pr, "2026-10-20");
+  for (const [index, id] of ids.entries()) {
+    pr.say(`Wrong gap call ${index + 1}`);
+    await reverse(pr, id, "2026-10-20", `Wrong gap call ${index + 1}`);
+  }
+  on(pr, "2026-10-21");
+  const gap = await pr.hedge("gap", "--kind", "ci", "--reason", "Fork CI cannot create its GitHub App token");
+  expect(gap.output).toContain("Ask the user with your question tool");
+  expect(gap.output).not.toContain("--mark 🤖");
+});
+

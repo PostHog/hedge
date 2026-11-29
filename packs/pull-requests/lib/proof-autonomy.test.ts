@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { supervise, acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { legacyEnd, supervise, acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
-const decideAtEnd = (pr: Checkout) => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" }); };
+const decideAtEnd = (pr: Checkout) => { pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd(settings)); };
 
 async function escalatedRound(pr: Checkout) {
   const head = await pr.commit("feature.txt", "new\n");
@@ -75,7 +75,7 @@ test("on ask, an escalated round asks the user as before", async () => {
 
 test("on end, fixes rounds and final reads past the budget share the agent's three reads, and then the arbiter decides each read", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.autonomy": "end" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd({ ...settings, "pull-requests.reviewCeiling": 2 }));
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   let reviewed = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");

@@ -268,6 +268,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
 
+export const legacyEnd = ({ "pull-requests.mode": _, ...rest }: Record<string, unknown>) => ({ ...rest, "pull-requests.autonomy": "end" });
 export const supervise = (pr: Checkout) => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS ?? "{}"), "pull-requests.mode": "supervised" }); };
 
 export type ThreadComment = { by: string; app?: boolean; url: string; thumbsUp?: string[] };

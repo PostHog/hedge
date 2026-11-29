@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { armOf } from "./proof-triage.ts";
-import { supervise, answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, settings, type Checkout } from "./proof-testing.ts";
+import { legacyEnd, supervise, answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -200,7 +200,7 @@ test("with triage on, a treated pull request on the standard path gets a hard bu
 
 test("on end, the agent's own reason runs up to three reads past a spent treated budget, and then the budget holds", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd({ ...JSON.parse(pr.env.HEDGE_SETTINGS!) }));
   await firstLine(pr, "--single");
   expect((await readAgain(pr, "1")).code).toBe(0);
 
@@ -224,7 +224,7 @@ test("on end, the agent's own reason runs up to three reads past a spent treated
 
 test("on end, a read past the budget that finds nothing still takes one of the agent's three reads", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd({ ...JSON.parse(pr.env.HEDGE_SETTINGS!) }));
   await firstLine(pr, "--single");
   expect((await readAgain(pr, "1")).code).toBe(0);
   await answerFixed(pr, "final-1");
@@ -242,7 +242,7 @@ test("on end, a read past the budget that finds nothing still takes one of the a
 
 test("on end, the user's override that takes over an unrecorded agent read past the budget leaves the agent all three reads", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd({ ...JSON.parse(pr.env.HEDGE_SETTINGS!) }));
   await firstLine(pr, "--single");
   expect((await readAgain(pr, "1")).code).toBe(0);
   await answerFixed(pr, "final-1");

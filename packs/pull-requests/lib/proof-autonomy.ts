@@ -1,4 +1,4 @@
-import { alone, decidesAlone, mayDecide } from "./authorization.ts";
+import { alone, decidesAlone, mayDecide, type Recording } from "./authorization.ts";
 import { isOneWayDoor, riskCalloutOf, tierOf, type AskClass, type Env, type Tier } from "./decision-ledger.ts";
 
 export type Autonomy = "ask" | "end";
@@ -13,7 +13,8 @@ export const gradeOf = (body: string | undefined): Grade =>
 
 export const decidesAll = (env: Env, repository?: string) => decidesAlone(env, repository);
 
-export function autonomyOf(env: Env, gradeAt: () => Grade, decisionClass: AskClass, kinds?: string[], repository?: string): Autonomy {
-  if (!alone(mayDecide(env, decisionClass, [{ repository, tier: "non-critical" }], kinds))) return "ask";
-  return alone(mayDecide(env, decisionClass, [{ repository, tier: gradeAt().tier }], kinds)) ? "end" : "ask";
+export function autonomyOf(env: Env, gradeAt: () => Grade, decisionClass: AskClass, kinds?: string[], repository?: string, extra: Recording = {}): Autonomy {
+  const recording: Recording = { recording: true, ...extra };
+  if (!alone(mayDecide(env, decisionClass, [{ repository, tier: "non-critical" }], kinds, recording))) return "ask";
+  return alone(mayDecide(env, decisionClass, [{ repository, tier: gradeAt().tier }], kinds, recording)) ? "end" : "ask";
 }

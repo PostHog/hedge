@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
-import { supervise, checkout, cleanFixtures, ledgerDecisions, reviewHead } from "./proof-testing.ts";
+import { legacyEnd, supervise, checkout, cleanFixtures, ledgerDecisions, reviewHead } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -161,7 +161,7 @@ test("a gate run that throws after a pass at the same head is shared, so another
 
 test("a gate pass from while autonomy was end lets a merge through only while it is still end, here and on another machine", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS ?? "{}"), "pull-requests.autonomy": "end" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd({ ...JSON.parse(pr.env.HEDGE_SETTINGS ?? "{}") }));
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");

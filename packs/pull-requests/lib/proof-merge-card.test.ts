@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { givenReader } from "./mode.ts";
-import { checkout, cleanFixtures, graded, reviewHead, settings, type Checkout } from "./proof-testing.ts";
+import { legacyEnd, checkout, cleanFixtures, graded, reviewHead, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -13,7 +13,7 @@ const reason = "No production read access";
 
 async function agentAcceptedGap(body = graded("non-critical", "medium")) {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd({ ...settings }));
   pr.pullRequestState({ body: `Adds the greeting.\n\n${body}${knownIssues}` });
   pr.timeline("2026-10-25T09:00:00Z", ["2026-10-25T10:00:00Z", "2026-10-25T11:00:00Z"]);
   await pr.commit("feature.txt", "new\n");
@@ -189,7 +189,7 @@ test("a Merge answer is the merge word of the thread that asked: it tells that t
 
 test("a merge word lifts an agent's gap decision only when its card named every proof kind that decision accepts", async () => {
   const pr: Checkout = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(legacyEnd({ ...settings }));
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
