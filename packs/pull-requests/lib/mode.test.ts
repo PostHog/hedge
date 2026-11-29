@@ -8,8 +8,8 @@ import { decideAlone } from "./decision-cli.ts";
 import { graded } from "./proof-testing.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
-import { fullHeldAtAuto, givenReader, grantedBy, lineage, modeQuestion, resolveMode, settingsMode, withHeardFull } from "./mode.ts";
-import { authorizedEnv, decidesAlone, threadMode } from "./authorization.ts";
+import { fullHeldAtAuto, givenReader, grantedBy, lineage, modeQuestion, settingsMode, type Lineage } from "./mode.ts";
+import { authorize, authorizedEnv, decidesAlone, threadMode, type Answers } from "./authorization.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
 const temp = tempDirs();
@@ -23,6 +23,13 @@ const applied = (home: string, text = "{}") => {
 };
 const thread = (id: string, parent?: string): ShellThread => ({ id, title: id, projectId: "p", status: "idle", ...parent ? { lineage: { parentThreadId: parent } } : {} });
 const grant = (mode: ModeGrant["mode"], target: string, at = "2026-11-27T08:00:00.000Z"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread: target, message: `m-${mode}-${at}`, machine: "box", at });
+
+const cardFor = (one: ModeGrant): ThreadWord => ({ thread: one.thread, id: one.message, text: `mode ${one.mode}`, answered: modeQuestion(one.for), at: one.at, source: "question" });
+const heardAll = (events: LedgerEvent[]): Answers => Object.fromEntries(events.flatMap((event) => event.type === "mode" ? [[event.thread, events.flatMap((one) => one.type === "mode" && one.thread === event.thread ? [cardFor(one)] : [])]] : []));
+const resolveMode = (env: { HEDGE_SETTINGS: string }, events: LedgerEvent[], chain: Lineage, repository?: string, answers = heardAll(events)) => {
+  const { holds: _, ...resolved } = authorize({ events: events.flatMap((event) => event.type === "mode" ? [event] : []), lineage: chain, answers, settings: { applied: env.HEDGE_SETTINGS, current: true } }, { kind: "merge", repository });
+  return resolved;
+};
 
 describe("the answer that grants a mode", () => {
   test("only a mode option, as the question tool returns it, grants that mode", () => {
@@ -89,19 +96,19 @@ describe("where a mode comes from", () => {
     for (const unreadable of ["{", "[]", "", "null", undefined]) expect(fullHeldAtAuto(unreadable)).toBe("{}");
   });
 
-  test("the merge gate counts a full grant only when its thread still holds the card answer it names", async () => {
+  test("a full grant counts only while its thread still holds the card answer it names", async () => {
     const chain = { threads: ["lane", "conductor"], complete: true };
     const full = grant("full", "conductor");
     const auto = grant("auto", "conductor", "2026-11-26T08:00:00.000Z");
     const answer = (changes: Partial<ThreadWord> = {}): ThreadWord => ({ thread: "conductor", id: full.message, text: "mode full", answered: modeQuestion("conductor"), at: full.at, source: "question", ...changes });
-    const modeWith = async (...answers: ThreadWord[]) => resolveMode(settings({ "pull-requests.mode": "supervised" }), await withHeardFull([auto, full], chain, async (thread) => thread === "conductor" ? answers : []), chain).mode;
+    const modeWith = async (...answers: ThreadWord[]) => resolveMode(settings({ "pull-requests.mode": "supervised" }), [auto, full], chain, undefined, { conductor: answers }).mode;
     expect(await modeWith(answer())).toBe("full");
     expect(await modeWith()).toBe("auto");
     expect(await modeWith(answer({ source: "typed" }))).toBe("auto");
     expect(await modeWith(answer({ answered: modeQuestion("elsewhere") }))).toBe("auto");
     expect(await modeWith(answer({ text: "mode auto" }))).toBe("auto");
     expect(await modeWith(answer({ id: "other" }))).toBe("auto");
-    expect(resolveMode(settings({}), await withHeardFull([full], chain, async () => { throw new Error("T3 is down"); }), chain).mode).toBe("supervised");
+    expect(resolveMode(settings({}), [full], chain, undefined, { conductor: null }).mode).toBe("supervised");
   });
 
   test("a ledger row whose words do not grant its mode counts for nothing", () => {

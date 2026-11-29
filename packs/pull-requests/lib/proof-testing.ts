@@ -10,6 +10,7 @@ import { decisionCommand } from "./decision-cli.ts";
 import { hubLedger, type Ssh, type SshResult } from "./decision-ledger.ts";
 import { authorizedEnv } from "./authorization.ts";
 import { givenReader } from "./mode.ts";
+import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { snapshotFile } from "../../base/lib/settings-snapshot.ts";
 
 const fixtures: string[] = [];
@@ -226,12 +227,12 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const pendingCards = new Set<string>();
   const panel: { lostWorkers: boolean; onPause?: (ms?: number) => Promise<void>; beforeWorker?: () => Promise<void> } = { lostWorkers: false };
   const startTimes = new Map<number, string>();
+  const t3: { threads: ShellThread[]; snapshot?: string } = { threads: [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }] };
   const applied = async () => {
     if (!env.HEDGE_SETTINGS) return env;
     mkdirSync(dirname(snapshotFile(home)), { recursive: true });
-    writeFileSync(snapshotFile(home), `${JSON.stringify(JSON.parse(env.HEDGE_SETTINGS), null, 2)}\n`, { mode: 0o600 });
-    const threads = async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }];
-    return authorizedEnv(home, env, givenReader({ threads, words: reader.words ?? (async () => []) }), hubLedger(home, env, hub.ssh));
+    writeFileSync(snapshotFile(home), `${JSON.stringify(JSON.parse(t3.snapshot ?? env.HEDGE_SETTINGS), null, 2)}\n`, { mode: 0o600 });
+    return authorizedEnv(home, env, givenReader({ threads: async () => t3.threads, words: reader.words ?? (async () => []) }), hubLedger(home, env, hub.ssh));
   };
   const hedgeAt = async (cwd: string, pid: number, args: string[]) => {
     const lines: string[] = [];
@@ -263,7 +264,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, panel, hub, pendingCards, decide, decideIn, startTimes };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
