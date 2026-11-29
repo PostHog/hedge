@@ -65,6 +65,7 @@ describe("a source pinned by an older engine default", () => {
   const current = defaultSources.find((source) => source.name === "agent-skills")!;
 
   test("follows the current default pin", async () => {
+    expect(retired.map((source) => source.ref)).not.toContain(current.ref);
     for (const source of retired) {
       const dir = await profileRepo({ ...profile, sources: [source] });
       expect((await loadProfile(dir)).sources).toEqual([current]);
