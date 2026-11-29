@@ -171,7 +171,7 @@ function attentionFor(lane: Lane, boxes: BoxReport[], now: Date, stallMinutes: n
 function parkedFinding(threadId: string | undefined, found: { box: BoxReport; thread: LaneThread } | undefined, someBoxSilent: boolean): string {
   const ask = "Read its park comment and ask them with the question tool";
   const successor = "then reconcile the ticket as an orphaned lane and give the answer to its successor";
-  if (!threadId) return `parked: waits on the human, and no lane record names its thread. ${ask}.`;
+  if (!threadId) return `parked: waits on the human, and no lane record names its thread. ${ask}, ${successor}.`;
   if (!found && !someBoxSilent) return `parked: waits on the human, and no box has its thread ${threadId}. ${ask}, ${successor}.`;
   if (!found) return `parked: waits on the human. ${ask}, then send the answer to its thread once T3 shows it. Thread ${threadId}.`;
   const where = `Thread ${threadId} on ${found.box.host}.`;

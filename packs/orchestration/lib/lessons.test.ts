@@ -174,12 +174,15 @@ test("hedge lessons counts a checklist PR link only when it opens the item, and 
           "Merged https://github.com/acme/app/pull/14 with commit 1234567, and https://github.com/acme/infra/pull/20 in 2026",
           "- [ ] <https://github.com/acme/app/pull/16>",
           "Uses https://github.com/acme/infra/pull/21 for prior art. This ticket's head is `9f8e7d6`.",
+          "PR <https://github.com/acme/app/pull/17>, head abcdef1, draft",
+          "- [ ] [PR 18](<https://github.com/acme/app/pull/18>)",
+          "Depends on https://github.com/acme/infra/pull/22 in 20261128",
         ].join("\n"), comments: [] },
       },
     }),
   });
 
-  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#13, acme/app#15, acme/app#14, acme/app#16.");
+  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#13, acme/app#15, acme/app#14, acme/app#16, acme/app#17, acme/app#18.");
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {

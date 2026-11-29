@@ -86,7 +86,7 @@ const expected = (host: string) => [
   "  #6 task finished: ended its turn with the ticket open. Read its result and act on it. Thread linked-finished on devbox-2.",
   "  #7 task gone: no box has its thread mcp:nowhere. Reconcile the ticket as an orphaned lane.",
   "  #10 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. Thread mcp:linked-finished on devbox-2.",
-  "  #12 implement parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool.",
+  "  #12 implement parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.",
   "  #13 task parked: waits on the human, and its thread is archived or deleted. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor. Thread mcp:linked-archived on devbox-2.",
   "  #14 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. It also waits on an approval or an answer nobody sees in thread mcp:linked-waiting. Thread mcp:linked-waiting on devbox-2.",
   "  #15 task parked: waits on the human, and no box has its thread mcp:nowhere. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.",
