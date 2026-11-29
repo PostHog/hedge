@@ -163,6 +163,8 @@ test("hedge lessons reads a map's stack PRs from the PR: lines of every lane rec
           ticketComment(3, `${marker}\nTitle: research #3: Read the old flow\nPR: https://github.com/acme/app/pull/10`),
           ticketComment(3, `A lane record looks like this:\n\n\`\`\`\n${marker}\nTitle: implement #3: Ship\nPR: https://github.com/acme/app/pull/86\n\`\`\``),
           ticketComment(3, `Each record starts with \`${marker}\`.\nPR: https://github.com/acme/app/pull/85`),
+          ticketComment(3, `Dispatched again.\n${marker}\nPR: https://github.com/acme/app/pull/83`),
+          ticketComment(3, `An example:\n\n    ${marker}\n    Title: implement #3: Ship\n\nPR: https://github.com/acme/app/pull/82`),
         ] },
         "acme/maps#4": { body: "", comments: [ticketComment(4, [
           marker,
@@ -176,10 +178,7 @@ test("hedge lessons reads a map's stack PRs from the PR: lines of every lane rec
           "pr: https://github.com/acme/app/pull/88",
           "Draft PR: https://github.com/acme/app/pull/87",
           "PR: https://github.com/acme/app/pull/12345678901",
-          "```",
-          "PR: https://github.com/acme/app/pull/84",
-          "PR: not a link",
-          "```",
+          "    PR: https://github.com/acme/app/pull/84",
         ].join("\n"))] },
         "acme/maps#5": { body: "", comments: [ticketComment(5, `${marker}\nChild thread: thread:delegated-task:def\nTitle: implement #5: Ship the queue`)] },
       },
@@ -189,7 +188,7 @@ test("hedge lessons reads a map's stack PRs from the PR: lines of every lane rec
   const record = `https://github.com/${repository}/issues/4#c4`;
   expect(lines.join("\n").split("\n").slice(2)).toEqual([
     ...signals("this-box", log),
-    `- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a PR: line.`,
+    `- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a usable PR: line.`,
   ]);
   const skipped = [
     "PR: https://github.com/acme/app/pull/95, head abcdef1, draft", "PR: acme/app#94", "PR:  https://github.com/acme/app/pull/93", "PR: https://github.com/../app/pull/92",

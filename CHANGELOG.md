@@ -31,8 +31,8 @@
   names each closed `implement` ticket whose lane records have no `PR:`
   line.
 - `hedge lanes` prints each open parked ticket, with the thread that its
-  assignee's lane record names. A lane record with no thread line is no
-  lane.
+  assignee's latest lane record names. A lane record is a comment that
+  starts with the marker, and one with no thread line is no lane.
 - `hedge decisions` ends with a count of the human's decision lines.
 
 ### Merge risk grades with Warp's five categories

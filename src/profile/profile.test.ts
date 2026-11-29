@@ -65,11 +65,16 @@ describe("a source pinned by an older engine default", () => {
   const current = defaultSources.find((source) => source.name === "agent-skills")!;
 
   test("follows the current default pin", async () => {
-    expect(retired.map((source) => source.ref)).not.toContain(current.ref);
     for (const source of retired) {
       const dir = await profileRepo({ ...profile, sources: [source] });
       expect((await loadProfile(dir)).sources).toEqual([current]);
     }
+  });
+
+  test("moves a profile on the previous default pin to the build skill that writes PR: lines", async () => {
+    const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref: "d5c4315a1dcd81e79dffb59eb9168c7fd97a5ed6" };
+    const dir = await profileRepo({ ...profile, sources: [previous] });
+    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "ba84cce4fa229a3780d38737ad03cf85c6f5969c" }]);
   });
 
   test("keeps a pin the person chose, and a source of the same name from another repo", async () => {

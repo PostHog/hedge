@@ -75,7 +75,7 @@ function boardKeys(mapBody: string): string[] {
 }
 
 function recordedPullRequests(record: Comment, warn: Warn): string[] {
-  return proseLines(record.body).map((line) => line.replace(/\r$/, "")).flatMap((line) => {
+  return record.body.split(/\r?\n/).flatMap((line) => {
     const match = line.match(pullRequestLine);
     if (match) return [`${match[1]}/${match[2]}#${match[3]}`];
     if (line.startsWith("PR:")) warn(`Skipped "${line}" in the lane record ${record.url}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
@@ -89,7 +89,7 @@ function unrecordedLine(tickets: Ticket[]): string[] {
     const [owner, repo] = splitRepository(ticket.repository);
     return `[#${ticket.number}](${issueLink({ owner, repo, number: ticket.number })})`;
   });
-  return [`- No lane record of the closed implement tickets ${links.join(", ")} has a PR: line.`];
+  return [`- No lane record of the closed implement tickets ${links.join(", ")} has a usable PR: line.`];
 }
 
 function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
