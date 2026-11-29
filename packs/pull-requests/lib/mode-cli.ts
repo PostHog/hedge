@@ -23,7 +23,7 @@ the decision ledger cannot be read, the thread runs supervised. A full grant cou
 answer on the card it names. The defaults count only from the settings hedge apply wrote: without them, or while the
 profile changed since, the thread runs supervised. When this session started with settings that give another default,
 the stricter one counts, with a full default held at auto. Each "held by" line names what holds a merge, and a source
-that could not be read; hedge proof and hedge decision read the same check.
+that could not be read; hedge proof, hedge decision and the merge hook read the same check.
 
 set records the user's answer. Only the user switches a mode, and only on your question tool: ask
 "Which mode should thread <id> run in?" with the options "mode supervised", "mode auto", and "mode full", where <id>

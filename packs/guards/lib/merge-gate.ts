@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, isStandingOrderEntry, prRef, standingOrderEnd, standingOrderRuns, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, lastGateResult, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
-import { fullHeldAtAuto, heardLedger, resolveMode, stricter, t3Reader, type HeardLedger, type Mode, type T3Reader } from "../../pull-requests/lib/mode.ts";
+import { t3Reader, type T3Reader } from "../../pull-requests/lib/mode.ts";
+import { alone, authorize, collectReads, decidingAlone, isUnread, readSnapshot, type Action, type Authorization, type Reads, type Snapshot } from "../../pull-requests/lib/authorization.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { githubSlug } from "./git.ts";
@@ -396,7 +397,7 @@ export type GateIO = {
   isIssue: (repository: string, number: number) => Promise<boolean>;
   localGate: (repository: string, pr: number, commit: string) => Promise<GateResult | undefined>;
   ledger: () => Promise<LedgerEvent[]>;
-  mode?: (repository: string, events: LedgerEvent[]) => Promise<Mode>;
+  authorize?: (events: LedgerEvent[] | undefined, action: Action) => Promise<Authorization>;
   thread?: string;
   now?: () => number;
 };
@@ -506,11 +507,13 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   let hubError: string | undefined;
   const missing: string[] = [];
   const held: string[] = [];
+  const unread = new Set<string>();
   const now = () => io.now?.() ?? Date.now();
   const order = () => decisions.find((decision) => orderCovers(decision, io.thread, now()));
-  const modeOf = async (repository: string): Promise<Mode> => io.mode ? io.mode(repository, events ?? []) : "supervised";
+  const unanswered: Authorization = { mode: "supervised", from: "no mode was read", holds: [{ name: "merge word", why: "no mode was read" }] };
+  const authorized = async (action: Action): Promise<Authorization> => io.authorize ? io.authorize(events, action) : unanswered;
   const hold = async (results: GateResult[], layer: Layer) => {
-    if (await modeOf(layer.repository) !== "full") held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
+    if ((await authorized({ kind: "merge", repository: layer.repository })).holds.length) held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
   };
   const readLedger = async () => {
     if (events !== undefined || hubError !== undefined) return;
@@ -521,11 +524,18 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     return [...local ? [local] : [], ...events ? sharedResults(events, layer) : []];
   };
   try {
+    await readLedger();
+    for (const repository of new Set([...intent.targets, ...intent.exempt ?? []].map((target) => target.repository))) {
+      const settings = (await authorized({ kind: "merge", repository })).holds.find((one) => one.name === "settings" || one.name === "reads");
+      if (settings) return `Hedge blocked this merge: the merge gate cannot tell what this thread may do in ${repository} (${settings.name}: ${settings.why}), so it counts no gate pass and no exemption there. To clear it, ${settings.step ?? "fix that"}. Then merge again.`;
+    }
     for (const target of intent.targets) {
       for (const layer of await layersOf(target, io)) {
         await readLedger();
         const results = await resultsAt(layer);
-        if (overrideIn(decisions, layer) || latestPassed(results, await modeOf(layer.repository) !== "supervised")) { await hold(results, layer); continue; }
+        const decides = await authorized(decidingAlone(layer.repository));
+        if (overrideIn(decisions, layer) || latestPassed(results, alone(decides))) { await hold(results, layer); continue; }
+        for (const one of decides.holds.filter(isUnread)) unread.add(`${one.name}: ${one.why}`);
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
         missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
       }
@@ -550,9 +560,10 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   }
   if (!missing.length) return held.length ? heldReason(held, person) + uncoveredWhy(decisions, io.thread, now()) : undefined;
   const hub = hubError ? ` The decision ledger could not be read (${hubError}), so only this machine's gate records counted.` : "";
+  const unknown = unread.size ? ` Hedge could not read what this thread may decide (${[...unread].join("; ")}), so it counted no pass from while the agent decided alone.` : "";
   const covering = order();
   const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";
-  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${hub}${ordered} `
+  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${hub}${unknown}${ordered} `
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
 }
 
@@ -571,9 +582,30 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
   catch (error) { return `Hedge blocked this merge: the merge gate failed (${(error as Error).message}).`; }
 }
 
-export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_SETTINGS, processSettings?: string, reader: T3Reader = t3Reader(home)): GateIO {
+export type Session = { snapshot?: Snapshot; session?: string; current?: (applied: string) => Promise<boolean>; reader?: T3Reader };
+
+export const engineCli = resolve(import.meta.dir, "../../../src/cli.ts");
+export const snapshotCheckMs = 3_000;
+
+export const engineSnapshotCheck = (home: string, env: Env, cli = engineCli, deadline: () => Promise<void> = () => after(snapshotCheckMs)) => async (applied: string) => {
+  let child: ReturnType<typeof Bun.spawn> | undefined;
+  try {
+    child = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", cli, "settings-snapshot", "--print"], { cwd: home, stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...process.env, ...env, HOME: home } });
+    const printed = Promise.all([new Response(child.stdout as ReadableStream).text(), child.exited]).then(([text, code]) => code === 0 && text === applied);
+    return await Promise.race([printed, deadline().then(() => false)]);
+  } catch {
+    return false;
+  } finally {
+    child?.kill();
+  }
+};
+
+export function realGateIO(home: string, env: Env, { snapshot = readSnapshot(home), session, current = engineSnapshotCheck(home, env), reader = t3Reader(home) }: Session = {}): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
-  let heard: Promise<HeardLedger> | undefined;
+  const reads = new Map<LedgerEvent[] | undefined, Promise<Reads>>();
+  const readsFor = (events: LedgerEvent[] | undefined) => reads.get(events) ?? reads.set(events, collectReads({
+    snapshot, thread, session, current, reader, events: async () => { if (!events) throw new Error("the decision ledger could not be read"); return events; },
+  })).get(events)!;
   const api = async (path: string) => {
     const child = Bun.spawn(["gh", "api", "-i", path], { stdout: "pipe", stderr: "pipe", timeout: 8_000, env: { ...process.env, ...env, GH_PAGER: "cat" } });
     const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
@@ -601,14 +633,7 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
     },
     localGate: (repository, pr, commit) => lastGateResult(home, { repository, pr, commit }).catch(() => ({ passed: false, at: Infinity })),
     ledger: () => hubLedger(home, env).read(),
-    mode: async (repository, events) => {
-      const { lineage, events: kept } = await (heard ??= heardLedger(thread, events, reader));
-      events = kept;
-      const applied = resolveMode({ ...env, HEDGE_SETTINGS: appliedSettings }, events, lineage, repository).mode;
-      if (processSettings === undefined) return applied;
-      const fromProcess = (settings: string) => { try { return resolveMode({ ...env, HEDGE_SETTINGS: settings }, events, lineage, repository).mode; } catch { return "supervised" as const; } };
-      return fromProcess(processSettings) === applied ? applied : stricter(applied, fromProcess(fullHeldAtAuto(processSettings)));
-    },
+    authorize: async (events, action) => authorize(await readsFor(events), action),
     thread,
     now: () => Date.now(),
   };

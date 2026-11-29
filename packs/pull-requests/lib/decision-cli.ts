@@ -360,11 +360,11 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   const thread = input.thread ?? context.env.T3CODE_THREAD_ID;
   if (!thread) throw new Error("An agent decision needs --thread with this lane's T3 thread id");
   if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
-  const brake = brakeOf(await reachHub(() => ledger.read()), input.class);
-  if (brake) throw new Error(`The ${input.class} class is braked: the user reversed decisions ${brake.ids[0]} and ${brake.ids[1]} within ${brakeDays} days. An agent decides no ${input.class} ask alone until the user lifts it with hedge decision lift; ask them`);
   const may = (tiers: Tier[]) => mayDecide(context.env, input.class, input.prs.map((ref, index) => ({ repository: ref.repository, tier: tiers[index]!, name: refText(ref) })), input.kinds);
   const unread = may(input.prs.map(() => "non-critical")).holds.find(isUnread);
   if (unread) throw new Error(`Hedge cannot tell what this thread may decide: ${unread.why}. An agent decides nothing alone until it can; ask the user with your question tool and record their answer with --mark 👤`);
+  const brake = brakeOf(await reachHub(() => ledger.read()), input.class);
+  if (brake) throw new Error(`The ${input.class} class is braked: the user reversed decisions ${brake.ids[0]} and ${brake.ids[1]} within ${brakeDays} days. An agent decides no ${input.class} ask alone until the user lifts it with hedge decision lift; ask them`);
   if (may(input.prs.map(() => "non-critical")).holds.some((hold) => hold.name === "panel")) throw new Error(`${input.prs.map(refText).join(", ")}: ${panelRefusal}. Ask them with your question tool and record their answer with --mark 👤`);
   const tiers = await Promise.all(input.prs.map(async (ref) => tierOf(await pullBody(ref, context).catch(() => ""))));
   for (const hold of may(tiers).holds) {

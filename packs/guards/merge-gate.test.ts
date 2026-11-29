@@ -4,17 +4,28 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Decision, LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
 import { givenReader, modeQuestion, type Mode, type T3Reader } from "../pull-requests/lib/mode.ts";
+import { authorize, type Action, type Reads } from "../pull-requests/lib/authorization.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 import { gateRunDirectory, startGateRun, writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
-import { mergeGate } from "./hooks/merge-gate.ts";
+import { mergeGate as hookGate, type Where } from "./hooks/merge-gate.ts";
 import {
   beforeDeadline, cliReason, realGateIO, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
   type GateIO, type IntentIO, type MergeIntent, type Pull,
 } from "./lib/merge-gate.ts";
+
+const readsIn = (mode: Mode): Reads => ({ events: [], lineage: { threads: [], complete: true }, answers: {}, settings: { applied: JSON.stringify({ "pull-requests.mode": mode }), current: true } });
+const inMode = (mode: Mode) => async (_events: LedgerEvent[] | undefined, action: Action) => authorize(readsIn(mode), action);
+const snapshotIn = (home: string, applied: Record<string, unknown>, pretty = true) => {
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), pretty ? `${JSON.stringify(applied, null, 2)}\n` : JSON.stringify(applied), { mode: 0o600 });
+  return home;
+};
+const fresh = async () => true;
+const mergeGate = (call: Parameters<typeof hookGate>[0], where: Where) => hookGate(call, { current: fresh, ...where });
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -505,15 +516,14 @@ describe("the gate pass each layer needs", () => {
 
   test("a pass from while the mode decided alone counts only while it still does, wherever it was recorded", async () => {
     const onEnd: LedgerEvent = { ...gatePass(9, head), onEnd: true } as LedgerEvent;
-    const inMode = (mode: Mode) => async () => mode;
-    const localOnEnd = (mode: Mode): GateIO => ({ ...gate(), localGate: async () => ({ passed: true, at: localAt, onEnd: true }), mode: inMode(mode) });
-    expect(await risk(one(9), { ...gate({ ledger: [onEnd] }), mode: inMode("auto") })).toBeUndefined();
-    expect(await risk(one(9), { ...gate({ ledger: [onEnd] }), mode: inMode("full") })).toBeUndefined();
+    const localOnEnd = (mode: Mode): GateIO => ({ ...gate(), localGate: async () => ({ passed: true, at: localAt, onEnd: true }), authorize: inMode(mode) });
+    expect(await risk(one(9), { ...gate({ ledger: [onEnd] }), authorize: inMode("auto") })).toBeUndefined();
+    expect(await risk(one(9), { ...gate({ ledger: [onEnd] }), authorize: inMode("full") })).toBeUndefined();
     expect(await risk(one(9), localOnEnd("auto"))).toBeUndefined();
-    for (const io of [{ ...gate({ ledger: [onEnd] }), mode: inMode("supervised") }, gate({ ledger: [onEnd] }), localOnEnd("supervised")]) {
+    for (const io of [{ ...gate({ ledger: [onEnd] }), authorize: inMode("supervised") }, gate({ ledger: [onEnd] }), localOnEnd("supervised")]) {
       expect(await risk(one(9), io)).toContain("nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again");
     }
-    expect(await risk(one(9), { ...gate({ ledger: [onEnd, gatePass(9, head, true, "2026-11-16T09:00:00Z")] }), mode: inMode("supervised") })).toBeUndefined();
+    expect(await risk(one(9), { ...gate({ ledger: [onEnd, gatePass(9, head, true, "2026-11-16T09:00:00Z")] }), authorize: inMode("supervised") })).toBeUndefined();
   });
 
   test("the top layer of a stack needs every open layer below it to pass at its own head", async () => {
@@ -575,7 +585,7 @@ function homeIn(settings?: unknown) {
   const home = temp.make("home-");
   if (settings !== undefined) {
     mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-    writeFileSync(join(home, ".local/state/hedge/settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings));
+    writeFileSync(join(home, ".local/state/hedge/settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings), { mode: 0o600 });
   }
   return home;
 }
@@ -667,7 +677,7 @@ describe("a standing order of the person's", () => {
     const supervised: LedgerEvent = { type: "mode", mode: "supervised", for: conductor, words: '2026-11-28 "mode supervised"', thread: conductor, message: "m-sup", machine: "hub", at: "2026-11-28T00:00:00Z" };
     const reads = (...ledgers: LedgerEvent[][]): GateIO => {
       let read = 0;
-      return { ...gate(), ledger: async () => ledgers[Math.min(read++, ledgers.length - 1)]!, mode: async (_repository, events) => events.some((event) => event.type === "mode") ? "supervised" : "auto", thread: conductor, now: () => Date.parse("2026-11-28T01:00:00Z") };
+      return { ...gate(), ledger: async () => ledgers[Math.min(read++, ledgers.length - 1)]!, authorize: async (events, action) => inMode(events?.some((event) => event.type === "mode") ? "supervised" : "auto")(events, action), thread: conductor, now: () => Date.parse("2026-11-28T01:00:00Z") };
     };
     const before = [gap, onEnd, order()];
     expect(await risk(one(9), reads(before, before))).toBeUndefined();
@@ -748,6 +758,14 @@ describe("the PreToolUse hook", () => {
     expect(await merge()).toBeDefined();
   });
 
+  test("the hook reads the decision ledger where its applied settings say, never where the session's settings say", async () => {
+    const home = homeWith({ "guards.person": "Robin" });
+    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
+    const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
+    const session = JSON.stringify({ "guards.person": "Robin", "hub.alias": "session-hub.invalid" });
+    expect(await mergeGate(call("gh pr merge 9 --repo example/product"), { home, env: { HEDGE_SETTINGS: session }, github, intent: io })).toBeUndefined();
+  });
+
   test("outside the hedge CLI, the hook reads the decision ledger through its settings file, so a pass from another machine counts", async () => {
     const home = homeWith({ "guards.person": "Robin" });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
@@ -808,11 +826,11 @@ describe("the PreToolUse hook", () => {
   test("a thread in mode full merges a head with a gap an agent accepted on its own decision, and only in mode full", async () => {
     const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/product#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["example/product#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
     const passed: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] };
-    const merge = (mode: Mode, exempt = "") => mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({ "guards.merge-gate-exempt": exempt }), env: {}, gate: { ...gate({ ledger: [gap, passed] }), mode: async () => mode }, intent: io });
+    const merge = (mode: Mode, exempt = "") => mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({ "guards.merge-gate-exempt": exempt }), env: {}, gate: { ...gate({ ledger: [gap, passed] }), authorize: inMode(mode) }, intent: io });
     expect(await merge("full")).toBeUndefined();
     expect(await merge("full", "example/*")).toBeUndefined();
     for (const mode of ["auto", "supervised"] as const) expect((await merge(mode))?.hookSpecificOutput.permissionDecisionReason).toContain("an agent accepted proof gaps of example/product#9");
-    expect((await mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({}), env: {}, gate: { ...gate(), mode: async () => "full" as const }, intent: io }))?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed");
+    expect((await mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({}), env: {}, gate: { ...gate(), authorize: inMode("full") }, intent: io }))?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed");
   });
 
   test("in an exempt repository, a ledger the hook cannot read refuses the merge, since a gap an agent accepted may hold it", async () => {
@@ -858,6 +876,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     writeFileSync(join(bin, "gh"), `#!${process.execPath}\nconst body = (await Bun.file(${JSON.stringify(join(bin, "answers.json"))}).json())[process.argv[4]];\n`
       + `process.stdout.write(body === undefined ? "HTTP/2.0 404 Not Found\\r\\n\\r\\n{}" : "HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));\nprocess.exit(body === undefined ? 1 : 0);\n`);
     chmodSync(join(bin, "gh"), 0o755);
+    writeFileSync(join(bin, "hedge"), '#!/bin/sh\ncat "$HOME/.local/state/hedge/settings.json"\n', { mode: 0o755 });
     const where = { home, env: { HEDGE_SETTINGS: undefined, PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => aliases } };
     const hook = async (command: string, cwd = "/") => (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd }, where))?.hookSpecificOutput.permissionDecisionReason;
     const tool = async (tool_name: string, tool_input: Record<string, unknown>) => (await mergeGate({ tool_name, tool_input, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
@@ -909,7 +928,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await machine(github, [pass("example/product", 7, head), pass("example/product", 6, lower)]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toBeUndefined();
   });
 
-  test("the installed hook script gates T3's merge tool", async () => {
+  test("the installed hook script gates T3's merge tool, and a hedge on PATH cannot vouch for its settings", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) });
     const answer = async (tool_input: Record<string, unknown>) => {
       const { HEDGE_SETTINGS: _settings, GH_REPO: _repo, ...env } = process.env;
@@ -921,7 +940,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
       expect(await child.exited).toBe(0);
       return JSON.parse(output).hookSpecificOutput.permissionDecisionReason;
     };
-    expect(await answer({ repository: "example/product", number: 9, expectedHeadSha: head })).toContain("has not passed at the head of example/product#9");
+    expect(await answer({ repository: "example/product", number: 9, expectedHeadSha: head })).toContain("(settings: the profile's settings changed since the last hedge apply), so it counts no gate pass");
     expect(await answer({ expectedHeadSha: head })).toContain("merges a PR without naming the PR");
   });
 
@@ -1249,15 +1268,29 @@ test("the merge-gate risk names the deadline the hook keeps", () => {
   expect(pack.workflows.find((workflow) => workflow.id === "merge-gate")?.risk).toContain(`up to ${mergeGateDeadlineMs / 1000} seconds`);
 });
 
-test("the hook reads the mode from the applied settings, never from a mode its own process brings in", async () => {
-  const home = temp.make("gate-mode-");
-  const brought = { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.mode": "full", "pull-requests.repoModes": "own/tools=full" }) };
-  expect(await realGateIO(home, brought, JSON.stringify({ "pull-requests.autonomy": "ask" })).mode!("own/tools", [])).toBe("supervised");
-  expect(await realGateIO(home, brought, JSON.stringify({ "pull-requests.autonomy": "end" })).mode!("own/tools", [])).toBe("auto");
-  expect(await realGateIO(home, {}, JSON.stringify({ "pull-requests.autonomy": "end" }), JSON.stringify({ "pull-requests.autonomy": "ask" })).mode!("own/tools", [])).toBe("supervised");
-  expect(await realGateIO(home, {}, JSON.stringify({ "pull-requests.autonomy": "end" }), "{").mode!("own/tools", [])).toBe("supervised");
+test("the hook reads the mode from the applied settings, held by the settings its session started with, never from a mode its own process brings in", async () => {
+  const modeOf = async (applied: Record<string, unknown> | undefined, session?: string, current = fresh) => {
+    const home = temp.make("gate-mode-");
+    if (applied) snapshotIn(home, applied);
+    return (await realGateIO(home, { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.mode": "full" }) }, { session, current, reader: givenReader({ threads: async () => [], words: async () => [] }) }).authorize!([], { kind: "merge", repository: "own/tools" }));
+  };
+  expect((await modeOf({ "pull-requests.autonomy": "ask" })).mode).toBe("supervised");
+  expect((await modeOf({ "pull-requests.autonomy": "end" })).mode).toBe("auto");
+  expect((await modeOf({ "pull-requests.autonomy": "end" }, JSON.stringify({ "pull-requests.autonomy": "ask" }))).mode).toBe("supervised");
   const full = { "pull-requests.mode": "full", "pull-requests.autonomy": "end" };
-  expect(await realGateIO(home, {}, JSON.stringify(full, null, 2), JSON.stringify(full)).mode!("own/tools", [])).toBe("full");
+  expect((await modeOf(full, JSON.stringify(full))).mode).toBe("full");
+  for (const [applied, session, current] of [[full, "{"], [undefined, JSON.stringify(full)], [full, JSON.stringify(full), async () => false]] as const) {
+    const answer = await modeOf(applied, session, current);
+    expect({ mode: answer.mode, holds: answer.holds.map((hold) => hold.name) }).toEqual({ mode: "supervised", holds: ["settings", "merge word"] });
+  }
+});
+
+test("the hook counts no gate pass while a source it needs is unread, and names that source", async () => {
+  const home = snapshotIn(temp.make("gate-unread-"), { "pull-requests.mode": "full" });
+  const io = (current: (applied: string) => Promise<boolean>): GateIO => ({ ...gate({ ledger: [gatePass(9, head)] }), authorize: realGateIO(home, {}, { current, reader: givenReader({ threads: async () => [], words: async () => [] }) }).authorize });
+  expect(await risk(one(9), io(fresh))).toBeUndefined();
+  const refused = await risk(one(9), io(async () => false));
+  expect(refused).toContain("cannot tell what this thread may do in example/product (settings: the profile's settings changed since the last hedge apply), so it counts no gate pass and no exemption there. To clear it, run hedge apply; hedge update runs it after it moves the engine, so run it yourself when that apply failed. Then merge again.");
 });
 
 describe("the merge gate checks a full grant against the user's card answer in T3", () => {
@@ -1269,8 +1302,8 @@ describe("the merge gate checks a full grant against the user's card answer in T
   const t2 = "2026-11-27T09:00:00.000Z";
   const t3 = "2026-11-27T10:00:00.000Z";
   const modeAt = (applied: Record<string, unknown>, events: LedgerEvent[], answers: ThreadWord[], reader?: T3Reader, at = "lane") =>
-    realGateIO(temp.make("gate-heard-"), { T3CODE_THREAD_ID: at }, JSON.stringify(applied), undefined,
-      reader ?? givenReader({ threads: async () => threads, words: async (thread) => answers.filter((word) => word.thread === thread) })).mode!("own/tools", events);
+    realGateIO(snapshotIn(temp.make("gate-heard-"), applied), { T3CODE_THREAD_ID: at }, { current: fresh,
+      reader: reader ?? givenReader({ threads: async () => threads, words: async (thread) => answers.filter((word) => word.thread === thread) }) }).authorize!(events, { kind: "merge", repository: "own/tools" }).then((answer) => answer.mode);
 
   test("a heard full grant counts, inherited by the lane", async () => {
     expect(await modeAt({ "pull-requests.autonomy": "ask" }, [row("full", "m1", t1)], [answer("full", "m1", t1)])).toBe("full");
@@ -1308,9 +1341,9 @@ describe("the merge gate checks a full grant against the user's card answer in T
     let sessions = 0;
     let reads = 0;
     const counting: T3Reader = (run) => { sessions++; return run({ threads: async () => threads, words: async () => { reads++; return [answer("full", "m1", t1)]; } }); };
-    const io = realGateIO(temp.make("gate-once-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, counting);
+    const io = realGateIO(snapshotIn(temp.make("gate-once-"), { "pull-requests.autonomy": "end" }), { T3CODE_THREAD_ID: "lane" }, { current: fresh, reader: counting });
     const events = [row("full", "m1", t1)];
-    expect([await io.mode!("own/tools", events), await io.mode!("own/other", events)]).toEqual(["full", "full"]);
+    expect([(await io.authorize!(events, { kind: "merge", repository: "own/tools" })).mode, (await io.authorize!(events, { kind: "merge", repository: "own/other" })).mode]).toEqual(["full", "full"]);
     expect({ sessions, reads }).toEqual({ sessions: 1, reads: 1 });
   });
 
@@ -1331,7 +1364,7 @@ describe("the merge gate checks a full grant against the user's card answer in T
     let release = () => {};
     const deadline = new Promise<void>((resolve) => { release = resolve; });
     const hanging: T3Reader = () => { release(); return new Promise(() => {}); };
-    const io = realGateIO(temp.make("gate-hang-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, hanging);
-    expect(await beforeDeadline(async () => `mode ${await io.mode!("own/tools", [])}`, deadline)).toContain("could not read GitHub and the decision ledger in time");
+    const io = realGateIO(snapshotIn(temp.make("gate-hang-"), { "pull-requests.autonomy": "end" }), { T3CODE_THREAD_ID: "lane" }, { current: fresh, reader: hanging });
+    expect(await beforeDeadline(async () => `mode ${(await io.authorize!([], { kind: "merge", repository: "own/tools" })).mode}`, deadline)).toContain("could not read GitHub and the decision ledger in time");
   });
 });

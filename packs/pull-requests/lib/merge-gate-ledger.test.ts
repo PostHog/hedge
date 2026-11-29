@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+
+const appliedNow = async () => true;
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
 import { supervise, checkout, cleanFixtures, ledgerDecisions, reviewHead } from "./proof-testing.ts";
@@ -143,11 +145,11 @@ test("a gate run that throws after a pass at the same head is shared, so another
   const head = await pr.git("rev-parse", "HEAD");
   const other = join(tmpdir(), `merge-gate-other-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
-  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
+  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}", { mode: 0o600 });
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github, current: appliedNow });
   };
   try {
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -167,7 +169,7 @@ test("a gate pass from while autonomy was end lets a merge through only while it
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const mergeOn = (home: string, autonomy: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": autonomy }) }, github });
+  const mergeOn = (home: string, autonomy: string) => (writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "pull-requests.autonomy": autonomy }), { mode: 0o600 }), mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": autonomy }) }, github, current: appliedNow }));
   const other = join(tmpdir(), `merge-gate-end-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   try {
@@ -202,11 +204,11 @@ test("a pass another machine shares after --wait starts but before it reads CI a
   const head = await pr.git("rev-parse", "HEAD");
   const other = join(tmpdir(), `merge-gate-race-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
-  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
+  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}", { mode: 0o600 });
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github, current: appliedNow });
   };
   const start = pr.clock.now.getTime();
   const shared = join(other, "pass-shared");
@@ -234,11 +236,11 @@ test("while --wait waits for CI at a head that passed before, another machine's 
   const head = await pr.git("rev-parse", "HEAD");
   const other = join(tmpdir(), `merge-gate-other-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
-  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
+  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}", { mode: 0o600 });
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github, current: appliedNow });
   };
   try {
     expect((await pr.hedge("gate")).code).toBe(0);

@@ -204,4 +204,5 @@ export function readsOf(env: Env): Reads | Unread {
 
 export const threadMode = (env: Env, repository?: string) => authorize(readsOf(env), { kind: "merge", repository });
 export const mayDecide = (env: Env, decisionClass: AskClass, prs: Target[], kinds?: string[]) => authorize(readsOf(env), { kind: "decide", class: decisionClass, kinds, prs });
-export const decidesAlone = (env: Env, repository?: string) => alone(mayDecide(env, "review", [{ repository, tier: "non-critical" }]));
+export const decidingAlone = (repository?: string): Action => ({ kind: "decide", class: "review", prs: [{ repository, tier: "non-critical" }] });
+export const decidesAlone = (env: Env, repository?: string) => alone(authorize(readsOf(env), decidingAlone(repository)));

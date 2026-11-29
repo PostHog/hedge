@@ -7,6 +7,8 @@ import { riskCalloutOf, tierOf } from "./decision-ledger.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+
+const appliedNow = async () => true;
 import { lastGateRun } from "./proof.ts";
 
 const waitingJudges: (() => Promise<void>)[] = [];
@@ -461,7 +463,7 @@ test("a second gate stopped by the judge lock leaves no failure at HEAD, so the 
   expect(await gates()).toEqual([expect.objectContaining({ passed: true })]);
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github })).toBeUndefined();
+  expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github, current: appliedNow })).toBeUndefined();
 });
 
 test("a gate run with --wait that meets the judge lock of a second gate after its wait shares no later failure, so the merge gate counts the second gate's pass", async () => {
@@ -474,7 +476,7 @@ test("a gate run with --wait that meets the judge lock of a second gate after it
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if mkdir "${held}" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github, current: appliedNow });
   const start = pr.clock.now.getTime();
   let second: Promise<{ code: number; output: string }> | undefined;
   let release: (() => Promise<void>) | undefined;
@@ -506,7 +508,7 @@ test("a gate run with --wait that the judge lock of an earlier gate stops after 
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if mkdir "${held}" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github, current: appliedNow });
   const start = pr.clock.now.getTime();
   const first = pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }));
   await judgeStarted(started, first);
