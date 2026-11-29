@@ -107,6 +107,62 @@ test("on end, fixes rounds and final reads past the budget share the agent's thr
   expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 5 rounds, 1 final read, 4 past the budget |");
 });
 
+async function readsPastTheBudget(mode: string) {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": mode });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  let reviewed = await pr.commit("feature.txt", "new\n");
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
+  for (const round of [2, 3, 4, 5]) {
+    const head = await pr.commit("feature.txt", `fix ${round}\n`);
+    await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, ...(round > 2 ? ["--agent", "The last fix changed the greeting."] : []));
+    await finishRound(pr, String(round));
+    reviewed = head;
+  }
+  await pr.commit("feature.txt", "fix 6\n");
+  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 5 brings back the finding round 3 fixed.'";
+  const next = ["review-start", "--scope", "fixes", "--base", reviewed];
+  return { pr, next, refusal: (...args: string[]) => pr.hedge(...next, ...args).then(() => "", (error: Error) => error.message) };
+}
+
+test("in mode full, the council decides a read the arbiter escalates past the agent's three, and the user is never asked", async () => {
+  const { pr, next, refusal } = await readsPastTheBudget("full");
+
+  const refused = await refusal("--agent", "The last fix changed the greeting.");
+  expect(refused).toContain("the review arbiter escalates: Round 5 brings back the finding round 3 fixed. In mode full the council takes this call, never the user.");
+  expect(refused).toContain(`Ask the council skill "Run one more review read? example/product#42 at`);
+  expect(refused).toContain("--agent '<your reason>' --council '<each round's scores and its answer>'");
+  expect(refused).not.toContain("--override");
+  expect(await refusal("--override", '2026-11-29 "Run one more round"')).toContain("In mode full the user is not asked about review rounds, so --override counts nothing here.");
+  expect(await refusal("--council", "9, 9, 9: run it")).toContain("--council takes the council's scores and answer, beside --agent with your reason");
+
+  expect((await pr.hedge(...next, "--agent", "Only the greeting changed since round 5.", "--council", "Round 1 scored 9, 9, 10: run one more read.")).code).toBe(0);
+  expect((await pr.decide("list", "--class", "review")).output).toContain("Council: Round 1 scored 9, 9, 10: run one more read.");
+});
+
+test("in mode full, the council counts only on the arbiter's escalation, and an ungraded PR still refuses the user's --override", async () => {
+  const { pr, refusal } = await readsPastTheBudget("full");
+
+  pr.env.HEDGE_REVIEW_ARBITER = "exit 1";
+  const unavailable = await refusal("--agent", "The last fix changed the greeting.", "--council", "Round 1 scored 9, 9, 9: run it.");
+  expect(unavailable).toContain("the review arbiter lets no other run: it gave no verdict");
+  expect(unavailable).not.toContain("council");
+
+  pr.pullRequestState({ body: "No callout." });
+  expect(await refusal("--override", '2026-11-29 "Run one more round"')).toContain("In mode full the user is not asked about review rounds, so --override counts nothing here.");
+});
+
+test("in mode auto, the council does not count, and an escalated read past the agent's three stays refused", async () => {
+  const { refusal } = await readsPastTheBudget("auto");
+
+  const refused = await refusal("--agent", "The last fix changed the greeting.");
+  expect(refused).toContain("the review arbiter lets no other run: Round 5 brings back the finding round 3 fixed. Ask the user nothing about another read.");
+  expect(refused).not.toContain("council");
+  expect(await refusal("--agent", "The last fix changed the greeting.", "--council", "9, 9, 9: run it")).toContain("--council counts only in mode full");
+});
+
 test("on end, a gap prints the agent's own decision, and the ledger takes it", async () => {
   const pr = await checkout();
   decideAtEnd(pr);
