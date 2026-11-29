@@ -128,7 +128,33 @@ test("hedge lessons says when nothing went wrong and when the map has no stack P
     "PR signals from the proof ledger on this-box and no rollout log (orchestration.rolloutLog is empty, so holds and rollbacks are unknown):",
     "- none: no stack PR took more than two review rounds or had an escalation, a miss, a hold, or a rollback.",
   ].join("\n"));
-  expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs on the map's Stacks board.");
+  expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs on the map's implement tickets or its Stacks board.");
+});
+
+test("hedge lessons finds a map's stack PRs in the links on its implement tickets when the map has no Stacks board", async () => {
+  const home = await temporaryHome();
+  const log = await writeLedger(home);
+  const comment = (number: number, body: string) => ({ author: "ada", body, url: `https://github.com/${repository}/issues/${number}#c${number}`, createdAt: "2026-11-02T00:00:00Z" });
+  const lines: string[] = [];
+
+  await runLessons(["acme/maps#1"], {
+    ...io(home, lines, log),
+    ...fixtureFetchers({
+      issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [
+        issueNode(repository, 2, { labels: ["wayfinder:implement"], state: "CLOSED" }),
+        issueNode(repository, 3, { labels: ["wayfinder:implement"] }),
+        issueNode(repository, 4, { labels: ["wayfinder:research"] }),
+      ] })],
+      discussions: {
+        "acme/maps#1": { body: "## Decisions so far\n\n- [Ticket 2](https://github.com/acme/maps/issues/2): merged as [acme/app#99](https://github.com/acme/app/pull/99).", comments: [] },
+        "acme/maps#2": { body: "## Done when\n\nTests pass.", comments: [comment(2, "PR https://github.com/acme/app/pull/10, head abc, draft\nPR https://github.com/acme/app/pull/11, head def, draft"), comment(2, "Merged [acme/app#10](https://github.com/acme/app/pull/10).")] },
+        "acme/maps#3": { body: "- [ ] https://github.com/acme/app/pull/12\n\n```\nhttps://github.com/acme/app/pull/98\n```", comments: [] },
+        "acme/maps#4": { body: "Prior art: https://github.com/acme/app/pull/97", comments: [] },
+      },
+    }),
+  });
+
+  expect(lines.join("\n").split("\n").slice(2)).toEqual(signals("this-box", log));
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {

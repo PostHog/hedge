@@ -9,7 +9,7 @@ import { slackCapture } from "./handlers/slack-capture.ts";
 import { hook } from "./hooks/context-recall.ts";
 import type { Agent } from "./lib/library/capture.ts";
 import type { Sources } from "./lib/library/source.ts";
-import { candidatesFrom, maxRecipients, parseRoutes, share, type Candidate, type OpenReport, type ShareDeps } from "./lib/library/share.ts";
+import { candidatesFrom, maxRecipients, parseRoutes, routerPrompt, share, type Candidate, type OpenReport, type ShareDeps } from "./lib/library/share.ts";
 import { runGit } from "./lib/library/git.ts";
 
 isolateGit();
@@ -750,7 +750,7 @@ describe("the Slack capture handler", () => {
 });
 
 describe("sending a note to the open threads that need it", () => {
-  const work = (id: string, status = "running") => ({ id, title: `Thread ${id}`, project: "p", status, branch: null, pullRequests: [], messages: [], snoozedUntil: null, waiting: false, updatedAt: "2026-11-16T12:00:00Z" });
+  const work = (id: string, status = "running") => ({ id, title: `Thread ${id}`, project: "p", status, branch: null, pullRequests: [], issues: [], messages: [], snoozedUntil: null, waiting: false, updatedAt: "2026-11-16T12:00:00Z" });
   const reports: OpenReport[] = [{ host: "hub", work: [work("a"), work("b")], localEnvironmentId: "env-hub" }, { host: "box-2", work: [work("c")], environmentId: "env-2" }];
   const candidates: Candidate[] = candidatesFrom(reports);
   const note = { title: "Standup 2026-11-16", url: "https://notes.example.com/blob/main/notes/standup.md", text: "Ada moves the queue to Postgres." };
@@ -768,9 +768,20 @@ describe("sending a note to the open threads that need it", () => {
   test("the router can only pick listed threads, each once, and never more than the cap", () => {
     const answer = `Here you go:\n${JSON.stringify([{ thread: 2, message: "Postgres now" }, { thread: 2, message: "again" }, { thread: 9, message: "made up" }, { thread: 0, message: "" }, { thread: "1", message: "string index" }])}`;
     expect(parseRoutes(answer, candidates).map(({ thread, message }) => [thread.id, message])).toEqual([["c", "Postgres now"]]);
-    const many = Array.from({ length: 20 }, (_, index): Candidate => ({ host: "h", id: `t${index}`, title: "t", status: "running", branch: null, pullRequests: [] }));
+    const many = Array.from({ length: 20 }, (_, index): Candidate => ({ host: "h", id: `t${index}`, title: "t", status: "running", branch: null, pullRequests: [], issues: [] }));
     expect(parseRoutes(JSON.stringify(many.map((_, thread) => ({ thread, message: "m" }))), many)).toHaveLength(maxRecipients);
     expect(() => parseRoutes("no idea", candidates)).toThrow("no JSON array");
+  });
+
+  test("the router finds a conductor by the map it links, not by its title", () => {
+    const map = { url: "https://github.com/acme/maps/issues/7", title: "Map: move the queue" };
+    const conductor = { ...work("d"), title: "Simplify the queue", issues: [map], pullRequests: [{ repository: "acme/app", number: 12, url: "https://github.com/acme/app/pull/12" }] };
+    const [listed] = candidatesFrom([{ host: "hub", work: [conductor] }]);
+    const prompt = routerPrompt("Sam", note, [listed!]);
+    expect(listed!.issues).toEqual([map]);
+    expect(prompt).toContain("[0] Simplify the queue (running, PRs acme/app/pull/12, issues acme/maps#7 Map: move the queue)");
+    expect(prompt).toContain("A thread that links a map issue conducts that map");
+    expect(prompt).not.toContain("its title says conductor");
   });
 
   test("each picked thread gets the framed message; a failed send does not stop the others; a dry run sends nothing", async () => {

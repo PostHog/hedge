@@ -4,7 +4,7 @@ import { sendLinkedMessage, t3Threads, threadUrl, withT3Session, type T3HttpClie
 import { readLinkedOpenWork, readOpenWork, type OpenWork } from "../../../orchestration/lib/activity.ts";
 import { readEachMachine, readMachines, type MachineReport } from "../../../orchestration/lib/machines.ts";
 
-export type Candidate = { host: string; id: string; title: string; status: string; branch: string | null; pullRequests: string[]; environmentId?: string; link?: string };
+export type Candidate = { host: string; id: string; title: string; status: string; branch: string | null; pullRequests: string[]; issues: { url: string; title: string }[]; environmentId?: string; link?: string };
 export type Route = { host: string; id: string; title: string; message: string };
 export type SharedNote = { title: string; url: string; text: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
@@ -28,6 +28,7 @@ export function candidatesFrom(reports: OpenReport[], skip: string[] = []): Cand
       return {
         host: report.host, id: work.id, title: work.title, status: work.status, branch: work.branch,
         pullRequests: work.pullRequests.map((pr) => pr.url),
+        issues: work.issues,
         ...(report.environmentId ? { environmentId: report.environmentId } : {}),
         ...(environment ? { link: threadUrl(environment, work.id) } : {}),
       };
@@ -39,7 +40,8 @@ const possessive = (owner: string) => (owner ? `${owner}'s` : "the");
 export function routerPrompt(owner: string, note: SharedNote, candidates: Candidate[], sentBefore: Route[] = []): string {
   const list = candidates.map((thread, index) => {
     const prs = thread.pullRequests.map((url) => url.replace("https://github.com/", "")).join(", ");
-    return `[${index}] ${thread.title} (${thread.status}${thread.branch ? `, branch ${thread.branch}` : ""}${prs ? `, PRs ${prs}` : ""})`;
+    const issues = thread.issues.map(({ url, title }) => `${issueKey(url)} ${title}`).join(", ");
+    return `[${index}] ${thread.title} (${thread.status}${thread.branch ? `, branch ${thread.branch}` : ""}${prs ? `, PRs ${prs}` : ""}${issues ? `, issues ${issues}` : ""})`;
   }).join("\n");
   const before = sentBefore.length
     ? `\nThese threads already got this note's earlier version. Send them only facts that are new in the note, and nothing when nothing new matters to them:\n${sentBefore.map((route) => `- ${route.title}: ${route.message.replace(/\s+/g, " ").slice(0, 600)}`).join("\n")}\n`
@@ -48,7 +50,7 @@ export function routerPrompt(owner: string, note: SharedNote, candidates: Candid
 
 A thread needs the note when the note changes or informs what that thread is building, deciding, proving or waiting on: a decision about its feature, an owner or deadline for its work, someone else's change that touches its code or rollout, a fact its plan depends on. A shared topic word alone is not enough. Most notes matter to none or a few threads; never pick more than ${maxRecipients}.
 
-A conductor (its title says conductor) relays to its lanes, such as "implement #N" or "stack" threads. Send to the conductor, and to one of its lanes only when a fact touches that lane's own code or PRs so directly that the lane must act on it.
+A thread that links a map issue conducts that map and relays to its lanes. A lane links one ticket of the map, or runs inside its conductor, whose PRs then include the lane's. Send to the conductor, and to a lane only when a fact touches that lane's own code or PRs so directly that the lane must act on it.
 
 Each message holds only the few facts from the note that this thread needs, not a recap of the note, in plain sentences with owners, and ends with one sentence on why it matters to this thread. Never invent facts or tasks. Name people as the note does. Write internal numbers, such as usage, revenue or customer names, only when the thread needs them.
 ${before}
@@ -65,6 +67,11 @@ ${note.text.replaceAll("```", "'''")}
 ## Open threads
 
 ${list}`;
+}
+
+function issueKey(url: string): string {
+  const match = url.match(/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/);
+  return match ? `${match[1]}#${match[2]}` : url;
 }
 
 export function parseRoutes(answer: string, candidates: Candidate[]): { thread: Candidate; message: string }[] {

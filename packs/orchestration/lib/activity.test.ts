@@ -183,3 +183,13 @@ test("open work leaves out a PR link a thread or its subagent dismissed from a s
   const work = await readOpenWork({ getShell: async () => shell } as never);
   expect(work.map((thread) => thread.pullRequests.map((pr) => pr.number))).toEqual([[2, 4]]);
 });
+
+test("open work carries the issues a thread and its subthreads link, such as the map it conducts", async () => {
+  const issue = (number: number, title: string) => ({ url: `https://github.com/acme/maps/issues/${number}`, title });
+  const shell = { projects: [], threads: [
+    shellThread("mcp:conductor", { title: "Simplify the build", issues: [issue(1, "Map: ship the maps")] }),
+    shellThread("mcp:lane", { lineage: { parentThreadId: "mcp:conductor", rootThreadId: "mcp:conductor" }, issues: [issue(2, "Ship the cache"), issue(1, "Map: ship the maps")] }),
+  ] };
+  const work = await readOpenWork({ getShell: async () => shell } as never);
+  expect(work.map((thread) => thread.issues)).toEqual([[issue(1, "Map: ship the maps"), issue(2, "Ship the cache")]]);
+});

@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { missesPath, missSources, type Miss } from "../../pull-requests/lib/proof-misses.ts";
 import { ledgerRoot } from "../../pull-requests/lib/proof.ts";
 import {
-  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, issueLink, mapRef, proseLines, splitRepository, tableCell,
-  type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef,
+  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
+  type Comment, type Discussion, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef,
 } from "./wayfinder.ts";
 
 export type LessonsIo = MapIo & { home: string; host: string; rolloutLog(): string; warn(line: string): void };
@@ -16,6 +16,7 @@ export const rolloutLogSetting = "orchestration.rolloutLog";
 const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--rollouts <file>]";
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
+const pullRequestLink = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/g;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -35,11 +36,14 @@ const missShape: Shape<Miss> = {
 export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>): Promise<string> {
   const map = await fetchDiscussion(ref.owner, ref.repo, ref.number);
   const failures = [...failuresIn(map.body, `[map #${ref.number}](${issueLink(ref)})`), ...failuresInComments(map.comments, "map")];
+  const keys = boardKeys(map.body);
   for (const ticket of await descendants(await fetchIssue(ref.owner, ref.repo, ref.number), fetchIssue)) {
     const [owner, repo] = splitRepository(ticket.repository);
-    failures.push(...failuresInComments((await fetchDiscussion(owner, repo, ticket.number)).comments, `#${ticket.number}`));
+    const ticketDiscussion = await fetchDiscussion(owner, repo, ticket.number);
+    failures.push(...failuresInComments(ticketDiscussion.comments, `#${ticket.number}`));
+    if (ticketType(ticket) === "implement") linkedKeys(ticketDiscussion).forEach((value) => keys.add(value));
   }
-  const pullRequests = stackPullRequests(map.body);
+  const pullRequests = [...keys].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
   return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests))].join("\n");
 }
 
@@ -59,14 +63,17 @@ function failureTable(failures: Failure[]): string[] {
   return ["| Tried | What happened | Where |", "| --- | --- | --- |", ...failures.map(({ tried, happened, where }) => `| ${tableCell(tried)} | ${tableCell(happened)} | ${where} |`)];
 }
 
-function stackPullRequests(mapBody: string): PullRequest[] {
+function boardKeys(mapBody: string): Set<string> {
   const board = mapBody.split(/^## Stacks\s*$/m)[1]?.split(/^## /m)[0] ?? "";
-  const keys = new Set([...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`));
-  return [...keys].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
+  return new Set([...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`));
+}
+
+function linkedKeys({ body, comments }: Discussion): string[] {
+  return [body, ...comments.map((comment) => comment.body)].flatMap((text) => proseLines(text).flatMap((line) => [...line.matchAll(pullRequestLink)].map((match) => `${match[1]}#${match[2]}`)));
 }
 
 function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
-  if (!pullRequests.length) return ["No stack PRs on the map's Stacks board."];
+  if (!pullRequests.length) return ["No stack PRs on the map's implement tickets or its Stacks board."];
   const unreviewed = pullRequests.filter((pr) => !signals.review(pr).rounds);
   const lines = pullRequests.flatMap((pr) => {
     const { rounds, escalations, misses } = signals.review(pr);
