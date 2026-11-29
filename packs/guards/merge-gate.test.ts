@@ -17,7 +17,7 @@ import {
   type GateIO, type IntentIO, type MergeIntent, type Pull,
 } from "./lib/merge-gate.ts";
 
-const readsIn = (mode: Mode): Reads => ({ events: [], lineage: { threads: [], complete: true }, answers: {}, settings: { applied: JSON.stringify({ "pull-requests.mode": mode }), current: true } });
+const readsIn = (mode: Mode): Reads => ({ events: [], brakes: [], lineage: { threads: [], complete: true }, answers: {}, settings: { applied: JSON.stringify({ "pull-requests.mode": mode }), current: true } });
 const inMode = (mode: Mode) => async (_events: LedgerEvent[] | undefined, action: Action) => authorize(readsIn(mode), action);
 const snapshotIn = (home: string, applied: Record<string, unknown>, pretty = true) => {
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
@@ -758,12 +758,15 @@ describe("the PreToolUse hook", () => {
     expect(await merge()).toBeDefined();
   });
 
-  test("the hook reads the decision ledger where its applied settings say, never where the session's settings say", async () => {
+  test("the hook reads the decision ledger where its applied settings say, and holds by name while the session's settings keep it elsewhere", async () => {
     const home = homeWith({ "guards.person": "Robin" });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
     const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
-    const session = JSON.stringify({ "guards.person": "Robin", "hub.alias": "session-hub.invalid" });
-    expect(await mergeGate(call("gh pr merge 9 --repo example/product"), { home, env: { HEDGE_SETTINGS: session }, github, intent: io })).toBeUndefined();
+    const merge = (settings: Record<string, unknown>) => mergeGate(call("gh pr merge 9 --repo example/product"), { home, env: { HEDGE_SETTINGS: JSON.stringify(settings) }, github, intent: io });
+    const reason = (await merge({ "guards.person": "Robin", "hub.alias": "session-hub.invalid" }))?.hookSpecificOutput.permissionDecisionReason;
+    expect(reason).toContain("(ledger: the applied settings keep the decision ledger on this machine, but this session's settings keep it on session-hub.invalid, so a decision on one can be missing from the other)");
+    expect(reason).toContain("To clear it, start a new session, so it runs with the applied settings");
+    expect(await merge({ "guards.person": "Robin" })).toBeUndefined();
   });
 
   test("outside the hedge CLI, the hook reads the decision ledger through its settings file, so a pass from another machine counts", async () => {

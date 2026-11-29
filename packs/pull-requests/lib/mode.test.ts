@@ -27,7 +27,7 @@ const grant = (mode: ModeGrant["mode"], target: string, at = "2026-11-27T08:00:0
 const cardFor = (one: ModeGrant): ThreadWord => ({ thread: one.thread, id: one.message, text: `mode ${one.mode}`, answered: modeQuestion(one.for), at: one.at, source: "question" });
 const heardAll = (events: LedgerEvent[]): Answers => Object.fromEntries(events.flatMap((event) => event.type === "mode" ? [[event.thread, events.flatMap((one) => one.type === "mode" && one.thread === event.thread ? [cardFor(one)] : [])]] : []));
 const resolveMode = (env: { HEDGE_SETTINGS: string }, events: LedgerEvent[], chain: Lineage, repository?: string, answers = heardAll(events)) => {
-  const { holds: _, ...resolved } = authorize({ events: events.flatMap((event) => event.type === "mode" ? [event] : []), lineage: chain, answers, settings: { applied: env.HEDGE_SETTINGS, current: true } }, { kind: "merge", repository });
+  const { holds: _, ...resolved } = authorize({ events: events.flatMap((event) => event.type === "mode" ? [event] : []), brakes: [], lineage: chain, answers, settings: { applied: env.HEDGE_SETTINGS, current: true } }, { kind: "merge", repository });
   return resolved;
 };
 

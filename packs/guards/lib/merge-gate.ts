@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, isStandingOrderEntry, prRef, standingOrderEnd, standingOrderRuns, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, lastGateResult, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { t3Reader, type T3Reader } from "../../pull-requests/lib/mode.ts";
-import { alone, authorize, collectReads, decidingAlone, isUnread, readSnapshot, type Action, type Authorization, type Reads, type Snapshot } from "../../pull-requests/lib/authorization.ts";
+import { alone, authorize, collectReads, decidingAlone, isUnread, ledgerRoute, readSnapshot, type Action, type Authorization, type Hold, type Reads, type Snapshot } from "../../pull-requests/lib/authorization.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { githubSlug } from "./git.ts";
@@ -403,6 +403,8 @@ export type GateIO = {
 };
 
 type Layer = { repository: string; pr: number; head: string };
+const holdText = (hold: Hold) => `${hold.name}: ${hold.why}${hold.step ? `; to clear it, ${hold.step}` : ""}`;
+const noAuthority: Reads = { events: [], brakes: [], lineage: { threads: [], complete: true }, answers: {}, settings: { applied: "{}", current: true } };
 const stackDepth = 12;
 
 async function layersOf(target: MergeTarget, io: GateIO): Promise<Layer[]> {
@@ -510,10 +512,19 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   const unread = new Set<string>();
   const now = () => io.now?.() ?? Date.now();
   const order = () => decisions.find((decision) => orderCovers(decision, io.thread, now()));
-  const unanswered: Authorization = { mode: "supervised", from: "no mode was read", holds: [{ name: "merge word", why: "no mode was read" }] };
-  const authorized = async (action: Action): Promise<Authorization> => io.authorize ? io.authorize(events, action) : unanswered;
-  const hold = async (results: GateResult[], layer: Layer) => {
-    if ((await authorized({ kind: "merge", repository: layer.repository })).holds.length) held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
+  const sources: Hold[] = [];
+  const leaned: Hold[] = [];
+  const authorized = async (action: Action): Promise<Authorization> => io.authorize ? io.authorize(events, action) : authorize(noAuthority, action);
+  const weigh = async (results: GateResult[], layer: Layer) => {
+    const gaps = heldGaps(results, decisions, layer, io.thread);
+    const word = overrideIn(decisions, layer) || decisions.some((decision) => mergeWordAt(decision, layer, io.thread));
+    const ask = (given: boolean) => authorized({ kind: "merge", repository: layer.repository, gate: { gaps: heldLayer(decisions, layer, gaps), word: given } });
+    const answer = await ask(word);
+    const unread = answer.holds.filter(isUnread);
+    const left = !word && order() ? (await ask(true)).holds.filter(isUnread) : unread;
+    sources.push(...left);
+    leaned.push(...unread.filter((one) => !left.some((kept) => holdText(kept) === holdText(one))));
+    if (answer.holds.some((one) => one.name === "merge word")) held.push(...heldLayer(decisions, layer, gaps));
   };
   const readLedger = async () => {
     if (events !== undefined || hubError !== undefined) return;
@@ -534,7 +545,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
         await readLedger();
         const results = await resultsAt(layer);
         const decides = await authorized(decidingAlone(layer.repository));
-        if (overrideIn(decisions, layer) || latestPassed(results, alone(decides))) { await hold(results, layer); continue; }
+        if (overrideIn(decisions, layer) || latestPassed(results, alone(decides))) { await weigh(results, layer); continue; }
         for (const one of decides.holds.filter(isUnread)) unread.add(`${one.name}: ${one.why}`);
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
         missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
@@ -543,14 +554,19 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     for (const target of intent.exempt ?? []) {
       await readLedger();
       if (hubError !== undefined) return unreadReason([...new Set((intent.exempt ?? []).map((one) => one.repository))]);
-      if (!decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
-      for (const layer of await layersOf(target, io)) await hold(await resultsAt(layer), layer);
+      const bare = await authorized({ kind: "merge", repository: target.repository, gate: { gaps: [], word: false } });
+      if (!bare.holds.length && !decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
+      for (const layer of await layersOf(target, io)) await weigh(await resultsAt(layer), layer);
     }
   } catch (error) {
     return `Hedge blocked this merge: the merge gate could not check it (${(error as Error).message}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
   }
   if (!missing.length && hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))]);
-  const standing = held.length ? order() : undefined;
+  const sourceReason = (source: Hold) => held.length
+    ? `${heldReason(held, person)}${uncoveredWhy(decisions, io.thread, now())} The merge gate also cannot tell whether this thread may merge alone (${holdText(source)}).`
+    : `Hedge blocked this merge: the merge gate cannot tell whether this thread may merge alone (${source.name}: ${source.why}), so a gate pass counts only beside the user's merge word for its head. To clear it, ${source.step ?? "fix that"}, then merge again; or record the user's merge word for the head.`;
+  if (!missing.length && sources[0]) return sourceReason(sources[0]);
+  const standing = held.length || leaned.length ? order() : undefined;
   if (!missing.length && standing) {
     let fresh: LedgerEvent[];
     try { fresh = await io.ledger(); } catch { return unreadReason([...new Set([...intent.targets, ...intent.exempt ?? []].map((target) => target.repository))]); }
@@ -558,6 +574,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     decisions = fold(fresh);
     if (order()) return undefined;
   }
+  if (!missing.length && leaned[0]) return sourceReason(leaned[0]);
   if (!missing.length) return held.length ? heldReason(held, person) + uncoveredWhy(decisions, io.thread, now()) : undefined;
   const hub = hubError ? ` The decision ledger could not be read (${hubError}), so only this machine's gate records counted.` : "";
   const unknown = unread.size ? ` Hedge could not read what this thread may decide (${[...unread].join("; ")}), so it counted no pass from while the agent decided alone.` : "";
@@ -604,7 +621,7 @@ export function realGateIO(home: string, env: Env, { snapshot = readSnapshot(hom
   const thread = env.T3CODE_THREAD_ID || undefined;
   const reads = new Map<LedgerEvent[] | undefined, Promise<Reads>>();
   const readsFor = (events: LedgerEvent[] | undefined) => reads.get(events) ?? reads.set(events, collectReads({
-    snapshot, thread, session, current, reader, events: async () => { if (!events) throw new Error("the decision ledger could not be read"); return events; },
+    snapshot, thread, session, current, reader, route: ledgerRoute(home), events: async () => { if (!events) throw new Error("the decision ledger could not be read"); return events; },
   })).get(events)!;
   const api = async (path: string) => {
     const child = Bun.spawn(["gh", "api", "-i", path], { stdout: "pipe", stderr: "pipe", timeout: 8_000, env: { ...process.env, ...env, GH_PAGER: "cat" } });

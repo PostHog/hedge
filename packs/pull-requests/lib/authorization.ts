@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { remoteHub } from "../../hub/lib/hub-transport.ts";
 import { snapshotFile, snapshotText } from "../../base/lib/settings-snapshot.ts";
 import { agentRefusal, askClasses, brakeDays, brakeOf, hubLedger, sameThread, validEvent, type AskClass, type Brake, type Env, type Ledger, type LedgerEvent, type ModeGrant, type Tier } from "./decision-ledger.ts";
 import { askedAbove, askedFor, chainOf, counted, fullHeldAtAuto, grantedBy, grantFor, grantRowFor, modeName, modes, sameGrant, settingsMode, stricter, t3Reader, unreadLedger, type Lineage, type Mode, type ResolvedMode, type T3Reader } from "./mode.ts";
@@ -6,10 +7,12 @@ import type { ThreadWord } from "./proof-answers.ts";
 
 export type Target = { repository?: string; tier: Tier; name?: string };
 export type Recording = { recording?: true; council?: true };
-export type Action = ({ kind: "decide"; class: AskClass; kinds?: string[]; prs: Target[] } & Recording) | { kind: "merge"; repository?: string };
+export type GateFacts = { gaps: string[]; word: boolean };
+export type Action = ({ kind: "decide"; class: AskClass; kinds?: string[]; prs: Target[] } & Recording) | { kind: "merge"; repository?: string; gate?: GateFacts };
 export type Answers = Record<string, ThreadWord[] | null>;
 export type Snapshot = { text: string | null; problem?: string };
-export type SettingsReads = { applied: string | null; current: boolean; session?: string; problem?: string };
+export type Routes = { applied: string; session: string };
+export type SettingsReads = { applied: string | null; current: boolean; session?: string; problem?: string; routes?: Routes };
 export type Braked = Brake & { class: AskClass };
 export type Reads = { events: ModeGrant[] | null; brakes: Braked[]; lineage: Lineage; answers: Answers; settings: SettingsReads };
 export type Unread = { unread: string };
@@ -23,6 +26,7 @@ const sourceNames: HoldName[] = ["reads", "ledger", "lineage", "card", "settings
 export const isUnread = (hold: Hold) => sourceNames.includes(hold.name);
 export const alone = (answer: Authorization) => answer.holds.length === 0;
 
+const wordClears: HoldName[] = ["card", "lineage"];
 const t3Step = "run it again when T3 answers";
 const applyStep = "run hedge apply; hedge update runs it after it moves the engine, so run it yourself when that apply failed";
 const readsHold = (why: string): Hold => ({ name: "reads", why, step: "run it as hedge <command>" });
@@ -33,11 +37,16 @@ export function authorize(reads: Reads | Unread, action: Action): Authorization 
   const authorities = (repositories.length ? repositories : [undefined]).map((repository) => authorityOf(reads, repository));
   const strictest = authorities.reduce((one, other) => stricter(one.mode, other.mode) === one.mode ? one : other);
   const sources = [...new Map(authorities.flatMap((one) => one.sources).map((hold) => [`${hold.name}: ${hold.why}`, hold])).values()];
-  return { mode: strictest.mode, from: strictest.from, holds: [...sources, ...ruleHolds(strictest.mode, action, reads.brakes)] };
+  const cleared = action.kind === "merge" && action.gate?.word ? sources.filter((hold) => !wordClears.includes(hold.name)) : sources;
+  return { mode: strictest.mode, from: strictest.from, holds: [...cleared, ...ruleHolds(strictest.mode, action, reads.brakes)] };
 }
 
 function ruleHolds(mode: Mode, action: Action, brakes: Braked[]): Hold[] {
-  if (action.kind === "merge") return mode === "full" ? [] : [{ name: "merge word", why: `in mode ${mode} a merge waits on the user's merge word for its head` }];
+  if (action.kind === "merge") {
+    if (mode === "full" || action.gate?.gaps.length === 0) return [];
+    const gaps = action.gate ? `an agent accepted proof gaps of ${action.gate.gaps.join("; ")} itself, so ` : "";
+    return [{ name: "merge word", why: `${gaps}in mode ${mode} a merge waits on the user's merge word for its head` }];
+  }
   const supervised = mode === "supervised";
   const brake = action.recording ? brakes.find((one) => one.class === action.class) : undefined;
   return [...action.prs.flatMap(({ tier, name }): Hold[] => {
@@ -54,7 +63,11 @@ function ruleHolds(mode: Mode, action: Action, brakes: Braked[]): Hold[] {
 function authorityOf(reads: Reads, repository?: string): Authority {
   const chain = counted(reads.lineage);
   const settings = defaultOf(reads.settings, repository);
-  const ledger: Hold[] = reads.events ? [] : [{ name: "ledger", why: "the decision ledger could not be read", step: "run it again when the hub answers" }];
+  const routes = reads.settings.routes;
+  const ledger: Hold[] = [
+    ...reads.events ? [] : [{ name: "ledger" as const, why: "the decision ledger could not be read", step: "run it again when the hub answers" }],
+    ...routes && routes.applied !== routes.session ? [{ name: "ledger" as const, why: `the applied settings keep the decision ledger on ${routes.applied}, but this session's settings keep it on ${routes.session}, so a decision on one can be missing from the other`, step: "start a new session, so it runs with the applied settings" }] : [],
+  ];
   const { kept, cards, notes } = heardGrants(reads, chain);
   const grant = reads.events ? grantFor(kept, chain) : undefined;
   const lineage: Hold[] = grant || reads.lineage.complete ? [] : [{ name: "lineage", why: "the thread's lineage could not be read in full, so it has no grant of its own to go by", step: t3Step }];
@@ -132,13 +145,17 @@ export function readSnapshot(home: string): Snapshot {
   }
 }
 
-export type Sources = { snapshot: Snapshot; thread?: string; session?: string; current: (applied: string) => Promise<boolean>; events: () => Promise<LedgerEvent[]>; reader: T3Reader };
+export type Sources = { snapshot: Snapshot; thread?: string; session?: string; current: (applied: string) => Promise<boolean>; events: () => Promise<LedgerEvent[]>; reader: T3Reader; route: (settings: string) => string | undefined };
 
-export async function collectReads({ snapshot, thread, session, current, events: read, reader }: Sources): Promise<Reads> {
+export const ledgerRoute = (home: string) => (settings: string) => { try { return remoteHub(home, { HEDGE_SETTINGS: settings }) ?? "this machine"; } catch { return undefined; } };
+
+export async function collectReads({ snapshot, thread, session, current, events: read, reader, route }: Sources): Promise<Reads> {
   const events = await read().catch(() => null);
   const applied = snapshot.text;
   const [threads, fresh] = await Promise.all([threadReads(thread, events, reader), applied === null ? false : current(applied).catch(() => false)]);
-  const settings: SettingsReads = { applied, current: fresh, ...session === undefined ? {} : { session }, ...snapshot.problem ? { problem: snapshot.problem } : {} };
+  const [appliedRoute, sessionRoute] = applied !== null && session !== undefined ? [route(applied), route(session)] : [];
+  const routes = appliedRoute && sessionRoute ? { routes: { applied: appliedRoute, session: sessionRoute } } : {};
+  const settings: SettingsReads = { applied, current: fresh, ...session === undefined ? {} : { session }, ...snapshot.problem ? { problem: snapshot.problem } : {}, ...routes };
   const brakes = events ? askClasses.flatMap((one) => { const brake = brakeOf(events, one); return brake ? [{ class: one, ...brake }] : []; }) : [];
   return { events: events && events.flatMap((event) => event.type === "mode" ? [event] : []), brakes, ...threads, settings };
 }
@@ -153,7 +170,7 @@ export async function authorizedEnv(home: string, env: Env, reader: T3Reader = t
   const plan = withoutAuthority(env.HEDGE_SETTINGS);
   const reads = await collectReads({
     snapshot: readSnapshot(home), thread: env.T3CODE_THREAD_ID || undefined, session: env.HEDGE_SESSION_SETTINGS || undefined, reader,
-    current: async (applied) => applied === snapshotText(plan), events: () => (ledger ?? hubLedger(home, env)).read(),
+    current: async (applied) => applied === snapshotText(plan), events: () => (ledger ?? hubLedger(home, env)).read(), route: ledgerRoute(home),
   });
   return { ...env, HEDGE_SETTINGS: JSON.stringify({ ...plan, [authorityKey]: reads }) };
 }
@@ -190,7 +207,8 @@ const decodeSettings = (value: unknown): SettingsReads => {
   const settings = record(value);
   const session = optional(settings.session, text);
   const problem = optional(settings.problem, text);
-  return { applied: settings.applied === null ? null : text(settings.applied), current: flag(settings.current), ...session === undefined ? {} : { session }, ...problem === undefined ? {} : { problem } };
+  const routes = optional(settings.routes, (value) => { const given = record(value); return { applied: text(given.applied), session: text(given.session) }; });
+  return { applied: settings.applied === null ? null : text(settings.applied), current: flag(settings.current), ...session === undefined ? {} : { session }, ...problem === undefined ? {} : { problem }, ...routes ? { routes } : {} };
 };
 
 export function decodeReads(value: unknown): Reads | Unread {
