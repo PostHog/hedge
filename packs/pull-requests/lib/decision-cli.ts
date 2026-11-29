@@ -3,7 +3,7 @@ import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
-import { isUnread, mayDecide } from "./authorization.ts";
+import { holdText, isUnread, mayDecide } from "./authorization.ts";
 import {
   answerUse, sameThread, askClasses, gateOverride, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, brakeDays, brakeOf, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, liftCounted, live, messageKey, namesKind, namesPr, panelRefusal, prRef, refText, asksStandingOrder, isStandingOrderEntry, picksStandingOrder, standingOrder, standingOrderQuestionCap, standingOrderChoice, standingOrderDate, standingOrderEnd, standingOrderQuestion, standingOrderRuns, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type Lift, type PrRef, type Reversal, type Ssh, type Tier, type UsersMark,
@@ -16,7 +16,7 @@ export type DecisionContext = {
 
 const usage = `Usage:
   hedge decision record --mark 👤|👍 --class <class> --pr <owner/repo#n>... [--kind <kind>...] [--thread <id>] [--message <id> | --words '<date> "<the user's words>"'] [--condition <text>] [--keep-owed]
-  hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix thread>]
+  hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix thread>] [--council <scores and answer>]
   hedge decision list [--pr <owner/repo#n>] [--class <class>] [--live]
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
@@ -74,10 +74,13 @@ when the question starts with "Lift the brake on <class>", such as "Lift the bra
 lifts one brake or records one decision, never both: record refuses an answer a lift used, lift refuses one a decision
 used, and each reads the ledger back and fails when the other used it first. A 🤖 decision that lands while its class is braked counts nowhere.
 record --mark 🤖 --class scope takes --link with the T3 thread a side fix started in.
+Under the user's own full grant, record --mark 🤖 of a design or scope ask on a critical PR takes --council with the
+council's scores and answer; it lands beside the answer. Without it Hedge refuses, and nobody asks the user. A mode
+full that comes from a default takes no --council: the ask stays the user's.
 report prints the lane's end-of-run report in Markdown, in five sections: still yours (unaccepted gaps on critical
 heads first, judge gaps too, a question card that waits in --thread, PRs whose proofs it cannot read, PRs that no
 gate has judged at their HEAD with their current proofs, open PRs whose proofs do not pass as read now, then open
-PRs whose full gate passed, judge included, and wait on the user's merge word), PRs merged under the narrow grant (merged lines of the rollout log that
+PRs whose full gate passed, judge included, and wait on the user's merge word outside mode full), PRs merged under the narrow grant (merged lines of the rollout log that
 orchestration.rolloutLog names, whose note names the narrow grant), the lane's decisions sorted 👤 👍 🤖, one proofs
 row per PR from the proof summary the gate saved at its HEAD on GitHub, with its receipt link, and the side fixes the
 lane started. The report never runs the judge. It builds each PR's proof summary again at HEAD, so CI, standing
@@ -350,7 +353,7 @@ const unreachableOnly = (error: unknown) => { if (error instanceof HubUnreachabl
 
 const prsOf = (parsed: Parsed) => (parsed.lists.get("--pr") ?? []).map(prRef);
 
-export type AgentDecision = Scope & { question: string; answer: string; rejected: string; reason: string; thread?: string; link?: string };
+export type AgentDecision = Scope & { question: string; answer: string; rejected: string; reason: string; thread?: string; link?: string; council?: string };
 
 export async function decideAlone(input: AgentDecision, context: DecisionContext, ledger: Ledger): Promise<Decision> {
   checkScope(input);
@@ -360,20 +363,25 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   const thread = input.thread ?? context.env.T3CODE_THREAD_ID;
   if (!thread) throw new Error("An agent decision needs --thread with this lane's T3 thread id");
   if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
-  const may = (tiers: Tier[]) => mayDecide(context.env, input.class, input.prs.map((ref, index) => ({ repository: ref.repository, tier: tiers[index]!, name: refText(ref) })), input.kinds);
-  const unread = may(input.prs.map(() => "non-critical")).holds.find(isUnread);
-  if (unread) throw new Error(`Hedge cannot tell what this thread may decide: ${unread.why}. An agent decides nothing alone until it can; ask the user with your question tool and record their answer with --mark 👤`);
+  const may = (tiers: Tier[]) => mayDecide(context.env, input.class, input.prs.map((ref, index) => ({ repository: ref.repository, tier: tiers[index]!, name: refText(ref) })), input.kinds, input.council !== undefined);
+  const probe = may(input.prs.map(() => "non-critical"));
+  const unread = probe.holds.find(isUnread);
+  if (unread) throw new Error(`Hedge cannot tell what this thread may decide (${holdText(unread)}). An agent decides nothing alone until it can; ${probe.mode === "full" ? "in mode full the user is not asked: clear it, then run this command again" : "ask the user with your question tool and record their answer with --mark 👤"}`);
   const brake = brakeOf(await reachHub(() => ledger.read()), input.class);
   if (brake) throw new Error(`The ${input.class} class is braked: the user reversed decisions ${brake.ids[0]} and ${brake.ids[1]} within ${brakeDays} days. An agent decides no ${input.class} ask alone until the user lifts it with hedge decision lift; ask them`);
-  if (may(input.prs.map(() => "non-critical")).holds.some((hold) => hold.name === "panel")) throw new Error(`${input.prs.map(refText).join(", ")}: ${panelRefusal}. Ask them with your question tool and record their answer with --mark 👤`);
+  if (probe.holds.some((hold) => hold.name === "panel")) throw new Error(`${input.prs.map(refText).join(", ")}: ${panelRefusal}. Ask them with your question tool and record their answer with --mark 👤`);
   const tiers = await Promise.all(input.prs.map(async (ref) => tierOf(await pullBody(ref, context).catch(() => ""))));
-  for (const hold of may(tiers).holds) {
-    if (hold.name === "ungraded") throw new Error(`${hold.target} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
+  const checked = may(tiers);
+  if (input.council !== undefined && !input.council.trim()) throw new Error("--council takes the council's scores and answer");
+  for (const hold of checked.holds) {
+    if (hold.name === "council use") throw new Error(`--council does not count here: ${hold.why} (hedge mode show)`);
+    if (hold.name === "ungraded") throw new Error(`${hold.target} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR${checked.mode === "full" ? ". In mode full the user is not asked: grade it with merge-risk first, then run this command again" : "; grade it with merge-risk, or ask the user"}`);
+    if (hold.name === "council") throw new Error(`${hold.target} is critical at HEAD, and under the user's full grant the council takes a critical ${input.class} call, never the user. Ask the council skill "${input.question}" with the options, what each changes, and your recommendation. When the council's consensus is your answer, or your own call after 3 council rounds below 9, run this command again with --council '<each round's scores and its answer>'`);
     if (hold.name === "critical") throw new Error(`${hold.target} is critical at HEAD: an agent decides only process there (review and status asks, judge and post-deploy-watch gaps). Ask the user`);
     throw new Error(`Hedge holds this decision: ${hold.why}. Ask the user with your question tool and record their answer with --mark 👤`);
   }
   return {
-    id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.answer,
+    id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.council === undefined ? input.answer : `${input.answer} Council: ${input.council}`,
     rejected: input.rejected, reason: input.reason, scope: scopeOf(input), ...input.class === "proof-gap" ? { effect: "accept" as const } : {},
     where: { thread, machine: thisMachine(context.env), ...input.link ? { link: input.link } : {} },
   };
@@ -390,9 +398,9 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   let decision: Decision;
   if (mark === "🤖") {
     if (parsed.options.has("--words") || parsed.options.has("--message") || keepOwed) throw new Error("--words, --message and --keep-owed are the user's: an agent decision takes --question, --answer, --rejected and --reason");
-    decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, context, ledger);
+    decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link"), council: parsed.options.get("--council") }, context, ledger);
   } else if (mark === "👤" || mark === "👍") {
-    for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
+    for (const option of ["--question", "--answer", "--rejected", "--reason", "--link", "--council"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) ?? fitsStandingOrder(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
   await appendDecision(ledger, decision);
@@ -546,7 +554,7 @@ export async function decisionCommand(args: string[], context: DecisionContext):
   const name = args.shift();
   if (name === undefined || ["help", "--help", "-h"].includes(name) || args.includes("--help")) { context.print(usage); return name === undefined ? 1 : 0; }
   const ledger = ledgerOf(context);
-  if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
+  if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link", "--council"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);
   if (name === "void") return voidDecision(parse(args, ["--reason"], [], []), context, ledger);
   if (name === "reverse") return reverse(parse(args, ["--words", "--thread", "--message"], [], []), context, ledger);

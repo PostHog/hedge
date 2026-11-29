@@ -231,7 +231,7 @@ const failureReasons = (verdict: Verdict) => [
 ];
 
 export type JudgeRecord = { commit: string; model: string; verdict: Verdict; passed: boolean; escalation?: string; judgedAt: string };
-export type JudgeDeps = { ask: (request: ModelRequest) => Promise<ModelAnswer>; model: string; arbiter: Arbiter; directory: string; commit: string; now: Date; failLimit: number; decidesAll?: boolean; serialize: <T>(step: () => Promise<T>) => Promise<T> };
+export type JudgeDeps = { ask: (request: ModelRequest) => Promise<ModelAnswer>; model: string; arbiter: Arbiter; directory: string; commit: string; now: Date; failLimit: number; decidesAll?: boolean; full?: boolean; serialize: <T>(step: () => Promise<T>) => Promise<T> };
 export type JudgeOutcome = { state: "pass" | "fail" | "unavailable"; lines: string[]; model: string; broken: string[]; held?: true; unchecked?: string[] };
 
 const freeJudgeFails = 2;
@@ -269,6 +269,7 @@ export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<JudgeOu
   }
   if ("cause" in record) return { state: "unavailable", lines: [`judge: unavailable (${record.cause})`], model: deps.model, broken: [], ...record.held ? { held: true } : {} };
   const escalation = !record.escalation ? []
+    : deps.full ? [`judge: the arbiter stops the retries: ${record.escalation}. First record hedge proof gap --kind judge --reason <why>, then do what it prints: decide the gap yourself with its hedge decision record --mark 🤖 command, grade an ungraded PR first, or produce a proof the user keeps owed. In mode full nobody asks the user`]
     : deps.decidesAll ? [`judge: the arbiter stops the retries: ${record.escalation}. First record hedge proof gap --kind judge --reason <why>, then do what it prints: decide the gap yourself with its hedge decision record --mark 🤖 command, or, on an ungraded PR or a gap the user keeps owed, ask the user its question`]
     : [`judge: escalate to the user: ${record.escalation}. First record hedge proof gap --kind judge --reason <why>, then ask them the question it prints with the question tool. When they accept, record their answer with hedge decision record --mark 👤 --class proof-gap --kind judge --pr <owner/repo#n>`];
   return { state: record.passed ? "pass" : "fail", lines: [...verdictLines(record.verdict), ...escalation], model: record.model, broken: brokenConditions(record.verdict, input.conditions) };

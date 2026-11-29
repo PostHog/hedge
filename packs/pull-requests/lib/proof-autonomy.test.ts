@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { supervise, acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { modeQuestion } from "./mode.ts";
+import type { ThreadWord } from "./proof-answers.ts";
+import { supervise, acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, hubAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -156,6 +158,83 @@ test("in mode full, the council counts only on the arbiter's escalation, and an 
   expect(await refusal("--override", '2026-11-29 "Run one more round"')).toContain("In mode full the user is not asked about review rounds, so --override counts nothing here.");
 });
 
+const inFull = (pr: Checkout) => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.mode": "full" }); };
+const grantedFull = (pr: Checkout) => {
+  decideAtEnd(pr);
+  const at = pr.clock.now.toISOString();
+  const card: ThreadWord = { thread: "mcp:thread-1", id: "m-full", text: "mode full", answered: modeQuestion("thread-1"), at, source: "question" };
+  const words = pr.reader.words!;
+  pr.reader.words = async (name) => [...await words(name), card];
+  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "mode", mode: "full", for: "thread-1", words: '2026-10-25 "mode full"', thread: "thread-1", message: "m-full", machine: "box", at })}\n`);
+};
+const gradeFirst = "In mode full the user is not asked: grade the PR first. Add the merge-risk callout with its Tier line to the PR body";
+
+test("in mode full, an ungraded PR tells the agent to grade it first and never to ask the user, for a round, a read past the budget and a gap", async () => {
+  const round = await checkout();
+  inFull(round);
+  const third = await escalatedRound(round);
+  const escalated = await round.hedge(...third).then(() => "", (error: Error) => error.message);
+  expect(escalated).toContain(`The arbiter escalates: Round 2 undoes the rename round 1 asked for. ${gradeFirst}`);
+  expect(escalated).not.toContain("Ask the user");
+  expect(escalated).not.toContain("--override");
+
+  const { pr, refusal } = await readsPastTheBudget("full");
+  pr.pullRequestState({ body: "No callout." });
+  const past = await refusal();
+  expect(past).toContain(`The review budget of 2 reviews is spent. ${gradeFirst}`);
+  expect(past).not.toContain("--override");
+  const decided = await refusal("--agent", "The last fix changed the greeting.");
+  expect(decided).toContain("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR. In mode full the user is not asked: grade it with merge-risk first, then run this command again");
+  expect(decided).not.toContain("ask the user");
+
+  const gap = (await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).output;
+  expect(gap).toContain(`${gradeFirst}, as the pr-description skill writes it, then record the gap again with hedge proof gap --kind prod-shape`);
+  expect(gap).not.toContain("Ask the user");
+});
+
+test("in mode full, a gap the user keeps owed stays owed: no agent accepts it, and nobody asks the user again", async () => {
+  const pr = await checkout();
+  inFull(pr);
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  pr.chooseGap("judge", "The judge reads feature.txt as code", "Keep the gap open");
+  expect((await acceptGap(pr, "judge", "--keep-owed")).code).toBe(0);
+
+  const owed = "The user keeps the judge proof of example/product#42 owed, so no agent accepts this gap, and in mode full nobody asks the user again: produce the proof. The PR stays held until it passes.";
+  const gate = (await pr.hedge("gate")).output;
+  expect(gate).toContain(owed);
+  expect(gate).not.toContain("Ask the user");
+  const again = (await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code")).output;
+  expect(again).toContain(owed);
+  expect(again).not.toContain("Ask the user");
+  expect(again).not.toContain("Decide the gap yourself");
+});
+
+test("in mode full, a judge the arbiter stops sends an ungraded PR to its grade and an owed gap to its proof, never to the user", async () => {
+  const pr = await checkout();
+  inFull(pr);
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: The judge failed the owed kinds three times.'";
+  for (const answer of ["First answer.", "Second answer.", "Third answer."]) {
+    writeFileSync(join(pr.repository, "responses.md"), `${answer}\n`);
+    await pr.hedge("respond", "--round", "1", "responses.md");
+    await pr.hedge("gate").catch(() => undefined);
+  }
+
+  const gate = (await pr.hedge("gate")).output;
+  expect(gate).toContain("judge: the arbiter stops the retries: The judge failed the owed kinds three times. First record hedge proof gap --kind judge --reason <why>, then do what it prints: decide the gap yourself with its hedge decision record --mark 🤖 command, grade an ungraded PR first, or produce a proof the user keeps owed. In mode full nobody asks the user");
+  expect(gate).not.toContain("ask the user its question");
+});
+
 test("in mode auto, the council does not count, and an escalated read past the agent's three stays refused", async () => {
   const { refusal } = await readsPastTheBudget("auto");
 
@@ -272,6 +351,63 @@ test("on end, the agent still decides no design ask alone on a critical PR", asy
   await pr.commit("feature.txt", "new\n");
 
   await expect(pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "Keep the greeting short?", "--answer", "Keep it short", "--rejected", "Make it long", "--reason", "Short reads better")).rejects.toThrow("example/product#42 is critical at HEAD: an agent decides only process there");
+});
+
+test("under the user's full grant, a critical design or scope ask records only with the council's answer, and never goes to the user", async () => {
+  const pr = await checkout();
+  grantedFull(pr);
+  pr.pullRequestState({ body: graded("critical", "medium") });
+  await pr.commit("feature.txt", "new\n");
+  const design = ["record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "Keep the greeting short?", "--answer", "Keep it short", "--rejected", "Make it long", "--reason", "Short reads better"];
+
+  const alone = await pr.decide(...design).then(() => "", (error: Error) => error.message);
+  expect(alone).toContain("example/product#42 is critical at HEAD, and under the user's full grant the council takes a critical design call, never the user. Ask the council skill \"Keep the greeting short?\"");
+  expect(alone).toContain("run this command again with --council '<each round's scores and its answer>'");
+  expect(alone).not.toContain("Ask the user");
+
+  expect((await pr.decide(...design, "--council", "Round 1 scored 9, 9, 10: keep it short.")).code).toBe(0);
+  expect((await pr.decide("list", "--class", "design")).output).toContain("Council: Round 1 scored 9, 9, 10: keep it short.");
+  const scope = ["record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the farewell?", "--answer", "Cut it", "--rejected", "Keep it", "--reason", "Nobody reads it", "--council", "Round 1 scored 9, 10, 10: cut it."];
+  expect((await pr.decide(...scope)).code).toBe(0);
+  await expect(pr.decide("record", "--mark", "🤖", "--class", "status", "--pr", "example/product#42", "--question", "Post the status?", "--answer", "Post it", "--rejected", "Wait", "--reason", "It is done", "--council", "9, 9, 9: post it")).rejects.toThrow("--council does not count here: the council takes only a design or scope call on a critical PR, under the user's own full grant");
+
+  pr.pullRequestState({ body: graded("non-critical") });
+  await expect(pr.decide(...design, "--council", "Round 1 scored 9, 9, 10: keep it short.")).rejects.toThrow("--council does not count here: the council takes only a design or scope call on a critical PR");
+
+  pr.pullRequestState({ body: "No callout." });
+  const ungraded = await pr.decide(...design).then(() => "", (error: Error) => error.message);
+  expect(ungraded).toContain("In mode full the user is not asked: grade it with merge-risk first, then run this command again");
+  expect(ungraded).not.toContain("ask the user");
+});
+
+test("outside the user's full grant, a full default included, --council counts nothing, and a critical design ask still goes to the user", async () => {
+  for (const setUp of [decideAtEnd, inFull]) {
+    const pr = await checkout();
+    setUp(pr);
+    pr.pullRequestState({ body: graded("critical", "medium") });
+    await pr.commit("feature.txt", "new\n");
+    const design = ["record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "Keep the greeting short?", "--answer", "Keep it short", "--rejected", "Make it long", "--reason", "Short reads better"];
+    await expect(pr.decide(...design, "--council", "9, 9, 10: keep it short")).rejects.toThrow("--council does not count here: the council takes only a design or scope call on a critical PR, under the user's own full grant; a mode full that comes from a default counts not (hedge mode show)");
+    await expect(pr.decide(...design)).rejects.toThrow("example/product#42 is critical at HEAD: an agent decides only process there (review and status asks, judge and post-deploy-watch gaps). Ask the user");
+  }
+});
+
+test("in mode full, a gap whose ledger read fails after the check tells the agent to record it again, never to ask the user", async () => {
+  const pr = await checkout();
+  const hub = hubAt(pr);
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": "full" });
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.commit("feature.txt", "new\n");
+  const ssh = pr.hub.ssh!;
+  let reads = 0;
+  pr.hub.ssh = async (host, command, stdin) => {
+    if (stdin === undefined && reads++ > 0) hub.state.hub = "down";
+    return ssh(host, command, stdin);
+  };
+
+  const gap = (await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).output;
+  expect(gap).toContain("Hedge cannot tell who decides the prod-shape gap of example/product#42 (ledger: the decision ledger could not be read; to clear it, run it again when the hub answers). In mode full the user is not asked: clear that, then run this command again.");
+  expect(gap).not.toContain("Ask the user");
 });
 
 test("on end, a judge the arbiter stops tells the agent to decide the judge gap alone", async () => {

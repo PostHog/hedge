@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, isStandingOrderEntry, prRef, standingOrderEnd, standingOrderRuns, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, lastGateResult, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { t3Reader, type T3Reader } from "../../pull-requests/lib/mode.ts";
-import { alone, authorize, collectReads, decidingAlone, isUnread, readSnapshot, type Action, type Authorization, type Reads, type Snapshot } from "../../pull-requests/lib/authorization.ts";
+import { alone, authorize, collectReads, decidingAlone, holdText, isUnread, readSnapshot, type Action, type Authorization, type Reads, type Snapshot } from "../../pull-requests/lib/authorization.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { githubSlug } from "./git.ts";
@@ -510,10 +510,15 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   const unread = new Set<string>();
   const now = () => io.now?.() ?? Date.now();
   const order = () => decisions.find((decision) => orderCovers(decision, io.thread, now()));
-  const unanswered: Authorization = { mode: "supervised", from: "no mode was read", holds: [{ name: "merge word", why: "no mode was read" }] };
+  const unanswered: Authorization = { mode: "supervised", from: "no mode was read", holds: [{ name: "merge word", why: "no mode was read" }], granted: false };
   const authorized = async (action: Action): Promise<Authorization> => io.authorize ? io.authorize(events, action) : unanswered;
+  const heldBy = new Set<string>();
+  const fullFor: string[] = [];
   const hold = async (results: GateResult[], layer: Layer) => {
-    if ((await authorized({ kind: "merge", repository: layer.repository })).holds.length) held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
+    const answer = await authorized({ kind: "merge", repository: layer.repository });
+    const gaps = answer.holds.length ? heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)) : [];
+    if (gaps.length) heldBy.add(`${answer.mode} (${answer.from}), held by ${answer.holds.map(holdText).join("; ")}`);
+    held.push(...gaps);
   };
   const readLedger = async () => {
     if (events !== undefined || hubError !== undefined) return;
@@ -537,6 +542,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
         if (overrideIn(decisions, layer) || latestPassed(results, alone(decides))) { await hold(results, layer); continue; }
         for (const one of decides.holds.filter(isUnread)) unread.add(`${one.name}: ${one.why}`);
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
+        if ((await authorized({ kind: "merge", repository: layer.repository })).mode === "full") fullFor.push(layer.repository);
         missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
       }
     }
@@ -558,13 +564,14 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     decisions = fold(fresh);
     if (order()) return undefined;
   }
-  if (!missing.length) return held.length ? heldReason(held, person) + uncoveredWhy(decisions, io.thread, now()) : undefined;
+  const modes = [...heldBy].map((line) => ` The thread runs in mode ${line}.`).join("");
+  if (!missing.length) return held.length ? heldReason(held, person) + modes + uncoveredWhy(decisions, io.thread, now()) : undefined;
   const hub = hubError ? ` The decision ledger could not be read (${hubError}), so only this machine's gate records counted.` : "";
   const unknown = unread.size ? ` Hedge could not read what this thread may decide (${[...unread].join("; ")}), so it counted no pass from while the agent decided alone.` : "";
   const covering = order();
   const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";
   return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${hub}${unknown}${ordered} `
-    + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
+    + `Run the gate on each head until it exits 0, then enqueue again. ${fullFor.length === missing.length ? "In mode full nobody overrides the gate: run it until it passes." : overrideHint(person)}`;
 }
 
 export const unreadBody = (intent: MergeIntent) => intent.unreadOnly === true;

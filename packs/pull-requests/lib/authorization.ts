@@ -5,43 +5,50 @@ import { askedAbove, askedFor, chainOf, counted, fullHeldAtAuto, grantedBy, gran
 import type { ThreadWord } from "./proof-answers.ts";
 
 export type Target = { repository?: string; tier: Tier; name?: string };
-export type Action = { kind: "decide"; class: AskClass; kinds?: string[]; prs: Target[] } | { kind: "merge"; repository?: string };
+export type Action = { kind: "decide"; class: AskClass; kinds?: string[]; prs: Target[]; council?: boolean } | { kind: "merge"; repository?: string };
 export type Answers = Record<string, ThreadWord[] | null>;
 export type Snapshot = { text: string | null; problem?: string };
 export type SettingsReads = { applied: string | null; current: boolean; session?: string; problem?: string };
 export type Reads = { events: ModeGrant[] | null; lineage: Lineage; answers: Answers; settings: SettingsReads };
 export type Unread = { unread: string };
-export type HoldName = "reads" | "ledger" | "lineage" | "card" | "settings" | "supervised" | "merge word" | "ungraded" | "panel" | "critical";
+export type HoldName = "reads" | "ledger" | "lineage" | "card" | "settings" | "supervised" | "merge word" | "ungraded" | "panel" | "critical" | "council" | "council use";
 export type Hold = { name: HoldName; why: string; step?: string; target?: string };
-export type Authorization = ResolvedMode & { holds: Hold[] };
-type Authority = ResolvedMode & { sources: Hold[] };
+export type Authorization = ResolvedMode & { holds: Hold[]; granted: boolean };
+type Authority = ResolvedMode & { sources: Hold[]; granted?: true };
 
 const authorityKey = "pull-requests.authority";
 const sourceNames: HoldName[] = ["reads", "ledger", "lineage", "card", "settings"];
 export const isUnread = (hold: Hold) => sourceNames.includes(hold.name);
 export const alone = (answer: Authorization) => answer.holds.length === 0;
+export const holdText = (hold: Hold) => `${hold.name}: ${hold.why}${hold.step ? `; to clear it, ${hold.step}` : ""}`;
+export const councilClasses: AskClass[] = ["design", "scope"];
 
 const t3Step = "run it again when T3 answers";
 const applyStep = "run hedge apply; hedge update runs it after it moves the engine, so run it yourself when that apply failed";
 const readsHold = (why: string): Hold => ({ name: "reads", why, step: "run it as hedge <command>" });
 
 export function authorize(reads: Reads | Unread, action: Action): Authorization {
-  if ("unread" in reads) return { mode: "supervised", from: reads.unread, holds: [readsHold(reads.unread)] };
+  if ("unread" in reads) return { mode: "supervised", from: reads.unread, holds: [readsHold(reads.unread)], granted: false };
   const repositories = action.kind === "merge" ? [action.repository] : [...new Set(action.prs.map((pr) => pr.repository))];
   const authorities = (repositories.length ? repositories : [undefined]).map((repository) => authorityOf(reads, repository));
   const strictest = authorities.reduce((one, other) => stricter(one.mode, other.mode) === one.mode ? one : other);
   const sources = [...new Map(authorities.flatMap((one) => one.sources).map((hold) => [`${hold.name}: ${hold.why}`, hold])).values()];
-  return { mode: strictest.mode, from: strictest.from, holds: [...sources, ...ruleHolds(strictest.mode, action)] };
+  const granted = authorities.every((one) => one.granted === true);
+  return { mode: strictest.mode, from: strictest.from, holds: [...sources, ...ruleHolds(strictest.mode, action, granted)], granted };
 }
 
-function ruleHolds(mode: Mode, action: Action): Hold[] {
+function ruleHolds(mode: Mode, action: Action, granted: boolean): Hold[] {
   if (action.kind === "merge") return mode === "full" ? [] : [{ name: "merge word", why: `in mode ${mode} a merge waits on the user's merge word for its head` }];
   const supervised = mode === "supervised";
-  return [...action.prs.flatMap(({ tier, name }): Hold[] => {
+  const councilMay = mode === "full" && granted && councilClasses.includes(action.class);
+  const misuse: Hold[] = action.council && !(councilMay && action.prs.some(({ tier }) => tier === "critical"))
+    ? [{ name: "council use", why: "the council takes only a design or scope call on a critical PR, under the user's own full grant; a mode full that comes from a default counts not" }] : [];
+  return [...misuse, ...action.prs.flatMap(({ tier, name }): Hold[] => {
     const refusal = agentRefusal(tier, action.class, action.kinds, !supervised);
     const target = name ? { target: name } : {};
     if (refusal === "ungraded") return [{ name: "ungraded", why: "the PR has no Tier line in its merge-risk callout at HEAD", ...target }];
     if (refusal === "panel") return [{ name: "panel", why: `in mode ${mode} a panel gap is the user's to accept`, ...target }];
+    if (refusal === "critical head" && councilMay) return action.council ? [] : [{ name: "council", why: `the PR is critical at HEAD, and under the user's full grant the council takes a critical ${action.class} call`, ...target }];
     return refusal ? [{ name: "critical", why: `the PR is critical at HEAD, and in mode ${mode} an agent decides only process there`, ...target }] : [];
   }), ...supervised ? [{ name: "supervised" as const, why: "in mode supervised the user decides every ask, so an agent records none alone" }] : []];
 }
@@ -57,7 +64,7 @@ function authorityOf(reads: Reads, repository?: string): Authority {
   const note = notes.length ? `; ${notes.join("; ")}` : "";
   if (grant) {
     const said = `${grant.at.slice(0, 10)} in thread ${grant.thread}`;
-    return { mode: grant.mode, from: `${grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}`}${note}`, sources };
+    return { mode: grant.mode, from: `${grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}`}${note}`, sources, granted: true };
   }
   if (!reads.events) return { ...unreadLedger, sources };
   if (lineage.length) return { mode: "supervised", from: lineage[0]!.why, sources };
@@ -203,6 +210,6 @@ export function readsOf(env: Env): Reads | Unread {
 }
 
 export const threadMode = (env: Env, repository?: string) => authorize(readsOf(env), { kind: "merge", repository });
-export const mayDecide = (env: Env, decisionClass: AskClass, prs: Target[], kinds?: string[]) => authorize(readsOf(env), { kind: "decide", class: decisionClass, kinds, prs });
+export const mayDecide = (env: Env, decisionClass: AskClass, prs: Target[], kinds?: string[], council?: boolean) => authorize(readsOf(env), { kind: "decide", class: decisionClass, kinds, prs, ...council ? { council } : {} });
 export const decidingAlone = (repository?: string): Action => ({ kind: "decide", class: "review", prs: [{ repository, tier: "non-critical" }] });
 export const decidesAlone = (env: Env, repository?: string) => alone(authorize(readsOf(env), decidingAlone(repository)));

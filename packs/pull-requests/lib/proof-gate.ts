@@ -14,8 +14,8 @@ import { receiptMarker } from "./proof-receipt.ts";
 import { baseRefs, cleanBaseMerge, devPullOf, diffOf, mergeBase, pullRequestDetails, remotesOf, topLevel } from "./proof-checkout.ts";
 import { gitCommitReader, quietCommitIn, testOnlyRange } from "./proof-delta.ts";
 import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
-import { autonomyOf, decidesAll } from "./proof-autonomy.ts";
-import { mayDecide } from "./authorization.ts";
+import { autonomyOf, decidesAll, keptOwedIn } from "./proof-autonomy.ts";
+import { mayDecide, threadMode } from "./authorization.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
 import { readSanity } from "./proof-sanity.ts";
 import { inputsDigest, readBloat } from "./proof-bloat.ts";
@@ -187,7 +187,7 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
   const unchecked = outcome.held ? [...new Set(known.conditions.map(({ id }) => id))] : [];
   if (gap?.acceptance && unchecked.length) {
     const line = `not accepted (the secret guard held the judge prompt, so no judge checked the condition of ${unchecked.map(conditionName).join(" and ")})`;
-    const lines = [...outcome.lines, `judge gap: ${line}: ${gap.reason}. ${endUnchecked(unchecked)}`];
+    const lines = [...outcome.lines, `judge gap: ${line}: ${gap.reason}. ${endUnchecked(unchecked, threadMode(env, head.repository).mode === "full")}`];
     return { code: 3, lines, covered: "", judge: verdict(lines, judgeGapProof(head.commit, { ...gap, acceptance: undefined, line })), reason: `judge gap: ${line}` };
   }
   const shapeFailure = outcome.lines.find((line) => line.startsWith("judge shape: fail"));
@@ -197,7 +197,7 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
     return { code: 0, lines, covered: `${outcome.state} accepted by ${gap.acceptance.by}`, judge: verdict(lines, judgeGapProof(head.commit, gap)) };
   }
   if (gap) {
-    const lines = [...outcome.lines, ...editBody, `judge gap: ${gap.line}: ${gap.reason}. ${gap.broken ? endBroken(gap.broken) : askGap(head, "judge", gap.reason, gap.kept ? "ask" : autonomyOf(context.env, () => checked.grade, "proof-gap", ["judge"], head.repository))}`];
+    const lines = [...outcome.lines, ...editBody, `judge gap: ${gap.line}: ${gap.reason}. ${gap.broken ? endBroken(gap.broken, threadMode(env, head.repository).mode === "full") : askGap(head, "judge", gap.reason, gap.kept ? keptOwedIn(env, head.repository) : autonomyOf(context.env, () => checked.grade, "proof-gap", ["judge"], head.repository))}`];
     return { code: 3, lines, covered: "", judge: verdict(lines, judgeGapProof(head.commit, gap)), reason: `judge gap: ${gap.line}: ${gap.reason}` };
   }
   const hint = checked.tier === "ungraded"
@@ -217,7 +217,7 @@ async function judgeDiff(head: ProofIdentity, known: Omit<JudgeInput, "cwd" | "f
   const testOnly = testOnlyRange(gitCommitReader(run, () => baseRefs(head, run)), from, known.commit);
   return judge({ ...known, cwd: topLevel(run) ?? cwd, from, diff: diffOf(from, known.commit, run), testOnly }, {
     ask: (request) => askModel("judge", row, request, env, reviewLimit(env)), model: modelLabel("judge", row, env), arbiter: arbiterOf(context),
-    directory, commit: known.commit, now: now?.() ?? new Date(), failLimit: numberSetting("pull-requests.reviewCeiling", env), decidesAll: decidesAll(env, head.repository),
+    directory, commit: known.commit, now: now?.() ?? new Date(), failLimit: numberSetting("pull-requests.reviewCeiling", env), decidesAll: decidesAll(env, head.repository), full: threadMode(env, head.repository).mode === "full",
     serialize: async (step) => { await mkdir(directory, { recursive: true, mode: 0o700 }); return withRoundLock(directory, await lock(), step); },
   });
 }
@@ -231,17 +231,17 @@ function endSpent(ids: string[]) {
   ].join(". ");
 }
 
-function endUnchecked(ids: string[]) {
+function endUnchecked(ids: string[], full = false) {
   const rules = ids.filter(isStandingCondition);
-  const decisions = endBroken(ids.filter((id) => !isStandingCondition(id)));
+  const decisions = endBroken(ids.filter((id) => !isStandingCondition(id)), full);
   return [...decisions ? [decisions] : [], ...rules.length ? [`Remove the value the secret guard matches so the judge can check ${rules.join(" and ")}, then run hedge proof gate again`] : []].join(". ");
 }
 
-function endBroken(ids: string[]) {
+function endBroken(ids: string[], full = false) {
   const decisions = ids.filter((id) => !isStandingCondition(id));
   const rules = ids.filter(isStandingCondition);
   return [
-    ...decisions.length ? [`End ${decisions.map(conditionName).join(" and ")} with hedge decision void <id> --reason <why its condition no longer holds>, then decide or ask again`] : [],
+    ...decisions.length ? [`End ${decisions.map(conditionName).join(" and ")} with hedge decision void <id> --reason <why its condition no longer holds>, then ${full ? "decide it again yourself: in mode full the user is not asked" : "decide or ask again"}`] : [],
     ...rules.length ? [`Meet the condition of ${rules.join(" and ")} that the judge names, then run hedge proof gate again`] : [],
   ].join(". ");
 }

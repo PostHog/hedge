@@ -8,6 +8,7 @@ import { receiptOf, summaryGaps, type ProofSummary } from "./proof.ts";
 import { endTable } from "./proof-end-table.ts";
 import { literal } from "./proof-receipt.ts";
 import { currentSummary } from "./proof-gate.ts";
+import { holdText, isUnread, threadMode } from "./authorization.ts";
 import type { LaneReport } from "../../hub/lib/secret-store.ts";
 
 export type ReportContext = { home: string; cwd: string; env: Env; now?: () => Date; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; laneSecrets: (lane: string) => Promise<LaneReport> };
@@ -42,7 +43,14 @@ async function lanePr(ref: PrRef, ledger: Ledger, context: ReportContext): Promi
 const t3PendingCard = (home: string) => async (thread: string) =>
   questionCard(await withT3Session((client) => findThread(client, thread), { home })) !== undefined;
 
-function stillYours(rows: Row[], card: string | undefined) {
+export function mergeWaits(env: Env, ref: PrRef): string[] {
+  const holds = threadMode(env, ref.repository).holds;
+  const unread = holds.filter(isUnread);
+  if (unread.length) return [`- ${refText(ref)}: its proofs pass, and Hedge cannot tell what this thread may do there (${unread.map(holdText).join("; ")}).`];
+  return holds.some((hold) => hold.name === "merge word") ? [`- Merge ${refText(ref)}: its proofs pass, and it waits on your merge word.`] : [];
+}
+
+function stillYours(rows: Row[], card: string | undefined, env: Env) {
   const lane = rows.filter(gated);
   const blockers = lane.filter(({ state, summary }) => state !== "closed" && summary.tier === "critical").flatMap(({ ref, summary }) =>
     summaryGaps(summary).filter(({ gap }) => !gap.accepted).map(({ kind, gap }) =>
@@ -53,8 +61,7 @@ function stillYours(rows: Row[], card: string | undefined) {
   const blocked = new Set(lane.filter(({ summary }) => summary.tier === "critical" && summaryGaps(summary).some(({ gap }) => !gap.accepted)).map(({ ref }) => refText(ref)));
   const failing = lane.filter(({ ref, state, summary }) => state !== "closed" && summary.code !== 0 && !blocked.has(refText(ref)))
     .map(({ ref, state, summary }) => `- ${refText(ref)}: its proofs are not shown to pass at HEAD ${short(summary.commit)} as read now (gate exit ${summary.code}). Run hedge proof gate${state === "merged" ? " --landed" : ""} in its checkout to see why.`);
-  const merges = lane.filter(({ state, summary }) => state === "open" && summary.code === 0)
-    .map(({ ref }) => `- Merge ${refText(ref)}: its proofs pass, and it waits on your merge word.`);
+  const merges = lane.filter(({ state, summary }) => state === "open" && summary.code === 0).flatMap(({ ref }) => mergeWaits(env, ref));
   return [...blockers, ...card ? [`- A question card waits for your answer in thread ${card}.`] : [], ...unknown, ...ungated, ...failing, ...merges];
 }
 
@@ -115,7 +122,7 @@ export async function renderReport({ prs, thread, lane }: { prs: PrRef[]; thread
     .map((decision) => `- ${decision.question} ${decision.answer}: ${decision.where.link} [${decision.id}]`);
   return [
     `## End-of-run report: ${prs.map(refText).join(", ")}`, "",
-    "### Still yours", ...listed([...stillYours(rows, card), ...secrets?.revokes ?? []]), "",
+    "### Still yours", ...listed([...stillYours(rows, card, context.env), ...secrets?.revokes ?? []]), "",
     ...secrets ? ["### Late secret puts", ...listed(secrets.late), ""] : [],
     "### Merged under the narrow grant", ...listed(await grantMerges(prs, context)), "",
     "### Decisions", ...listed(sorted.map(decisionLine)), "",

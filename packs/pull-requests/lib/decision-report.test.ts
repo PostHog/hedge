@@ -178,6 +178,20 @@ test("a report outside the checkout never offers the merge of a PR whose carried
   expect((await reportOf(pr, fixture("hedge-report-elsewhere-"))).stillYours).toEqual([`- example/product#42: its proofs are not shown to pass at HEAD ${head.trim().slice(0, 7)} as read now (gate exit 1). Run hedge proof gate in its checkout to see why.`]);
 });
 
+test("in mode full a passing PR does not wait on the user's merge word, and outside it, it does", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const settings = JSON.parse(pr.env.HEDGE_SETTINGS!);
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.mode": "full" });
+  expect((await reportOf(pr)).stillYours).toEqual(["None."]);
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.mode": "auto" });
+  expect((await reportOf(pr)).stillYours).toEqual(["- Merge example/product#42: its proofs pass, and it waits on your merge word."]);
+});
+
 test("the report sends the user back to the gate after new proofs, a decision on the PR, a new tier, a new base, or a moved base", async () => {
   const pr = await checkout();
   const head = await pr.commit("feature.txt", "greet new members\n");

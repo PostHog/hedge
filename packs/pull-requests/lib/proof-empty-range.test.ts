@@ -191,8 +191,9 @@ test("when the judge finds a standing rule's condition broken, the gate names th
   expect(gate.output).not.toContain("hedge decision void");
 });
 
-test("when the judge finds both a decision's and a standing rule's condition broken, the gate asks to void the decision and to meet the rule", async () => {
+for (const full of [false, true]) test(`when the judge finds both a decision's and a standing rule's condition broken, the gate asks to void the decision and to meet the rule${full ? ", and in mode full never to ask the user" : ""}`, async () => {
   const pr = await checkout();
+  if (full) pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": "full" });
   const rule = "Until 2026-11-26, in example/product, accept a live-run gap that only a billable run from main can prove.";
   writeFileSync(join(pr.home, ".agents/guides/standing-rules.md"), `- \`hedge proof standing --kind live-run --until 2026-11-26 --repositories example/product --rule "${rule}"\`\n`);
   await pr.hedge("standing", "--kind", "live-run", "--until", "2026-11-26", "--repositories", "example/product", "--rule", rule);
@@ -211,5 +212,5 @@ test("when the judge finds both a decision's and a standing rule's condition bro
   const gate = await pr.hedge("gate");
 
   expect(gate.code).toBe(3);
-  expect(gate.output).toContain(`End decision ${id} with hedge decision void <id> --reason <why its condition no longer holds>, then decide or ask again. Meet the condition of standing rule live-run until 2026-11-26 that the judge names, then run hedge proof gate again`);
+  expect(gate.output).toContain(`End decision ${id} with hedge decision void <id> --reason <why its condition no longer holds>, then ${full ? "decide it again yourself: in mode full the user is not asked" : "decide or ask again"}. Meet the condition of standing rule live-run until 2026-11-26 that the judge names, then run hedge proof gate again`);
 });

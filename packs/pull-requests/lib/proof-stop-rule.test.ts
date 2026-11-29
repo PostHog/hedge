@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -36,6 +36,19 @@ test("a round whose findings are only tests, wording, base behaviour or rejected
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "one more look")).rejects.toThrow(stops);
   pr.choose("Run one more round", "Run one more review round? example/product#42: round 1 found no bug in production code that the PR introduced.");
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
+});
+
+test("in mode full, a round that buys no other round offers no --override and asks nobody", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.mode": "full" });
+  const reviewed = await firstRound(pr, ["- minor | feature.ts:1 | the word reads oddly | anchor: greet 0"], ["1. fixed: the word reads plainly"]);
+  await pr.commit("feature.ts", lines(11, "greet"));
+
+  const refusal = await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "one more look").then(() => "", (error: Error) => error.message);
+  expect(refusal).toContain(`${stops}. Reject a finding the base has too`);
+  expect(refusal).toContain("In mode full the user is not asked, and no --override counts: the loop ends here.");
+  expect(refusal).not.toContain("--override '<date>");
+  expect(refusal).not.toContain("question tool");
 });
 
 test("a fixed blocker or major in production code that the PR introduced buys the next round", async () => {

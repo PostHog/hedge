@@ -14,7 +14,7 @@ import { anchorHeading } from "./finding-anchors.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import type { ReadBudget, TriageMark } from "./proof-triage.ts";
-import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
+import { endTableNote, gradeFirst, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
 const sha = /^[0-9a-f]{40}$/;
@@ -275,6 +275,7 @@ async function permitReview(home: string, identity: ProofIdentity, due: boolean,
   const decides = autonomy?.() ?? "ask";
   if (budget.stop) {
     const left = agentExtraReads - budget.pastBudget;
+    if (decides === "grade") throw new Error(`${budget.stop.lead} ${gradeFirst}, as the pr-description skill writes it, then run this command again.`);
     if (decides !== "end") throw new Error(budget.stop.text);
     if (!decision) throw new Error(pastBudget(budget.stop, left));
     if (left > 0) return { pastBudget: true };
@@ -295,6 +296,7 @@ export const stopOption = "Stop here";
 
 function askUser(identity: ProofIdentity, stop: string, autonomy: Autonomy) {
   if (autonomy === "end") return `${stop} Decide the round yourself: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision, and ${endTableNote}.`;
+  if (autonomy === "grade") return `${stop} ${gradeFirst}, as the pr-description skill writes it, then decide the round yourself: run this command again with --agent '<your reason>'.`;
   return `${stop} Ask the user with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. Or decide the round yourself with --agent '<your reason>', a 🤖 review decision in the ledger, when the PR's tier lets you.`;
 }
 
@@ -302,9 +304,9 @@ export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Autonomy; council?: string; councilDecides?: () => boolean; opening?: () => Promise<boolean>; sanity?: () => Promise<void>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; arbiter: Arbiter; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
+export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Autonomy; council?: string; councilDecides?: () => boolean; full?: () => boolean; opening?: () => Promise<boolean>; sanity?: () => Promise<void>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; arbiter: Arbiter; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
 export type Reserved = { round: number | "final"; id: string; directory: string };
-type Permit = { arbiter: Arbiter; limits: ReviewLimits; autonomy?: () => Autonomy; council?: string; councilDecides?: () => boolean };
+type Permit = { arbiter: Arbiter; limits: ReviewLimits; autonomy?: () => Autonomy; council?: string; councilDecides?: () => boolean; full?: () => boolean };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
@@ -339,12 +341,12 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const fromLatest = coversReview(base, latest.commit, cleanBaseMerge);
     if (!fromLatest && base !== starts[1]?.commit) throw new Error(`Final read base must be the latest reviewed commit ${latest.commit}${starts[1] ? `, the latest reviewed commit on HEAD's history ${starts[1].commit}` : ""}, or a clean base merge the gate carried it to`);
     const offPanel = !fromLatest && finished.find((review) => review.panel && !onHistory?.(review.commit));
-    if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
+    if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. ${permit.full?.() ? "In mode full the user is not asked: review the PR again yourself with --scope full and --agent '<your reason>'" : "Ask the user how to review this PR again"}`);
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
     const decidesAtEnd = permit.autonomy?.() === "end";
     const agentMayRead = spent < ceiling || decidesAtEnd;
     const arbiterDecides = spent >= ceiling && decidesAtEnd && pastBudget >= agentExtraReads ? `, which runs only when the review arbiter finds the loop converging${permit.councilDecides?.() ? " or the council decides it" : ""}` : "";
-    const retry = unfinished ? "" : decidesAtEnd ? ` To read it anyway, pass --agent '<your reason>'${arbiterDecides}` : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
+    const retry = unfinished ? "" : permit.autonomy?.() === "grade" ? ` ${gradeFirst}, then pass --agent '<your reason>' to read it anyway` : decidesAtEnd ? ` To read it anyway, pass --agent '<your reason>'${arbiterDecides}` : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
     if (emptyRange?.()) throw new Error(nothingToRead(from ?? base, carried));
     if (!decision && carried) throw new Error(`HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}${retry}`);
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
@@ -373,7 +375,7 @@ const coversReview = (base: string, reviewed: string, cleanBaseMerge: CleanBaseM
 export async function startReview(home: string, identity: ProofIdentity, request: ReviewRequest): Promise<Reserved> {
   const { scope, base, phase, decision, cleanBaseMerge = () => undefined, quietCommit = () => undefined, capturedBy = "author", lock, lockBudget, now } = request;
   const from = request.from ?? base;
-  const permit = { arbiter: request.arbiter, limits: request.limits, autonomy: request.autonomy, council: request.council, councilDecides: request.councilDecides };
+  const permit = { arbiter: request.arbiter, limits: request.limits, autonomy: request.autonomy, council: request.council, councilDecides: request.councilDecides, full: request.full };
   if (!["full", "fixes", "final"].includes(scope)) throw new Error("Review scope must be full, fixes, or final");
   if (phase !== undefined && scope !== "final") throw new Error("--phase applies only to final reads");
   if (base !== undefined && !sha.test(base)) throw new Error("Review base needs a full commit SHA");
@@ -393,7 +395,7 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);
     const opened = round > 1 && scope === "full" && await opening();
-    if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
+    if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity, permit.full?.() ?? false);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
     if (round > 1) await sanity();
     return permitReview(home, identity, spent >= free, { stop: spent >= ceiling ? budgetSpent(permit.limits) : undefined, pastBudget }, decision, permit);
@@ -430,7 +432,7 @@ async function checkLaterRound(reviews: string, round: number, scope: string, ba
   if (!coversReview(base, previous.commit, cleanBaseMerge)) throw new Error(`Round ${round} needs --base ${previous.commit}, the commit of round ${round - 1}`);
 }
 
-async function requireBoughtRound(home: string, identity: ProofIdentity) {
+async function requireBoughtRound(home: string, identity: ProofIdentity, full: boolean) {
   const last = (await finishedReviews(home, identity)).at(-1);
   if (!last) return;
   const directory = join(pullRequestDirectory(home, identity), "reviews", last.name);
@@ -439,7 +441,9 @@ async function requireBoughtRound(home: string, identity: ProofIdentity) {
   if (answeredFindings(findings, responses).findings.some(buysRound)) return;
   const label = reviewLabel(last.name);
   const stop = `${label[0]!.toUpperCase()}${label.slice(1)} found no bug in production code that the PR introduced, so the review loop stops.`;
-  throw new Error(`${stop} Reject a finding the base has too with its base lines, and list it under Known issues. When fixes since ${label} changed production code, give them a final read with --scope final. Do not ask the user for another round. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'`);
+  const rest = `Reject a finding the base has too with its base lines, and list it under Known issues. When fixes since ${label} changed production code, give them a final read with --scope final. Do not ask the user for another round.`;
+  if (full) throw new Error(`${stop} ${rest} In mode full the user is not asked, and no --override counts: the loop ends here.`);
+  throw new Error(`${stop} ${rest} Only the user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'`);
 }
 
 type AnsweredFinding = ReturnType<typeof answeredFindings>["findings"][number];
@@ -495,6 +499,9 @@ export const recordGapCommand = (identity: ProofIdentity, kind: string) => `hedg
 
 export function askGap(identity: ProofIdentity, kind: string, reason: string, autonomy: Autonomy) {
   if (autonomy === "end") return `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind ${kind} --pr ${identity.repository}#${identity.pr} --question ${shellQuoted(gapQuestion(identity, kind, reason))} --answer ${shellQuoted(acceptGapOption)} --rejected ${shellQuoted(keepGapOption)} --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and ${endTableNote}.`;
+  if (autonomy === "grade") return `${gradeFirst}, as the pr-description skill writes it, then record the gap again with hedge proof gap --kind ${kind}, and it prints the hedge decision record --mark 🤖 command.`;
+  if (typeof autonomy === "object") return `Hedge cannot tell who decides the ${kind} gap of ${identity.repository}#${identity.pr} (${autonomy.retry}). In mode full the user is not asked: clear that, then run this command again.`;
+  if (autonomy === "owed") return `The user keeps the ${kind} proof of ${identity.repository}#${identity.pr} owed, so no agent accepts this gap, and in mode full nobody asks the user again: produce the proof. The PR stays held until it passes.`;
   return `Ask the user with your question tool. Question: "${gapQuestion(identity, kind, reason)}" Options: "${acceptGapOption}", "${keepGapOption}". When they choose "${acceptGapOption}", run ${recordGapCommand(identity, kind)}`;
 }
 

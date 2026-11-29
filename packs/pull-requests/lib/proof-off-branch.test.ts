@@ -106,6 +106,17 @@ for (const phase of ["review", "babysit"]) test(`a ${phase} final read from the 
   expect(readdirSync(reviews(pr)).sort()).toEqual(["1", "final-1", "final-2"]);
 });
 
+test("in mode full, a final read the first panel's stray head refuses tells the agent to review the PR again, never to ask the user", async () => {
+  const { pr, fixed } = await prWithStrayRead("greet the new member\n");
+  for (const file of ["panel.json", "lenses"]) rmSync(join(reviews(pr), "1", file), { recursive: true });
+  markPanel(pr, "final-2");
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": "full" });
+
+  const refusal = await pr.hedge("review", "--scope", "final", "--base", fixed).then(() => "", (error: Error) => error.message);
+  expect(refusal).toContain("would skip what no panel of this PR read. In mode full the user is not asked: review the PR again yourself with --scope full and --agent '<your reason>'");
+  expect(refusal).not.toContain("Ask the user");
+});
+
 async function prOnOtherHead() {
   const pr = await checkout();
   await pr.git("checkout", "-q", "-b", "other", "main");

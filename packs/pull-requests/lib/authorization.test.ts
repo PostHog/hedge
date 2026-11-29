@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { ModeGrant, Tier } from "./decision-ledger.ts";
 import { alone, authorize, decodeReads, readsOf, type Action, type HoldName, type Reads } from "./authorization.ts";
 import { modeQuestion } from "./mode.ts";
+import { askGap } from "./proof.ts";
+import { autonomyOf } from "./proof-autonomy.ts";
+import { mergeWaits } from "./decision-report.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
 const at = "2026-11-27T08:00:00.000Z";
@@ -19,7 +22,7 @@ const heardFull = { events: [grant("full")] as ModeGrant[], answers: { conductor
 describe("one check answers what a thread may do", () => {
   test("a full grant the user chose on the card lets the lane merge, inherited from the thread that started it", () => {
     const answer = authorize(reads(heardFull), merge);
-    expect(answer).toEqual({ mode: "full", from: "inherited from thread conductor, granted 2026-11-27 in thread conductor", holds: [] });
+    expect(answer).toEqual({ mode: "full", from: "inherited from thread conductor, granted 2026-11-27 in thread conductor", holds: [], granted: true });
   });
 
   test("auto and supervised merge only on the user's merge word", () => {
@@ -71,6 +74,20 @@ describe("one check answers what a thread may do", () => {
     expect(holdsOf(full, decide("ungraded", "review"))).toEqual(["ungraded"]);
     expect(holdsOf(full, decide("critical", "proof-gap", ["panel"]))).toEqual([]);
     expect(holdsOf(reads({ events: null }), decide("critical"))).toEqual(["ledger", "critical", "supervised"]);
+  });
+
+  test("the council takes a critical design or scope call only under the user's heard full grant, and any other --council is a named hold", () => {
+    const council = (tier: Tier, decisionClass: "review" | "design" | "proof-gap" = "design"): Action => ({ ...decide(tier, decisionClass), council: true } as Action);
+    const full = reads(heardFull);
+    expect(holdsOf(full, decide("critical"))).toEqual(["council"]);
+    expect(authorize(full, council("critical"))).toEqual(expect.objectContaining({ holds: [], granted: true }));
+    expect(holdsOf(full, council("critical", "review"))).toEqual(["council use"]);
+    expect(holdsOf(full, council("non-critical"))).toEqual(["council use"]);
+    const fullDefault = reads({ settings: applied({ "pull-requests.mode": "full" }) });
+    expect(authorize(fullDefault, council("critical"))).toEqual(expect.objectContaining({ mode: "full", granted: false, holds: [expect.objectContaining({ name: "council use" }), expect.objectContaining({ name: "critical" })] }));
+    expect(holdsOf(reads({ events: [grant("full")], answers: { conductor: [card("auto")] } }), council("critical"))).toEqual(["council use", "critical"]);
+    expect(holdsOf(reads({ events: [grant("auto")], answers: { conductor: [card("auto")] } }), council("critical"))).toEqual(["council use", "critical"]);
+    expect(holdsOf(reads({ ...heardFull, answers: { conductor: null } }), council("critical"))).toEqual(["card", "council use", "critical"]);
   });
 
   test("a decision over several PRs takes the strictest mode across their repositories", () => {
@@ -138,5 +155,19 @@ describe("one check answers what a thread may do", () => {
     const extra = { ...reads(heardFull), events: [{ ...grant("full"), trusted: true }], answers: { conductor: [{ ...card("full"), trusted: true }] }, extra: 1 };
     expect(decodeReads(extra)).toEqual(reads(heardFull));
     expect(authorize(readsOf({ HEDGE_SETTINGS: "{" }), merge).holds.map((hold) => hold.name)).toEqual(["reads"]);
+  });
+
+  test("a source hold renders by name with the step that clears it, never as a wait on the merge word, and in mode full never as an ask", () => {
+    const envOf = (given: Reads) => ({ HEDGE_SETTINGS: JSON.stringify({ "pull-requests.authority": given }) });
+    const unreadCard = reads({ events: [grant("full")], answers: { conductor: null }, settings: applied({ "pull-requests.mode": "full" }) });
+    const autonomy = autonomyOf(envOf(unreadCard), () => ({ tier: "non-critical", oneWay: false }), "proof-gap", ["prod-shape"], "own/tools");
+    expect(autonomy).toEqual({ retry: expect.stringContaining("card: the full grant of 2026-11-27 in thread conductor counts not: T3 could not read that thread; to clear it, run it again when T3 answers") });
+    const gap = askGap({ repository: "own/tools", pr: 7, commit: "c".repeat(40) }, "prod-shape", "No sandbox", autonomy);
+    expect(gap).toContain("In mode full the user is not asked");
+    expect(gap).not.toContain("Ask the user");
+    const ref = { repository: "own/tools", pr: 7 };
+    expect(mergeWaits(envOf(unreadCard), ref)).toEqual([expect.stringContaining("own/tools#7: its proofs pass, and Hedge cannot tell what this thread may do there (card: ")]);
+    expect(mergeWaits(envOf(reads()), ref)).toEqual(["- Merge own/tools#7: its proofs pass, and it waits on your merge word."]);
+    expect(mergeWaits(envOf(reads(heardFull)), ref)).toEqual([]);
   });
 });

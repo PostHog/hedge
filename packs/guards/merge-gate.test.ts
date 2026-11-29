@@ -833,6 +833,18 @@ describe("the PreToolUse hook", () => {
     expect((await mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({}), env: {}, gate: { ...gate(), authorize: inMode("full") }, intent: io }))?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed");
   });
 
+  test("a refusal names the holds the check gives, and offers the person's gate override only outside mode full", async () => {
+    const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/product#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["example/product#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
+    const passed: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] };
+    const reason = async (mode: Mode, ledger: LedgerEvent[]) => (await mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({}), env: {}, gate: { ...gate({ ledger }), authorize: inMode(mode) }, intent: io }))?.hookSpecificOutput.permissionDecisionReason;
+    expect(await reason("auto", [gap, passed])).toContain("The thread runs in mode auto (the profile default), held by merge word: in mode auto a merge waits on the user's merge word for its head.");
+    expect(await reason("auto", [])).toContain("For an incident fix that cannot wait for the gate");
+    const full = await reason("full", []);
+    expect(full).toContain("has not passed");
+    expect(full).not.toContain("For an incident fix");
+    expect(full).toContain("In mode full nobody overrides the gate: run it until it passes.");
+  });
+
   test("in an exempt repository, a ledger the hook cannot read refuses the merge, since a gap an agent accepted may hold it", async () => {
     const where = { home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ hubDown: true }), intent: io };
     expect((await mergeGate(call("gh pr merge 9 --repo own/tooling"), where))?.hookSpecificOutput.permissionDecisionReason).toContain("the decision ledger could not be read, so the merge gate cannot tell");
@@ -1283,6 +1295,14 @@ test("the hook reads the mode from the applied settings, held by the settings it
     const answer = await modeOf(applied, session, current);
     expect({ mode: answer.mode, holds: answer.holds.map((hold) => hold.name) }).toEqual({ mode: "supervised", holds: ["settings", "merge word"] });
   }
+});
+
+test("in mode full the hook offers no incident override, even while a source holds, and names that source with its step", async () => {
+  const unreadCard: Reads = { events: [{ type: "mode", mode: "full", for: "lane", words: '2026-11-27 "mode full"', thread: "lane", message: "m-full", machine: "box", at: "2026-11-27T08:00:00.000Z" }], lineage: { threads: ["lane"], complete: true }, answers: { lane: null }, settings: { applied: JSON.stringify({ "pull-requests.mode": "full" }), current: true } };
+  const refused = await risk(one(9), { ...gate(), authorize: async (_events, action) => authorize(unreadCard, action) });
+  expect(refused).toContain("In mode full nobody overrides the gate");
+  expect(refused).not.toContain("Override the gate");
+  expect(refused).toContain("card: the full grant of 2026-11-27 in thread lane counts not: T3 could not read that thread");
 });
 
 test("the hook counts no gate pass while a source it needs is unread, and names that source", async () => {
