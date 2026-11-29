@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
-import type { LedgerEvent, ModeGrant } from "./decision-ledger.ts";
+import { prRef, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
+import { decideAlone } from "./decision-cli.ts";
+import { graded } from "./proof-testing.ts";
+import { autonomyOf } from "./proof-autonomy.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
 import { fullHeldAtAuto, givenReader, grantedBy, lineage, modeQuestion, resolveMode, settingsMode, withHeardFull } from "./mode.ts";
 import { authorizedEnv, decidesAlone, threadMode } from "./authorization.ts";
@@ -13,6 +16,11 @@ const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
 const settings = (values: Record<string, unknown>) => ({ HEDGE_SETTINGS: JSON.stringify(values) });
+const applied = (home: string, text = "{}") => {
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), `${JSON.stringify(JSON.parse(text), null, 2)}\n`, { mode: 0o600 });
+  return home;
+};
 const thread = (id: string, parent?: string): ShellThread => ({ id, title: id, projectId: "p", status: "idle", ...parent ? { lineage: { parentThreadId: parent } } : {} });
 const grant = (mode: ModeGrant["mode"], target: string, at = "2026-11-27T08:00:00.000Z"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread: target, message: `m-${mode}-${at}`, machine: "box", at });
 
@@ -107,8 +115,9 @@ describe("hedge mode", () => {
   const card = (choice: string, question: string, id = choice, at = "2026-11-27T08:00:00.000Z", where = "conductor"): ThreadWord => ({ thread: where, id, text: choice, answered: question, at, source: "question" });
   const typed = (text: string, where = "conductor"): ThreadWord => ({ thread: where, id: `t-${text}`, text, answered: "", at: "2026-11-27T08:00:00.000Z", source: "typed" });
   const context = (words: ThreadWord[], threads: ShellThread[], printed: string[]): ModeContext => {
-    const home = temp.make("mode-home-");
-    return { home, cwd: home, env: settings({ "pull-requests.mode": "auto", "pull-requests.repoModes": "own/strict=supervised" }), print: (text) => printed.push(text), threadWords: async (id) => words.filter((one) => one.thread === id), threads: async () => threads, repository: () => "own/tools" };
+    const env = settings({ "pull-requests.mode": "auto", "pull-requests.repoModes": "own/strict=supervised" });
+    const home = applied(temp.make("mode-home-"), env.HEDGE_SETTINGS);
+    return { home, cwd: home, env, print: (text) => printed.push(text), threadWords: async (id) => words.filter((one) => one.thread === id), threads: async () => threads, repository: () => "own/tools" };
   };
   const threads = [thread("conductor"), thread("lane", "conductor"), thread("lane-2", "conductor"), thread("side-fix")];
   const set = (run: ModeContext, mode: string, choice: string, message: string, where = "conductor", target?: string) =>
@@ -195,7 +204,7 @@ describe("hedge mode", () => {
     const run = context([], threads, printed);
     mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
     await modeCommand(["show", "--thread", "lane", "--repo", "own/tools"], run);
-    expect(printed.at(-1)).toBe("Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised");
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised\nheld by ledger: the decision ledger could not be read");
   });
 
   test("show counts a full grant only while its thread holds the card answer it names, as the merge hook does", async () => {
@@ -211,11 +220,42 @@ describe("hedge mode", () => {
     const printed: string[] = [];
     const run = context([], threads, printed);
     const full = JSON.stringify({ "pull-requests.mode": "auto", "pull-requests.repoModes": "own/tools=full" });
-    mkdirSync(join(run.home, ".local/state/hedge"), { recursive: true });
-    writeFileSync(join(run.home, ".local/state/hedge/settings.json"), full);
+    applied(run.home, full);
     const session = { ...run, env: { HEDGE_SETTINGS: full, HEDGE_SESSION_SETTINGS: JSON.stringify({ "pull-requests.mode": "auto" }) } };
     await modeCommand(["show", "--thread", "side-fix"], session);
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the default of own/tools, held at auto");
+  });
+
+  test("show prints supervised outside T3 too while the decision ledger cannot be read", async () => {
+    const printed: string[] = [];
+    const run = context([], threads, printed);
+    mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
+    await modeCommand(["show", "--repo", "own/tools"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: the decision ledger could not be read");
+  });
+
+  test("show prints supervised and names the settings hold while this machine has no applied settings, or the profile changed since they were applied", async () => {
+    for (const machine of ["missing", "stale", "open"]) {
+      const printed: string[] = [];
+      const run = context([], threads, printed);
+      if (machine === "missing") rmSync(join(run.home, ".local/state/hedge/settings.json"));
+      if (machine === "stale") applied(run.home, JSON.stringify({ "pull-requests.mode": "full" }));
+      if (machine === "open") chmodSync(join(run.home, ".local/state/hedge/settings.json"), 0o644);
+      await modeCommand(["show", "--thread", "side-fix", "--repo", "own/tools"], run);
+      expect(printed.at(-1)).toStartWith("Mode: Supervised");
+      expect(printed.at(-1)).toContain(machine === "missing" ? "held by settings: this machine has no applied settings: run hedge apply" : "held by settings: the profile's settings changed since the last hedge apply: run hedge apply");
+    }
+  });
+
+  test("set prints the mode the check gives when it replays an answer, never a grant whose card T3 no longer shows", async () => {
+    const printed: string[] = [];
+    const words = [card("mode full", "Which mode should thread conductor run in?", "m1")];
+    const run = context(words, threads, printed);
+    expect(await set(run, "full", "mode full", "m1")).toBe(0);
+    let reads = 0;
+    const once = async (id: string) => id === "conductor" && reads++ === 0 ? words : [];
+    await modeCommand(["set", "full", "--thread", "conductor", "--message", "m1", "--words", '2026-11-27 "mode full"'], { ...run, threadWords: once });
+    expect(printed.at(-1)).toStartWith("Mode: Auto for thread conductor, the answer for mode full already recorded");
   });
 
   test("show takes --repo over the checkout's repository", async () => {
@@ -229,21 +269,44 @@ describe("hedge mode", () => {
 describe("the proof and decision commands", () => {
   const ledgerOf = (events: LedgerEvent[] | Error) => ({ read: async () => { if (events instanceof Error) throw events; return events; } });
   const reader = (threads: ShellThread[]) => givenReader({ threads: async () => threads, words: async () => [] });
-  const authority = (events: LedgerEvent[]) => ({ "pull-requests.authority": { events, lineage: { threads: ["lane"], complete: true }, answers: {}, settings: [JSON.stringify({ "pull-requests.mode": "full" })] } });
+  const authority = (events: LedgerEvent[]) => ({ "pull-requests.authority": { events, lineage: { threads: ["lane"], complete: true }, answers: {}, settings: { applied: JSON.stringify({ "pull-requests.mode": "full" }), current: true } } });
+  const machine = (env: { HEDGE_SETTINGS: string }) => applied(temp.make("mode-env-"), JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(env.HEDGE_SETTINGS)).filter(([key]) => key !== "pull-requests.authority"))));
 
   test("decide alone by the thread's grant, never by an authority the environment brings in", async () => {
     const env = { ...settings({ "pull-requests.mode": "auto", ...authority([grant("full", "lane")]) }), T3CODE_THREAD_ID: "lane" };
-    expect(decidesAlone(await authorizedEnv(temp.make("mode-env-"), env, reader([thread("lane")]), ledgerOf([grant("supervised", "lane")])))).toBe(false);
-    expect(threadMode(await authorizedEnv(temp.make("mode-env-"), env, reader([thread("lane")]), ledgerOf([]))).mode).toBe("auto");
+    expect(decidesAlone(await authorizedEnv(machine(env), env, reader([thread("lane")]), ledgerOf([grant("supervised", "lane")])))).toBe(false);
+    expect(threadMode(await authorizedEnv(machine(env), env, reader([thread("lane")]), ledgerOf([]))).mode).toBe("auto");
+  });
+
+  test("hedge decision takes the strictest mode across the repositories of its PRs", async () => {
+    const given = settings({ "pull-requests.mode": "auto", "pull-requests.repoModes": "own/strict=supervised" });
+    const home = machine(given);
+    const bin = temp.make("mode-bin-");
+    const body = (tier: string) => JSON.stringify({ body: graded(tier) }).replace(/'/g, "");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$*" in *own/tools*) printf '%s' '${body("critical")}';; *) printf '%s' '${body("non-critical")}';; esac\n`, { mode: 0o755 });
+    const env = await authorizedEnv(home, { ...given, T3CODE_THREAD_ID: "lane", PATH: `${bin}:/usr/bin:/bin` }, reader([thread("lane")]), ledgerOf([]));
+    const gap = (prs: string[]) => decideAlone({ class: "proof-gap", kinds: ["prod-shape"], prs: prs.map(prRef), question: "Accept the prod-shape gap?", answer: "Accept the gap", rejected: "Keep the gap open", reason: "No production read access", thread: "lane" }, { home, cwd: home, env, print: () => {} }, ledgerOf([]) as never);
+    await expect(gap(["own/tools#1", "own/strict#2"])).rejects.toThrow("own/tools#1 is critical at HEAD");
+    expect((await gap(["own/tools#1"])).mark).toBe("🤖");
+  });
+
+  test("a card T3 cannot read holds the proof's own decision and hedge decision, though the default alone lets the agent decide", async () => {
+    const given = settings({ "pull-requests.mode": "auto" });
+    const unreadable = givenReader({ threads: async () => [thread("lane")], words: async () => { throw new Error("T3 is down"); } });
+    const env = await authorizedEnv(machine(given), { ...given, T3CODE_THREAD_ID: "lane" }, unreadable, ledgerOf([grant("full", "lane")]));
+    expect(autonomyOf(env, () => ({ tier: "non-critical", oneWay: false }), "review", undefined, "own/tools")).toBe("ask");
+    expect(decidesAlone(env, "own/tools")).toBe(false);
   });
 
   test("run supervised while the decision ledger cannot be read", async () => {
-    const env = await authorizedEnv(temp.make("mode-env-"), { ...settings({ "pull-requests.mode": "auto" }), T3CODE_THREAD_ID: "lane" }, reader([thread("lane")]), ledgerOf(new Error("hub down")));
+    const given = settings({ "pull-requests.mode": "auto" });
+    const env = await authorizedEnv(machine(given), { ...given, T3CODE_THREAD_ID: "lane" }, reader([thread("lane")]), ledgerOf(new Error("hub down")));
     expect(threadMode(env)).toEqual(expect.objectContaining({ mode: "supervised", from: "the decision ledger could not be read, so the thread has no grant to go by" }));
   });
 
   test("run supervised without a grant of their own while the lineage cannot be read in full, whatever the defaults say", async () => {
-    const env = await authorizedEnv(temp.make("mode-env-"), { ...settings({ "pull-requests.mode": "full" }), T3CODE_THREAD_ID: "lane" }, reader([thread("lane", "gone")]), ledgerOf([]));
+    const given = settings({ "pull-requests.mode": "full" });
+    const env = await authorizedEnv(machine(given), { ...given, T3CODE_THREAD_ID: "lane" }, reader([thread("lane", "gone")]), ledgerOf([]));
     for (const repository of ["own/strict", "own/tools", "else/where"]) expect(threadMode(env, repository).mode).toBe("supervised");
   });
 });

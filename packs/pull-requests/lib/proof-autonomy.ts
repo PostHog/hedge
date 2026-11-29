@@ -1,4 +1,4 @@
-import { authorize, decidesAlone, readsOf } from "./authorization.ts";
+import { decidesAlone, mayDecide } from "./authorization.ts";
 import { isOneWayDoor, riskCalloutOf, tierOf, type AskClass, type Env, type Tier } from "./decision-ledger.ts";
 
 export type Autonomy = "ask" | "end";
@@ -14,6 +14,6 @@ export const gradeOf = (body: string | undefined): Grade =>
 export const decidesAll = (env: Env, repository?: string) => decidesAlone(env, repository);
 
 export function autonomyOf(env: Env, gradeAt: () => Grade, decisionClass: AskClass, kinds?: string[], repository?: string): Autonomy {
-  if (!decidesAll(env, repository)) return "ask";
-  return authorize(readsOf(env, repository), { kind: "decide", class: decisionClass, kinds, tier: gradeAt().tier }).holds.length ? "ask" : "end";
+  if (!mayDecide(env, decisionClass, [{ repository, tier: "non-critical" }], kinds).alone) return "ask";
+  return mayDecide(env, decisionClass, [{ repository, tier: gradeAt().tier }], kinds).alone ? "end" : "ask";
 }

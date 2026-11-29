@@ -1,13 +1,16 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import type { Ssh, SshResult } from "./decision-ledger.ts";
+import { hubLedger, type Ssh, type SshResult } from "./decision-ledger.ts";
+import { authorizedEnv } from "./authorization.ts";
+import { givenReader } from "./mode.ts";
+import { snapshotFile } from "../../base/lib/settings-snapshot.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -223,10 +226,17 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const pendingCards = new Set<string>();
   const panel: { lostWorkers: boolean; onPause?: (ms?: number) => Promise<void>; beforeWorker?: () => Promise<void> } = { lostWorkers: false };
   const startTimes = new Map<number, string>();
+  const applied = async () => {
+    if (!env.HEDGE_SETTINGS) return env;
+    mkdirSync(dirname(snapshotFile(home)), { recursive: true });
+    writeFileSync(snapshotFile(home), `${JSON.stringify(JSON.parse(env.HEDGE_SETTINGS), null, 2)}\n`, { mode: 0o600 });
+    const threads = async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }];
+    return authorizedEnv(home, env, givenReader({ threads, words: reader.words ?? (async () => []) }), hubLedger(home, env, hub.ssh));
+  };
   const hedgeAt = async (cwd: string, pid: number, args: string[]) => {
     const lines: string[] = [];
     const context: ProofContext = {
-      home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh,
+      home, cwd, env: await applied(), pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh,
       startTime: async (holder) => startTimes.get(holder) ?? "Sun Oct 25 11:00:00 2026",
       detach: async (worker) => {
         if (panel.lostWorkers) return exitedPid();
@@ -247,7 +257,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const hedgeAs = (pid: number, ...args: string[]) => hedgeAt(repository, pid, args);
   const decideIn = async (cwd: string, ...args: string[]) => {
     const lines: string[] = [];
-    const code = await decisionCommand(args, { home, cwd, env, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread) });
+    const code = await decisionCommand(args, { home, cwd, env: await applied(), print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread) });
     return { code, output: lines.join("\n") };
   };
   const decide = (...args: string[]) => decideIn(repository, ...args);

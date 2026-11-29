@@ -1,8 +1,8 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { sameThread, thisMachine, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, givenReader, grantedBy, grantFor, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, resolveMode, t3Reader, t3Threads, type Mode, type ReadThreads } from "./mode.ts";
-import { authorize, authorizedEnv, readsOf } from "./authorization.ts";
+import { askedFor, chainOf, givenReader, grantedBy, grantFor, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, t3Reader, t3Threads, type Mode, type ReadThreads } from "./mode.ts";
+import { authorizedEnv, threadMode } from "./authorization.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -20,8 +20,10 @@ that started it, the default of --repo in pull-requests.repoModes, or the profil
 --thread defaults to this thread, and --repo to the GitHub repository of this checkout's origin. When the thread's
 lineage cannot be read in full, only the thread's own grant counts; without one, the thread runs supervised. While
 the decision ledger cannot be read, the thread runs supervised. A full grant counts only while T3 shows the user's
-answer on the card it names. When this session started with settings that give another default, the stricter one
-counts, with a full default held at auto. hedge proof, hedge decision and the merge hook read the mode the same way.
+answer on the card it names. The defaults count only from the settings hedge apply wrote: without them, or while the
+profile changed since, the thread runs supervised. When this session started with settings that give another default,
+the stricter one counts, with a full default held at auto. Each "held by" line names what holds a merge, and a source
+that could not be read; hedge proof and hedge decision read the same check.
 
 set records the user's answer. Only the user switches a mode, and only on your question tool: ask
 "Which mode should thread <id> run in?" with the options "mode supervised", "mode auto", and "mode full", where <id>
@@ -55,13 +57,17 @@ function checkoutRepository(context: ModeContext) {
   return origin.code === 0 ? /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?\s*$/.exec(origin.stdout)?.[1] : undefined;
 }
 
+async function checked(context: ModeContext, thread: string | undefined, repository: string | undefined) {
+  const reader = context.threads ? givenReader({ threads: context.threads, words: context.threadWords ?? (async () => []) }) : t3Reader(context.home);
+  const env = await authorizedEnv(context.home, { ...context.env, HEDGE_SETTINGS: context.env.HEDGE_SETTINGS ?? "{}", T3CODE_THREAD_ID: thread }, reader, ledgerOf(context));
+  return threadMode(env, repository);
+}
+
 async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
-  const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
-  const reader = context.threads ? givenReader({ threads: context.threads, words: context.threadWords ?? (async () => []) }) : t3Reader(context.home);
-  const env = await authorizedEnv(context.home, { ...context.env, T3CODE_THREAD_ID: thread }, reader, ledgerOf(context));
-  const resolved = authorize(readsOf(env, parsed.options.get("--repo") ?? checkoutRepository(context)), { kind: "merge" });
-  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nlabel: ${modeLabel(resolved.mode)}`);
+  const resolved = await checked(context, parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID, parsed.options.get("--repo") ?? checkoutRepository(context));
+  const holds = resolved.holds.map((hold) => `\nheld by ${hold.name}: ${hold.why}`).join("");
+  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nlabel: ${modeLabel(resolved.mode)}${holds}`);
   return 0;
 }
 
@@ -92,7 +98,7 @@ async function set(parsed: Parsed, context: ModeContext) {
     throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   }
   if (!same) await appendHeard(ledger, grant);
-  const now = same ? resolveMode(context.env, events, chain).mode : mode;
+  const now = same ? (await checked(context, target, checkoutRepository(context))).mode : mode;
   context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : ""}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
 }

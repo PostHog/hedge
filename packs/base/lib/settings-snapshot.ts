@@ -6,12 +6,15 @@ export const snapshotFile = (home: string) => join(home, ".local/state/hedge/set
 const usage = "usage: hedge settings-snapshot [--check]";
 const privateMode = 0o600;
 
+const snapshotText = (settings: Record<string, unknown>) => `${JSON.stringify(settings, null, 2)}\n`;
+
+export const snapshotCurrent = async (home: string, settings: Record<string, unknown>) => await readPrivate(snapshotFile(home)) === snapshotText(settings);
+
 export async function settingsSnapshotCommand(args: string[], home: string, settings: Record<string, unknown>): Promise<number> {
   if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) throw new Error(usage);
   const file = snapshotFile(home);
-  const wanted = `${JSON.stringify(settings, null, 2)}\n`;
-  const current = await readPrivate(file);
-  if (current === wanted) return 0;
+  const wanted = snapshotText(settings);
+  if (await snapshotCurrent(home, settings)) return 0;
   if (args[0] === "--check") return 1;
   await mkdir(dirname(file), { recursive: true });
   const draft = `${file}.${process.pid}.tmp`;
