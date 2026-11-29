@@ -6,7 +6,7 @@ import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningC
 import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf } from "./decision-cli.ts";
 import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, decidesAll, gradeOf, type Autonomy, type Grade } from "./proof-autonomy.ts";
-import { configuredMode } from "./mode.ts";
+import { threadMode } from "./authorization.ts";
 import { ciOf, readComment, readPullRequest, runIn } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
@@ -1137,7 +1137,7 @@ function roundOption(options: Map<string, string>) {
 
 async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ arbiter: Arbiter; autonomy: () => Autonomy; councilDecides: () => boolean; council?: string; limits: { free: number; ceiling: number }; decision?: Decision }> {
   const autonomy = () => autonomyOf(context.env, () => gradeAt(head, context), "review", undefined, head.repository);
-  const full = () => configuredMode(context.env, head.repository).mode === "full";
+  const full = () => threadMode(context.env, head.repository).mode === "full";
   const councilDecides = () => full() && autonomy() === "end";
   const council = options.get("--council");
   const rest = { arbiter: arbiterOf(context), autonomy, councilDecides, ...council === undefined ? {} : { council }, limits: { free: numberSetting("pull-requests.freeReviews", context.env), ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };

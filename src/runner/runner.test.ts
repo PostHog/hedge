@@ -59,7 +59,12 @@ async function machine(packs = ["kit"], settings: Record<string, string> = {}, f
     return { code, lines };
   };
   expect((await hedge("apply", "--profile", profile)).code).toBe(0);
-  return { home, engine, hedge, whileAsleep: (work: (now: number) => Promise<void>) => (asleep = work) };
+  const fromSession = async (sessionSettings: string, ...args: string[]) => {
+    lines = [];
+    const code = await main(args, { ...options, env: { HEDGE_SETTINGS: sessionSettings } });
+    return { code, lines };
+  };
+  return { home, engine, hedge, fromSession, whileAsleep: (work: (now: number) => Promise<void>) => (asleep = work) };
 }
 
 test("a pack.ts command runs in the engine with the pack's settings", async () => {
@@ -79,6 +84,12 @@ test("a pack.ts command sees today's pack-command environment", async () => {
   const [line] = (await hedge("kit", "env")).lines;
   expect(line).toStartWith(`${home} ${engine} `);
   expect(JSON.parse(line!.split(" ").slice(2).join(" "))).toMatchObject({ "kit.greeting": "hello" });
+});
+
+test("a pack command sees the settings the calling session runs with, beside the settings Hedge resolved", async () => {
+  const { hedge, fromSession } = await machine();
+  expect((await hedge("kit", "session-env")).lines).toEqual(["undefined"]);
+  expect((await fromSession('{"pull-requests.mode":"auto"}', "kit", "session-env")).lines).toEqual(['{"pull-requests.mode":"auto"}']);
 });
 
 test("a pack's secrets live in an owner-only store, and a write replaces the value whole", async () => {

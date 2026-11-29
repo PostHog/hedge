@@ -16,7 +16,6 @@ export const modeName = (mode: Mode) => `${mode[0]!.toUpperCase()}${mode.slice(1
 export const modeLine = (mode: Mode) => `Mode: ${modeName(mode)}`;
 export const modeLabel = (mode: Mode) => `mode:${mode}`;
 
-export const threadModeKey = "pull-requests.threadMode";
 const legacyAutonomy = "pull-requests.autonomy";
 
 export const modeQuestion = (thread: string) => `Which mode should thread ${thread} run in?`;
@@ -44,17 +43,14 @@ export function repositoryModes(env: Env): [string, Mode][] {
 
 const covers = (entry: string, repository: string) => entry === repository.toLowerCase() || (entry.endsWith("/*") && repository.toLowerCase().startsWith(entry.slice(0, -1)));
 
-export function configuredMode(env: Env, repository?: string): ResolvedMode {
-  const granted = optionalStringSetting(threadModeKey, env);
-  if (granted) return { mode: parsedMode(granted, threadModeKey), from: "this thread's grant" };
+export function settingsMode(text: string | undefined, repository?: string): ResolvedMode {
+  const env = { HEDGE_SETTINGS: text };
   const repo = repository ? repositoryModes(env).find(([entry]) => covers(entry, repository)) : undefined;
   if (repo) return { mode: repo[1], from: `the default of ${repository}` };
   const mode = optionalStringSetting("pull-requests.mode", env);
   if (mode) return { mode: parsedMode(mode, "pull-requests.mode"), from: "the profile default" };
   return { mode: optionalStringSetting(legacyAutonomy, env) === "end" ? "auto" : "supervised", from: "the profile default" };
 }
-
-export const decidesAlone = (env: Env, repository?: string) => configuredMode(env, repository).mode !== "supervised";
 
 export type Lineage = { threads: string[]; complete: boolean };
 
@@ -83,22 +79,16 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
   return undefined;
 }
 
-const counted = (chain: Lineage) => chain.complete ? chain.threads : chain.threads.slice(0, 1);
+export const counted = (chain: Lineage) => chain.complete ? chain.threads : chain.threads.slice(0, 1);
 
 export function resolveMode(env: Env, events: LedgerEvent[], chain: Lineage, repository?: string): ResolvedMode {
   const grant = grantFor(events, counted(chain));
   if (!grant) {
     if (!chain.complete) return { mode: "supervised", from: "the thread's lineage could not be read in full, so it has no grant of its own to go by" };
-    return configuredMode({ ...env, HEDGE_SETTINGS: withoutThreadMode(env) }, repository);
+    return settingsMode(env.HEDGE_SETTINGS, repository);
   }
   const said = `${grant.at.slice(0, 10)} in thread ${grant.thread}`;
   return { mode: grant.mode, from: grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}` };
-}
-
-function withoutThreadMode(env: Env) {
-  if (!env.HEDGE_SETTINGS) return env.HEDGE_SETTINGS;
-  const { [threadModeKey]: _, ...rest } = JSON.parse(env.HEDGE_SETTINGS) as Record<string, unknown>;
-  return JSON.stringify(rest);
 }
 
 export function fullHeldAtAuto(text: string | undefined): string {
@@ -111,9 +101,9 @@ export function fullHeldAtAuto(text: string | undefined): string {
 const strictness = (mode: Mode) => modes.indexOf(mode);
 export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a : b;
 
-const sameGrant = (a: ModeGrant, b: ModeGrant) => a.message === b.message && Date.parse(a.at) === Date.parse(b.at) && sameThread(a.thread, b.thread) && sameThread(a.for, b.for);
+export const sameGrant = (a: ModeGrant, b: ModeGrant) => a.message === b.message && Date.parse(a.at) === Date.parse(b.at) && sameThread(a.thread, b.thread) && sameThread(a.for, b.for);
 
-const askedAbove = (grant: ModeGrant, chain: Lineage) => {
+export const askedAbove = (grant: ModeGrant, chain: Lineage) => {
   const from = chain.threads.findIndex((link) => sameThread(link, grant.for));
   return from >= 0 && chain.threads.slice(from).some((link) => sameThread(link, grant.thread));
 };
@@ -165,13 +155,6 @@ const heldAtAuto = (settings: Record<string, unknown>) => ({
   ...String(settings["pull-requests.mode"]).trim().toLowerCase() === "full" ? { "pull-requests.mode": "auto" } : {},
   ...typeof settings["pull-requests.repoModes"] === "string" ? { "pull-requests.repoModes": settings["pull-requests.repoModes"].replace(/=\s*full\b/gi, "=auto") } : {},
 });
-
-export function withThreadMode(env: Env, events: LedgerEvent[], chain: Lineage): Env {
-  const grant = grantFor(events, counted(chain));
-  const settings = JSON.parse(withoutThreadMode(env) ?? "{}") as Record<string, unknown>;
-  const scoped = grant ? { ...settings, [threadModeKey]: grant.mode } : chain.complete ? settings : { ...settings, [threadModeKey]: "supervised" };
-  return { ...env, HEDGE_SETTINGS: JSON.stringify(scoped) };
-}
 
 export type ReadThreads = () => Promise<ShellThread[]>;
 
