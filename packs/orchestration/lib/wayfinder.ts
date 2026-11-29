@@ -36,7 +36,7 @@ function trackerRepository(tracker: string): { owner: string; repo: string } {
 }
 
 export function isLaneRecord(comment: Comment): boolean {
-  return comment.body.includes(laneRecordMarker);
+  return proseLines(comment.body).some((line) => line.trim() === laneRecordMarker);
 }
 
 export function proseLines(text: string): string[] {

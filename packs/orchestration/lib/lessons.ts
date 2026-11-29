@@ -16,7 +16,7 @@ export const rolloutLogSetting = "orchestration.rolloutLog";
 const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--rollouts <file>]";
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
-const pullRequestLine = /^PR: https:\/\/github\.com\/((?!\.\.?\/)[\w.-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d*)$/;
+const pullRequestLine = /^PR: https:\/\/github\.com\/((?!\.\.?\/)[\w.-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})$/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -75,7 +75,7 @@ function boardKeys(mapBody: string): string[] {
 }
 
 function recordedPullRequests(record: Comment, warn: Warn): string[] {
-  return record.body.split(/\r?\n/).flatMap((line) => {
+  return proseLines(record.body).map((line) => line.replace(/\r$/, "")).flatMap((line) => {
     const match = line.match(pullRequestLine);
     if (match) return [`${match[1]}/${match[2]}#${match[3]}`];
     if (line.startsWith("PR:")) warn(`Skipped "${line}" in the lane record ${record.url}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
@@ -89,7 +89,7 @@ function unrecordedLine(tickets: Ticket[]): string[] {
     const [owner, repo] = splitRepository(ticket.repository);
     return `[#${ticket.number}](${issueLink({ owner, repo, number: ticket.number })})`;
   });
-  return [`- No lane record of the closed implement tickets ${links.join(", ")} has a PR: line, so their PRs are missing above.`];
+  return [`- No lane record of the closed implement tickets ${links.join(", ")} has a PR: line.`];
 }
 
 function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {

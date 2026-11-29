@@ -137,18 +137,18 @@ function isParked(ticket: Ticket): boolean {
 async function dispatchedLane(ticket: Ticket, fetchDiscussion: FetchDiscussion): Promise<Lane | undefined> {
   const [owner, repo] = splitRepository(ticket.repository);
   if (!isParked(ticket)) {
-    const threadId = (await fetchDiscussion(owner, repo, ticket.number)).comments.map(locatorThread).filter(Boolean).at(-1);
+    const threadId = latestThread((await fetchDiscussion(owner, repo, ticket.number)).comments);
     return threadId ? { ticket, threadId } : undefined;
   }
   return fetchDiscussion(owner, repo, ticket.number).then(
-    ({ comments }) => ({ ticket, threadId: comments.filter((comment) => ticket.assignees.includes(comment.author)).map(locatorThread).filter(Boolean).at(-1) }),
+    ({ comments }) => ({ ticket, threadId: latestThread(comments.filter((comment) => ticket.assignees.includes(comment.author))) }),
     (error: unknown) => ({ ticket, readError: error instanceof Error ? error.message : String(error) }),
   );
 }
 
-function locatorThread(comment: Comment): string | undefined {
-  if (!isLaneRecord(comment)) return undefined;
-  return comment.body.match(/^(?:Child thread|Thread):\s*`?([a-zA-Z0-9][a-zA-Z0-9:._%-]{0,511})`?\s*$/m)?.[1];
+function latestThread(comments: Comment[]): string | undefined {
+  const record = comments.filter(isLaneRecord).at(-1);
+  return record?.body.match(/^(?:Child thread|Thread):\s*`?([a-zA-Z0-9][a-zA-Z0-9:._%-]{0,511})`?\s*$/m)?.[1];
 }
 
 function attentionFor(lane: Lane, boxes: BoxReport[], now: Date, stallMinutes: number): string | undefined {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isLaneRecord, mapRef, proseLines } from "./wayfinder.ts";
+import { mapRef, proseLines } from "./wayfinder.ts";
 
 const usage = "Usage: hedge map";
 
@@ -49,12 +49,4 @@ test("the Orchestration pack hardcodes no repository, owner, or tracker", async 
   }));
   expect(files).toContain("lib/frontier.ts");
   expect(hits.flat()).toEqual([]);
-});
-
-test("a lane record is a comment that carries the dispatch marker anywhere in its body", () => {
-  const comment = (body: string) => ({ author: "ada", body, url: "https://github.com/acme/maps/issues/2#c", createdAt: "2026-11-02T00:00:00Z" });
-  expect(isLaneRecord(comment("<!-- orchestration-wayfinder-dispatch -->\r\nTitle: implement #2: Ship\r\nPR: https://github.com/acme/app/pull/1"))).toBe(true);
-  expect(isLaneRecord(comment("Dispatched.\n<!-- orchestration-wayfinder-dispatch -->"))).toBe(true);
-  expect(isLaneRecord(comment("PR: https://github.com/acme/app/pull/1"))).toBe(false);
-  expect(isLaneRecord(comment("<!-- orchestration-wayfinder-dispatch-old -->"))).toBe(false);
 });

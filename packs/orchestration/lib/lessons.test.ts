@@ -161,6 +161,8 @@ test("hedge lessons reads a map's stack PRs from the PR: lines of every lane rec
         "acme/maps#3": { body: "", comments: [
           ticketComment(3, `${marker}\n\nRuntime: T3 Code\nChild thread: thread:delegated-task:abc\nTitle: research #3: Read the old flow\nPR: https://github.com/acme/app/pull/12`, "bob"),
           ticketComment(3, `${marker}\nTitle: research #3: Read the old flow\nPR: https://github.com/acme/app/pull/10`),
+          ticketComment(3, `A lane record looks like this:\n\n\`\`\`\n${marker}\nTitle: implement #3: Ship\nPR: https://github.com/acme/app/pull/86\n\`\`\``),
+          ticketComment(3, `Each record starts with \`${marker}\`.\nPR: https://github.com/acme/app/pull/85`),
         ] },
         "acme/maps#4": { body: "", comments: [ticketComment(4, [
           marker,
@@ -173,6 +175,11 @@ test("hedge lessons reads a map's stack PRs from the PR: lines of every lane rec
           "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
           "pr: https://github.com/acme/app/pull/88",
           "Draft PR: https://github.com/acme/app/pull/87",
+          "PR: https://github.com/acme/app/pull/12345678901",
+          "```",
+          "PR: https://github.com/acme/app/pull/84",
+          "PR: not a link",
+          "```",
         ].join("\n"))] },
         "acme/maps#5": { body: "", comments: [ticketComment(5, `${marker}\nChild thread: thread:delegated-task:def\nTitle: implement #5: Ship the queue`)] },
       },
@@ -182,11 +189,12 @@ test("hedge lessons reads a map's stack PRs from the PR: lines of every lane rec
   const record = `https://github.com/${repository}/issues/4#c4`;
   expect(lines.join("\n").split("\n").slice(2)).toEqual([
     ...signals("this-box", log),
-    `- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a PR: line, so their PRs are missing above.`,
+    `- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a PR: line.`,
   ]);
   const skipped = [
     "PR: https://github.com/acme/app/pull/95, head abcdef1, draft", "PR: acme/app#94", "PR:  https://github.com/acme/app/pull/93", "PR: https://github.com/../app/pull/92",
     "PR: https://github.com/acme/./pull/91", "PR: https://github.com/acme/app/pull/90/files", "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
+    "PR: https://github.com/acme/app/pull/12345678901",
   ];
   expect(warnings).toEqual(skipped.map((line) => `Skipped "${line}" in the lane record ${record}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`));
 });

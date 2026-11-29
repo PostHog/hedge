@@ -249,17 +249,21 @@ test("a parked ticket trusts only a lane record its assignee wrote", async () =>
   expect(output).toBe("Lanes of acme/maps#1 that need attention:\n  #2 task parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.");
 });
 
-test("a lane record that holds only the marker, a Title: line and PR: lines names no lane", async () => {
-  const t3 = await stub({ shell: { projects: [], threads: [] } });
+test("a later lane record that holds only the marker, a Title: line and PR: lines ends the lane an earlier record named", async () => {
+  const t3 = await stub(fixture);
   const laneTickets: Ticket[] = [{ number: 2 }, { number: 3, labels: ["wayfinder:implement", "wayfinder:awaiting-human"] }];
   const laneMap = { ...map, childCount: laneTickets.length, children: laneTickets.map(issue) };
-  const record = (number: number) => `<!-- orchestration-wayfinder-dispatch -->\r\n\r\nTitle: implement #${number}: Install the new build\r\nPR: https://github.com/acme/app/pull/${number}\r\n`;
+  const earlier: Record<number, string> = { 2: "mcp:local-lane", 3: "mcp:linked-finished" };
+  const comment = (number: number, body: string, minutes: number) => ({ author: "someone", body, url: `https://github.com/acme/maps/issues/${number}#c${minutes}`, createdAt: minutesAgo(minutes) });
   const lines: string[] = [];
 
   await runLanes(["acme/maps#1"], {
     home: t3.home, host: "this-box", now, print: (line) => lines.push(line),
     fetchIssue: async (_owner, _repo, number) => (number === 1 ? laneMap : issue(laneTickets.find((ticket) => ticket.number === number)!)),
-    fetchDiscussion: async (_owner, _repo, number) => ({ body: "", comments: [{ author: "someone", body: record(number), url: `https://github.com/acme/maps/issues/${number}#c`, createdAt: minutesAgo(5) }] }),
+    fetchDiscussion: async (_owner, _repo, number) => ({ body: "", comments: [
+      comment(number, `<!-- orchestration-wayfinder-dispatch -->\nRuntime: T3 Code\nChild thread: ${earlier[number]}\nTitle: implement #${number}: Install the new build`, 50),
+      comment(number, `<!-- orchestration-wayfinder-dispatch -->\r\n\r\nTitle: implement #${number}: Install the new build\r\nPR: https://github.com/acme/app/pull/${number}\r\n`, 5),
+    ] }),
   });
 
   expect(lines.join("\n")).toBe("Lanes of acme/maps#1 that need attention:\n  #3 implement parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.");
