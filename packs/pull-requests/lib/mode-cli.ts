@@ -66,7 +66,7 @@ async function checked(context: ModeContext, thread: string | undefined, reposit
 async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
   const resolved = await checked(context, parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID, parsed.options.get("--repo") ?? checkoutRepository(context));
-  const holds = resolved.holds.map((hold) => `\nheld by ${hold.name}: ${hold.why}`).join("");
+  const holds = resolved.holds.map((hold) => `\nheld by ${hold.name}: ${hold.why}${hold.step ? `: ${hold.step}` : ""}`).join("");
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nlabel: ${modeLabel(resolved.mode)}${holds}`);
   return 0;
 }

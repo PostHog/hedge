@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, settings } from "./proof-testing.ts";
+import { supervise, cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, settings } from "./proof-testing.ts";
 import { riskCalloutOf, tierOf } from "./decision-ledger.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -96,6 +96,7 @@ test("once the mechanical gate passes, the other family's judge weighs the evide
 
 test("a judge that keeps failing goes to the arbiter, and only the user's accepted judge gap on HEAD lets the gate pass", async () => {
   const pr = await checkout();
+  supervise(pr);
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -133,9 +134,12 @@ test("on a graded PR the agent's own judge decision accepts a judge gap on HEAD,
   expect((await pr.hedge("gate")).output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why>, then grade the PR with merge-risk before you decide it: an agent never decides on an ungraded PR");
   await expect(decide()).rejects.toThrow("example/product#42 is ungraded");
   pr.pullRequestState({ body: graded("critical") });
-  const supervised = (await pr.hedge("gate")).output;
-  expect(supervised).toContain("decide it with hedge decision record --mark 🤖 --class proof-gap --kind judge --pr example/product#42");
-  expect(supervised).toContain("only when the user let you decide judge gaps; otherwise ask the user");
+  const critical = (await pr.hedge("gate")).output;
+  expect(critical).toContain("decide it with hedge decision record --mark 🤖 --class proof-gap --kind judge --pr example/product#42 --question <q> --answer <a> --rejected <option> --reason <why>\n");
+  supervise(pr);
+  expect((await pr.hedge("gate")).output).toContain("record hedge proof gap --kind judge --reason <why> and ask the user: Hedge lets no agent decide it alone here, and hedge mode show names the hold");
+  await expect(decide()).rejects.toThrow("in mode supervised the user decides every ask, so an agent records none alone");
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": "auto" });
   const early = /\[(d-[0-9a-f]+)\]/.exec((await decide()).output)![1];
 
   pr.clock.now = new Date("2026-10-25T13:00:00Z");
@@ -257,6 +261,7 @@ test("without a replacement command, the judge runs the reviewer's row of the mo
 test("after the free judge failures, only an exact CONTINUE from the arbiter keeps the agent trying; no verdict goes to the user", async () => {
   for (const arbiter of ["cat >/dev/null; exit 97", "cat >/dev/null; echo 'CONTINUE is unsafe; ESCALATE instead.'"]) {
     const pr = await checkout();
+    supervise(pr);
     await pr.commit("feature.txt", "greet new members\n");
     await reviewHead(pr);
     await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -574,6 +579,7 @@ const gateAfterResponse = async (pr: Checkout, response: string) => {
 
 test("an agent that follows the judge's escalation steps in order gets the judge gap accepted by one answer", async () => {
   const pr = await checkout();
+  supervise(pr);
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -803,6 +809,7 @@ test("the judge reads the body the gate first read and saved its pass for, even 
 
 test("judge failures cached before the merge-risk skill was installed still count for the arbiter", async () => {
   const pr = await checkout();
+  supervise(pr);
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");

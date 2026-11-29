@@ -6,7 +6,7 @@ export const snapshotFile = (home: string) => join(home, ".local/state/hedge/set
 const usage = "usage: hedge settings-snapshot [--check]";
 const privateMode = 0o600;
 
-const snapshotText = (settings: Record<string, unknown>) => `${JSON.stringify(settings, null, 2)}\n`;
+export const snapshotText = (settings: Record<string, unknown>) => `${JSON.stringify(settings, null, 2)}\n`;
 
 export const snapshotCurrent = async (home: string, settings: Record<string, unknown>) => await readPrivate(snapshotFile(home)) === snapshotText(settings);
 

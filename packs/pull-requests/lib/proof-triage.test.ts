@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { armOf } from "./proof-triage.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, settings, type Checkout } from "./proof-testing.ts";
+import { supervise, answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -184,6 +184,7 @@ async function readAgain(pr: Checkout, answered: string, ...args: string[]) {
 
 test("with triage on, a treated pull request on the standard path gets a hard budget of two reads, which --agent cannot pass and the user's --override can", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
+  supervise(pr);
 
   expect(await firstLine(pr, "--single")).toMatchObject({ round: 1, budget: 2, triage: { arm: "treated", path: "standard" } });
   expect(roundRecord(pr, "1")).toMatchObject({ budget: 2, triage: { path: "standard" } });
@@ -192,7 +193,7 @@ test("with triage on, a treated pull request on the standard path gets a hard bu
 
   await expect(readAgain(pr, "final-1")).rejects.toThrow("The review budget of 2 reviews is spent");
   const third = ["review", "--scope", "final", "--base", await latestReviewed(pr)];
-  await expect(pr.hedge(...third, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge(...third, "--agent", "One more read checks the last fix.")).rejects.toThrow("in mode supervised the user decides every ask, so an agent records none alone");
   pr.choose("Run one more round");
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
 });

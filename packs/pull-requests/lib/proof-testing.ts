@@ -21,7 +21,7 @@ export function fixture(prefix: string) {
   return directory;
 }
 
-export const settings = { "pull-requests.receiptHeading": "Testing", "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
+export const settings = { "pull-requests.mode": "auto", "pull-requests.receiptHeading": "Testing", "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
 export const lookup = { role: "lookup", work: "Find files", provider: "claude", model: "lookup-model", effort: "medium" };
 export const models = [lookup, { role: "review", work: "Review Claude's code", provider: "codex", model: "review-model", effort: "high" }, { role: "review-codex", work: "Review Codex's code", provider: "claude", model: "review-codex-model", effort: "high" }];
 
@@ -267,6 +267,8 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
+
+export const supervise = (pr: Checkout) => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS ?? "{}"), "pull-requests.mode": "supervised" }); };
 
 export type ThreadComment = { by: string; app?: boolean; url: string; thumbsUp?: string[] };
 export type ReviewThread = { path: string; line: number; comments: ThreadComment[]; resolved?: boolean };

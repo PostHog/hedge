@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, ledgerDecisions, reviewHead } from "./proof-testing.ts";
+import { supervise, checkout, cleanFixtures, ledgerDecisions, reviewHead } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -136,6 +136,7 @@ test("a standing order is the user's \"Merge on your own\" on a card that names 
 
 test("a gate run that throws after a pass at the same head is shared, so another machine's merge gate refuses the merge", async () => {
   const pr = await checkout();
+  supervise(pr);
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
@@ -226,6 +227,7 @@ test("a pass another machine shares after --wait starts but before it reads CI a
 
 test("while --wait waits for CI at a head that passed before, another machine's merge gate refuses the merge until the wait ends in a pass", async () => {
   const pr = await checkout();
+  supervise(pr);
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");

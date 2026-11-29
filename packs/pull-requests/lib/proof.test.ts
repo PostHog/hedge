@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
 
-import { cleanFixtures, fixture, settings, lookup, checkout, reviewHead, finishRound, recordingModel, markPanel, graded, acceptGap, ledgerDecisions } from "./proof-testing.ts";
+import { supervise, cleanFixtures, fixture, settings, lookup, checkout, reviewHead, finishRound, recordingModel, markPanel, graded, acceptGap, ledgerDecisions } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -352,6 +352,7 @@ test("an agent answers an arbiter escalation itself with --agent on a graded PR,
 test("at the review budget hedge asks nothing for a fixes round, --agent cannot pass it, and only the user's --override runs it", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
+  supervise(pr);
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   const reviewed = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
@@ -369,7 +370,7 @@ test("at the review budget hedge asks nothing for a fixes round, --agent cannot 
   const refusal = pr.hedge(...fourth);
   await expect(refusal).rejects.toThrow("The review budget of 3 reviews is spent. hedge proof asks nothing more. For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body");
   await expect(pr.hedge(...fourth)).rejects.not.toThrow("question tool");
-  await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 3 reviews is spent");
+  await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("in mode supervised the user decides every ask, so an agent records none alone");
   expect(ledgerDecisions(pr)).toEqual([]);
   pr.choose("Run one more round");
   expect((await pr.hedge(...fourth, "--override", `2026-11-14 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);

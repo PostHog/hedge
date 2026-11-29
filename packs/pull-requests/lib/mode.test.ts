@@ -243,7 +243,8 @@ describe("hedge mode", () => {
       if (machine === "open") chmodSync(join(run.home, ".local/state/hedge/settings.json"), 0o644);
       await modeCommand(["show", "--thread", "side-fix", "--repo", "own/tools"], run);
       expect(printed.at(-1)).toStartWith("Mode: Supervised");
-      expect(printed.at(-1)).toContain(machine === "missing" ? "held by settings: this machine has no applied settings: run hedge apply" : "held by settings: the profile's settings changed since the last hedge apply: run hedge apply");
+      const why = { missing: "this machine has no applied settings", stale: "the profile's settings changed since the last hedge apply", open: "the applied settings could not be read (its file is not private to you)" }[machine];
+      expect(printed.at(-1)).toContain(`held by settings: ${why}: run hedge apply; hedge update runs it after it moves the engine, so run it yourself when that apply failed`);
     }
   });
 

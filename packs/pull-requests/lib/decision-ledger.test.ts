@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, hubAt, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
+import { supervise, acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, hubAt, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -37,6 +37,7 @@ test("a gap reason recorded again after the user's acceptance leaves the gap acc
 
 test("an agent never accepts a panel gap: record refuses it, and the gate lapses one already in the ledger", async () => {
   const pr = await checkout();
+  supervise(pr);
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
   await pr.hedge("require", "--none", "--reason", "docs only");
@@ -202,20 +203,24 @@ test("an unreachable hub fails the gate closed with exit 3, and a record says it
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: hub hedge-hub unreachable over SSH");
 });
 
-test("the merge-risk tier at HEAD limits the agent: none on an ungraded PR, process only on a critical one", async () => {
+test("in mode supervised the agent records no gap alone, and the gate lapses an agent's acceptance by the tier, then by the mode", async () => {
   const pr = await checkout();
   await owing(pr, "prod-shape");
   await expect(agent(pr, "prod-shape")).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR");
-  pr.pullRequestState({ body: graded("critical") });
-  await expect(agent(pr, "prod-shape")).rejects.toThrow("example/product#42 is critical at HEAD: an agent decides only process there");
-  expect((await agent(pr, "post-deploy-watch")).code).toBe(0);
   pr.pullRequestState({ body: graded("non-critical") });
   const id = idIn((await agent(pr, "prod-shape")).output);
   const accepted = await pr.hedge("gate");
   expect(accepted.code).toBe(0);
   expect(lineOf(accepted.output, "prod-shape:")).toContain(`accepted by 🤖 decision ${id} (Accept it)`);
 
+  supervise(pr);
+  for (const kind of ["prod-shape", "post-deploy-watch"]) await expect(agent(pr, kind)).rejects.toThrow("in mode supervised the user decides every ask, so an agent records none alone");
+  const supervised = await pr.hedge("gate");
+  expect(supervised.code).toBe(3);
+  expect(lineOf(supervised.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: in mode supervised the user decides every ask, so an agent records none alone)`);
+
   pr.pullRequestState({ body: graded("critical") });
+  await expect(agent(pr, "prod-shape")).rejects.toThrow("example/product#42 is critical at HEAD: an agent decides only process there");
   const critical = await pr.hedge("gate");
   expect(critical.code).toBe(3);
   expect(lineOf(critical.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: critical head)`);
@@ -646,6 +651,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const voided = idIn((await agent(pr, "ui-walk")).output);
   await pr.decide("void", voided, "--reason", "HEAD now changes the UI");
   pr.pullRequestState({ body: graded("critical") });
+  supervise(pr);
 
   const json = await pr.hedge("gate", "--json");
   expect(json.code).toBe(1);
@@ -860,6 +866,7 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   pr.chooseGap("prod-shape", "A side PR without a sandbox", "Accept the gap", 45);
   const inThread = idIn((await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#45")).output);
   pr.pullRequestState({ number: 42, body: graded("critical (a migration)") });
+  supervise(pr);
 
   await pr.hedge("require", "--none", "--reason", "docs only", "--repo", "example/product", "--pr", "43");
   await reviewPr(pr, 43);

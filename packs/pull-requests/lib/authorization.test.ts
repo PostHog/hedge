@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { LedgerEvent, ModeGrant, Tier } from "./decision-ledger.ts";
-import { authorize, decodeReads, readsOf, type Action, type HoldName, type Reads } from "./authorization.ts";
+import type { ModeGrant, Tier } from "./decision-ledger.ts";
+import { alone, authorize, decodeReads, readsOf, type Action, type HoldName, type Reads } from "./authorization.ts";
 import { modeQuestion } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
@@ -14,12 +14,12 @@ const reads = (changes: Partial<Reads> = {}): Reads => ({ events: [], lineage: c
 const merge: Action = { kind: "merge", repository: "own/tools" };
 const decide = (tier: Tier, decisionClass: "review" | "design" | "proof-gap" = "design", kinds?: string[]): Action => ({ kind: "decide", class: decisionClass, prs: [{ repository: "own/tools", tier }], ...kinds ? { kinds } : {} });
 const holdsOf = (given: Reads, action: Action = merge) => authorize(given, action).holds.map((hold) => hold.name);
-const heardFull = { events: [grant("full")] as LedgerEvent[], answers: { conductor: [card("full")] } };
+const heardFull = { events: [grant("full")] as ModeGrant[], answers: { conductor: [card("full")] } };
 
 describe("one check answers what a thread may do", () => {
   test("a full grant the user chose on the card lets the lane merge, inherited from the thread that started it", () => {
     const answer = authorize(reads(heardFull), merge);
-    expect(answer).toEqual({ mode: "full", from: "inherited from thread conductor, granted 2026-11-27 in thread conductor", holds: [], alone: true });
+    expect(answer).toEqual({ mode: "full", from: "inherited from thread conductor, granted 2026-11-27 in thread conductor", holds: [] });
   });
 
   test("auto and supervised merge only on the user's merge word", () => {
@@ -28,7 +28,7 @@ describe("one check answers what a thread may do", () => {
   });
 
   test("a source the check cannot read is a hold by name for every action, never an allow", () => {
-    const full = { events: [grant("full")] as LedgerEvent[] };
+    const full = { events: [grant("full")] as ModeGrant[] };
     const cases: [Partial<Reads>, HoldName][] = [
       [{ events: null }, "ledger"],
       [{ ...full, answers: { conductor: null } }, "card"],
@@ -43,15 +43,15 @@ describe("one check answers what a thread may do", () => {
       for (const action of [merge, decide("non-critical"), decide("non-critical", "review")]) {
         const answer = authorize(reads(given), action);
         expect(answer.holds.map((one) => one.name)).toContain(hold);
-        expect(answer.alone).toBe(false);
+        expect(alone(answer)).toBe(false);
       }
     }
   });
 
-  test("a card that answers another grant lowers the mode, and names it only beside a hold of the action", () => {
+  test("a card that answers another grant lowers the mode and says why, without a hold of its own", () => {
     const unheard = reads({ events: [grant("full")], answers: { conductor: [card("auto")] } });
-    expect(authorize(unheard, merge)).toEqual(expect.objectContaining({ mode: "auto", holds: [expect.objectContaining({ name: "unheard" }), expect.objectContaining({ name: "merge word" })] }));
-    expect(authorize(unheard, decide("non-critical", "review"))).toEqual(expect.objectContaining({ mode: "auto", holds: [], alone: true }));
+    expect(authorize(unheard, merge)).toEqual(expect.objectContaining({ mode: "auto", from: expect.stringContaining("holds no card answer that matches it"), holds: [expect.objectContaining({ name: "merge word" })] }));
+    expect(authorize(unheard, decide("non-critical", "review"))).toEqual(expect.objectContaining({ mode: "auto", holds: [] }));
   });
 
   test("a card asked outside the thread's lineage grants nothing", () => {
@@ -70,26 +70,73 @@ describe("one check answers what a thread may do", () => {
     expect(holdsOf(full, decide("non-critical"))).toEqual([]);
     expect(holdsOf(full, decide("ungraded", "review"))).toEqual(["ungraded"]);
     expect(holdsOf(full, decide("critical", "proof-gap", ["panel"]))).toEqual([]);
-    const supervised = reads({ settings: applied({}) });
-    expect(holdsOf(supervised, decide("non-critical", "proof-gap", ["panel"]))).toEqual(["panel"]);
-    expect(authorize(supervised, decide("non-critical", "review"))).toEqual(expect.objectContaining({ holds: [], alone: false }));
-    expect(holdsOf(reads({ events: null }), decide("critical"))).toEqual(["ledger", "critical"]);
+    expect(holdsOf(reads({ events: null }), decide("critical"))).toEqual(["ledger", "critical", "supervised"]);
   });
 
   test("a decision over several PRs takes the strictest mode across their repositories", () => {
     const mixed = reads({ settings: applied({ "pull-requests.mode": "auto", "pull-requests.repoModes": "own/strict=supervised" }) });
     const across: Action = { kind: "decide", class: "proof-gap", kinds: ["prod-shape"], prs: [{ repository: "own/tools", tier: "critical", name: "own/tools#1" }, { repository: "own/strict", tier: "non-critical", name: "own/strict#2" }] };
-    expect(authorize(mixed, across)).toEqual(expect.objectContaining({ mode: "supervised", alone: false, holds: [expect.objectContaining({ name: "critical", target: "own/tools#1" })] }));
-    expect(authorize(mixed, { ...across, prs: [across.prs[0]!] })).toEqual(expect.objectContaining({ mode: "auto", holds: [], alone: true }));
+    expect(authorize(mixed, across)).toEqual(expect.objectContaining({ mode: "supervised", holds: [expect.objectContaining({ name: "critical", target: "own/tools#1" }), expect.objectContaining({ name: "supervised" })] }));
+    expect(authorize(mixed, { ...across, prs: [across.prs[0]!] })).toEqual(expect.objectContaining({ mode: "auto", holds: [] }));
   });
 
   test("reads that are absent or malformed hold every action, whatever the settings say", () => {
     const env = (authority?: unknown) => ({ HEDGE_SETTINGS: JSON.stringify({ "pull-requests.mode": "full", ...authority === undefined ? {} : { "pull-requests.authority": authority } }) });
-    expect(authorize(readsOf(env()), merge)).toEqual(expect.objectContaining({ mode: "supervised", alone: false, holds: [expect.objectContaining({ name: "reads" })] }));
+    expect(authorize(readsOf(env()), merge)).toEqual(expect.objectContaining({ mode: "supervised", holds: [expect.objectContaining({ name: "reads" })] }));
     for (const malformed of [null, [], { ...reads(), settings: ["{}"] }, { ...reads(), lineage: { threads: "lane", complete: true } }, { ...reads(), events: [{ type: "mode", mode: "boss" }] }, { ...reads(), answers: { lane: [{ id: 1 }] } }]) {
       expect(decodeReads(malformed)).toEqual({ unread: expect.stringContaining("malformed") });
       expect(authorize(readsOf(env(malformed)), decide("non-critical", "review")).holds.map((hold) => hold.name)).toEqual(["reads"]);
     }
     expect(decodeReads(JSON.parse(JSON.stringify(reads(heardFull))))).toEqual(reads(heardFull));
+  });
+
+  test("in mode supervised every agent decision holds by a named hold, a review and a non-critical gap included", () => {
+    const supervised = reads({ settings: applied({}) });
+    expect(holdsOf(supervised, decide("non-critical", "review"))).toEqual(["supervised"]);
+    expect(holdsOf(supervised, decide("non-critical", "proof-gap", ["prod-shape"]))).toEqual(["supervised"]);
+    expect(holdsOf(supervised, decide("non-critical", "proof-gap", ["panel"]))).toEqual(["panel", "supervised"]);
+  });
+
+  test("a source hold is evaluated on its own and stays under a heard grant", () => {
+    const own = { events: [grant("full", "lane")] as ModeGrant[], answers: { lane: [card("full", "lane")] } };
+    const stale = { ...applied({ "pull-requests.mode": "full" }), current: false };
+    const cases: [Partial<Reads>, HoldName[]][] = [
+      [{ ...own, settings: stale }, ["settings"]],
+      [{ ...own, settings: { applied: null, current: false } }, ["settings"]],
+      [{ ...own, settings: { applied: null, current: false, problem: "its file is not private to you" } }, ["settings"]],
+      [{ ...heardFull, settings: stale }, ["settings"]],
+      [{ events: null, settings: stale }, ["ledger", "settings"]],
+    ];
+    for (const [given, holds] of cases) {
+      for (const action of [merge, decide("non-critical"), decide("non-critical", "review")]) expect(holdsOf(reads(given), action).slice(0, holds.length)).toEqual(holds);
+      expect(authorize(reads(given), merge).mode).toBe(given.events === null ? "supervised" : "full");
+    }
+  });
+
+  test("an incomplete lineage holds only an answer that rests on inheritance", () => {
+    const cut = { threads: ["lane"], complete: false };
+    const own = reads({ lineage: cut, events: [grant("full", "lane")], answers: { lane: [card("full", "lane")] } });
+    expect(authorize(own, merge)).toEqual(expect.objectContaining({ mode: "full", holds: [] }));
+    const inherited = reads({ ...heardFull, lineage: cut });
+    expect(authorize(inherited, merge)).toEqual(expect.objectContaining({ mode: "supervised", holds: [expect.objectContaining({ name: "lineage" }), expect.objectContaining({ name: "merge word" })] }));
+  });
+
+  test("the decoder rebuilds exactly the rows the collector writes, and holds anything else", () => {
+    const { words: _, ...noWords } = grant("full");
+    const partial = [
+      { ...reads(), events: [noWords] },
+      { ...reads(), events: [{ ...grant("full"), machine: 7 }] },
+      { ...reads(), events: [{ type: "reverse", id: "d1" }] },
+      { ...reads(), answers: { conductor: [{ ...card("full"), source: "relay" }] } },
+      { ...reads(), answers: { conductor: [{ ...card("full"), at: undefined }] } },
+      { ...reads(), settings: { applied: null, current: "yes" } },
+      { ...reads(), settings: { applied: null, current: false, problem: 1 } },
+      { ...reads(), lineage: { threads: ["lane", 2], complete: true } },
+      { ...reads(), answers: [] },
+    ];
+    for (const malformed of partial) expect(decodeReads(JSON.parse(JSON.stringify(malformed)))).toEqual({ unread: expect.stringContaining("malformed") });
+    const extra = { ...reads(heardFull), events: [{ ...grant("full"), trusted: true }], answers: { conductor: [{ ...card("full"), trusted: true }] }, extra: 1 };
+    expect(decodeReads(extra)).toEqual(reads(heardFull));
+    expect(authorize(readsOf({ HEDGE_SETTINGS: "{" }), merge).holds.map((hold) => hold.name)).toEqual(["reads"]);
   });
 });

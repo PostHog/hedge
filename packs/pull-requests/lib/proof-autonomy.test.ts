@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { supervise, acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -55,6 +55,7 @@ test("on end, an escalated round on a one-way door goes to the agent like any ot
 
 test("on ask, a one-way door still asks the user about an escalated round, and a known answer waits for the budget", async () => {
   const pr = await checkout();
+  supervise(pr);
   pr.pullRequestState({ body: oneWayDoor() });
   const third = await escalatedRound(pr);
 
@@ -65,6 +66,7 @@ test("on ask, a one-way door still asks the user about an escalated round, and a
 
 test("on ask, an escalated round asks the user as before", async () => {
   const pr = await checkout();
+  supervise(pr);
   pr.pullRequestState({ body: graded("critical", "medium") });
   const third = await escalatedRound(pr);
 
@@ -213,6 +215,7 @@ test("on end, the gate counts the agent's acceptance of a panel gap and of a pro
 
 test("on ask, the agent cannot accept a panel gap", async () => {
   const pr = await checkout();
+  supervise(pr);
   pr.pullRequestState({ body: graded("non-critical") });
   await pr.commit("feature.txt", "new\n");
   await pr.hedge("gap", "--kind", "panel", "--reason", "A docs-only lane");
@@ -250,6 +253,7 @@ test("on end, the gate's first judge failure on a one-way door tells the agent t
 
 test("on ask, the gate's first judge failure on a one-way door tells the agent to ask the user", async () => {
   const pr = await checkout();
+  supervise(pr);
   pr.pullRequestState({ body: oneWayDoor() });
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
@@ -257,7 +261,7 @@ test("on ask, the gate's first judge failure on a one-way door tells the agent t
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
 
   const gate = await pr.hedge("gate");
-  expect(gate.output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and ask the user; on ask an agent never decides on a one-way door");
+  expect(gate.output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and ask the user: Hedge lets no agent decide it alone here, and hedge mode show names the hold");
   expect(gate.output).not.toContain("--mark 🤖");
 });
 
@@ -354,6 +358,7 @@ test("on end, the gap prompt follows the gate when the user accepts a gap and la
 
 test("on ask, a gap reads no merge-risk grade from GitHub", async () => {
   const pr = await checkout();
+  supervise(pr);
   pr.pullRequestState({ body: graded("non-critical"), unreadable: "stalled" });
   await pr.commit("feature.txt", "new\n");
 
