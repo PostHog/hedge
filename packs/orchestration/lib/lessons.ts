@@ -17,8 +17,8 @@ const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--ro
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
 const pullRequestLink = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/g;
-const checklistOpener = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(?:\[[^\]]*\]\()?/;
-const commitSha = /`[0-9a-f]{7,40}`|\b(?:[Cc]ommit|[Hh]ead|SHA|sha)\s+[0-9a-f]{7,40}(?![\w/])|(?<![\w/])(?:(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,39}|[0-9a-f]{40})(?![\w/])/;
+const checklistOpener = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(?:\[[^\]]*\]\(|<)?/;
+const commitAfterLink = /^\)?(?:[,:]?\s+(?:head|as|at|in|with|commit|merged|sha|is)){0,3}[,:]?\s+(?:`[0-9a-f]{7,40}`|[0-9a-f]{7,40}(?![\w/]))/i;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -77,7 +77,7 @@ function stackLinks({ body, comments }: Discussion): string[] {
 function lineStackLinks(line: string): string[] {
   const links = [...line.matchAll(pullRequestLink)];
   const opener = line.match(checklistOpener)?.[0].length;
-  return links.filter((match, index) => match.index === opener || commitSha.test(line.slice(match.index + match[0].length, links[index + 1]?.index ?? line.length)))
+  return links.filter((match) => match.index === opener || commitAfterLink.test(line.slice(match.index + match[0].length)))
     .map((match) => `${match[1]}#${match[2]}`);
 }
 

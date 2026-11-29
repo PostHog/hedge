@@ -157,7 +157,7 @@ test("hedge lessons finds a map's stack PRs in the links on its implement ticket
   expect(lines.join("\n").split("\n").slice(2)).toEqual(signals("this-box", log));
 });
 
-test("hedge lessons counts a checklist PR link only when it opens the item or a commit follows it, and a bare SHA after the word commit", async () => {
+test("hedge lessons counts a checklist PR link only when it opens the item, and any other PR link only when its commit follows it in the same clause", async () => {
   const home = await temporaryHome();
   const lines: string[] = [];
 
@@ -172,12 +172,14 @@ test("hedge lessons counts a checklist PR link only when it opens the item or a 
           "- [ ] Review https://github.com/acme/infra/pull/19 first",
           "- [ ] [acme/app#15](https://github.com/acme/app/pull/15)",
           "Merged https://github.com/acme/app/pull/14 with commit 1234567, and https://github.com/acme/infra/pull/20 in 2026",
+          "- [ ] <https://github.com/acme/app/pull/16>",
+          "Uses https://github.com/acme/infra/pull/21 for prior art. This ticket's head is `9f8e7d6`.",
         ].join("\n"), comments: [] },
       },
     }),
   });
 
-  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#13, acme/app#15, acme/app#14.");
+  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#13, acme/app#15, acme/app#14, acme/app#16.");
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {
