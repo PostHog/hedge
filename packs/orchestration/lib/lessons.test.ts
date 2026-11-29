@@ -157,7 +157,7 @@ test("hedge lessons finds a map's stack PRs in the links on its implement ticket
   expect(lines.join("\n").split("\n").slice(2)).toEqual(signals("this-box", log));
 });
 
-test("hedge lessons counts a checklist PR link only when it opens the item, and any other PR link only when its commit follows it in the same clause", async () => {
+test("hedge lessons counts a ticket's PR link only when it is the subject of its line: it opens a checklist item, or a commit follows it", async () => {
   const home = await temporaryHome();
   const lines: string[] = [];
 
@@ -180,12 +180,25 @@ test("hedge lessons counts a checklist PR link only when it opens the item, and 
           "- [x] **[Ship the queue](https://github.com/acme/app/pull/19)**",
           "PR https://github.com/acme/app/pull/20, head 1234567890123456789012345678901234567890, draft",
           "Depends on https://github.com/acme/infra/pull/23 at `9f8e7d6`, and builds on [acme/infra#24](https://github.com/acme/infra/pull/24) as `abcdef1`",
+          "Requires https://github.com/acme/infra/pull/26 at abcdef1",
+          "Reverts https://github.com/acme/infra/pull/27 merged as abcdef1",
+          "Blocked by #3 (https://github.com/acme/infra/pull/28) at abcdef1",
+          "Prior art: see https://github.com/acme/infra/pull/29 at abcdef1",
+          "Merged https://github.com/acme/app/pull/21 and https://github.com/acme/infra/pull/30 at abcdef1",
+          "PR https://github.com/acme/app/pull/22, head: 1234567, draft",
+          "Engine part: [acme/app#23](https://github.com/acme/app/pull/23), draft, head `d153438a`.",
+          "Merged: [acme/app#24](https://github.com/acme/app/pull/24), commit `d5c4315`.",
+          "[acme/app#25](https://github.com/acme/app/pull/25) merged as `04393f8`, with all checks green.",
+          "Draft pull request: [acme/app#26](https://github.com/acme/app/pull/26), head `11f5d09`.",
+          "Lane update: draft PR [acme/app#27](https://github.com/acme/app/pull/27), head `5176151b2367b8b055950fb85714d1de2b0cf4fd`.",
+          "Merged on the steer at the return (\"Merge and install\"): [acme/app#28](https://github.com/acme/app/pull/28), merge commit `5d29fd4`.",
+          "The rewrite ([acme/infra#31](https://github.com/acme/infra/pull/31)) changes nothing until head `5d29fd4` ships.",
         ].join("\n"), comments: [] },
       },
     }),
   });
 
-  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#13, acme/app#15, acme/app#14, acme/app#16, acme/app#17, acme/app#18, acme/app#19, acme/app#20.");
+  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#15, acme/app#14, acme/app#16, acme/app#17, acme/app#18, acme/app#19, acme/app#20, acme/app#22, acme/app#23, acme/app#24, acme/app#25, acme/app#26, acme/app#27, acme/app#28.");
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {

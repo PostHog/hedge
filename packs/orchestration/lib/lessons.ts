@@ -17,9 +17,9 @@ const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--ro
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
 const pullRequestLink = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/g;
-const checklistOpener = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(?:\*\*|__)?(?:\[[^\]]*\]\(<?|<)?/;
-const commitAfterLink = /^>?\)?(?:[,:]?\s+(?:head|as|at|in|with|commit|merged|sha|is)){0,3}[,:]?\s+(?:`[0-9a-f]{7,40}`|[0-9a-f]{40}(?![\w/])|(?:(?<=(?:commit|sha|head)\s+)|(?=[0-9a-f]*[a-f]))[0-9a-f]{7,39}(?![\w/]))/i;
-const dependencyCue = /\b(?:depends on|waits on|blocked by|builds on|after|needs|prior art:?)\s+(?:\[[^\]]*\]\(<?|<)?$/i;
+const lineSubject = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?(?:\*\*|__)?(?:[^[\]<>]{1,120}:\s+)?(?:(?:draft\s+)?PR:?\s+|(?:Draft|Merged|Stack):?\s+)?(?:\[[^\]]*\]\(<?|<)?$/i;
+const checkbox = /\[[ xX]\]\s/;
+const commitAfterLink = /^>?\)?(?:[,:]?\s+(?:head|as|at|in|with|commit|merge|merged|sha|is|draft|open|ready|closed)){0,3}[,:]?\s+(?:`[0-9a-f]{7,40}`|[0-9a-f]{40}(?![\w/])|(?:(?<=(?:commit|sha|head):?\s+)|(?=[0-9a-f]*[a-f]))[0-9a-f]{7,39}(?![\w/]))/i;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -76,10 +76,11 @@ function stackLinks({ body, comments }: Discussion): string[] {
 }
 
 function lineStackLinks(line: string): string[] {
-  const links = [...line.matchAll(pullRequestLink)];
-  const opener = line.match(checklistOpener)?.[0].length;
-  return links.filter((match) => match.index === opener || (!dependencyCue.test(line.slice(0, match.index)) && commitAfterLink.test(line.slice(match.index + match[0].length))))
-    .map((match) => `${match[1]}#${match[2]}`);
+  const link = line.match(new RegExp(pullRequestLink.source));
+  if (link?.index === undefined) return [];
+  const before = line.slice(0, link.index);
+  const counts = lineSubject.test(before) && (checkbox.test(before) || commitAfterLink.test(line.slice(link.index + link[0].length)));
+  return counts ? [`${link[1]}#${link[2]}`] : [];
 }
 
 function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
