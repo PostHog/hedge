@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { ledgerPath, sameThread, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
+import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { modeCommand, threadModeEnv } from "./mode-cli.ts";
 import { givenReader, modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
@@ -111,11 +111,7 @@ async function startCommands({ pr, threads }: At) {
   pr.env.HEDGE_SETTINGS = (await threadModeEnv(pr.home, { ...pr.env }, threads)).HEDGE_SETTINGS;
 }
 
-const acceptsGap = (target: Target) => (line: string) => {
-  const { decision } = JSON.parse(line) as { decision?: { mark: string; effect: string; question: string; scope: { prs: string[]; kinds: string[] } } };
-  return decision?.mark === "🤖" && decision.effect === "accept" && decision.question === gapQuestion(target) && decision.scope.prs.includes(`${target.repository}#${target.pr}`) && decision.scope.kinds.includes("prod-shape");
-};
-const recordedIn = (home: string, target: Target) => readFileSync(ledgerPath(home), "utf8").split("\n").filter(Boolean).some(acceptsGap(target)) ? "recorded" : "exit 0 without an accepted gap in the ledger";
+const recordedIn = async (home: string, target: Target) => fold(await localLedger(home).read()).some((decision) => !decision.voided && decision.mark === "🤖" && decision.effect === "accept" && decision.question === gapQuestion(target) && decision.scope.prs.includes(`${target.repository}#${target.pr}`) && decision.scope.kinds?.includes("prod-shape")) ? "recorded" : "exit 0 without an accepted gap in the ledger";
 
 async function commandsRead({ pr }: At, target = product) {
   const named = ["--repo", target.repository, "--pr", String(target.pr)];
@@ -278,28 +274,43 @@ describe("the proof and decision commands settle the grant at startup and the re
     expect(await hookReads(at)).toBe("full");
   });
 
-  test("each run of the proof and decision entry files reads the grant at its own startup: it inherits the parent's full grant through T3, and an own supervised grant that lands before the next run takes over", async () => {
+  test("each run of the proof and decision entry files reads the grant at its own startup: it inherits the parent's full grant through T3, keeps it when an own supervised grant lands during the run, and the next run takes the new grant", async () => {
     const at = await machine({ session: supervised, ...heard("full", "thread-0") });
     const stub = await startT3Stub({ shell: { projects: [], threads: [thread("thread-0"), thread("thread-1", "thread-0")] }, turnItems: { "thread-1": [] } });
     try {
       mkdirSync(join(at.pr.home, ".t3/userdata"), { recursive: true });
       copyFileSync(join(stub.home, ".t3/userdata/server-runtime.json"), join(at.pr.home, ".t3/userdata/server-runtime.json"));
-      const entry = async (file: string, ...args: string[]) => {
-        const child = Bun.spawn([process.execPath, join(import.meta.dir, "../commands", file), ...args], { cwd: at.pr.repository, env: { ...at.pr.env, HOME: at.pr.home }, stdout: "pipe", stderr: "pipe" });
+      const ledger = ledgerPath(at.pr.home);
+      const landing = join(at.pr.home, "landing");
+      mkdirSync(landing);
+      const landed = join(landing, "landed");
+      writeFileSync(join(landing, "grant.jsonl"), `${JSON.stringify(grant("supervised", "thread-1", "thread-1", later))}\n`);
+      writeFileSync(join(landing, "gh"), `#!/bin/sh\n[ -f "${landed}" ] || { cat "${join(landing, "grant.jsonl")}" >> "${ledger}"; : > "${landed}"; }\nexec "${join(at.pr.env.PATH!.split(":")[0]!, "gh")}" "$@"\n`, { mode: 0o755 });
+      const entry = async (path: string, file: string, ...args: string[]) => {
+        const child = Bun.spawn([process.execPath, join(import.meta.dir, "../commands", file), ...args], { cwd: at.pr.repository, env: { ...at.pr.env, HOME: at.pr.home, PATH: path }, stdout: "pipe", stderr: "pipe" });
         const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
         return code === 0 ? stdout.trim().split("\n").at(-1) : stderr.trim().replace(/^hedge: /, "");
       };
       const named = ["--repo", product.repository, "--pr", String(product.pr)];
-      const runs = async () => ({
-        override: await entry("proof.ts", "review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1"),
-        gap: await entry("proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason),
-        decision: await entry("decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows"),
-      });
-      const { decision, ...inherited } = await runs();
-      expect({ ...inherited, ledger: recordedIn(at.pr.home, product) }).toEqual({ override: overrideRefused, gap: decideGap(product), ledger: "recorded" });
-      expect(decision).toMatch(/\[d-[0-9a-f]+\]/);
-      appendFileSync(ledgerPath(at.pr.home), `${JSON.stringify(grant("supervised", "thread-1", "thread-1", "2026-10-25T09:00:00.000Z"))}\n`);
-      expect(await runs()).toEqual({ override: overrideUnheard, gap: askGap(product), decision: criticalRefused(product) });
+      const calls: [string, ...string[]][] = [
+        ["proof.ts", "review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1"],
+        ["proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason],
+        ["decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows"],
+      ];
+      const run = async (path: string, [file, ...args]: [string, ...string[]]) => {
+        const before = readFileSync(ledger, "utf8");
+        rmSync(landed, { force: true });
+        const answer = await entry(path, file, ...args);
+        const recorded = await recordedIn(at.pr.home, product);
+        const grantLanded = existsSync(landed);
+        writeFileSync(ledger, before);
+        return file === "decision.ts" ? { grantLanded, recorded } : { grantLanded, answer };
+      };
+      const runs = async (path: string) => Promise.all(calls.map((call) => run(path, call)));
+      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: overrideRefused }, { grantLanded: false, answer: decideGap(product) }, { grantLanded: false, recorded: "recorded" }]);
+      expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: overrideRefused }, { grantLanded: true, answer: decideGap(product) }, { grantLanded: true, recorded: "recorded" }]);
+      appendFileSync(ledger, readFileSync(join(landing, "grant.jsonl")));
+      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: overrideUnheard }, { grantLanded: false, answer: askGap(product) }, { grantLanded: false, recorded: "exit 0 without an accepted gap in the ledger" }]);
     } finally { await stub.stop(); }
   });
 
