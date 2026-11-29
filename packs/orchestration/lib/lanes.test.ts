@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { startT3Stub, ToolRefusal, type T3Fixture, type T3Stub } from "../../base/lib/t3/testing.ts";
 import { linkedEnvironment, linkedItem, linkedThread, linkedTools, minutesAgo, now, shellThread } from "./testing.ts";
-import { needsHuman, readLaneAttention, runLanes } from "./lanes.ts";
+import { needsHuman, runLanes } from "./lanes.ts";
 import type { Discussion, IssueNode } from "./wayfinder.ts";
 
 const command = join(import.meta.dir, "..", "commands", "lanes.ts");
@@ -88,7 +88,7 @@ const expected = (host: string) => [
   "  #10 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. Thread mcp:linked-finished on devbox-2.",
   "  #12 implement parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool.",
   "  #13 task parked: waits on the human, and its thread is archived or deleted. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor. Thread mcp:linked-archived on devbox-2.",
-  "  #14 task blocked: waits on an approval or an answer nobody sees in thread mcp:linked-waiting. Thread mcp:linked-waiting on devbox-2.",
+  "  #14 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. It also waits on an approval or an answer nobody sees in thread mcp:linked-waiting. Thread mcp:linked-waiting on devbox-2.",
   "  #15 task parked: waits on the human, and no box has its thread mcp:nowhere. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.",
 ];
 
@@ -182,21 +182,33 @@ test("hedge lanes refuses a bad map or stall, and says when no lane needs attent
 });
 
 test("a parked lane still prints when T3 does not answer, with the thread its lane record names", async () => {
+  const t3 = await stub({ shell: { projects: [], threads: [] } });
+  await t3.stop();
   const parkedTickets: Ticket[] = [{ number: 2, thread: "mcp:parked", labels: ["wayfinder:task", "wayfinder:awaiting-human"] }, { number: 3, thread: "mcp:working" }];
   const laneMap = { ...map, childCount: parkedTickets.length, children: parkedTickets.map(issue) };
-  const report = await readLaneAttention(
-    { owner: "acme", repo: "maps", number: 1 },
-    async (_owner, _repo, number) => (number === 1 ? laneMap : issue(parkedTickets.find((ticket) => ticket.number === number)!)),
-    async (_owner, _repo, number) => discussion(parkedTickets.find((ticket) => ticket.number === number)!),
-    async () => { throw new Error("connection refused"); },
-    now, 30,
-  );
+  const lines: string[] = [];
 
-  expect(report).toEqual({ attention: true, text: [
+  const code = await runLanes(["acme/maps#1"], {
+    home: t3.home, host: "this-box", now, print: (line) => lines.push(line),
+    fetchIssue: async (_owner, _repo, number) => (number === 1 ? laneMap : issue(parkedTickets.find((ticket) => ticket.number === number)!)),
+    fetchDiscussion: async (_owner, _repo, number) => discussion(parkedTickets.find((ticket) => ticket.number === number)!),
+  });
+
+  expect(code).toBe(1);
+  expect(lines.join("\n").split("\n").slice(0, 2)).toEqual([
     "Lanes of acme/maps#1 that need attention:",
-    "  #2 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. Thread mcp:parked.",
-    "T3 on this machine did not answer: connection refused",
-  ].join("\n") });
+    "  #2 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread once T3 shows it. Thread mcp:parked.",
+  ]);
+  expect(lines.join("\n").split("\n")).toHaveLength(3);
+});
+
+test("a parked lane whose subthread waits on an approval keeps its park question", async () => {
+  const { output } = await laneReport({ shell: { projects: [], threads: [] }, links: [linkedEnvironment], tools: linkedTools([
+    linkedThread("mcp:parked", { status: "completed", items: [linkedItem("assistant_message", "NEEDS_HUMAN: pick a region")] }),
+    linkedThread("mcp:parked-child", { status: "waiting", parentThreadId: "mcp:parked", pendingRequestCount: 1 }),
+  ]) }, [{ number: 2, thread: "mcp:parked", labels: ["wayfinder:task", "wayfinder:awaiting-human"] }]);
+
+  expect(output).toBe("Lanes of acme/maps#1 that need attention:\n  #2 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. It also waits on an approval or an answer nobody sees in thread mcp:parked-child. Thread mcp:parked on devbox-2.");
 });
 
 test("only the last line of a lane's final message asks for the human", () => {

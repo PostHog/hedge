@@ -149,7 +149,7 @@ function locatorThread(comment: Comment): string | undefined {
 
 function attentionFor(lane: Lane, boxes: BoxReport[], now: Date, stallMinutes: number): string | undefined {
   const found = boxes.flatMap((box) => (box.threads ?? []).filter((thread) => thread.id === lane.threadId).map((thread) => ({ box, thread })))[0];
-  if (isParked(lane.ticket) && !found?.thread.waitingIn) return parkedFinding(lane.threadId, found, boxes.some((box) => box.error));
+  if (isParked(lane.ticket)) return parkedFinding(lane.threadId, found, boxes.some((box) => box.error));
   const orphaned = "Reconcile the ticket as an orphaned lane.";
   if (!found) return boxes.some((box) => box.error) ? undefined : `gone: no box has its thread ${lane.threadId}. ${orphaned}`;
   const { box, thread } = found;
@@ -173,9 +173,11 @@ function parkedFinding(threadId: string | undefined, found: { box: BoxReport; th
   const successor = "then reconcile the ticket as an orphaned lane and give the answer to its successor";
   if (!threadId) return `parked: waits on the human, and no lane record names its thread. ${ask}.`;
   if (!found && !someBoxSilent) return `parked: waits on the human, and no box has its thread ${threadId}. ${ask}, ${successor}.`;
-  const where = `Thread ${threadId}${found ? ` on ${found.box.host}` : ""}.`;
-  if (found?.thread.gone) return `parked: waits on the human, and its thread is archived or deleted. ${ask}, ${successor}. ${where}`;
-  return `parked: waits on the human. ${ask}, then send the answer to its thread. ${where}`;
+  if (!found) return `parked: waits on the human. ${ask}, then send the answer to its thread once T3 shows it. Thread ${threadId}.`;
+  const where = `Thread ${threadId} on ${found.box.host}.`;
+  if (found.thread.gone) return `parked: waits on the human, and its thread is archived or deleted. ${ask}, ${successor}. ${where}`;
+  const blocked = found.thread.waitingIn ? ` It also waits on an approval or an answer nobody sees in thread ${found.thread.waitingIn}.` : "";
+  return `parked: waits on the human. ${ask}, then send the answer to its thread.${blocked} ${where}`;
 }
 
 export async function runLanes(args: string[], io: LanesIo): Promise<number> {
@@ -184,7 +186,7 @@ export async function runLanes(args: string[], io: LanesIo): Promise<number> {
   const ref = mapRef(map, usage);
   const readBoxes: ReadBoxes = (threadIds) => withT3Session(async (client) => readEachMachine(
     await readMachines(client, io.host),
-    async () => ({ threads: await readLaneThreads(client, threadIds) }),
+    async () => readLaneThreads(client, threadIds).then((threads) => ({ threads }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })),
     async (environmentId) => ({ threads: await readLinkedLaneThreads(client, environmentId, threadIds) }),
   ), { home: io.home, ...io.session });
   const report = await readLaneAttention(ref, io.fetchIssue ?? fetchIssueFromGitHub, io.fetchDiscussion ?? fetchDiscussionFromGitHub, readBoxes, io.now, Number(minutes ?? defaultStallMinutes));
