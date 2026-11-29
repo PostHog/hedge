@@ -10,7 +10,7 @@ export {
 } from "./environments.ts";
 export {
   findThread, isWaiting, lastActivityAt, matchThread, questionCard, readSnapshots, readLinkedThreadWords, readThread, readThreadWords, readTurnItems, sendMessage, sendModes,
-  type PullRequestWatch, type SendMode, type SentMessage, type ShellProject, type ShellPullRequest, type ShellSnapshot, type ShellThread, type ThreadWord, type TurnItem,
+  type PullRequestWatch, type SendMode, type SentMessage, type ShellIssue, type ShellProject, type ShellPullRequest, type ShellSnapshot, type ShellThread, type ThreadWord, type TurnItem,
 } from "./threads.ts";
 export { launchScratchThread, UnansweredLaunch, type ThreadLaunch } from "./launch.ts";
 export { t3Threads, threadUrl } from "./start.ts";
