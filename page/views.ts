@@ -12,7 +12,7 @@ export type Route = { path: string; html: string };
 
 export type Assets = { script: string; styles: string };
 
-type Frame = { root: string; title: string; description: string; current?: "packs" | "learn"; body: string; data?: unknown };
+export type Frame = { root: string; title: string; description: string; current?: "packs" | "learn"; body: string; data?: unknown };
 
 const pitch = [
   { head: "Always on.", line: "Agents keep working when you close your Mac or go to sleep." },
@@ -21,7 +21,15 @@ const pitch = [
   { head: "Grows with your work.", line: "Add a node when you need more agents at once." },
 ];
 
-export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = []): Route[] {
+export type PrototypeKit = {
+  data: PageData;
+  frame(frame: Frame): string;
+  image(root: string, art: Art, eager?: boolean): string;
+  stage(root: string, art: Art, tone: Tone, eager?: boolean): string;
+  promptCard(id: string, title: string, text: string, steps?: string): string;
+};
+
+export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = [], prototype?: (kit: PrototypeKit) => Route[]): Route[] {
   const repoUrl = `https://github.com/${data.engineRepo}`;
   const packOf = (name: string) => data.packs.find((pack) => pack.name === name)!;
   const roleOf = (pack: PagePack): Role => packCast[pack.name] ?? teamRole(pack.summary);
@@ -333,5 +341,6 @@ ${add}`;
   };
 
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];
-  return [{ path: "index.html", html: landing() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), ...learn];
+  const prototypes = prototype ? prototype({ data, frame, image, stage, promptCard }) : [];
+  return [{ path: "index.html", html: landing() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), ...learn, ...prototypes];
 }

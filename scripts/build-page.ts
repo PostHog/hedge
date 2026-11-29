@@ -6,6 +6,7 @@ import { captions, isBuilt, type BuiltLesson } from "../page/lessons.ts";
 import type { PageData, PagePack } from "../page/model.ts";
 import { knownNames, lessonProblems, loadLessons, loadVoice } from "./lessons.ts";
 import { site, type ArtSizes } from "../page/views.ts";
+import { macFirstRunPrototype } from "../page/prototype-mac-first-run.ts";
 import { engineSettings, loadPacks } from "../src/pack/manifest.ts";
 import type { Audience, LoadedPack, Need, PackManifest, Preset } from "../src/pack/types.ts";
 import { engineRepo, needsHubPacks } from "../src/setup/defaults.ts";
@@ -124,7 +125,7 @@ export async function buildSite(options: SiteOptions): Promise<SiteFiles> {
   const sizes: ArtSizes = Object.fromEntries(art.filter(([file]) => file.endsWith(".png")).map(([file, bytes]) => [file, pngSize(bytes)]));
   const script = await bundle.outputs[0]!.text();
   const styles = await Bun.file(join(engineRoot, "page/style.css")).text();
-  const routes = site(data, sizes, { script, styles }, lessons);
+  const routes = site(data, sizes, { script, styles }, lessons, process.env.HEDGE_PROTOTYPE === "1" ? macFirstRunPrototype : undefined);
   const used = (folder: string, file: string) => routes.some((route) => route.html.includes(`assets/${folder}/${file}"`));
   const shown = art.filter(([file]) => used("art", file));
   const videos = await Promise.all(videoFiles().filter((file) => used("video", file)).map(async (file) => [file, await Bun.file(join(videoDir, file)).bytes()] as const));
