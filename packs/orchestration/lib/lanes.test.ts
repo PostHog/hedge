@@ -202,6 +202,22 @@ test("a parked lane still prints when T3 does not answer, with the thread its la
   expect(lines.join("\n").split("\n")).toHaveLength(3);
 });
 
+test("a parked lane on a linked machine keeps its thread and host when the local snapshot fails", async () => {
+  const { code, output } = await laneReport({
+    shell: { projects: [], threads: [] }, links: [linkedEnvironment],
+    loseAnswer: (tag) => tag === "orchestration.getArchivedShellSnapshot",
+    tools: linkedTools([linkedThread("mcp:parked", { status: "completed", items: [linkedItem("assistant_message", "NEEDS_HUMAN: pick a region")] })]),
+  }, [{ number: 2, thread: "mcp:parked", labels: ["wayfinder:task", "wayfinder:awaiting-human"] }]);
+
+  const lines = output.split("\n");
+  expect(lines.slice(0, 2)).toEqual([
+    "Lanes of acme/maps#1 that need attention:",
+    "  #2 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. Thread mcp:parked on devbox-2.",
+  ]);
+  expect(lines.slice(2)).toEqual(["this-box did not answer: T3 closed the connection"]);
+  expect(code).toBe(1);
+});
+
 test("a parked lane whose subthread waits on an approval keeps its park question", async () => {
   const { output } = await laneReport({ shell: { projects: [], threads: [] }, links: [linkedEnvironment], tools: linkedTools([
     linkedThread("mcp:parked", { status: "completed", items: [linkedItem("assistant_message", "NEEDS_HUMAN: pick a region")] }),

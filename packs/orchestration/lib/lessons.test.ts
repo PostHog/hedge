@@ -157,6 +157,29 @@ test("hedge lessons finds a map's stack PRs in the links on its implement ticket
   expect(lines.join("\n").split("\n").slice(2)).toEqual(signals("this-box", log));
 });
 
+test("hedge lessons counts a checklist PR link only when it opens the item or a commit follows it, and a bare SHA after the word commit", async () => {
+  const home = await temporaryHome();
+  const lines: string[] = [];
+
+  await runLessons(["acme/maps#1"], {
+    ...io(home, lines),
+    ...fixtureFetchers({
+      issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [issueNode(repository, 2, { labels: ["wayfinder:implement"] })] })],
+      discussions: {
+        "acme/maps#1": { body: "No board.", comments: [] },
+        "acme/maps#2": { body: [
+          "- [x] After https://github.com/acme/infra/pull/18, merged https://github.com/acme/app/pull/13 at 9f8e7d6",
+          "- [ ] Review https://github.com/acme/infra/pull/19 first",
+          "- [ ] [acme/app#15](https://github.com/acme/app/pull/15)",
+          "Merged https://github.com/acme/app/pull/14 with commit 1234567, and https://github.com/acme/infra/pull/20 in 2026",
+        ].join("\n"), comments: [] },
+      },
+    }),
+  });
+
+  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#13, acme/app#15, acme/app#14.");
+});
+
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {
   const home = await temporaryHome();
   const log = await writeLedger(home);

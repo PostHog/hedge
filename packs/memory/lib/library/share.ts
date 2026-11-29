@@ -41,7 +41,7 @@ export function routerPrompt(owner: string, note: SharedNote, candidates: Candid
   const list = candidates.map((thread, index) => {
     const prs = thread.pullRequests.map((url) => url.replace("https://github.com/", "")).join(", ");
     const issues = thread.issues.map(({ url, title }) => `${issueKey(url)} ${oneLine(title)}`).join(", ");
-    return `[${index}] ${thread.title} (${thread.status}${thread.branch ? `, branch ${thread.branch}` : ""}${prs ? `, PRs ${prs}` : ""}${issues ? `, issues ${issues}` : ""})`;
+    return `[${index}] ${oneLine(thread.title)} (${thread.status}${thread.branch ? `, branch ${thread.branch}` : ""}${prs ? `, PRs ${prs}` : ""}${issues ? `, issues ${issues}` : ""})`;
   }).join("\n");
   const before = sentBefore.length
     ? `\nThese threads already got this note's earlier version. Send them only facts that are new in the note, and nothing when nothing new matters to them:\n${sentBefore.map((route) => `- ${route.title}: ${route.message.replace(/\s+/g, " ").slice(0, 600)}`).join("\n")}\n`
