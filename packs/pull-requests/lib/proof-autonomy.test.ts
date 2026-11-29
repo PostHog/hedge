@@ -142,6 +142,18 @@ test("in mode full, the council decides a read the arbiter escalates past the ag
   expect((await pr.decide("list", "--class", "review")).output).toContain("Council: Round 1 scored 9, 9, 10: run one more read.");
 });
 
+test("in mode full, the council counts only on the arbiter's escalation, and an ungraded PR still refuses the user's --override", async () => {
+  const { pr, refusal } = await readsPastTheBudget("full");
+
+  pr.env.HEDGE_REVIEW_ARBITER = "exit 1";
+  const unavailable = await refusal("--agent", "The last fix changed the greeting.", "--council", "Round 1 scored 9, 9, 9: run it.");
+  expect(unavailable).toContain("the review arbiter lets no other run: it gave no verdict");
+  expect(unavailable).not.toContain("council");
+
+  pr.pullRequestState({ body: "No callout." });
+  expect(await refusal("--override", '2026-11-29 "Run one more round"')).toContain("In mode full the user is not asked about review rounds, so --override counts nothing here.");
+});
+
 test("in mode auto, the council does not count, and an escalated read past the agent's three stays refused", async () => {
   const { refusal } = await readsPastTheBudget("auto");
 

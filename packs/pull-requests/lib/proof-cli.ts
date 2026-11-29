@@ -1137,7 +1137,8 @@ function roundOption(options: Map<string, string>) {
 
 async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ arbiter: Arbiter; autonomy: () => Autonomy; councilDecides: () => boolean; council?: string; limits: { free: number; ceiling: number }; decision?: Decision }> {
   const autonomy = () => autonomyOf(context.env, () => gradeAt(head, context), "review", undefined, head.repository);
-  const councilDecides = () => configuredMode(context.env, head.repository).mode === "full" && autonomy() === "end";
+  const full = () => configuredMode(context.env, head.repository).mode === "full";
+  const councilDecides = () => full() && autonomy() === "end";
   const council = options.get("--council");
   const rest = { arbiter: arbiterOf(context), autonomy, councilDecides, ...council === undefined ? {} : { council }, limits: { free: numberSetting("pull-requests.freeReviews", context.env), ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");
@@ -1146,7 +1147,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   if (words !== undefined && reason !== undefined) throw new Error("Pass --override with the user's answer or --agent with your reason, not both");
   if (council !== undefined && (reason === undefined || !council.trim())) throw new Error("--council takes the council's scores and answer, beside --agent with your reason");
   if (council !== undefined && !councilDecides()) throw new Error("--council counts only in mode full (hedge mode show), where the council decides a read the review arbiter escalates");
-  if (words !== undefined && councilDecides()) throw new Error("In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>', and when the review arbiter escalates, with the council's answer in --council");
+  if (words !== undefined && full()) throw new Error("In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>', and when the review arbiter escalates, with the council's answer in --council. On a PR without a Tier line in its merge-risk callout, add the callout first");
   if (words === undefined && reason === undefined) return rest;
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;

@@ -278,8 +278,9 @@ async function permitReview(home: string, identity: ProofIdentity, due: boolean,
     if (!decision) throw new Error(pastBudget(budget.stop, left));
     if (left > 0) return { pastBudget: true };
     const verdict = await arbiter(await arbiterPrompt(home, identity));
-    if (verdict.verdict === "continue" || (council && councilDecides?.())) return { arbiter: verdict, pastBudget: true };
-    throw new Error(councilDecides?.() ? askCouncil(identity, budget.stop, verdict) : arbiterRefused(budget.stop, verdict));
+    const escalatesToCouncil = verdict.verdict === "escalate" && councilDecides?.();
+    if (verdict.verdict === "continue" || (escalatesToCouncil && council)) return { arbiter: verdict, pastBudget: true };
+    throw new Error(escalatesToCouncil ? askCouncil(identity, budget.stop, verdict) : arbiterRefused(budget.stop, verdict));
   }
   if (!due) return {};
   const verdict = await arbiter(await arbiterPrompt(home, identity));
