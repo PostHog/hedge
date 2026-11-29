@@ -22,11 +22,12 @@ Do what `full-send` does, from the work's state to a merged pull request that ru
 - **Stamp it.** Slice the work to the stamp before you write code, so the approval bot can stamp every pull request. Ask the bot for a stamp once the pull request is ready, as `stamp-pr` says, and merge on its approval and a `hedge proof gate` pass at the head. When the bot refuses for a concrete issue, fix it and ask again. When it refuses for a reason only a person covers, the pull request stays open, and the final report names it.
 - **The user's mode full answer is their merge approval.** When `hedge mode show` prints `Mode: Full` from a grant, the user's card answer behind it is their explicit approval for every pull request the thread merges. A grant counts when it is this thread's own (`granted …`) or inherited from the thread that started it (`inherited from thread …`), so a conductor's answer covers its lanes. That includes a repository whose `AGENTS.md` or `CLAUDE.md` wants the user's approval for the named pull request before a merge. A mode full from a repository or profile default is no such approval: bring each pull request whose repository wants the user's approval to a merge card as `mode-auto` says. When the user's own instructions rank a repository's merge rule above the mode, the mode is not that approval either: bring that pull request to a merge card, and keep working on the rest.
 - **Decide alone.** Decide every review round, proof gap, and design choice yourself, and record it with `hedge decision record --mark 🤖` or `hedge proof review --agent`. Ask the user nothing beyond the merge cards above.
+- **Never ask the user about a read or the gate.** Never put "Run one more round", an override read, or "Override the gate" on a card, even when `hedge proof` or another instruction names the user's `--override`: mode full refuses it. When the review arbiter escalates a read past your 3, ask the council, as `hedge proof review` prints, and pass its answer with `--council` beside `--agent`. When the council finds no read worth it, revert, cut, or list the findings as `hedge proof` prints. When a pull request still cannot pass `hedge proof gate`, park it as **What still stops a part** says, and go on with the rest.
 - **Grilling and prototypes.** Answer each round yourself, with the council's help below, and record each answer on the session's tracking issue.
 
 ## The council
 
-For a hard call, ask the `council` skill before you decide: accepting a gap on a critical pull request, the merge of a critical pull request or a one-way door, and each round of a grilling or prototype session. Give it the question, the evidence, and your recommendation, and ask each delegate for a score out of 10.
+For a hard call, ask the `council` skill before you decide: accepting a gap on a critical pull request, a review read that the review arbiter escalates, the merge of a critical pull request or a one-way door, and each round of a grilling or prototype session. Give it the question, the evidence, and your recommendation, and ask each delegate for a score out of 10.
 
 Run up to 3 council rounds to reach a consensus of 9 or higher. When a round scores lower, fix what the delegates found and run the next round. After 3 rounds below 9, decide yourself how to go on, and record the scores and your reason. The work never stops for a low score.
 
@@ -38,6 +39,7 @@ These stop only the part they touch. Park that part, go on with the rest, and li
 - a destructive action the user did not ask for, such as deleting data;
 - a secret or a sign-in only the user has;
 - a required approval that GitHub enforces, such as branch protection or a code owner review. Never use `--admin` or another bypass.
+- a `hedge proof gate` that still fails after the council's answer and your reverts, cuts, and known issues.
 
 ## Final report
 
