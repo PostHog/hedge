@@ -17,8 +17,12 @@
   write in. A sidebar thread starts only for a side fix or when you ask for
   a new thread.
 - In mode full, the thread decides the important questions of a shape round
-  with the council and opens its final report with them. In mode auto and
-  mode supervised, a shape round asks you.
+  with the council, gives the go itself, and opens its final report with
+  them. In mode auto and mode supervised, a shape round asks you.
+- The scheduled sweep of a map from before this change finds a hand-over
+  in place of the old flow.
+- The pinned skills call `hedge`, not the `fleet` command line that is
+  gone.
 - A profile still pinned to the previous default of agent-skills follows
   the new pin.
 

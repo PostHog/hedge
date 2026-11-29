@@ -4,7 +4,7 @@
   "summary": "Type /build and say what you want: small work goes straight to a pull request, big work becomes a map that the thread you wrote in shapes with you and then builds on its own, and side work gets its own thread.",
   "day": "You type /build and say what you want. The agent sizes the work: a small change goes straight to a draft pull request, a feature gets one issue as its plan, and a large change becomes a map. For a map, the thread you wrote in prepares the research and a prototype, shapes the work with you in one conversation about the important questions, builds it with one subthread per ticket, and comes back with the result. You talk to that one thread only. A side fix starts in its own thread.",
   "cost": "Each subthread spends your AI plan's usage like any thread. Maps live as issues in a repo you name.",
-  "risk": "The thread starts research, prototypes, and subthreads without asking for each one, and decides everything but the important questions itself. Each pull request still stays a draft until you say otherwise.",
+  "risk": "The thread starts research, prototypes, and subthreads without asking for each one, and decides everything but the important questions itself. Each pull request starts as a draft, and your mode decides when it becomes ready and who merges it.",
   "requires": [
     "pull-requests"
   ],
