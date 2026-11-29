@@ -25,6 +25,9 @@
   gone.
 - A profile still pinned to the previous default of agent-skills follows
   the new pin.
+- The pinned `build` skill writes a `PR:` line with the URL of each pull
+  request into the lane record of its ticket.
+- `hedge decisions` ends with a count of the human's decision lines.
 
 ### Merge risk grades with Warp's five categories
 
