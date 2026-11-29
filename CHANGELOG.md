@@ -30,9 +30,6 @@
   from a Stacks board. It warns about each `PR:` line it cannot read, and
   names each closed `implement` ticket whose lane records have no `PR:`
   line.
-- `hedge lanes` prints each open parked ticket, with the thread that its
-  assignee's latest lane record names. A lane record is a comment that
-  starts with the marker, and one with no thread line is no lane.
 - `hedge decisions` ends with a count of the human's decision lines.
 
 ### Merge risk grades with Warp's five categories
