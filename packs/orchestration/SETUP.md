@@ -3,8 +3,8 @@
 Read this when the person picks the Orchestration pack.
 
 **Maps** and **side threads** work with defaults. A map is one issue that
-lists tickets; a conductor thread starts one subthread per ticket under its
-lineage, and a sidebar thread only for live grilling and prototypes. Maps
+lists tickets; the thread the person wrote in shapes it with them and starts
+one subthread per ticket under its lineage. Maps
 live in the issues of their profile repo unless they name another
 repo with `--set orchestration.tracker=<owner/name>`.
 

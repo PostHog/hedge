@@ -31,9 +31,9 @@ Ask with the question tool, in one card, only for:
 
 Keep working on every other part while the card waits.
 
-## Grilling and prototypes
+## Shaping, grilling, and prototypes
 
-A grilling or prototype session always has the user in the loop: ask each round on the question tool, and wait for the answer. The mode never answers for them.
+A **Shape** round of the `build` skill, a grilling session, and a prototype session always have the user in the loop: ask each round on the question tool, and wait for the answer. The mode never answers for them.
 
 ## Merge card
 
