@@ -249,6 +249,22 @@ test("a parked ticket trusts only a lane record its assignee wrote", async () =>
   expect(output).toBe("Lanes of acme/maps#1 that need attention:\n  #2 task parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.");
 });
 
+test("a lane record that holds only the marker, a Title: line and PR: lines names no lane", async () => {
+  const t3 = await stub({ shell: { projects: [], threads: [] } });
+  const laneTickets: Ticket[] = [{ number: 2 }, { number: 3, labels: ["wayfinder:implement", "wayfinder:awaiting-human"] }];
+  const laneMap = { ...map, childCount: laneTickets.length, children: laneTickets.map(issue) };
+  const record = (number: number) => `<!-- orchestration-wayfinder-dispatch -->\r\n\r\nTitle: implement #${number}: Install the new build\r\nPR: https://github.com/acme/app/pull/${number}\r\n`;
+  const lines: string[] = [];
+
+  await runLanes(["acme/maps#1"], {
+    home: t3.home, host: "this-box", now, print: (line) => lines.push(line),
+    fetchIssue: async (_owner, _repo, number) => (number === 1 ? laneMap : issue(laneTickets.find((ticket) => ticket.number === number)!)),
+    fetchDiscussion: async (_owner, _repo, number) => ({ body: "", comments: [{ author: "someone", body: record(number), url: `https://github.com/acme/maps/issues/${number}#c`, createdAt: minutesAgo(5) }] }),
+  });
+
+  expect(lines.join("\n")).toBe("Lanes of acme/maps#1 that need attention:\n  #3 implement parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.");
+});
+
 test("a parked lane whose subthread waits on an approval keeps its park question", async () => {
   const { output } = await laneReport({ shell: { projects: [], threads: [] }, links: [linkedEnvironment], tools: linkedTools([
     linkedThread("mcp:parked", { status: "completed", items: [linkedItem("assistant_message", "NEEDS_HUMAN: pick a region")] }),

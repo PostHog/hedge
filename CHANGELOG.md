@@ -25,6 +25,15 @@
   gone.
 - A profile still pinned to the previous default of agent-skills follows
   the new pin.
+- `hedge lessons` reads a map's pull requests from the `PR:` lines of the
+  lane records on its tickets, which the pinned `build` skill writes, and
+  from a Stacks board. It warns about each `PR:` line it cannot read, and
+  names each closed `implement` ticket whose lane records have no `PR:`
+  line.
+- `hedge lanes` prints each open parked ticket, with the thread that its
+  assignee's lane record names. A lane record with no thread line is no
+  lane.
+- `hedge decisions` ends with a count of the human's decision lines.
 
 ### Merge risk grades with Warp's five categories
 

@@ -4,7 +4,7 @@ import {
 } from "../../base/lib/t3/index.ts";
 import { liveStatuses, readEachMachine, readMachines } from "./machines.ts";
 import {
-  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, mapRef, parked, splitRepository, ticketType,
+  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, isLaneRecord, mapRef, parked, splitRepository, ticketType,
   type Comment, type FetchDiscussion, type FetchIssue, type MapRef, type Ticket,
 } from "./wayfinder.ts";
 
@@ -21,7 +21,6 @@ type Lane = { ticket: Ticket; threadId?: string; readError?: string };
 type TurnMessage = { type?: string; text?: string | null };
 
 const usage = "Usage: hedge lanes <map URL | owner/repo#number> [--stall minutes]";
-const dispatchMarker = "<!-- orchestration-wayfinder-dispatch -->";
 const settledStatuses = ["completed", "idle"];
 const defaultStallMinutes = 30;
 const tailItems = 50;
@@ -148,7 +147,7 @@ async function dispatchedLane(ticket: Ticket, fetchDiscussion: FetchDiscussion):
 }
 
 function locatorThread(comment: Comment): string | undefined {
-  if (!comment.body.includes(dispatchMarker)) return undefined;
+  if (!isLaneRecord(comment)) return undefined;
   return comment.body.match(/^(?:Child thread|Thread):\s*`?([a-zA-Z0-9][a-zA-Z0-9:._%-]{0,511})`?\s*$/m)?.[1];
 }
 

@@ -60,10 +60,12 @@ describe("a source pinned by an older engine default", () => {
     { name: "agent-skills", repo: "Silthus/agent-skills", ref: "6595e9ffecd03afdede25947d8d09361026cda92" },
     { name: "agent-skills", repo: "Silthus/agent-skills", ref: "f699760221f6f7dc17495590283977aefda2ecbc" },
     { name: "agent-skills", repo: "Silthus/agent-skills", ref: "1b7330a7f1efb3809d54f4940a687fa45185c684" },
+    { name: "agent-skills", repo: "Silthus/agent-skills", ref: "d5c4315a1dcd81e79dffb59eb9168c7fd97a5ed6" },
   ];
   const current = defaultSources.find((source) => source.name === "agent-skills")!;
 
   test("follows the current default pin", async () => {
+    expect(retired.map((source) => source.ref)).not.toContain(current.ref);
     for (const source of retired) {
       const dir = await profileRepo({ ...profile, sources: [source] });
       expect((await loadProfile(dir)).sources).toEqual([current]);

@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { missesPath, missSources, type Miss } from "../../pull-requests/lib/proof-misses.ts";
 import { ledgerRoot } from "../../pull-requests/lib/proof.ts";
 import {
-  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
-  type Comment, type Discussion, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef,
+  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, isLaneRecord, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
+  type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef, type Ticket,
 } from "./wayfinder.ts";
 
 export type LessonsIo = MapIo & { home: string; host: string; rolloutLog(): string; warn(line: string): void };
@@ -16,10 +16,7 @@ export const rolloutLogSetting = "orchestration.rolloutLog";
 const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--rollouts <file>]";
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
-const pullRequestLink = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/g;
-const lineSubject = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?(?:\*\*|__)?(?:[^[\]<>*]{1,120}:(?:\*\*|__)?\s+)?(?:(?:draft\s+)?PR:?\s+|(?:Draft|Merged|Stack):?\s+)?(?:\[[^\]]*\]\(<?|<)?$/i;
-const checklistOpener = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(?:\*\*|__)?(?:\[[^\]]*\]\(<?|<)?$/;
-const commitAfterLink = /^>?\)?(?:\*\*|__)?(?:[,:]?\s+(?:head|as|at|in|with|commit|merge|merged|sha|is|draft|open|ready|closed)){0,3}[,:]?\s+`?(?:[0-9a-f]{40}|(?:(?<=(?:commit|sha|head):?\s+`?)|(?=[0-9a-f]*[a-f]))[0-9a-f]{7,39})(?![\w/])/i;
+const pullRequestLine = /^PR: https:\/\/github\.com\/((?!\.\.?\/)[\w.-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d*)$/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -36,18 +33,24 @@ const missShape: Shape<Miss> = {
   file: optional(text), line: optional(integer), url: optional(text), base: text, head: text, scope: text, round: text, reviewer: optional(text), title: text, body: text, introducedByFix: optional((value) => value === true),
 };
 
-export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>): Promise<string> {
+export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>, warn: Warn): Promise<string> {
   const map = await fetchDiscussion(ref.owner, ref.repo, ref.number);
   const failures = [...failuresIn(map.body, `[map #${ref.number}](${issueLink(ref)})`), ...failuresInComments(map.comments, "map")];
   const keys = new Set(boardKeys(map.body));
+  const unrecorded: Ticket[] = [];
+  let laneRecords = 0;
   for (const ticket of await descendants(await fetchIssue(ref.owner, ref.repo, ref.number), fetchIssue)) {
     const [owner, repo] = splitRepository(ticket.repository);
-    const ticketDiscussion = await fetchDiscussion(owner, repo, ticket.number);
-    failures.push(...failuresInComments(ticketDiscussion.comments, `#${ticket.number}`));
-    if (ticketType(ticket) === "implement") stackLinks(ticketDiscussion).forEach((value) => keys.add(value));
+    const { comments } = await fetchDiscussion(owner, repo, ticket.number);
+    failures.push(...failuresInComments(comments, `#${ticket.number}`));
+    const records = comments.filter(isLaneRecord);
+    laneRecords += records.length;
+    const ticketKeys = records.flatMap((record) => recordedPullRequests(record, warn));
+    ticketKeys.forEach((value) => keys.add(value));
+    if (!ticketKeys.length && ticket.state === "CLOSED" && ticketType(ticket) === "implement") unrecorded.push(ticket);
   }
   const pullRequests = [...keys].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
-  return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests))].join("\n");
+  return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests)), ...laneRecords ? unrecordedLine(unrecorded) : []].join("\n");
 }
 
 function failuresInComments(comments: Comment[], label: string): Failure[] {
@@ -71,21 +74,26 @@ function boardKeys(mapBody: string): string[] {
   return [...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`);
 }
 
-function stackLinks({ body, comments }: Discussion): string[] {
-  return [body, ...comments.map((comment) => comment.body)].flatMap((text) => proseLines(text).flatMap(lineStackLinks));
+function recordedPullRequests(record: Comment, warn: Warn): string[] {
+  return record.body.split(/\r?\n/).flatMap((line) => {
+    const match = line.match(pullRequestLine);
+    if (match) return [`${match[1]}/${match[2]}#${match[3]}`];
+    if (line.startsWith("PR:")) warn(`Skipped "${line}" in the lane record ${record.url}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
+    return [];
+  });
 }
 
-function lineStackLinks(line: string): string[] {
-  const link = line.match(new RegExp(pullRequestLink.source));
-  if (link?.index === undefined) return [];
-  const before = line.slice(0, link.index);
-  const after = line.slice(link.index + link[0].length);
-  const counts = (checklistOpener.test(before) && !/^[/#]/.test(after)) || (lineSubject.test(before) && commitAfterLink.test(after));
-  return counts ? [`${link[1]}#${link[2]}`] : [];
+function unrecordedLine(tickets: Ticket[]): string[] {
+  if (!tickets.length) return [];
+  const links = tickets.map((ticket) => {
+    const [owner, repo] = splitRepository(ticket.repository);
+    return `[#${ticket.number}](${issueLink({ owner, repo, number: ticket.number })})`;
+  });
+  return [`- No lane record of the closed implement tickets ${links.join(", ")} has a PR: line, so their PRs are missing above.`];
 }
 
 function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
-  if (!pullRequests.length) return ["No stack PRs on the map's implement tickets or its Stacks board."];
+  if (!pullRequests.length) return ["No stack PRs in the lane records of the map's tickets or on its Stacks board."];
   const unreviewed = pullRequests.filter((pr) => !signals.review(pr).rounds);
   const lines = pullRequests.flatMap((pr) => {
     const { rounds, escalations, misses } = signals.review(pr);
@@ -182,6 +190,6 @@ export async function runLessons(args: string[], io: LessonsIo): Promise<number>
       sources: [`the proof ledger on ${io.host}`, rolloutSource(rolloutLog)],
     };
   };
-  io.print(await readLessons(ref, io.fetchIssue ?? fetchIssueFromGitHub, io.fetchDiscussion ?? fetchDiscussionFromGitHub, signals));
+  io.print(await readLessons(ref, io.fetchIssue ?? fetchIssueFromGitHub, io.fetchDiscussion ?? fetchDiscussionFromGitHub, signals, io.warn));
   return 0;
 }

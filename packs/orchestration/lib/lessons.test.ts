@@ -128,85 +128,90 @@ test("hedge lessons says when nothing went wrong and when the map has no stack P
     "PR signals from the proof ledger on this-box and no rollout log (orchestration.rolloutLog is empty, so holds and rollbacks are unknown):",
     "- none: no stack PR took more than two review rounds or had an escalation, a miss, a hold, or a rollback.",
   ].join("\n"));
-  expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs on the map's implement tickets or its Stacks board.");
+  expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs in the lane records of the map's tickets or on its Stacks board.");
 });
 
-test("hedge lessons finds a map's stack PRs in the links on its implement tickets when the map has no Stacks board", async () => {
+const marker = "<!-- orchestration-wayfinder-dispatch -->";
+const ticketComment = (number: number, body: string, author = "ada") => ({ author, body, url: `https://github.com/${repository}/issues/${number}#c${number}`, createdAt: "2026-11-02T00:00:00Z" });
+
+test("hedge lessons reads a map's stack PRs from the PR: lines of every lane record on its tickets, and from its Stacks board", async () => {
   const home = await temporaryHome();
   const log = await writeLedger(home);
-  const comment = (number: number, body: string) => ({ author: "ada", body, url: `https://github.com/${repository}/issues/${number}#c${number}`, createdAt: "2026-11-02T00:00:00Z" });
   const lines: string[] = [];
+  const warnings: string[] = [];
 
   await runLessons(["acme/maps#1"], {
-    ...io(home, lines, log),
+    ...io(home, lines, log, warnings),
     ...fixtureFetchers({
       issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [
         issueNode(repository, 2, { labels: ["wayfinder:implement"], state: "CLOSED" }),
-        issueNode(repository, 3, { labels: ["wayfinder:implement"] }),
-        issueNode(repository, 4, { labels: ["wayfinder:research"] }),
+        issueNode(repository, 3, { labels: ["wayfinder:research"] }),
+        issueNode(repository, 4, { labels: ["wayfinder:implement"] }),
+        issueNode(repository, 5, { labels: ["wayfinder:implement"], state: "CLOSED" }),
+        issueNode(repository, 6, { labels: ["wayfinder:implement"], state: "CLOSED" }),
+        issueNode(repository, 7, { labels: ["wayfinder:research"], state: "CLOSED" }),
       ] })],
       discussions: {
-        "acme/maps#1": { body: "## Decisions so far\n\n- [Ticket 2](https://github.com/acme/maps/issues/2): merged as [acme/app#99](https://github.com/acme/app/pull/99).", comments: [] },
-        "acme/maps#2": { body: "## Scope\n\nWaits on https://github.com/acme/infra/pull/3 and builds on https://github.com/acme/app/pull/96.", comments: [comment(2, "PR https://github.com/acme/app/pull/10, head 5176151b2367b8b055950fb85714d1de2b0cf4fd, draft. Waits on https://github.com/acme/infra/pull/17.\nDraft: [acme/app#11](https://github.com/acme/app/pull/11), head `abcdefa`."), comment(2, "Merged [acme/app#10](https://github.com/acme/app/pull/10) as `9f8e7d6`, and the release notes say 1234567 in https://github.com/acme/app/pull/95.")] },
-        "acme/maps#3": { body: "1. [ ] https://github.com/acme/app/pull/12\n\n```\nhttps://github.com/acme/app/pull/98 at `9f8e7d6`\n```", comments: [] },
-        "acme/maps#4": { body: "Prior art: https://github.com/acme/app/pull/97", comments: [] },
+        "acme/maps#1": { body: "## Stacks\n- acme/app#10", comments: [] },
+        "acme/maps#2": { body: "PR: https://github.com/acme/app/pull/98", comments: [
+          ticketComment(2, `${marker}\n\nRuntime: T3 Code\nThread: the map's main thread builds this ticket itself\nTitle: implement #2: Install the new build\n\nEngine part: [acme/app#97](https://github.com/acme/app/pull/97), draft, head \`d153438a\`.`),
+          ticketComment(2, `${marker}\r\n\r\nTitle: implement #2: Install the new build\r\nPR: https://github.com/acme/app/pull/10\r\nPR: https://github.com/acme/app/pull/11\r\n`),
+          ticketComment(2, "Merged.\nPR: https://github.com/acme/app/pull/96"),
+        ] },
+        "acme/maps#3": { body: "", comments: [
+          ticketComment(3, `${marker}\n\nRuntime: T3 Code\nChild thread: thread:delegated-task:abc\nTitle: research #3: Read the old flow\nPR: https://github.com/acme/app/pull/12`, "bob"),
+          ticketComment(3, `${marker}\nTitle: research #3: Read the old flow\nPR: https://github.com/acme/app/pull/10`),
+        ] },
+        "acme/maps#4": { body: "", comments: [ticketComment(4, [
+          marker,
+          "PR: https://github.com/acme/app/pull/95, head abcdef1, draft",
+          "PR: acme/app#94",
+          "PR:  https://github.com/acme/app/pull/93",
+          "PR: https://github.com/../app/pull/92",
+          "PR: https://github.com/acme/./pull/91",
+          "PR: https://github.com/acme/app/pull/90/files",
+          "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
+          "pr: https://github.com/acme/app/pull/88",
+          "Draft PR: https://github.com/acme/app/pull/87",
+        ].join("\n"))] },
+        "acme/maps#5": { body: "", comments: [ticketComment(5, `${marker}\nChild thread: thread:delegated-task:def\nTitle: implement #5: Ship the queue`)] },
       },
     }),
   });
 
-  expect(lines.join("\n").split("\n").slice(2)).toEqual(signals("this-box", log));
+  const record = `https://github.com/${repository}/issues/4#c4`;
+  expect(lines.join("\n").split("\n").slice(2)).toEqual([
+    ...signals("this-box", log),
+    `- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a PR: line, so their PRs are missing above.`,
+  ]);
+  const skipped = [
+    "PR: https://github.com/acme/app/pull/95, head abcdef1, draft", "PR: acme/app#94", "PR:  https://github.com/acme/app/pull/93", "PR: https://github.com/../app/pull/92",
+    "PR: https://github.com/acme/./pull/91", "PR: https://github.com/acme/app/pull/90/files", "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
+  ];
+  expect(warnings).toEqual(skipped.map((line) => `Skipped "${line}" in the lane record ${record}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`));
 });
 
-test("hedge lessons counts a ticket's PR link only when it is the subject of its line: it opens a checklist item, or a commit follows it", async () => {
+test("hedge lessons lists no closed implement ticket on a map whose tickets have no lane record", async () => {
   const home = await temporaryHome();
   const lines: string[] = [];
+  const warnings: string[] = [];
 
   await runLessons(["acme/maps#1"], {
-    ...io(home, lines),
+    ...io(home, lines, "", warnings),
     ...fixtureFetchers({
-      issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [issueNode(repository, 2, { labels: ["wayfinder:implement"] })] })],
+      issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [issueNode(repository, 2, { labels: ["wayfinder:implement"], state: "CLOSED" })] })],
       discussions: {
-        "acme/maps#1": { body: "No board.", comments: [] },
-        "acme/maps#2": { body: [
-          "- [x] After https://github.com/acme/infra/pull/18, merged https://github.com/acme/app/pull/13 at 9f8e7d6",
-          "- [ ] Review https://github.com/acme/infra/pull/19 first",
-          "- [ ] [acme/app#15](https://github.com/acme/app/pull/15)",
-          "Merged https://github.com/acme/app/pull/14 with commit 1234567, and https://github.com/acme/infra/pull/20 in 2026",
-          "- [ ] <https://github.com/acme/app/pull/16>",
-          "Uses https://github.com/acme/infra/pull/21 for prior art. This ticket's head is `9f8e7d6`.",
-          "PR <https://github.com/acme/app/pull/17>, head abcdef1, draft",
-          "- [ ] [PR 18](<https://github.com/acme/app/pull/18>)",
-          "Depends on https://github.com/acme/infra/pull/22 in 20261128",
-          "- [x] **[Ship the queue](https://github.com/acme/app/pull/19)**",
-          "PR https://github.com/acme/app/pull/20, head 1234567890123456789012345678901234567890, draft",
-          "Depends on https://github.com/acme/infra/pull/23 at `9f8e7d6`, and builds on [acme/infra#24](https://github.com/acme/infra/pull/24) as `abcdef1`",
-          "Requires https://github.com/acme/infra/pull/26 at abcdef1",
-          "Reverts https://github.com/acme/infra/pull/27 merged as abcdef1",
-          "Blocked by #3 (https://github.com/acme/infra/pull/28) at abcdef1",
-          "Prior art: see https://github.com/acme/infra/pull/29 at abcdef1",
-          "Merged https://github.com/acme/app/pull/21 and https://github.com/acme/infra/pull/30 at abcdef1",
-          "PR https://github.com/acme/app/pull/22, head: 1234567, draft",
-          "Engine part: [acme/app#23](https://github.com/acme/app/pull/23), draft, head `d153438a`.",
-          "Merged: [acme/app#24](https://github.com/acme/app/pull/24), commit `d5c4315`.",
-          "[acme/app#25](https://github.com/acme/app/pull/25) merged as `04393f8`, with all checks green.",
-          "Draft pull request: [acme/app#26](https://github.com/acme/app/pull/26), head `11f5d09`.",
-          "Lane update: draft PR [acme/app#27](https://github.com/acme/app/pull/27), head `5176151b2367b8b055950fb85714d1de2b0cf4fd`.",
-          "Merged on the steer at the return (\"Merge and install\"): [acme/app#28](https://github.com/acme/app/pull/28), merge commit `5d29fd4`.",
-          "The rewrite ([acme/infra#31](https://github.com/acme/infra/pull/31)) changes nothing until head `5d29fd4` ships.",
-          "- [ ] Prior art: https://github.com/acme/infra/pull/32",
-          "- [ ] Depends on: [acme/infra#33](https://github.com/acme/infra/pull/33)",
-          "- [ ] https://github.com/acme/infra/pull/34/files",
-          "- [ ] https://github.com/acme/infra/pull/35#discussion_r1",
-          "Merged https://github.com/acme/infra/pull/36 in `20261129`.",
-          "**PR:** [acme/app#29](https://github.com/acme/app/pull/29), head `abcdef1`.",
-          "- **Merged:** [acme/app#30](https://github.com/acme/app/pull/30), commit `abcdef1`.",
-          "**[acme/app#31](https://github.com/acme/app/pull/31)**, head `abcdef1`.",
-        ].join("\n"), comments: [] },
+        "acme/maps#1": { body: "## Stacks\n- acme/app#10", comments: [] },
+        "acme/maps#2": { body: "", comments: [ticketComment(2, "Merged https://github.com/acme/app/pull/11 at `abcdef1`.\nPR: https://github.com/acme/app/pull/12")] },
       },
     }),
   });
 
-  expect(lines.join("\n").split("\n").at(-1)).toBe("- No proof ledger on this machine has acme/app#15, acme/app#14, acme/app#16, acme/app#17, acme/app#18, acme/app#19, acme/app#20, acme/app#22, acme/app#23, acme/app#24, acme/app#25, acme/app#26, acme/app#27, acme/app#28, acme/app#29, acme/app#30, acme/app#31.");
+  expect(lines.join("\n").split("\n").slice(2)).toEqual([
+    "PR signals from the proof ledger on this-box and no rollout log (orchestration.rolloutLog is empty, so holds and rollbacks are unknown):",
+    "- No proof ledger on this machine has acme/app#10.",
+  ]);
+  expect(warnings).toEqual([]);
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {
