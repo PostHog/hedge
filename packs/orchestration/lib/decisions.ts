@@ -1,5 +1,5 @@
 import {
-  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
+  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, issueLink, mapRef, proseLines, splitRepository, tableCell,
   type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef, type Ticket,
 } from "./wayfinder.ts";
 
@@ -8,31 +8,29 @@ const whoByMark: Record<string, string> = {
   "👤": "👤 Human", "👍": "👍 Accepted default", "🤖": "🤖 Agent", "✅": "✅ Old mark (retired 2026-11-13)",
 };
 const oldMark = whoByMark["✅"]!;
+const humanMarks = ["👤", "👍"] as const;
 const whoOrder = Object.values(whoByMark);
 const decisionLine = /^\s*[-*]\s*(👤|👍|🤖|✅)️?[\u{1F3FB}-\u{1F3FF}]?\s+\*\*(.+?)\*\*\s*(\S.*?)\s*$/u;
 
 type Decision = { question: string; answer: string; who: string; where: string; at: string };
-type Resolution = { type?: string; rounds: number; decisions: Decision[] };
 
 export async function readDecisions(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion): Promise<string> {
   const map = await fetchIssue(ref.owner, ref.repo, ref.number);
   const mapDiscussion = await fetchDiscussion(ref.owner, ref.repo, ref.number);
   const closed = (await descendants(map, fetchIssue)).filter((ticket) => ticket.state !== "OPEN");
-  const resolutions: Resolution[] = [];
-  for (const ticket of closed) resolutions.push(await resolution(ticket, fetchDiscussion));
-  const decisions = [
+  const ticketDecisions: Decision[] = [];
+  for (const ticket of closed) ticketDecisions.push(...await decisionsOnTicket(ticket, fetchDiscussion));
+  const decisions = byWho(newestPerQuestion([
     ...decisionsIn(mapDiscussion.body, `[map #${ref.number}](${issueLink(ref)})`, ""),
     ...decisionsInComments(mapDiscussion.comments, "map"),
-    ...resolutions.flatMap((item) => item.decisions),
-  ];
-  return [...table(byWho(newestPerQuestion(decisions))), "", involvement(resolutions)].join("\n");
+    ...ticketDecisions,
+  ]));
+  return [...table(decisions), "", involvement(decisions)].join("\n");
 }
 
-async function resolution(ticket: Ticket, fetchDiscussion: FetchDiscussion): Promise<Resolution> {
+async function decisionsOnTicket(ticket: Ticket, fetchDiscussion: FetchDiscussion): Promise<Decision[]> {
   const [owner, repo] = splitRepository(ticket.repository);
-  const { comments } = await fetchDiscussion(owner, repo, ticket.number);
-  const rounds = comments.filter((comment) => ticket.assignees.includes(comment.author)).length;
-  return { type: ticketType(ticket), rounds, decisions: decisionsInComments(comments, `#${ticket.number}`) };
+  return decisionsInComments((await fetchDiscussion(owner, repo, ticket.number)).comments, `#${ticket.number}`);
 }
 
 function decisionsInComments(comments: Comment[], label: string): Decision[] {
@@ -73,22 +71,11 @@ function row({ question, answer, who, where }: Decision): string {
   return `| ${tableCell(question)} | ${tableCell(answer)} | ${who} | ${where} |`;
 }
 
-function involvement(resolutions: Resolution[]): string {
-  const grillings = resolutions.filter((item) => item.type === "grilling").length;
-  const prototypes = resolutions.filter((item) => item.type === "prototype").map((item) => item.rounds);
-  const parts = [
-    grillings ? `${count(grillings, "grilling")} answered` : "",
-    prototypes.length ? `${count(prototypes.length, "prototype")} iterated over ${list(prototypes)} rounds` : "",
-  ].filter(Boolean);
-  return `Involvement: ${parts.length ? parts.join(", ") : "no human-in-the-loop tickets"}.`;
-}
-
-function count(amount: number, noun: string): string {
-  return `${amount} ${noun}${amount === 1 ? "" : "s"}`;
-}
-
-function list(values: number[]): string {
-  return values.length === 1 ? String(values[0]) : `${values.slice(0, -1).join(", ")} and ${values.at(-1)}`;
+function involvement(decisions: Decision[]): string {
+  const counts = humanMarks.map((mark) => ({ mark, amount: decisions.filter((decision) => decision.who === whoByMark[mark]).length }));
+  const total = counts.reduce((sum, { amount }) => sum + amount, 0);
+  if (!total) return "Involvement: no human decisions.";
+  return `Involvement: ${total} human decision${total === 1 ? "" : "s"}, ${counts.filter(({ amount }) => amount).map(({ mark, amount }) => `${amount} ${mark}`).join(" and ")}.`;
 }
 
 export async function runDecisions(args: string[], io: MapIo): Promise<number> {
