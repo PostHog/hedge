@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
+import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, sameThread, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { modeCommand, threadModeEnv } from "./mode-cli.ts";
@@ -269,6 +270,24 @@ describe("the proof and decision commands settle the grant at startup and the re
     expect(await commandsRead(at)).toBe("supervised");
     expect(await showReads(at)).toEqual(["full", granted()]);
     expect(await hookReads(at)).toBe("full");
+  });
+
+  test("the proof and decision entry files inherit the parent thread's full grant through T3 at startup, over the session's supervised default", async () => {
+    const at = await machine({ session: supervised, ...heard("full", "thread-0") });
+    const stub = await startT3Stub({ shell: { projects: [], threads: [thread("thread-0"), thread("thread-1", "thread-0")] } as never });
+    try {
+      mkdirSync(join(at.pr.home, ".t3/userdata"), { recursive: true });
+      copyFileSync(join(stub.home, ".t3/userdata/server-runtime.json"), join(at.pr.home, ".t3/userdata/server-runtime.json"));
+      const entry = async (file: string, ...args: string[]) => {
+        const child = Bun.spawn([process.execPath, join(import.meta.dir, "../commands", file), ...args], { cwd: at.pr.repository, env: { ...at.pr.env, HOME: at.pr.home }, stdout: "pipe", stderr: "pipe" });
+        const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+        return code === 0 ? stdout.trim().split("\n").at(-1) : stderr.trim().replace(/^hedge: /, "");
+      };
+      const named = ["--repo", product.repository, "--pr", String(product.pr)];
+      expect(await entry("proof.ts", "review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1")).toBe(overrideRefused);
+      expect(await entry("proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason)).toBe(decideGap(product));
+      expect(await entry("decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows")).toMatch(/^Recorded|\[d-[0-9a-f]+\]/);
+    } finally { await stub.stop(); }
   });
 
   test("without a grant, one startup reads each call's repository default", async () => {
