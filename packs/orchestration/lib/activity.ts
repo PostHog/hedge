@@ -1,6 +1,6 @@
 import {
   isWaiting, lastActivityAt, listLinkedProjects, listLinkedThreads, readLinkedItemText, readLinkedMessages, readLinkedThread, readLinkedThreadWords, readSnapshots, readThread, readThreadWords, readTurnItems, withT3Session,
-  type LinkedThread, type ShellIssue, type ShellPullRequest, type ShellSnapshot, type ShellThread, type T3Client, type T3HttpClient, type T3SessionOptions, type ThreadWord,
+  type LinkedThread, type ShellPullRequest, type ShellSnapshot, type ShellThread, type T3Client, type T3HttpClient, type T3SessionOptions, type ThreadWord,
 } from "../../base/lib/t3/index.ts";
 import { linkedPullRequests } from "../../pull-requests/lib/pr-owners.ts";
 import { liveStatuses, pickMachine, readEachMachine, readMachines, type MachineReport } from "./machines.ts";
@@ -9,7 +9,7 @@ export type Work = {
   id: string; title: string; project: string; status: string; branch: string | null;
   pullRequests: ShellPullRequest[]; messages: string[];
 };
-export type OpenWork = Work & { issues: ShellIssue[]; snoozedUntil: string | null; waiting: boolean; updatedAt: string };
+export type OpenWork = Work & { snoozedUntil: string | null; waiting: boolean; updatedAt: string };
 export type Activity = {
   id: string; title: string; project: string; status: string; busy: boolean; updatedAt: string;
   archived: boolean; worktree: string | null; model: string | null; error: string | null; latestMessage: string | null;
@@ -82,7 +82,6 @@ export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
     id: thread.id, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.activityRunStatus ?? thread.status, branch: thread.branch ?? null,
     pullRequests: uniqueByUrl([...linkedPullRequests(thread), ...childPullRequests.get(thread.id) ?? []]),
-    issues: uniqueIssues(thread.issues ?? []),
     messages: [], snoozedUntil: thread.snoozedUntil ?? null, waiting: Boolean(thread.pendingRuntimeRequest), updatedAt: lastActivityAt(thread),
   }));
 }
@@ -139,7 +138,7 @@ export async function readLinkedOpenWork(client: T3HttpClient, environmentId: st
     id: thread.threadId, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.status, branch: null,
     pullRequests: uniqueByUrl([thread, ...childPullRequests.get(thread.threadId) ?? []].flatMap((member) => member.pullRequests ?? [])),
-    issues: [], messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.status === "waiting", updatedAt: thread.updatedAt,
+    messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.status === "waiting", updatedAt: thread.updatedAt,
   }));
 }
 
@@ -173,10 +172,6 @@ function pullRequestKeys(pullRequests: ShellPullRequest[]): ShellPullRequest[] {
 
 function uniqueByUrl(pullRequests: ShellPullRequest[]): ShellPullRequest[] {
   return [...new Map(pullRequestKeys(pullRequests).map((pullRequest) => [pullRequest.url.toLowerCase(), pullRequest])).values()];
-}
-
-function uniqueIssues(issues: ShellIssue[]): ShellIssue[] {
-  return [...new Map(issues.map(({ url, title }) => [url.toLowerCase(), { url, title }])).values()];
 }
 
 async function readUserMessagesSince(client: T3HttpClient, threadId: string, from: string): Promise<string[]> {

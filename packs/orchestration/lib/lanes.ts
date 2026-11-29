@@ -17,7 +17,7 @@ export type LanesIo = {
   fetchIssue?: FetchIssue; fetchDiscussion?: FetchDiscussion; session?: T3SessionOptions;
 };
 
-type Lane = { ticket: Ticket; threadId?: string };
+type Lane = { ticket: Ticket; threadId?: string; readError?: string };
 type TurnMessage = { type?: string; text?: string | null };
 
 const usage = "Usage: hedge lanes <map URL | owner/repo#number> [--stall minutes]";
@@ -137,9 +137,14 @@ function isParked(ticket: Ticket): boolean {
 
 async function dispatchedLane(ticket: Ticket, fetchDiscussion: FetchDiscussion): Promise<Lane | undefined> {
   const [owner, repo] = splitRepository(ticket.repository);
-  const { comments } = await fetchDiscussion(owner, repo, ticket.number);
-  const threadId = comments.map(locatorThread).filter(Boolean).at(-1);
-  return threadId || isParked(ticket) ? { ticket, threadId } : undefined;
+  if (!isParked(ticket)) {
+    const threadId = (await fetchDiscussion(owner, repo, ticket.number)).comments.map(locatorThread).filter(Boolean).at(-1);
+    return threadId ? { ticket, threadId } : undefined;
+  }
+  return fetchDiscussion(owner, repo, ticket.number).then(
+    ({ comments }) => ({ ticket, threadId: comments.filter((comment) => ticket.assignees.includes(comment.author)).map(locatorThread).filter(Boolean).at(-1) }),
+    (error: unknown) => ({ ticket, readError: error instanceof Error ? error.message : String(error) }),
+  );
 }
 
 function locatorThread(comment: Comment): string | undefined {
@@ -149,6 +154,7 @@ function locatorThread(comment: Comment): string | undefined {
 
 function attentionFor(lane: Lane, boxes: BoxReport[], now: Date, stallMinutes: number): string | undefined {
   const found = boxes.flatMap((box) => (box.threads ?? []).filter((thread) => thread.id === lane.threadId).map((thread) => ({ box, thread })))[0];
+  if (lane.readError) return `parked: waits on the human, and its lane records could not be read: ${lane.readError}. Run hedge lanes again before you send the answer anywhere.`;
   if (isParked(lane.ticket)) return parkedFinding(lane.threadId, found, boxes.some((box) => box.error));
   const orphaned = "Reconcile the ticket as an orphaned lane.";
   if (!found) return boxes.some((box) => box.error) ? undefined : `gone: no box has its thread ${lane.threadId}. ${orphaned}`;

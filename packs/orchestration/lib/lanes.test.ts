@@ -218,6 +218,37 @@ test("a parked lane on a linked machine keeps its thread and host when the local
   expect(code).toBe(1);
 });
 
+test("a parked ticket whose discussion GitHub fails to give prints its own line, and the other lanes still print", async () => {
+  const t3 = await stub(fixture);
+  const laneTickets: Ticket[] = [{ number: 2, labels: ["wayfinder:task", "wayfinder:awaiting-human"], assignees: [] }, { number: 4, thread: "mcp:linked-waiting" }];
+  const laneMap = { ...map, childCount: laneTickets.length, children: laneTickets.map(issue) };
+  const lines: string[] = [];
+
+  const code = await runLanes(["acme/maps#1"], {
+    home: t3.home, host: "this-box", now, print: (line) => lines.push(line),
+    fetchIssue: async (_owner, _repo, number) => (number === 1 ? laneMap : issue(laneTickets.find((ticket) => ticket.number === number)!)),
+    fetchDiscussion: async (_owner, _repo, number) => {
+      if (number === 2) throw new Error("GitHub answered HTTP 503");
+      return discussion(laneTickets.find((ticket) => ticket.number === number)!);
+    },
+  });
+
+  expect(lines.join("\n")).toBe([
+    "Lanes of acme/maps#1 that need attention:",
+    "  #2 task parked: waits on the human, and its lane records could not be read: GitHub answered HTTP 503. Run hedge lanes again before you send the answer anywhere.",
+    "  #4 task blocked: waits on an approval or an answer nobody sees in thread mcp:linked-waiting. Thread mcp:linked-waiting on devbox-2.",
+  ].join("\n"));
+  expect(code).toBe(1);
+});
+
+test("a parked ticket trusts only a lane record its assignee wrote", async () => {
+  const { output } = await laneReport({ shell: { projects: [], threads: [] }, links: [linkedEnvironment], tools: linkedTools([
+    linkedThread("mcp:parked", { status: "completed" }),
+  ]) }, [{ number: 2, thread: "mcp:parked", labels: ["wayfinder:task", "wayfinder:awaiting-human"], assignees: ["ada"] }]);
+
+  expect(output).toBe("Lanes of acme/maps#1 that need attention:\n  #2 task parked: waits on the human, and no lane record names its thread. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.");
+});
+
 test("a parked lane whose subthread waits on an approval keeps its park question", async () => {
   const { output } = await laneReport({ shell: { projects: [], threads: [] }, links: [linkedEnvironment], tools: linkedTools([
     linkedThread("mcp:parked", { status: "completed", items: [linkedItem("assistant_message", "NEEDS_HUMAN: pick a region")] }),
