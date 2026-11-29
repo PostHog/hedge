@@ -103,6 +103,7 @@ const overrideRefused = "In mode full the user is not asked about review rounds,
 const overrideUnheard = `"run one more round" is not in a message of the user's in thread thread-1. Quote their whole answer, so a refusal such as "Do not accept the gap." never reads as an acceptance. Only their answer to a question tool in the T3 app counts`;
 const gapQuestion = ({ repository, pr }: Target) => `Accept the prod-shape gap? ${repository}#${pr}: ${reason}`;
 const decideGap = (target: Target) => `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr} --question '${gapQuestion(target)}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and the user reads it in hedge decision report, under Decisions.`;
+const criticalRefused = ({ repository, pr }: Target) => `${repository}#${pr} is critical at HEAD: an agent decides only process there (review and status asks, judge and post-deploy-watch gaps). Ask the user`;
 const askGap = (target: Target) => `Ask the user with your question tool. Question: "${gapQuestion(target)}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr}`;
 
 async function startCommands({ pr, threads }: At) {
@@ -114,10 +115,13 @@ async function commandsRead({ pr }: At, target = product) {
   const failed = (error: Error) => error.message;
   const override = await pr.hedge("review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1").then(() => "started", failed);
   const gap = await pr.hedge("gap", ...named, "--kind", "prod-shape", "--reason", reason).then(({ output }) => output.split("\n").at(-1)!, failed);
-  if (override === overrideRefused && gap === decideGap(target)) return "full";
-  if (override === overrideUnheard && gap === decideGap(target)) return "auto";
-  if (override === overrideUnheard && gap === askGap(target)) return "supervised";
-  return override === gap ? override : `${override} | ${gap}`;
+  const decision = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", `${target.repository}#${target.pr}`, "--question", gapQuestion(target), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows").then(({ code, output }) => code === 0 ? "recorded" : output, failed);
+  const mode = override === overrideRefused && gap === decideGap(target) ? "full"
+    : override === overrideUnheard && gap === decideGap(target) ? "auto"
+    : override === overrideUnheard && gap === askGap(target) ? "supervised"
+    : undefined;
+  if (mode === undefined) return override === gap && gap === decision ? override : `${override} | ${gap} | ${decision}`;
+  return decision === (mode === "supervised" ? criticalRefused(target) : "recorded") ? mode : `${mode} | ${decision}`;
 }
 
 async function threePlaces(given: Machine, target = product) {
@@ -146,7 +150,7 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
     ["a profile default", { session: auto }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["the profile default of mode supervised", { session: supervised }, { show: ["supervised", "the profile default"], commands: "supervised", hook: "supervised" }],
     ["legacy autonomy end", { session: { "pull-requests.autonomy": "end" } }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
-    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised", hook: (head) => missingAt(product, head, unreadHub) }],
+    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised | EISDIR: illegal operation on a directory, read", hook: (head) => missingAt(product, head, unreadHub) }],
     ["unread T3 with the thread's own full grant: the commands and show count it, the hook drops it", { session: auto, threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "supervised" }],
     ["unread T3 without a grant", { session: full, threads: "unreadable" }, { show: ["supervised", "the thread's lineage could not be read in full, so it has no grant of its own to go by"], commands: "supervised", hook: "supervised" }],
     ["the thread words fail to read while the lineage reads: the commands and show count the full grant, the hook drops it", { session: auto, grants: [grant("full")], cards: "unreadable" }, { show: ["full", granted()], commands: "full", hook: "auto" }],
@@ -155,7 +159,7 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
     ["applied settings lowered to supervised after the session started: the session runs full, the hook supervised", { session: full, applied: supervised }, { show: ["full", "the profile default"], commands: "full", hook: "supervised" }],
     ["settings never applied: the session runs full, the hook holds it at auto", { session: full, applied: "never" }, { show: ["full", "the profile default"], commands: "full", hook: "auto" }],
     ["settings never applied, with the thread's own heard full grant", { session: auto, applied: "never", ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
-    ["no thread id, with a raw pull-requests.threadMode in the settings", { session: { ...auto, "pull-requests.threadMode": "full" }, thread: null }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
+    ["no thread id, with a raw pull-requests.threadMode in the settings", { session: { ...auto, "pull-requests.threadMode": "full" }, thread: null }, { show: ["auto", "the profile default"], commands: "auto | An agent decision needs --thread with this lane's T3 thread id", hook: "auto" }],
     ["a thread id without a grant, with a raw pull-requests.threadMode in the settings", { session: { ...auto, "pull-requests.threadMode": "full" } }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["applied settings name no mode", { session: auto, applied: { "pull-requests.mode": "yolo" } }, { show: ["auto", "the profile default"], commands: "auto", hook: uncheckedText("pull-requests.mode is yolo, not one of supervised, auto, full") }],
     ["applied settings name no mode, and the thread has its own heard full grant", { session: auto, applied: { "pull-requests.mode": "yolo" }, ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],

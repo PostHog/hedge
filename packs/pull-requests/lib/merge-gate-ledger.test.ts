@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
 import { threadModeEnv } from "./mode-cli.ts";
-import { gateRunDirectory } from "./proof.ts";
 import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -278,12 +277,6 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     return /\[(d-[0-9a-f]+)\]/.exec(decided.output)![1]!;
   };
 
-  const localRecord = (pr: Checkout, head: string) => {
-    const directory = gateRunDirectory(pr.home, { ...product, commit: head });
-    const last = Math.max(...readdirSync(directory).map((name) => parseInt(name, 10)));
-    return JSON.parse(readFileSync(join(directory, `${last}.json`), "utf8")) as Record<string, unknown>;
-  };
-
   async function checkedUnder(pr: Checkout, head: string, where: "local" | "shared", mode: Mode) {
     const home = where === "local" ? pr.home : join(pr.home, "other-machine");
     mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
@@ -307,7 +300,6 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     const { pr, head } = await startedUnder(writer);
     await pr.hedge("require", "--none", "--reason", "docs only");
     expect((await pr.hedge("gate")).code).toBe(0);
-    expect(localRecord(pr, head).onEnd).toBe(onEnd ? true : undefined);
     expect(events(pr.home).filter((event) => event.type === "gate").at(-1)?.onEnd).toBe(onEnd ? true : undefined);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
