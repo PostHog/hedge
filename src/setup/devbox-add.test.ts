@@ -60,7 +60,6 @@ describe("hedge devbox add", () => {
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: box.machine } })).toBe(0);
     expect(io.output()).toEndWith("node-2 is your devbox now. It runs your profile, and T3 Code here and there can reach each other.");
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
-    expect(machineFile(home).setup.done.filter((id: string) => id.startsWith("devbox:node-2:"))).toEqual([]);
 
     expect(await main(["devbox"], { ...options, setup: { machine: box.machine } })).toBe(0);
     expect(io.output()).toContain("Your devboxes: node-2");

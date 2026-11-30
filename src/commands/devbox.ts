@@ -3,7 +3,7 @@ import { saveMachine, validHost } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
-import { addressHere, devboxSteps, type LeftStep, linkFromHub, listInProfile, overSsh, printLeftForYou, profileForBox, registerId, tellHub } from "../setup/devbox.ts";
+import { addressHere, devboxSteps, isStepOf, type LeftStep, linkFromHub, linkId, listInProfile, overSsh, printLeftForYou, profileForBox, registerId, stepHost, tellHub } from "../setup/devbox.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
@@ -19,7 +19,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   if (!args.length) {
     const hosts = machineFile.devboxes ?? [];
     terminal.print(hosts.length ? `Your devboxes: ${hosts.join(", ")}` : "No devbox yet.");
-    for (const host of unfinishedAdds(machineFile)) terminal.print(`${host} is not added yet. Run hedge devbox add ${host} to finish adding it.`);
+    for (const host of unfinishedAdds(machineFile)) terminal.print(notAddedYet(host));
     terminal.print("Add one with hedge devbox add <ssh host>.");
     return 0;
   }
@@ -51,18 +51,22 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   };
   let left: LeftStep[] = [];
   const steps = () => devboxSteps(host, { terminal, machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge devbox add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) });
-  const ofThisAdd = (id: string) => id.startsWith(`devbox:${host}:`);
+  const done = machineFile.setup?.done ?? [];
+  const startsOver = done.includes(linkId(host));
   try {
-    await runSteps(steps, {
+    const result = await runSteps(steps, {
       terminal,
-      done: (machineFile.setup?.done ?? []).filter((id) => id !== `devbox:${host}:coder` && id !== registerId(host)),
+      done: done.filter((id) => (startsOver ? !isStepOf(host, id) : id !== `devbox:${host}:coder` && id !== registerId(host))),
       async save(done) {
         machineFile.setup = { ...machineFile.setup, done };
         await remember();
       },
     });
-    machineFile.setup = { ...machineFile.setup, done: (machineFile.setup?.done ?? []).filter((id) => !ofThisAdd(id)) };
-    await remember();
+    if (!result.finished) {
+      terminal.print("");
+      terminal.print(notAddedYet(host));
+      return 2;
+    }
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     if (hub) await linkFromHub({ ...context, ...(machineFile.name ? { self: machineFile.name } : {}) }, hub, host, hubTook);
@@ -78,10 +82,12 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   }
 }
 
+const notAddedYet = (host: string) => `${host} is not added yet. Run hedge devbox add ${host} to finish adding it.`;
+
 function unfinishedAdds(machineFile: MachineFile) {
   const done = machineFile.setup?.done ?? [];
-  const hosts = new Set(done.flatMap((id) => /^devbox:(.+):[^:]+$/.exec(id)?.[1] ?? []));
-  return [...hosts].filter((host) => !done.includes(`devbox:${host}:link`));
+  const hosts = new Set(done.flatMap((id) => stepHost(id) ?? []));
+  return [...hosts].filter((host) => !done.includes(linkId(host)));
 }
 
 export const asksAddress = (args: string[]) => args.length === 1 && args[0] === "address";

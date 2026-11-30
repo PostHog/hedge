@@ -88,7 +88,52 @@ describe("hedge devbox add is safe to run again", () => {
     expect(io.output().slice(before)).toContain("▶ Install Hedge on node-2");
     expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(true);
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
-    expect((machineFile(home).setup?.done ?? []).filter((id: string) => id.startsWith("devbox:node-2:"))).toEqual([]);
+  });
+
+  test("an add that leaves a sign-in open lists the machine as not added yet", async () => {
+    const { home, io, list } = await withHub();
+    const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
+    writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, plan: "codex" }, null, 2) + "\n");
+    const box = fakeMachine(home, { "box:chatgpt": 1 }, { exits: { "box:chatgpt": 0 }, boxCodexAfterSignIn: "ERROR: You hit your spend cap.\n" });
+
+    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box.machine } })).not.toBe(0);
+    expect(io.output()).not.toContain("node-2 is your devbox now");
+    expect(await list(box)).toBe(0);
+    expect(io.output()).toEndWith(`${unfinished}\nAdd one with hedge devbox add <ssh host>.`);
+  });
+
+  test("hedge devbox remove forgets an add that stopped before the machine was registered", async () => {
+    const { home, io, add, list } = await withHub();
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await add(failing)).toBe(1);
+
+    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(0);
+    const before = io.output().length;
+    expect(await list(failing)).toBe(0);
+    expect(io.output().slice(before)).not.toContain(unfinished);
+  });
+});
+
+describe("hedge devbox add and hedge setup share what is done", () => {
+  test("a second add of a machine that hedge setup --devbox set up installs Hedge there again", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""])).code).toBe(0);
+    rmSync(boxHome(home, "node-2"), { recursive: true, force: true });
+    const io = scripted([]);
+
+    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: fakeMachine(home).machine } })).toBe(0);
+    expect(io.output()).toContain("▶ Install Hedge on node-2");
+    expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(true);
+  });
+
+  test("hedge setup after a finished add does not set the machine up again", async () => {
+    const { home, add } = await withHub();
+    expect(await add(fakeMachine(home))).toBe(0);
+
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+
+    expect(again.code).toBe(0);
+    expect(again.output).not.toContain("Install Hedge on node-2");
   });
 });
 
