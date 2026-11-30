@@ -9,7 +9,7 @@ export const needsHubPacks = ["hub", "mcp-gateway", "security"];
 export const makesOwnDevbox = (packs: string[]) => packs.some((pack) => ownDevboxPacks.includes(pack));
 
 export const defaultSources: SourceRef[] = [
-  { name: "agent-skills", repo: "Silthus/agent-skills", ref: "ba84cce4fa229a3780d38737ad03cf85c6f5969c" },
+  { name: "agent-skills", repo: "Silthus/agent-skills", ref: "9713b08d301b842be2d212e4f5eca304bcb5ef65" },
   { name: "mattpocock-skills", repo: "mattpocock/skills", ref: "4ae2317ddb22b046e26455e4f9c9b3aaaf62212d" },
 ];
 
@@ -20,6 +20,7 @@ const retiredDefaultRefs: Record<string, string[]> = {
     "f699760221f6f7dc17495590283977aefda2ecbc",
     "1b7330a7f1efb3809d54f4940a687fa45185c684",
     "d5c4315a1dcd81e79dffb59eb9168c7fd97a5ed6",
+    "ba84cce4fa229a3780d38737ad03cf85c6f5969c",
   ],
 };
 
