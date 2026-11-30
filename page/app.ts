@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { installNames, installPrompt, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
+import { installNames, installPrompt, toggleSelected, type PromptData } from "./model.ts";
 import { promptHtml, t3Link } from "./prompt.ts";
 
 const selectionKey = "hedge-packs";
@@ -26,25 +26,6 @@ function showPrompt(id: string, text: string, status: string) {
   pre.innerHTML = promptHtml(text, pre.textContent!.split("\n"));
   (document.getElementById(`${id}-t3`) as HTMLAnchorElement).href = t3Link(text);
   document.getElementById(`${id}-status`)!.textContent = status;
-}
-
-function chooser(form: HTMLFormElement, data: PromptData) {
-  const switchOf = (pack: string) => form.elements.namedItem(`start:${pack}`) as HTMLInputElement | null;
-  let start: Start = { off: data.startPacks.filter((pack) => switchOf(pack)?.checked === false) };
-
-  const show = () => {
-    for (const pack of data.startPacks) {
-      const box = switchOf(pack);
-      if (box) box.checked = !start.off.includes(pack);
-    }
-    showPrompt("start", startPrompt(data, start), startStatus(data, start));
-  };
-
-  form.addEventListener("change", (event) => {
-    start = toggleStart(data, start, (event.target as HTMLInputElement).name.slice("start:".length));
-    show();
-  });
-  show();
 }
 
 function picker(form: HTMLFormElement, data: PromptData) {
@@ -105,6 +86,25 @@ function linksFromDisk() {
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="."], a[href$="/"]:not([href*=":"])')) link.setAttribute("href", fromDisk(link.getAttribute("href")!));
 }
 
+function startSteps(list: HTMLElement) {
+  const steps = [...list.querySelectorAll<HTMLElement>(":scope > li.step")];
+  const show = () => {
+    const open = Math.max(0, steps.findIndex((step) => `#${step.id}` === location.hash));
+    steps.forEach((step, index) => {
+      step.hidden = index > open;
+      step.classList.toggle("done", index < open);
+    });
+    return steps[open]!;
+  };
+  list.addEventListener("click", (event) => {
+    const control = (event.target as Element).closest<HTMLElement>('[data-next], a[href^="#"]');
+    if (control) location.hash = control.dataset.next ?? control.getAttribute("href")!.slice(1);
+  });
+  window.addEventListener("hashchange", () => show().scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
+  list.classList.add("stepped");
+  show();
+}
+
 function player(dialog: HTMLDialogElement) {
   const video = dialog.querySelector("video")!;
   document.addEventListener("click", (event) => {
@@ -140,9 +140,9 @@ function chapters(video: HTMLVideoElement) {
   });
 }
 
-const chooserForm = document.getElementById("chooser") as HTMLFormElement | null;
 const pickerForm = document.getElementById("picker") as HTMLFormElement | null;
-if (chooserForm && data) chooser(chooserForm, data);
+const stepList = document.getElementById("steps");
+if (stepList) startSteps(stepList);
 if (pickerForm && data) picker(pickerForm, data);
 const playerDialog = document.querySelector<HTMLDialogElement>("dialog.player");
 if (playerDialog) player(playerDialog);

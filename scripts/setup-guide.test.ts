@@ -13,8 +13,6 @@ import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/te
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
-import { promptLabels, startPrompt } from "../page/model.ts";
-import { pageData } from "./build-page.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -452,16 +450,11 @@ describe("the agent setup guide", () => {
     expect(local).toEqual([]);
   });
 
-  test("says how to use each line the page's prompt can carry", async () => {
-    const data = await pageData({ audience: "public" });
-    const prompt = startPrompt(data, { off: [] });
-    const labels = [...prompt.matchAll(/^- ([^:]+): /gm)].map((match) => match[1]!);
-    expect(new Set(labels)).toEqual(new Set(Object.values(promptLabels).filter((label) => label !== promptLabels.intro)));
-    const [, intro] = prompt.split("\n\n");
-    expect(words(guide())).toContain(`\`${intro!.split("\n")[0]}\``);
+  test("says how to use each line that a prompt from an earlier page carries, since the page's prompt now carries none", () => {
+    expect(words(guide())).toContain("`My picks from the Hedge page:`");
     const picks = beforeSteps("## Picks from the page");
     const rows = [...picks.matchAll(/^\| `([^`|]+)` \| [^|]+ \|$/gm)].map((match) => match[1]!);
-    expect(rows).toEqual(labels);
+    expect(rows).toEqual(["Packs on the first setup", "Packs once the hub runs"]);
   });
 
   test("still says how to use each line that only a prompt from the earlier page carries, and skips the hub packs when that prompt names none", () => {
@@ -473,10 +466,8 @@ describe("the agent setup guide", () => {
     expect(words(guide())).toContain("With picks from the page, leave out `--add hub` when the line does not name `hub`:");
   });
 
-  test("takes a first setup with every pack switched off, and leaves workflows and settings to each pack's setup note", async () => {
-    const data = await pageData({ audience: "public" });
+  test("takes a first setup with every pack switched off, and leaves workflows and settings to each pack's setup note", () => {
     const text = words(guide());
-    expect(startPrompt(data, { off: data.startPacks })).toContain("- Packs on the first setup: none");
     expect(text).toContain("`none` means no pack.");
     expect(text).toContain("The page names packs only. Each pack's setup note still asks which of its workflows to turn on and which settings it needs.");
   });

@@ -3,13 +3,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
-import { parseSetupFlags } from "../src/setup/flags.ts";
-import { picksFrom } from "../src/setup/questions.ts";
-import { loadCatalog } from "../src/setup/setup.ts";
 import { engineRoot, fakeMachine, hedgeSetup, githubRepo, pushedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, tempDirs } from "../src/testing/git.ts";
 import { pageData } from "../scripts/build-page.ts";
-import { firstStart, installPrompt, promptData, setupSplit, startPrompt, toggleSelected, toggleStart, type PageData, type Start } from "./model.ts";
+import { installPrompt, promptData, toggleSelected, type PageData } from "./model.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -20,10 +17,8 @@ beforeAll(async () => {
 });
 
 const root = join(import.meta.dir, "..");
-const flip = (start: Start, ...names: string[]) => names.reduce((picked, name) => toggleStart(data, picked, name), start);
 const select = (...names: string[]) => names.reduce((selected, name) => toggleSelected(data, selected, name), [] as string[]);
 const everyPack = () => select(...data.packs.map((pack) => pack.name));
-const line = (text: string, label: string) => text.match(new RegExp(`^- ${label}: (.*)$`, "m"))?.[1];
 const step = (text: string, start: string) => text.split("\n").find((item) => /^\d+\. /.test(item) && item.includes(start));
 const filledIn = (code: string): string => (/<[^<>\n]+>/.test(code) ? filledIn(code.replace(/<[^<>\n]+>/g, "value")) : code);
 const parses = (code: string) => Bun.spawnSync(["sh", "-n"], { stdin: new TextEncoder().encode(filledIn(code)) }).exitCode === 0;
@@ -56,35 +51,9 @@ async function hedgeCommands() {
   return new Set([...[...usage.matchAll(/^ {2}hedge ([a-z][a-z-]*)/gm)].map((match) => match[1]!), ...shipped]);
 }
 
-describe("the Getting started prompt", () => {
-  const readmePrompt = () => readFileSync(join(root, "README.md"), "utf8").match(/```text\n\s*(Set up Hedge[^\n]+)\n/)![1]!;
-
-  test("is the README's prompt plus the four packs the hub's first setup turns on by default, and the Hub pack for once the hub runs", () => {
-    expect(startPrompt(data, firstStart)).toBe(`${readmePrompt()}\n\nMy picks from the Hedge page:\n- Packs on the first setup: pull-requests, orchestration, communication, memory\n- Packs once the hub runs: hub`);
-  });
-
-  test("a pack that is switched off leaves the first setup, and comes back when it is switched on", () => {
-    expect(line(startPrompt(data, flip(firstStart, "communication")), "Packs on the first setup")).toBe("pull-requests, orchestration, memory");
-    expect(startPrompt(data, flip(firstStart, "communication", "communication"))).toBe(startPrompt(data, firstStart));
-    expect(line(startPrompt(data, flip(firstStart, "communication")), "Packs once the hub runs")).toBe("hub");
-  });
-
-  test("switches only the packs of the first setup", () => {
-    expect(startPrompt(data, flip(firstStart, "hub", "slack", "base"))).toBe(startPrompt(data, firstStart));
-  });
-
-  test("its first setup packs, as the guide's one by one command, are the packs setup turns on", async () => {
-    const catalog = await loadCatalog(root, [], temp.make("home-"));
-    for (const start of [firstStart, flip(firstStart, "orchestration"), flip(firstStart, "pull-requests"), flip(firstStart, "pull-requests", "communication")]) {
-      const packs = setupSplit(data, start).first;
-      const flags = ["--preset", "starter", ...(packs.includes("pull-requests") ? [] : ["--remove", "pull-requests"]), ...packs.filter((name) => name !== "pull-requests").flatMap((name) => ["--add", name])];
-      expect(picksFrom(parseSetupFlags(flags), catalog).packs.toSorted()).toEqual(packs.toSorted());
-    }
-  });
-
-  test("the data a page carries builds the same prompts as the full pack data", () => {
+describe("the data a page carries", () => {
+  test("builds the same install prompt as the full pack data", () => {
     const carried = JSON.parse(JSON.stringify(promptData(data)));
-    expect(startPrompt(carried, flip(firstStart, "communication"))).toBe(startPrompt(data, flip(firstStart, "communication")));
     expect(installPrompt(carried, everyPack())).toBe(installPrompt(data, everyPack()));
   });
 });

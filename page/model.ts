@@ -17,18 +17,6 @@ export type PromptData<Pack extends PromptPack = PromptPack> = {
 
 export type PageData = PromptData<PagePack> & { needLabels: Partial<Record<Need, string>> };
 
-export type Start = { off: string[] };
-
-export const firstStart: Start = { off: [] };
-
-export const promptLabels = {
-  intro: "My picks from the Hedge page:",
-  firstPacks: "Packs on the first setup",
-  laterPacks: "Packs once the hub runs",
-};
-
-export const noPack = "none";
-
 export const listed = (words: string[]) => (words.length < 3 ? words.join(" and ") : `${words.slice(0, -1).join(", ")}, and ${words.at(-1)}`);
 
 export function promptData(data: PromptData): PromptData {
@@ -66,34 +54,9 @@ export function installNames(data: PromptData, picks: string[]): string[] {
   return [...[...names].filter((name) => !onPage.has(name)), ...inPageOrder(data, names)];
 }
 
-export const startPacksOn = (data: PromptData, start: Start) => data.startPacks.filter((name) => !start.off.includes(name));
+export const startPrompt = (engineRepo: string) => `Set up Hedge with me. Read https://raw.githubusercontent.com/${engineRepo}/main/SETUP.md and follow it step by step.`;
 
-export function toggleStart(data: PromptData, start: Start, name: string): Start {
-  if (!data.startPacks.includes(name)) return start;
-  const on = toggleSelected(data, startPacksOn(data, start), name);
-  return { ...start, off: data.startPacks.filter((pack) => !on.includes(pack)) };
-}
-
-export function setupSplit(data: PromptData, start: Start) {
-  return { first: inPageOrder(data, [...startPacksOn(data, start), ...data.teamPacks]), later: inPageOrder(data, data.hubStartPacks) };
-}
-
-export function startPrompt(data: PromptData, start: Start) {
-  const { first, later } = setupSplit(data, start);
-  return [
-    `Set up Hedge with me. Read https://raw.githubusercontent.com/${data.engineRepo}/main/SETUP.md and follow it step by step.`,
-    "",
-    promptLabels.intro,
-    `- ${promptLabels.firstPacks}: ${first.join(", ") || noPack}`,
-    `- ${promptLabels.laterPacks}: ${later.join(", ") || noPack}`,
-  ].join("\n");
-}
-
-export const startStatus = (data: PromptData, start: Start) => {
-  const { first } = setupSplit(data, start);
-  const titles = first.map((name) => data.packs.find((pack) => pack.name === name)!.title);
-  return `The prompt now sets up ${titles.length ? listed(titles) : "no pack"} first.`;
-};
+export const installLine = (engineRepo: string) => `curl -fsSL https://raw.githubusercontent.com/${engineRepo}/main/get.sh | sh`;
 
 export const installCommand = (selected: string[]) => `hedge packs ${selected.map((name) => `--add ${name}`).join(" ")}`;
 

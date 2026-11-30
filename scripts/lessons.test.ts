@@ -126,15 +126,15 @@ describe("lessons", () => {
 });
 
 describe("the lessons on the site", () => {
-  test("the landing page shows the lessons of Start here, links the library, and offers the first lesson beside the Getting started prompt", () => {
+  test("the landing page shows the lessons of Start here and links the library, and the start route plays the first lesson in its last step", () => {
     const html = page("index.html");
     expect(html).toContain('<a href="./learn/">Learn</a>');
     const band = html.match(/<section class="band" aria-labelledby="learn-h">[\s\S]*?<\/section>/)![0];
     expect(band).toContain('href="./learn/tour/"');
     expect(band).toContain('src="./assets/lessons/tour.jpg"');
     expect(band).toContain('href="./learn/"');
-    expect(html.indexOf("learn-h")).toBeLessThan(html.indexOf('id="start"'));
-    expect(html.slice(html.indexOf('id="start"'))).toMatch(/<a class="link-arrow" href="learn\/tour\/">Watch while it runs: The tour · 3 min/);
+    const start = page("start/index.html");
+    expect(start.slice(start.indexOf('id="how-it-works"'))).toContain('src="../assets/lessons/tour.mp4"');
   });
 
   test("a lesson page plays the video with its captions, lists the chapters at their times, prints the narration under each headline, and links the next lesson", () => {

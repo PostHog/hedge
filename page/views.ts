@@ -3,7 +3,7 @@ import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
-import { firstStart, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
+import { installLine, installPrompt, promptData, startPrompt, type PageData, type PagePack } from "./model.ts";
 import { esc, fmt, promptHtml, t3Link } from "./prompt.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
@@ -57,14 +57,14 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 <header class="top"><div class="wrap top-in">
   <a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a>
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
-  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${repoUrl}">GitHub</a><a class="btn btn-yellow small" href="${root}#start">Get started</a></nav>
+  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${repoUrl}">GitHub</a><a class="btn btn-yellow small" href="${root}start/">Get started</a></nav>
 </div></header>
 <main id="main">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
   <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>Your coding agents, in the cloud.</p></div>
-  <nav aria-label="More"><a href="${root}#start">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
+  <nav aria-label="More"><a href="${root}start/">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a></p>
 </div></footer>
 ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(pageJson).replaceAll("<", "\\u003c")}</script>\n` : ""}<script>${assets.script.replace(/<\/script/gi, "<\\/script")}</script>
@@ -72,31 +72,13 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
 </html>
 `;
 
-  const promptCard = (id: string, title: string, text: string, steps = "") => `<div class="prompt" id="${id}">
-    <div class="prompt-head"><h3 id="${id}-title">${title}</h3>${steps}</div>
+  const nextStep = (step?: string) => (step ? ` data-next="${step}"` : "");
+
+  const promptCard = (id: string, title: string, text: string, next?: string) => `<div class="prompt" id="${id}">
+    <div class="prompt-head"><h3 id="${id}-title">${title}</h3></div>
     <pre id="${id}-text" tabindex="0" aria-labelledby="${id}-title">${promptHtml(text)}</pre>
-    <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="${id}-text">Copy prompt</button><a class="btn btn-ghost" id="${id}-t3" href="${t3Link(text)}" target="_blank" rel="noopener">Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="${id}-status"></span></div>
+    <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="${id}-text"${nextStep(next)}>Copy prompt</button><a class="btn btn-ghost" id="${id}-t3" href="${t3Link(text)}" target="_blank" rel="noopener"${nextStep(next)}>Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="${id}-status"></span></div>
   </div>`;
-
-  const startSteps = `<ol class="mini-steps"><li><a href="https://t3.codes" target="_blank" rel="noopener">Download T3 Code</a></li><li>Sign in with T3 Connect</li><li>Paste this prompt</li></ol>`;
-
-  const packRow = (pack: PagePack, control: string) =>
-    `<li class="row">${icon(pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</li>`;
-
-  const box = (root: string) => {
-    const on = startPacksOn(data, firstStart);
-    const switches = data.startPacks.map((pack) =>
-      packRow(packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}>`),
-    );
-    const fixed = data.teamPacks.map((pack) => packRow(packOf(pack), `<span class="tag">Your team's pack</span>`));
-    const hub = data.hubStartPacks.map((pack) => packRow(packOf(pack), `<span class="tag on">Always on</span>`));
-    return `<section class="box">
-      <div class="box-head"><span class="box-name">A hub and a node</span><span class="sticker">Agents work overnight</span></div>
-      ${stage(root, scenes.hub, "lilac")}
-      <p class="box-fact">Two Linux boxes in the cloud run your agents. Your Mac and your phone run only the T3 Code app.</p>
-      <ul class="rows" aria-label="Packs on your hub and node">${[...switches, ...fixed, ...hub].join("")}</ul>
-    </section>`;
-  };
 
   const lessonPath = (root: string, file: string) => `${root}assets/lessons/${file}`;
   const lessonOf = (id: string) => lessons.find((lesson) => lesson.id === id);
@@ -160,11 +142,11 @@ ${shelves
     const root = "./";
     const crewHtml = crew.map(({ pack, says }) => `<figure class="mate"><span class="bubble">${esc(says)}</span>${image(root, roleOf(packOf(pack)).art, true)}</figure>`).join("");
     const problems = scenes.problems.map(({ art, tone, title, line }) => `<li class="problem">${stage(root, art, tone)}<h3>${title}</h3><p>${line}</p></li>`).join("");
-    const body = `<section class="hero"><div class="wrap hero-in">
+    const body = `<section class="hero" id="start"><div class="wrap hero-in">
   <div class="hero-text">
     <h1 class="pitch">Hedge runs your agents <mark>in the cloud</mark>, not on your Mac.</h1>
     <ul class="ticks pitch-points">${pitch.map(({ head, line }) => `<li><span><b>${head}</b> ${line}</span></li>`).join("")}</ul>
-    <p class="cta"><a class="btn btn-yellow big" href="#start">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
+    <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
   </div>
   <div class="stage tone-blue crew" role="img" aria-label="${scenes.crew}">${crewHtml}</div>
 </div></section>
@@ -184,22 +166,52 @@ ${shelves
     </ul>
   </div>
 </div></section>
-${learnBand(root)}
-<section class="band band-pick" id="start" aria-labelledby="start-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">Get started</p><h2 id="start-h">Start your hub and a node.</h2><p class="lead">Switch packs on or off. The prompt changes as you choose. Paste it into T3 Code on your Mac. The first setup runs from there, because it creates the cloud boxes and reaches them over SSH. The agent sets up the cloud boxes, and installs nothing from Hedge on your Mac. Once the boxes are linked, read and steer them from your phone too.</p></header>
-  <form id="chooser" class="chooser" autocomplete="off">
-    ${box(root)}
-    ${promptCard("start", "Your Getting started prompt", startPrompt(data, firstStart), startSteps)}
-  </form>
-  ${firstLesson ? `<p class="after"><a class="link-arrow" href="learn/${firstLesson.id}/">Watch while it runs: ${esc(firstLesson.title)} · ${minutes(firstLesson.cut.seconds)}${uiIcons.arrow}</a></p>` : ""}
-</div></section>`;
+${learnBand(root)}`;
     return frame({
       root,
       title: "PostHog Hedge: your coding agents in the cloud",
       description: "Hedge runs your coding agents on a hub and nodes in the cloud, not on your Mac. They keep working while your Mac sleeps, and you steer them from your Mac or your phone. Copy one prompt that sets it up.",
       body,
-      data: promptData(data),
     });
+  };
+
+  const startStep = (id: string, title: string, body: string) => `<li class="step" id="${id}">
+      <h2 class="step-title">${title}</h2>
+      <a class="step-back" href="#${id}">Back to this step</a>
+      <div class="step-body">${body}</div>
+    </li>`;
+
+  const lessonInPlace = (root: string, lesson: BuiltLesson) =>
+    `<video class="clip" src="${lessonPath(root, `${lesson.id}.mp4`)}" poster="${lessonPath(root, `${lesson.id}.jpg`)}" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="${lessonPath(root, `${lesson.id}.vtt`)}" default></video>`;
+
+  const startRoute = () => {
+    const root = "../";
+    const byHand = installLine(data.engineRepo);
+    const body = `<section class="hero hero-small"><div class="wrap hero-text">
+  <h1>Get <mark>started</mark>.</h1>
+  <p class="lead">Two steps, then your agent leads. You need a GitHub account and a Claude plan.</p>
+</div></section>
+<section class="band band-tight"><div class="wrap">
+  <ol class="steps" id="steps">
+    ${startStep("download", "Download T3 Code", `<p>T3 Code is the app your agents work in. Download the desktop app, and open it once.</p>
+      <p class="cta"><a class="btn btn-yellow big" href="https://t3.codes" target="_blank" rel="noopener" data-next="prompt">Download</a><a class="btn btn-line big" href="#prompt">I already have it</a></p>`)}
+    ${startStep("prompt", "Paste the start prompt", `<p>Start a new thread in T3 Code, and paste this prompt. Your agent installs Hedge on this machine, asks its questions as cards, and opens each sign-in in your browser. You pick your packs there.</p>
+      ${promptCard("start", "Your start prompt", startPrompt(data.engineRepo), "how-it-works")}
+      <details class="by-hand"><summary>Or set it up by hand, in Terminal</summary>
+        <p>Paste this line into Terminal. Setup asks its questions there.</p>
+        <div class="line"><pre id="by-hand-text" tabindex="0">${esc(byHand)}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
+      </details>`)}
+    ${startStep("how-it-works", "How Hedge works", `<p>Your agent is setting up. Watch this while it runs, and answer its cards when they come.</p>
+      ${firstLesson ? lessonInPlace(root, firstLesson) : ""}
+      <ul class="ticks step-points">
+        <li><span><b>Your profile.</b> A private GitHub repo with your answers. Every machine you add reads it.</span></li>
+        <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
+        <li><span><b>Then /build.</b> When setup is done, start a new thread in your project, and type <code>/build</code> and what you want.</span></li>
+      </ul>
+      <p>When you want more, ask your agent to take another machine into your Hedge.</p>`)}
+  </ol>
+</div></section>`;
+    return frame({ root, title: "Get started with PostHog Hedge", description: "Download T3 Code, and paste one prompt. Your agent sets up Hedge and asks you each choice. Watch how Hedge works while it runs.", body });
   };
 
   const packTags = (pack: PagePack) =>
@@ -264,7 +276,7 @@ ${learnBand(root)}
   <div class="hero-text">
     <h1>Extend your <mark>Hedge</mark>.</h1>
     <p class="lead">Select packs and copy one prompt. Your agent adds them to the Hedge you already run.</p>
-    <p class="cta"><a class="link-arrow" href="${root}#start">No Hedge yet? Get started${uiIcons.arrow}</a></p>
+    <p class="cta"><a class="link-arrow" href="${root}start/">No Hedge yet? Get started${uiIcons.arrow}</a></p>
   </div>
   ${stage(root, scenes.packs, "yellow", true)}
 </div></section>
@@ -333,5 +345,5 @@ ${add}`;
   };
 
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];
-  return [{ path: "index.html", html: landing() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), ...learn];
+  return [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), ...learn];
 }

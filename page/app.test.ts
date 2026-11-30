@@ -89,9 +89,6 @@ function carryStorage(from: Window, to: Window) {
 
 const input = (window: Window, selector: string) => window.document.querySelector(selector) as unknown as HTMLInputElement;
 const text = (window: Window, id: string) => window.document.getElementById(id)!.textContent;
-const line = (window: Window, label: string) => text(window, "start-text").match(new RegExp(`^- ${label}: (.*)$`, "m"))?.[1];
-const switchOf = (window: Window, pack: string) => input(window, `input[name="start:${pack}"]`);
-const switches = (window: Window) => ["pull-requests", "orchestration", "communication", "memory"].filter((pack) => switchOf(window, pack).checked);
 const selected = (window: Window) => [...window.document.querySelectorAll('input[name="pack"]')].flatMap((box) => ((box as unknown as HTMLInputElement).checked ? [(box as unknown as HTMLInputElement).value] : []));
 const command = (window: Window) => text(window, "install-text").match(/^ {3}(hedge packs .*)$/m)?.[1];
 const shown = (window: Window, id: string) => !(window.document.getElementById(id) as unknown as HTMLElement).hidden;
@@ -101,55 +98,62 @@ const copied = async (window: Window) => {
 };
 const t3Prompt = (window: Window, id: string) => new URL((window.document.getElementById(`${id}-t3`) as unknown as HTMLAnchorElement).href).searchParams.get("prompt");
 
-describe("the landing page in a browser", () => {
-  test("a switch rewrites the prompt under the box, its T3 Code link, and the status for a screen reader", () => {
-    const window = visit("index.html");
-    expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, communication, memory", "hub"]);
-    switchOf(window, "communication").click();
-    expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, memory", "hub"]);
-    expect(t3Prompt(window, "start")).toBe(text(window, "start-text"));
-    const shownName = (pack: string) => switchOf(window, pack).getAttribute("aria-label")!.replace(/ on the first setup$/, "");
-    expect(text(window, "start-status")).toBe(`The prompt now sets up ${shownName("pull-requests")}, ${shownName("orchestration")}, and ${shownName("memory")} first.`);
-    expect(shownName("pull-requests")).toBe("Quality gates");
-    switchOf(window, "communication").click();
-    expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration, communication, memory");
+describe("the start route in a browser", () => {
+  const route = (hash = "") => visit("start/index.html", { url: `https://hedge.test/hedge-engine/start/${hash}` });
+  const states = (window: Window) =>
+    [...window.document.querySelectorAll("li.step")].map((step) => [step.id, (step as unknown as HTMLElement).hidden ? "hidden" : step.classList.contains("done") ? "done" : "open"]);
+  const press = (window: Window, step: string, label: string) => {
+    const control = [...window.document.querySelectorAll(`#${step} a, #${step} button`)].find((item) => item.textContent!.trim() === label) as unknown as HTMLElement;
+    control.click();
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  };
+
+  test("opens on step 1 alone", () => {
+    expect(states(route())).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
   });
 
-  test("switching Quality gates off switches Orchestration off, and switching Orchestration on brings Quality gates back", () => {
-    const window = visit("index.html");
-    switchOf(window, "pull-requests").click();
-    expect(switches(window)).toEqual(["communication", "memory"]);
-    expect(line(window, "Packs on the first setup")).toBe("communication, memory");
-    switchOf(window, "communication").click();
-    switchOf(window, "memory").click();
-    expect(line(window, "Packs on the first setup")).toBe("none");
-    expect(text(window, "start-status")).toBe("The prompt now sets up no pack first.");
-    switchOf(window, "orchestration").click();
-    expect(switches(window)).toEqual(["pull-requests", "orchestration"]);
-    expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration");
+  test("Download and I already have it each open step 2, and step 1 shrinks to its title with a way back", () => {
+    for (const label of ["Download", "I already have it"]) {
+      const window = route();
+      press(window, "download", label);
+      expect([label, window.location.hash, states(window)]).toEqual([label, "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]]]);
+    }
   });
 
-  test("Copy prompt puts the prompt that shows on the clipboard and says so on the button", async () => {
-    const window = visit("index.html");
-    switchOf(window, "communication").click();
-    const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
-    button.click();
-    expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));
-    expect(button.textContent).toBe("Copied");
-  });
-
-  test("an older page whose chooser lacks a switch that the newer script knows still updates its prompt and copies it", async () => {
-    const older = { ...site, "index.html": (site["index.html"] as string).replace(/<input type="checkbox" role="switch" class="switch" name="start:communication"[^>]*>/, "") };
-    const window = visit("index.html", { files: older });
-    switchOf(window, "orchestration").click();
-    expect(line(window, "Packs on the first setup")).toBe("pull-requests, communication, memory");
-    const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
-    button.click();
+  test("Copy prompt, Open in T3 Code, and the Copy of the line by hand each open step 3", async () => {
+    for (const label of ["Copy prompt", "Open in T3 Code", "Copy"]) {
+      const window = route("#prompt");
+      press(window, "prompt", label);
+      expect([label, window.location.hash, states(window)]).toEqual([label, "#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
+    }
+    const window = route("#prompt");
+    press(window, "prompt", "Copy prompt");
     expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));
   });
 
+  test("a step opens directly from its address, with the steps before it shrunk", () => {
+    expect(states(route("#how-it-works"))).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
+    expect(states(route("#nothing-here"))).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
+  });
+
+  test("Back to this step opens a done step again and hides the steps after it", () => {
+    const window = route("#how-it-works");
+    press(window, "download", "Back to this step");
+    expect(states(window)).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
+  });
+
+  test("a done step shows only its title and its way back", () => {
+    const window = route("#prompt");
+    const done = window.document.getElementById("download")!;
+    expect(window.getComputedStyle(done.querySelector(".step-body")!).display).toBe("none");
+    expect(window.getComputedStyle(done.querySelector(".step-back")!).display).not.toBe("none");
+    expect(window.getComputedStyle(window.document.querySelector("#prompt .step-back")!).display).toBe("none");
+  });
+});
+
+describe("every page in a browser", () => {
   test("opened from a folder on disk, every link to a route names its index.html, since a folder link opens a file listing there", () => {
-    for (const path of ["index.html", "packs/index.html", "packs/memory/index.html"]) {
+    for (const path of ["index.html", "start/index.html", "packs/index.html", "packs/memory/index.html"]) {
       const window = visit(path, { url: `file:///tmp/site/${path}` });
       const local = [...window.document.querySelectorAll("a")].map((link) => link.getAttribute("href")!).filter((href) => !/^(https?:|#)/.test(href));
       expect([path, local.length > 3, local.filter((href) => !/\/index\.html(#.*)?$/.test(href))]).toEqual([path, true, []]);
