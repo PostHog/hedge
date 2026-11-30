@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { diskWatchTargets } from "../../packs/hub/lib/disk-watch.ts";
-import { loadMachine, loadProfile } from "../profile/profile.ts";
+import { loadMachine, loadProfile, thisMachine } from "../profile/profile.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import { engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
 import { engineRoot, fakeMachine, pushedAnswers, scripted } from "./testing.ts";
@@ -31,7 +31,7 @@ test("the setup guide's hub path: the hub sets itself up, names itself the hub, 
   const profile = join(home, ".local/share/hedge/profile");
   const { packs, workflows, settings, hub: hubName, devboxes, plan: ai } = await loadProfile(profile);
   const engine = await engineSource();
-  const onHubPlan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs, workflows, settings, hub: hubName, devboxes, plan: ai }, (await loadMachine(home))!);
+  const onHubPlan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs, workflows, settings, hub: hubName, devboxes, plan: ai }, thisMachine(await loadMachine(home), "linux", {}));
   expect(onHubPlan.jobs.filter((job) => job.pack === "hub").map((job) => job.id)).toEqual(expect.arrayContaining(["disk-watch", "peers-restore"]));
   expect(onHubPlan.jobs.filter((job) => job.workflow === "boxes")).toEqual([]);
   expect(onHubPlan.steps.filter((step) => step.pack === "hub").map((step) => step.id)).toEqual(expect.arrayContaining(["ssh-tunnels", "peers"]));

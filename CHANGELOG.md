@@ -26,6 +26,15 @@
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
 
+### A machine knows its system
+
+- The machine file records the system Hedge runs on, `darwin` or `linux`,
+  and `hedge apply` saves it. An old machine file gets it at its next apply.
+- The plan follows the system, not the role. A Mac that the profile names as
+  the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
+  again. Before, both got a Linux plan. The list of services the hub serves
+  still takes the hub to run Linux, on the hub as on every node.
+
 ### Page you for an urgent Slack mention
 
 - The new workflow `mention-pager` of the Slack pack pages you through

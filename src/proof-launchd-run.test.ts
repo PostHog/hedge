@@ -39,10 +39,9 @@ case "$1" in
     cat "$dir/print.$n"; exit "$(cat "$dir/print.$n.code")" ;;
   *) exit 1 ;;
 esac`);
-  const script = `set -eu; domain=gui/501; . '${check}'; if launchd_run ${label} '${marker}'; then echo PASS; else echo FAIL; fi; echo "$run_said"`;
-  const result = Bun.spawnSync(["sh", "-c", script], { env: { PATH: `${bin}:/usr/bin:/bin`, HEDGE_PROOF_LAUNCHD_WAIT: "3" } });
-  const [verdict = "", said = ""] = result.stdout.toString().split("\n");
-  return { code: result.exitCode, verdict, said };
+  const result = Bun.spawnSync(["sh", check, "gui/501", label, marker], { env: { PATH: `${bin}:/usr/bin:/bin`, HEDGE_PROOF_LAUNCHD_WAIT: "3" } });
+  const [said = "", ...report] = result.stdout.toString().split("\n");
+  return { code: result.exitCode, verdict: result.exitCode === 0 ? "PASS" : "FAIL", said, report: report.join("\n") };
 }
 
 afterEach(() => {
@@ -52,7 +51,7 @@ afterEach(() => {
 describe("the fresh-Mac proof's launchd run check", () => {
   test("passes a run that ends with exit 0", () => {
     const run = launchdRun([status(8, "0"), status(9, "0")], "Done: 0 removed\n");
-    expect(run).toEqual({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)` });
+    expect(run).toEqual({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)`, report: "" });
   });
 
   test("passes a run that ends with exit 1 when the job logged that the machine has no profile", () => {
@@ -65,6 +64,7 @@ describe("the fresh-Mac proof's launchd run check", () => {
     const run = launchdRun([status(8, "0"), status(9, "1")], "hedge: something else broke\n");
     expect(run.verdict).toBe("FAIL");
     expect(run.said).toBe(`launchd ran ${label}, but it ended with exit 1 and its log does not say "no profile on this machine"`);
+    expect(run.report).toBe(`   launchd status of ${label}:\n     state = not running\n     runs = 9\n     last exit code = 1\n   its log: 28 bytes\n`);
   });
 
   for (const [why, read] of [
@@ -95,7 +95,7 @@ describe("the fresh-Mac proof's launchd run check", () => {
   test("waits past a read taken while launchd spawns the job, which still shows the last run's exit", () => {
     const spawning = { text: `gui/501/${label} = {\n\tstate = spawn scheduled\n\truns = 9\n\tlast exit code = 1\n}\n` };
     const run = launchdRun([status(8, "1"), spawning, status(9, "0")], "Done: 0 removed\n");
-    expect(run).toEqual({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)` });
+    expect(run).toEqual({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)`, report: "" });
   });
 
   test("fails a run that has not ended when the wait is over", () => {

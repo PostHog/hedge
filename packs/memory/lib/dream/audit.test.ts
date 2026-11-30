@@ -75,6 +75,14 @@ async function hubWithSyncedNotes(firstAt = "2026-11-03T10:00:00Z") {
   return { home, run: join(home, state, "2026-11-05") };
 }
 
+const addedLines = (asked: string[], memory: string) => {
+  const input = asked.find((text) => text.startsWith(`Memory: ${memory}\n`))!;
+  const title = "Lines that sessions added since the last check and that the text still holds:\n";
+  return input.slice(input.indexOf(title) + title.length, input.indexOf("\n\nText after the last session:"));
+};
+
+const named = (asked: string[]) => asked.map((input) => /^Memory: (.+)$/m.exec(input)![1]);
+
 const fine: Verdict = { verdict: "confirmed", reason: "Fine.", evidence: "", correction: "" };
 
 function checker() {
@@ -139,18 +147,23 @@ test("a second audit checks only what the sync changed after the first", async (
 
   expect(second.asked).toHaveLength(1);
   expect(second.asked[0]).toContain("Memory: tech/trap.md");
-  expect(second.asked[0]).toContain("+Run the slow suite once.");
+  expect(addedLines(second.asked, "tech/trap.md")).toBe("Run the slow suite once.");
   expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 1 checked.");
 });
 
-test("audit lists a check that failed, and checks it again next time", async () => {
+test("audit lists a check that failed with the tail of its error output, and checks it again next time", async () => {
   const { home, run } = await hubWithSyncedNotes();
+  const token = `ghp_${"b2".repeat(18)}`;
   const failing = async (input: string) => {
-    if (input.includes("Memory: tech/trap.md")) throw new AnalystFailure("exit 2");
+    if (input.includes("Memory: tech/trap.md")) throw new AnalystFailure("exit 2", `retrying with ${token}\n\n## wrong (9)\nAPI Error: 529 overloaded`);
     return { verdict: "confirmed" as const, reason: "Fine.", evidence: "", correction: "" };
   };
   expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => failing }).io)).toBe(0);
-  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("Checks failed on:\n- tech/trap.md: exit 2");
+  const text = readFileSync(join(run, "audit.md"), "utf8");
+  expect(text).toContain("Checks failed on:\n- tech/trap.md: exit 2: retrying with ");
+  expect(text).toContain(" ## wrong (9) API Error: 529 overloaded\n");
+  expect(text).not.toContain(token);
+  expect(text.split("\n").filter((line) => line.startsWith("## "))).toEqual(["## no session (1)", "## confirmed (1)", "## Recheck"]);
   const again = checker();
 
   expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => again.check }).io)).toBe(0);
@@ -297,4 +310,201 @@ test("audit redacts a note and its change before it clips them, so a secret acro
     expect([memory, input === undefined]).toEqual([memory, false]);
     expect([memory, input?.includes("pretend")]).toEqual([memory, false]);
   }
+});
+
+test("audit shows the checker only what sessions wrote, never the dream's own later edits", async () => {
+  const { home } = await hubWithSyncedNotes();
+  commitAt(join(home, "writer"), "2026-11-04T15:00:00Z", "Rename: the slow suite", { "memory/tech/trap.md": note("trap", {}, "Always run the slow hedge suite twice.") });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  const input = asked.find((text) => text.includes("Memory: tech/trap.md"))!;
+  expect(addedLines(asked, "tech/trap.md")).toContain("Always run the slow suite twice.");
+  expect(input).not.toContain("hedge suite");
+});
+
+test("a dream edit between two session syncs never reaches the checker as a line the sessions wrote", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const writer = join(home, "writer");
+  commitAt(writer, "2026-11-04T15:00:00Z", "Rename: the slow suite", { "memory/tech/trap.md": note("trap", {}, "Always run the slow hedge suite twice.") });
+  commitAt(writer, "2026-11-04T16:00:00Z", "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, "Always run the slow hedge suite twice.\nRun it at night.") });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(addedLines(asked, "tech/trap.md")).toContain("Run it at night.");
+  expect(addedLines(asked, "tech/trap.md")).not.toContain("hedge suite");
+});
+
+test("a claim that a later session replaced never reaches the checker", async () => {
+  const { home } = await hubWithSyncedNotes();
+  commitAt(join(home, "writer"), "2026-11-04T15:00:00Z", "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, "Run the slow suite once.") });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(addedLines(asked, "tech/trap.md")).toContain("Run the slow suite once.");
+  expect(asked.find((text) => text.startsWith("Memory: tech/trap.md\n"))).not.toContain("twice");
+});
+
+async function limitedAudits(home: string, run: string) {
+  const writer = join(home, "writer");
+  commitAt(writer, "2026-11-04T15:00:00Z", "memory: devbox-2", { "memory/projects/app/aaa.md": note("aaa", { originSessionId: "s-2" }) });
+  const audit = async (...args: string[]) => {
+    const { asked, check } = checker();
+    expect(await dreamCommand(["audit", ...args], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+    return { asked, text: readFileSync(join(run, "audit.md"), "utf8") };
+  };
+  const first = await audit("--limit", "2");
+  const firstHead = git(writer, "rev-parse", "HEAD").slice(0, 12);
+  commitAt(writer, "2026-11-05T01:00:00Z", "Condense: rule", { "memory/projects/app/rule.md": note("rule", { originSessionId: "s-2" }, "Deploy on Tuesdays only.") });
+  commitAt(writer, "2026-11-05T02:00:00Z", "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, "Always run the slow suite twice.\nRun the slow suite once.") });
+  const second = await audit("--limit", "2");
+  const third = await audit();
+  return { first, firstHead, second, third };
+}
+
+test("a limited audit checks the notes that waited longest first, not the first by name", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { first } = await limitedAudits(home, run);
+
+  expect(named(first.asked)).toEqual(["projects/app/rule.md"]);
+  expect(first.text).toContain("4 notes changed by sessions since");
+  expect(first.text).toContain("; 2 checked. 2 wait for the next run.");
+});
+
+test("a limited audit moves its pointer to main, so the next run reads only newer sync commits and carries the rest", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { firstHead, second } = await limitedAudits(home, run);
+
+  expect(named(second.asked).sort()).toEqual(["projects/app/aaa.md", "tech/trap.md"]);
+  expect(second.text).toContain(`1 notes changed by sessions since ${firstHead}, and 1 carried from earlier runs; 2 checked.\n`);
+});
+
+test("a carried note shows the checker every line its sessions added while it waited", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { second } = await limitedAudits(home, run);
+
+  expect(addedLines(second.asked, "tech/trap.md")).toEndWith("Always run the slow suite twice.\nRun the slow suite once.");
+});
+
+test("a checked note waits again only after a session changes it, never after a dream edit", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { third } = await limitedAudits(home, run);
+
+  expect(third.asked).toEqual([]);
+  expect(third.text).toContain("0 notes changed by sessions since");
+});
+
+test("a note whose sessions added no line that still stands asks no checker and leaves the queue", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => checker().check }).io)).toBe(0);
+  commitAt(join(home, "writer"), "2026-11-05T02:00:00Z", "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, "") });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(asked).toEqual([]);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("1 notes changed by sessions since ");
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 1 had no line left that a session added.\n");
+  expect(JSON.parse(readFileSync(join(home, ".local/state/hedge/dream/audit.json"), "utf8")).pending).toEqual([]);
+});
+
+test("a note whose check failed waits behind the notes that did not fail", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const failing = async (input: string) => {
+    if (input.includes("Memory: projects/app/rule.md")) throw new AnalystFailure("bad answer");
+    return fine;
+  };
+  expect(await dreamCommand(["audit", "--limit", "2"], quietIo(home, { git: realGit, checker: () => failing }).io)).toBe(0);
+  const again = checker();
+
+  expect(await dreamCommand(["audit", "--limit", "1"], quietIo(home, { git: realGit, checker: () => again.check }).io)).toBe(0);
+
+  expect(named(again.asked)).toEqual(["tech/trap.md"]);
+});
+
+test("the first audit after the upgrade reads the old audit.json, checks its range once, and then moves on", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const writer = join(home, "writer");
+  const first = git(writer, "rev-list", "--max-parents=0", "HEAD");
+  const blob = git(writer, "rev-parse", "HEAD:memory/tech/trap.md");
+  writeHome(home, { ".local/state/hedge/dream/audit.json": JSON.stringify({ audited: first, checked: { "tech/trap.md": blob } }) });
+  const once = checker();
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => once.check }).io)).toBe(0);
+  const twice = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => twice.check }).io)).toBe(0);
+
+  expect(named(once.asked).sort()).toEqual(["projects/app/rule.md", "tech/trap.md"]);
+  expect(twice.asked).toEqual([]);
+});
+
+test("a note that its last session deleted is not checked, even when the dream restored it", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  commitAt(join(home, "writer"), "2026-11-04T15:00:00Z", "Restore: gone", { "memory/tech/gone.md": note("gone") });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(named(asked)).not.toContain("tech/gone.md");
+  const text = readFileSync(join(run, "audit.md"), "utf8");
+  expect(text).not.toContain("tech/gone.md");
+  expect(text).toContain("3 notes changed by sessions since");
+  expect(text).toContain("; 3 checked.\n");
+});
+
+test("a git failure on a note is reported and the note waits for the next run", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const broken = async (args: string[]) => (args.includes("ls-tree") && args.at(-1) === "tech/trap.md" ? { code: 128, stdout: "", stderr: "fatal: unable to read tree" } : realGit(args));
+  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => checker().check }).io)).toBe(0);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("Checks failed on:\n- tech/trap.md: git ls-tree failed: fatal: unable to read tree\n");
+  const again = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => again.check }).io)).toBe(0);
+
+  expect(named(again.asked)).toEqual(["tech/trap.md"]);
+});
+
+test("a git failure without error output still names the git command", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const broken = async (args: string[]) => (args.includes("ls-tree") && args.at(-1) === "tech/trap.md" ? { code: 128, stdout: "", stderr: "" } : realGit(args));
+  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => checker().check }).io)).toBe(0);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("Checks failed on:\n- tech/trap.md: git ls-tree failed with exit 128\n");
+});
+
+test("a git failure stops the run from picking more notes", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const broken = async (args: string[]) => (args.includes("ls-tree") && args.includes("--") ? { code: 128, stdout: "", stderr: "fatal: bad object" } : realGit(args));
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => check }).io)).toBe(0);
+
+  expect(asked).toEqual([]);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 3 wait for the next run.\nChecks failed on:\n- projects/app/lone.md: git ls-tree failed: fatal: bad object\n\n");
+});
+
+test("audit refuses a limit that is not a whole number of notes, and asks no model", async () => {
+  const { home } = await hubWithSyncedNotes();
+  for (const limit of ["abc", "-1", "1.5", undefined]) {
+    const { asked, check } = checker();
+    const { io, said } = quietIo(home, { git: realGit, checker: () => check });
+    expect([limit, await dreamCommand(["audit", "--limit", ...(limit === undefined ? [] : [limit])], io)]).toEqual([limit, 1]);
+    expect(said.at(-1)).toBe(`Hedge dream: audit failed: --limit takes a whole number of notes, not ${limit ?? "nothing"}.`);
+    expect(asked).toEqual([]);
+  }
+});
+
+test("a note that waits through many syncs shows the checker every line they added", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const writer = join(home, "writer");
+  const lines = Array.from({ length: 25 }, (_, index) => `Sync ${index + 1}.`);
+  for (let count = 1; count <= 25; count++) commitAt(writer, `2026-11-04T15:${String(count).padStart(2, "0")}:00Z`, "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, lines.slice(0, count).join("\n")) });
+  expect(await dreamCommand(["audit", "--limit", "0"], quietIo(home, { git: realGit, checker: () => checker().check }).io)).toBe(0);
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(addedLines(asked, "tech/trap.md")).toEndWith(lines.join("\n"));
 });
