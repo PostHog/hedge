@@ -135,7 +135,7 @@ describe("hedge devbox add is safe to run again", () => {
     const box = fakeMachine(home);
     expect(await add(box)).toBe(0);
     expect(await devbox(["remove", "node-2"], box)).toBe(0);
-    expect(machineFile(home).setup?.done.some((id) => id.startsWith("devbox:node-2:"))).toBe(false);
+    expect(machineFile(home).setup?.done.some((id: string) => id.startsWith("devbox:node-2:"))).toBe(false);
     expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
     const before = io.output().length;
     expect(await list(box)).toBe(0);
