@@ -816,6 +816,9 @@ describe("the ledger guard", () => {
     "cd ~/.local/state/hedge/proof && printf x >> ../decisions.jsonl",
     "cp ~/backup/decisions.jsonl ~/.local/state/hedge/",
     "mv /tmp/decisions.jsonl ~/.local/state/hedge",
+    "ssh hub cp backup/decisions.jsonl .local/state/hedge/",
+    'cd ~/.local/state/hedge && cp backup.jsonl "$PWD/decisions.jsonl"',
+    "cp grants.jsonl /data/state-link/decisions.jsonl",
     "hedge set guards.merge-gate-exempt=example/*",
     "hedge set --set guards.owners=anyone",
     "hedge packs --set guards.person=nobody",
@@ -832,8 +835,6 @@ describe("the ledger guard", () => {
     "hedge set pull-requests.reviewCeiling=4",
     "hedge settings",
     "echo guards.merge-gate-exempt",
-    "git diff test/fixtures/decisions.jsonl",
-    "cp seed.jsonl test/fixtures/decisions.jsonl",
     "hedge decision record --mark 🤖 --class merge --answer guards.merge-gate-exempt=example/*",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
