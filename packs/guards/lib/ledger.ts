@@ -10,7 +10,7 @@ const isLedger = (path: string) => /^(?:\.\.\/)*decisions\.jsonl$|(?:^|\/)\.?(?:
 const setsGuard = (arg: string) => /^guards\.[^=\s]*=/.test(arg);
 const writesLedger = ({ name, args, writes }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && args.some(isLedger));
 const launchers = new Set(["hedge", "fleet"]);
-const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some(setsGuard);
+const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some((arg, index) => setsGuard(arg) && (args[0] === "set" || args[index - 1] === "--set"));
 
 export function ledgerRisk(command: string, person: string): string | undefined {
   return commandsIn(command).some((each) => writesLedger(each) || changesGuard(each)) ? ledgerReason(person) : undefined;

@@ -96,6 +96,15 @@ describe("where a mode comes from", () => {
       copyFileSync(join(down.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
       await expect(chainOf("lane", t3Threads(home))).rejects.toThrow("No mode: the T3 lineage of thread lane could not be read (T3 RPC request failed)");
     } finally { await down.stop(); }
+    for (const [shell, archived, which] of [[[thread("lane", "conductor")], "", "archived"], ["", [thread("lane", "conductor"), thread("conductor")], "active"]] as const) {
+      const odd = await startT3Stub({ shell: { projects: [], threads: shell as never }, archived: { projects: [], threads: archived as never } });
+      try {
+        const home = temp.make("t3-home-");
+        mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+        copyFileSync(join(odd.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
+        await expect(chainOf("lane", t3Threads(home))).rejects.toThrow(`No mode: the T3 lineage of thread lane could not be read (T3 gave no list of ${which} threads)`);
+      } finally { await odd.stop(); }
+    }
   });
 
   test("an answer from T3 that is not a list of threads gives no mode", async () => {

@@ -62,12 +62,16 @@ const t3CallMs = 3_000;
 
 const whole = (threads: ShellThread[], thread: string) => { try { return lineage(threads, thread).length > 0; } catch { return false; } };
 
+const listOf = (snapshot: { threads?: unknown } | undefined, which: string): ShellThread[] => {
+  if (!Array.isArray(snapshot?.threads)) throw new Error(`T3 gave no list of ${which} threads`);
+  return snapshot.threads;
+};
+
 export const t3Threads = (home: string): ReadThreads => (thread) =>
   withT3Session(async (client) => {
-    const active = (await client.getShell<{ threads: ShellThread[] }>()).threads;
-    if (thread && Array.isArray(active) && whole(active, thread)) return active;
-    const archived = await client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {});
-    return [...active, ...Array.isArray(archived?.threads) ? archived.threads.filter((item) => typeof item?.id === "string") : []];
+    const active = listOf(await client.getShell<{ threads: ShellThread[] }>(), "active");
+    if (thread && whole(active, thread)) return active;
+    return [...active, ...listOf(await client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {}), "archived").filter((item) => typeof item?.id === "string")];
   }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
 
 export function lineage(threads: ShellThread[], thread: string): string[] {

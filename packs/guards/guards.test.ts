@@ -832,6 +832,7 @@ describe("the ledger guard", () => {
     "echo guards.merge-gate-exempt",
     "git diff test/fixtures/decisions.jsonl",
     "cp seed.jsonl test/fixtures/decisions.jsonl",
+    "hedge decision record --mark 🤖 --class merge --answer guards.merge-gate-exempt=example/*",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
   });
