@@ -20,7 +20,7 @@ export const preflightScript = [
   `for t in ${neededTools.join(" ")}; do command -v "$t" >/dev/null 2>&1 || printf 'missing=%s\\n' "$t"; done;`,
   `printf 'systemd=%s\\n' "$(systemctl is-system-running 2>/dev/null)";`,
   `${userBus} systemctl --user show-environment >/dev/null 2>&1 && echo manager=yes;`,
-  `printf 'linger=%s\\n' "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)";`,
+  `l=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) || l=; case "$l" in yes | no) ;; *) l=unknown ;; esac; printf 'linger=%s\\n' "$l";`,
   `[ ! -d "${boxProfile}/.git" ] || printf 'profile=%s\\n' "$(git -C "${boxProfile}" config --get remote.origin.url)";`,
   "exit 0",
 ].join(" ");
@@ -86,7 +86,7 @@ function sessionRefusal(host: string, facts: Facts): string | undefined {
   const login = quote(user);
   const stillSilent = `When the manager still does not answer, install your system's systemd user-session support on ${host}.`;
   if (!facts.manager && facts.linger === "no") return `systemd's user manager for ${user} on ${host} does not answer over SSH, and lingering is off there. Run on ${host}: sudo loginctl enable-linger ${login}. ${stillSilent}`;
-  if (!facts.manager && facts.linger !== "yes") return `systemd's user manager for ${user} on ${host} does not answer over SSH, and Hedge could not read whether lingering is on there. Run on ${host}: loginctl show-user ${login} -p Linger. When it says no, run sudo loginctl enable-linger ${login}. ${stillSilent}`;
+  if (!facts.manager && facts.linger !== "yes") return `systemd's user manager for ${user} on ${host} does not answer over SSH, and Hedge could not read whether lingering is on there. Run on ${host}: sudo loginctl enable-linger ${login}. That turns lingering on, whatever it is now. ${stillSilent}`;
   if (!facts.manager) return `systemd's user manager for ${user} on ${host} does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on ${host}.`;
   return undefined;
 }

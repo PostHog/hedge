@@ -493,7 +493,7 @@ const renewedUntil = "2099-01-01T00:00:00.000Z";
 
 const sshLostExit = 255;
 
-export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unreadable"; sudo?: boolean; user?: string; banner?: string };
+export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unreadable" | { prints: string; code: number }; sudo?: boolean; user?: string; banner?: string };
 
 const preflightLine = ["sh", "-c", preflightScript].map(quote).join(" ");
 
@@ -512,12 +512,12 @@ function targetBin(home: string, host: string, target: Target) {
   write("uname", `case "$1" in -s) echo ${quote(target.system ?? "Linux")} ;; -m) echo ${quote(target.arch ?? "x86_64")} ;; *) exec /usr/bin/uname "$@" ;; esac`);
   write("id", `case "$1" in -u) echo ${uid} ;; -un) printf '%s\\n' ${quote(user)} ;; *) exec /usr/bin/id "$@" ;; esac`);
   if (state === "none") return bin;
-  const manager = target.manager ?? true ? "echo HOME=$HOME" : 'echo "Failed to connect to bus: No medium found" >&2\nexit 1';
-  write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);
   const lingered = lingerFile(home, host);
+  const manager = target.manager ?? true ? "echo HOME=$HOME" : `[ -f ${quote(lingered)} ] || { echo "Failed to connect to bus: No medium found" >&2; exit 1; }\necho HOME=$HOME`;
+  write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);
   mkdirSync(dirname(lingered), { recursive: true });
   write("sudo", target.sudo ? '[ "$1" != -n ] || shift\nexec "$@"' : 'echo "sudo: a password is required" >&2\nexit 1');
-  const linger = target.linger === "unreadable" ? 'echo "Failed to get user: access denied" >&2\nexit 1' : `echo ${target.linger ?? "yes"}`;
+  const linger = typeof target.linger === "object" ? `printf '%s\\n' ${quote(target.linger.prints)}\nexit ${target.linger.code}` : target.linger === "unreadable" ? 'echo "Failed to get user: access denied" >&2\nexit 1' : `echo ${target.linger ?? "yes"}`;
   write("loginctl", `[ "$1 $2" != ${quote(`enable-linger ${user}`)} ] || { ${Bun.which("touch")} ${quote(lingered)}; exit 0; }\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n[ ! -f ${quote(lingered)} ] || { echo yes; exit 0; }\n${linger}`);
   return bin;
 }
