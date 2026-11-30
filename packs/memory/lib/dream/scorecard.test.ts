@@ -164,7 +164,7 @@ test("scorecard on a checkout of the memory repository names each memory by its 
 
 test("reach counts the sessions that opened a memory, and a memory a trigger once showed no longer counts as read", async () => {
   const checkout = await memoryRepo();
-  const state = dreamState([{ id: "s-1", startedAt: "2026-10-27T10:00:00Z", reads: ["MEMORY.md", "tech/run-tests.md"], mistakes: [] }]);
+  const state = dreamState([{ id: "s-1", startedAt: "2026-10-27T10:00:00Z", reads: ["MEMORY.md", "tech/run-tests.md"], mistakes: ["test-first"] }]);
   const shownByTrigger = { machine: "devbox-1", provider: "claude", repo: "app", startedAt: "2026-10-28T10:00:00Z", endedAt: "2026-10-28T10:00:00Z", memoryReads: [], memoryShown: ["tech/run-tests.md"], parts: { "a.json": [{ kind: "repeated-failure", reach: "general", memory: "", importance: 2, topic: "test-first" }] } };
   writeFileSync(join(state, "ledger.json"), JSON.stringify({ "claude:s-old": shownByTrigger }));
   const text = await scorecardText(state, checkout, reader(checkout), now);
