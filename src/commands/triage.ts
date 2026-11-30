@@ -119,7 +119,7 @@ const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
 
 async function versionLines(context: TriageContext, profile: Profile | undefined) {
   const os = context.platform === "darwin" ? ["sw_vers", "-productVersion"] : ["sh", "-c", '. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"'];
-  const t3 = t3Command(context.home, context.platform, (tool) => Bun.which(tool, { PATH: context.path ?? "" }) !== null) ?? "t3";
+  const t3 = t3Command(context.home, context.platform, (tool) => Bun.which(tool, context.path === undefined ? undefined : { PATH: context.path }) !== null) ?? "t3";
   const tools: Array<[string, string[]]> = [
     ["T3 Code", [t3, "--version"]],
     ["Claude Code", ["claude", "--version"]],
