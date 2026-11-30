@@ -290,6 +290,7 @@ test("a pass that the ledger refuses to take exits 1, since the merge gate count
   expect(gate.code).toBe(1);
   expect(gate.output).toContain("merge gate: the decision ledger may not have taken the pass (");
   expect(gate.output).toContain("); no merge counts this pass unless the ledger kept it");
+  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): every check passed, but the decision ledger may not have taken the pass (");
   expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
   expect(gate.output).not.toContain("merge card:");
 });
