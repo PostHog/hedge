@@ -52,11 +52,14 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   let left: LeftStep[] = [];
   const steps = () => devboxSteps(host, { terminal, machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge devbox add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) });
   const done = machineFile.setup?.done ?? [];
-  const startsOver = done.includes(linkId(host));
+  if (done.includes(linkId(host))) {
+    machineFile.setup = { ...machineFile.setup, done: done.filter((id) => !isStepOf(host, id)) };
+    await remember();
+  }
   try {
     const result = await runSteps(steps, {
       terminal,
-      done: done.filter((id) => (startsOver ? !isStepOf(host, id) : id !== `devbox:${host}:coder` && id !== registerId(host))),
+      done: (machineFile.setup?.done ?? []).filter((id) => id !== `devbox:${host}:coder` && id !== registerId(host)),
       async save(done) {
         machineFile.setup = { ...machineFile.setup, done };
         await remember();

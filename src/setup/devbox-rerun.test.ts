@@ -94,9 +94,12 @@ describe("hedge devbox add is safe to run again", () => {
     const { home, io, list } = await withHub();
     const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
     writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, plan: "codex" }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-q", "-am", "Use Codex");
+    await spawnGit(profilePath(home), "push", "-q");
     const box = fakeMachine(home, { "box:chatgpt": 1 }, { exits: { "box:chatgpt": 0 }, boxCodexAfterSignIn: "ERROR: You hit your spend cap.\n" });
 
-    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box.machine } })).not.toBe(0);
+    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box.machine } })).toBe(2);
+    expect(io.output()).toEndWith(`\n${unfinished}`);
     expect(io.output()).not.toContain("node-2 is your devbox now");
     expect(await list(box)).toBe(0);
     expect(io.output()).toEndWith(`${unfinished}\nAdd one with hedge devbox add <ssh host>.`);
@@ -122,6 +125,18 @@ describe("hedge devbox add is safe to run again", () => {
     expect(other.hereLinks().map((link) => link.environmentId)).toEqual(["env-other"]);
     expect(io.output()).toContain("✓ Forgot the unfinished add of node-2.");
   });
+
+  test("hedge devbox remove forgets an add that stopped before the machine was registered while the profile remote is gone", async () => {
+    const { home, io, add, list } = await withHub();
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await add(failing)).toBe(1);
+    await spawnGit(profilePath(home), "remote", "set-url", "origin", join(home, "gone.git"));
+
+    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(0);
+    const before = io.output().length;
+    expect(await list(failing)).toBe(0);
+    expect(io.output().slice(before)).not.toContain(unfinished);
+  });
 });
 
 describe("hedge devbox add and hedge setup share what is done", () => {
@@ -134,6 +149,16 @@ describe("hedge devbox add and hedge setup share what is done", () => {
     expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: fakeMachine(home).machine } })).toBe(0);
     expect(io.output()).toContain("▶ Install Hedge on node-2");
     expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(true);
+  });
+
+  test("a second add of a finished machine whose install fails leaves the install for the next hedge setup", async () => {
+    const { home, add } = await withHub();
+    expect(await add(fakeMachine(home))).toBe(0);
+    expect(await add(fakeMachine(home, {}, { failRun: true }))).toBe(1);
+
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+
+    expect(again.output).toContain("▶ Install Hedge on node-2");
   });
 
   test("hedge setup after a finished add does not set the machine up again", async () => {
