@@ -134,6 +134,7 @@ fresh_home() {
   [ -z "$runner_gh" ] || ln -s "$runner_gh" "$home/.proof/bin/gh"
   cat >"$home/.proof/bin/t3" <<'EOF'
 #!/bin/sh
+echo "$*" >>"$HOME/.proof/t3-calls"
 case "${1:-}" in
   --version) echo "t3 0.0.0 (hedge-proof stand-in)" ;;
   *) echo "hedge-proof stand-in t3: $* is not part of the proof" >&2; exit 1 ;;
@@ -295,6 +296,46 @@ check_t3_app() {
   fi
 }
 
+check_update_track() {
+  home="$work/home-main"
+  path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
+  : >"$home/.proof/t3-calls"
+  note "\$ hedge agent-update, the command of the nightly agent-update job"
+  code=$(logged "$work/agent-update" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" agent-update)
+  note "exit $code"
+  if grep -q 'T3 Code: on a Mac the T3 Code app updates itself, so Hedge skips it.' "$work/agent-update" && [ ! -s "$home/.proof/t3-calls" ]; then
+    pass "nightly job" "hedge agent-update said the T3 Code app updates itself and ran no t3"
+  else
+    sed 's/^/   t3 call: t3 /' "$home/.proof/t3-calls"
+    fail "nightly job" "expected hedge agent-update to say the T3 Code app updates itself and to run no t3"
+  fi
+  desktop="$home/.t3/userdata/desktop-settings.json"
+  record="$home/.config/hedge/t3-settings.json"
+  mkdir -p "$home/.t3/userdata" "$home/.config/hedge"
+  printf '%s\n' '{"updateChannel":"latest","updateChannelConfiguredByUser":false}' >"$desktop"
+  [ -e "$record" ] || printf '{}\n' >"$record"
+  in_home "$home" env PATH="$path" bun -e 'const file = process.argv[1]; const record = JSON.parse(await Bun.file(file).text()); record[".t3/userdata/desktop-settings.json"] = [{ path: ["updateChannel"], value: "nightly", pack: "engine" }, { path: ["updateChannelConfiguredByUser"], value: true, pack: "engine" }]; await Bun.write(file, JSON.stringify(record, null, 2) + "\n");' "$record"
+  note "a Mac from before this change: the app on the latest track, and Hedge's record still owning the track it once set"
+  before=$(shasum -a 256 <"$desktop")
+  note "\$ hedge apply"
+  code=$(logged "$work/apply-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply)
+  note "exit $code"
+  if [ "$(shasum -a 256 <"$desktop")" = "$before" ] && ! grep -q 'desktop-settings' "$work/apply-track" && ! grep -q 'desktop-settings' "$record"; then
+    pass "app update track" "hedge apply left the app's latest track as it was and dropped the track from Hedge's record"
+  else
+    note "desktop-settings.json now: $(cat "$desktop")"
+    fail "app update track" "expected hedge apply to leave desktop-settings.json as it was and drop it from Hedge's record"
+  fi
+  note "\$ hedge apply --adopt .t3/userdata/desktop-settings.json"
+  code=$(logged "$work/adopt-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply --adopt .t3/userdata/desktop-settings.json)
+  note "exit $code"
+  if [ "$code" != 0 ] && grep -q 'nothing to adopt at .t3/userdata/desktop-settings.json: no part of your profile writes it' "$work/adopt-track" && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
+    pass "adopt app track" "hedge apply refused to adopt desktop-settings.json (exit $code) and left it as it was"
+  else
+    fail "adopt app track" "expected hedge apply --adopt to refuse desktop-settings.json and leave it as it was, got exit $code"
+  fi
+}
+
 check_first_run() {
   fresh_home first-run
   note "reserved for the first run of a new person"
@@ -395,6 +436,9 @@ else
   fail "stop without the switch" "expected exit 1 with the cloud-boxes stop and nothing changed, got exit $code"
 fi
 check_launch_agents "$home"
+
+say "The T3 Code app keeps its own update track"
+check_update_track
 
 say "Reserved checks"
 check_t3_app
