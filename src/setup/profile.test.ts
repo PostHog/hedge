@@ -44,7 +44,7 @@ describe("hedge setup profile", () => {
     });
     const guide = await spawnGit(githubRepo(home, "nora/nora-hedge"), "show", "main:README.md");
     expect(guide).toContain("### Quality gates");
-    expect(guide).toContain("| `pull-requests.freeReviews` |");
+    expect(guide).toContain("| `pull-requests.reviewCeiling` |");
   });
 
   test("with a team pack that names a profile org, creates the profile there and says where", async () => {
@@ -323,7 +323,7 @@ describe("hedge setup profile", () => {
     expect((await hedgeSetup(home, starter, [""])).code).toBe(0);
     symlinkSync(githubRepo(home, "nora/hedge-profile").replace(/nora\/hedge-profile\.git$/, "nora"), join(home, "github-remotes", "NORA"));
     await spawnGit(profilePath(home), "remote", "set-url", "origin", "https://github.com/NORA/hedge-profile.git");
-    const rerun = await teamSetup(home, ["--set", "pull-requests.freeReviews=2"], [""], { publicRepos: ["NORA/hedge-profile", "nora/hedge-profile"] });
+    const rerun = await teamSetup(home, ["--set", "pull-requests.reviewCeiling=2"], [""], { publicRepos: ["NORA/hedge-profile", "nora/hedge-profile"] });
     expect(rerun.code).toBe(0);
     expect(rerun.output).toContain("  ✓ Reusing your repo NORA/hedge-profile");
   });
@@ -511,7 +511,7 @@ describe("hedge setup profile", () => {
     await spawnGit(dir, "rm", "-q", "--cached", "README.md");
     await spawnGit(dir, "commit", "-q", "-m", "Lose the guide");
     await spawnGit(dir, "push", "-q");
-    const rerun = await hedgeSetup(home, ["--set", "pull-requests.freeReviews=2"]);
+    const rerun = await hedgeSetup(home, ["--set", "pull-requests.reviewCeiling=2"]);
     expect(rerun.code).toBe(0);
     expect(await pushedFiles(home)).toContain("README.md");
   });
@@ -608,9 +608,9 @@ describe("hedge setup finds the profile before it makes one", () => {
     expect((await pushedAnswers(home, "nora/my-setup")).plan).toBe("both");
 
     await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, "nora/nora-hedge"));
-    const rerun = await hedgeSetup(home, ["--set", "pull-requests.freeReviews=2"]);
+    const rerun = await hedgeSetup(home, ["--set", "pull-requests.reviewCeiling=2"]);
     expect(rerun.code).toBe(0);
-    expect((await pushedAnswers(home, "nora/my-setup")).settings).toEqual({ "pull-requests.freeReviews": 2 });
+    expect((await pushedAnswers(home, "nora/my-setup")).settings).toEqual({ "pull-requests.reviewCeiling": 2 });
   });
 
   test("with a team pack, says how to move an old or a typed personal profile to the org under <login>-hedge", async () => {

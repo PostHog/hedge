@@ -222,13 +222,13 @@ describe("hedge setup sign-ins", () => {
         { key: "posthog.mirror", question: "Which mirror?", type: "string", default: "main", ask: "never" },
       ],
     };
-    const args = ["--set", "posthog.region=eu", "--set", "posthog.mirror=edge", "--set", "pull-requests.freeReviews=5", "--workflows", "team-reviews=off", "--plan", "claude"];
+    const args = ["--set", "posthog.region=eu", "--set", "posthog.mirror=edge", "--set", "pull-requests.reviewCeiling=5", "--workflows", "team-reviews=off", "--plan", "claude"];
     const home = temp.make("home-");
     const member = await hedgeSetup(home, args, ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, withChoices as typeof teamPack));
     expect([member.code, member.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
     expect(savedAnswers(home)).toMatchObject({
       packs: expect.arrayContaining(["posthog"]),
-      settings: { "posthog.region": "eu", "posthog.mirror": "edge", "pull-requests.freeReviews": 5 },
+      settings: { "posthog.region": "eu", "posthog.mirror": "edge", "pull-requests.reviewCeiling": 5 },
       workflows: { "team-reviews": false },
     });
 
