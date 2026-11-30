@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Decision, LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
+import { localLedger, type Decision, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
 import { givenReader, modeQuestion, type Mode, type T3Reader } from "../pull-requests/lib/mode.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
@@ -463,11 +463,15 @@ const override = (commit: string, mark: Decision["mark"] = "👤", pr = 9): Ledg
 });
 
 function gate({ ledger = [] as LedgerEvent[], hubDown = false, github = true } = {}): GateIO {
+  const home = temp.make("ledger-");
+  const file = join(home, ".local/state/hedge/decisions.jsonl");
+  mkdirSync(hubDown ? file : join(home, ".local/state/hedge"), { recursive: true });
+  if (!hubDown) writeFileSync(file, ledger.map((event) => JSON.stringify(event) + "\n").join(""));
   return {
     pull: async (_repository, pr) => { if (!github) throw new Error("GitHub answered 502"); return pulls[pr]; },
     pullFor: async (_repository, branch) => branch === "layer-1" ? 6 : undefined,
     isIssue: async (_repository, number) => number === 404,
-    ledger: async () => { if (hubDown) throw new Error("hub unreachable over SSH"); return ledger; },
+    ledger: () => localLedger(home).read(),
   };
 }
 const one = (pr: number, via = "gh pr comment"): MergeIntent => ({ targets: [{ repository: "example/product", pr, via }] });
