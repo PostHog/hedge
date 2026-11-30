@@ -293,11 +293,16 @@ test("a Claude analyst gets the key helper of the user's settings in front of it
   expect(seen).toEqual([["claude", "--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...analystCommand(lookup("claude"), home, analystPrompt, {}).slice(1)]]);
 });
 
-test("a model that fails keeps the redacted tail of its error output, for Claude and for Codex", async () => {
+test("a model that fails keeps the redacted tail of its error, from Claude's JSON result and from Codex's error output", async () => {
   const home = hubHome();
   const token = `ghp_${"c3".repeat(18)}`;
-  const spawn: Spawn = async () => ({ code: 1, stdout: "", stderr: `${"warming up\n".repeat(100)}auth ${token}\nAPI Error: 529 overloaded\n` });
+  const error = `${"warming up\n".repeat(100)}auth ${token}\nAPI Error: 529 overloaded\n`;
+  const answers = {
+    claude: { code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: error }), stderr: "" },
+    codex: { code: 1, stdout: "", stderr: error },
+  };
   for (const provider of ["claude", "codex"] as const) {
+    const spawn: Spawn = async () => answers[provider];
     const failure = await modelAsk(lookup(provider), home, {}, spawn, analystPrompt, {})("input", home).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(AnalystFailure);
     const { reason, detail } = failure as AnalystFailure;

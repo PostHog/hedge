@@ -118,8 +118,18 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
+function resultOf(stdout: string) {
+  try {
+    const parsed = JSON.parse(stdout) as { result?: unknown };
+    return typeof parsed.result === "string" ? parsed.result : stdout;
+  } catch {
+    return stdout;
+  }
+}
+
 function checked(answer: Answer) {
-  const detail = redactCredentials(answer.stderr ?? "").trim().slice(-errorTail).trim();
+  const said = answer.stderr?.trim() || resultOf(answer.stdout);
+  const detail = redactCredentials(said).trim().slice(-errorTail).trim();
   if (answer.timedOut) throw new AnalystFailure("timed out", detail);
   if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
 }

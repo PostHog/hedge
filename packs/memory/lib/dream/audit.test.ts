@@ -372,3 +372,19 @@ test("a note whose check failed waits behind the notes that did not fail", async
 
   expect(named(again.asked)).toEqual(["tech/trap.md"]);
 });
+
+test("the first audit after the upgrade reads the old audit.json, checks its range once, and then moves on", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const writer = join(home, "writer");
+  const first = git(writer, "rev-list", "--max-parents=0", "HEAD");
+  const blob = git(writer, "rev-parse", "HEAD:memory/tech/trap.md");
+  writeHome(home, { ".local/state/hedge/dream/audit.json": JSON.stringify({ audited: first, checked: { "tech/trap.md": blob } }) });
+  const once = checker();
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => once.check }).io)).toBe(0);
+  const twice = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => twice.check }).io)).toBe(0);
+
+  expect(named(once.asked).sort()).toEqual(["projects/app/rule.md", "tech/trap.md"]);
+  expect(twice.asked).toEqual([]);
+});
