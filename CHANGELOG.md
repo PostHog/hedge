@@ -22,8 +22,7 @@
   launchd jobs (`dev.hedge.*`), with or without the switch. It still stops
   and turns off the jobs of Fleet from before the rename.
 - The Mac messages of `get.sh` and `hedge` say what is true. Without the
-  switch, `get.sh` points at the hub's setup page and names the preview
-  switch. On a Mac, every hint to run `get.sh` again names the switch or
+  switch, `get.sh` keeps the stop it had. On a Mac, every hint to run `get.sh` again names the switch or
   says to run the same command again, and `hedge update`, `hedge apply` and
   `hedge refresh` with no profile name `hedge setup`. A failed `hedge update`
   on a Mac names the `get.sh` run with the switch that repairs it.

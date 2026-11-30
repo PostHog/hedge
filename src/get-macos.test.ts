@@ -7,7 +7,7 @@ import { earlierJobs, launchd, previewBox } from "./testing/get-sh-mac.ts";
 const { sandbox, getSh } = getShHarness();
 
 describe("get.sh on macOS", () => {
-  const stop = "Hedge: Hedge's main path is a cloud hub. To set it up, follow https://posthog.github.io/hedge/#start. Hedge on a Mac is a preview. To install it here, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh\n";
+  const stop = "Hedge: Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start\n";
 
   for (const [why, value] of [["without the preview switch", undefined], ["with the preview switch empty", ""], ["with the preview switch at 0", "0"], ["with the preview switch at true", "true"], ["with the preview switch at 1 and a space", "1 "]] as const) {
     onLinuxHost(`${why}, stops before it installs or writes anything, points at the setup page, and names the preview switch`, () => {
@@ -96,7 +96,7 @@ describe("get.sh on macOS", () => {
       const result = getSh(box, [...args]);
       expect(result.code).toBe(1);
       expect(result.output).not.toContain("launchd job");
-      if (why.includes("after --")) expect(result.output).toContain("Hedge: on a Mac without HEDGE_MAC_PREVIEW=1, get.sh takes only --dry-run after --, not --force.");
+      if (why.includes("after --")) expect(result.output).toContain("Hedge: on a Mac, get.sh takes only --dry-run after --, not --force.");
       expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
     });
   }

@@ -79,9 +79,9 @@ os=$(uname -s)
 rerun=get.sh
 [ "$os" != Darwin ] || rerun="the same command"
 if [ "$os" = Darwin ] && [ "${HEDGE_MAC_PREVIEW:-}" != 1 ]; then
-  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac without HEDGE_MAC_PREVIEW=1, get.sh takes only --dry-run after --, not $arg."; done
+  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac, get.sh takes only --dry-run after --, not $arg."; done
   retire_mac_jobs
-  say "Hedge's main path is a cloud hub. To set it up, follow https://posthog.github.io/hedge/#start. Hedge on a Mac is a preview. To install it here, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh"
+  say "Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start"
   [ -n "$old_jobs" ] || exit 1
   exit 0
 fi
