@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { hedgeMachine, runHedge } from "../../orchestration/lib/testing.ts";
@@ -21,6 +21,8 @@ test("through hedge, the hub-only modes and the balancer refuse on a devbox, and
   expect([install.code, install.stderr]).toEqual([1, "hedge cli-proxy: hedge cli-proxy install runs only on the hub. This machine's role is linux. Run hedge hub here on the hub, or run this there.\n"]);
   const balance = await runHedge(["cli-proxy-balance"], { HOME: home });
   expect([balance.code, balance.stderr]).toEqual([1, "hedge cli-proxy-balance: hedge cli-proxy-balance runs only on the hub. This machine's role is linux. Run hedge hub here on the hub, or run this there.\n"]);
+  const readout = await runHedge(["cli-proxy", "usage"], { HOME: home });
+  expect([readout.code, readout.stderr]).toEqual([1, "hedge cli-proxy: hedge cli-proxy usage runs only on the hub. This machine's role is linux. Run hedge hub here on the hub, or run this there.\n"]);
   const usage = await runHedge(["cli-proxy", "connect", "extra"], { HOME: home });
   expect(usage.code).toBe(2);
   mkdirSync(join(home, ".claude"), { recursive: true });
@@ -54,7 +56,7 @@ test("through hedge, plan and install on a hub without the proxy binary yet name
   expect([plan.code, plan.stderr, plan.stdout]).toEqual([0, "", expect.stringContaining(`  Install CLIProxyAPI 8.0.46 at ${join(home, ".local/share/hedge-cli-proxy/cli-proxy-api")}.\n`)]);
 });
 
-function fakeProxy(dir: string) {
+function fakeProxy(dir: string, offline = false) {
   const log = join(dir, "proxy-calls.log");
   const preload = join(dir, "fake-proxy.ts");
   writeFileSync(preload, `import { appendFileSync } from "node:fs";
@@ -62,12 +64,21 @@ const real = globalThis.fetch;
 const usage = { seven_day: { utilization: 20, resets_at: "2099-01-01T00:00:00Z" } };
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input));
-  if (url.origin !== "http://127.0.0.1:8317") return real(input, init);
-  appendFileSync(${JSON.stringify(log)}, \`\${init?.method ?? "GET"} \${url.pathname}\\n\`);
+  if (url.origin !== "http://127.0.0.1:8317") {
+    if (!${offline}) return real(input, init);
+    appendFileSync(${JSON.stringify(log)}, \`OUTBOUND \${url.origin}\\n\`);
+    throw new Error("offline");
+  }
   const path = url.pathname.replace("/v0/management/", "");
+  const forwarded = path === "api-call" ? \` \${JSON.parse(String(init?.body)).method}\` : "";
+  appendFileSync(${JSON.stringify(log)}, \`\${init?.method ?? "GET"} \${url.pathname}\${forwarded}\\n\`);
   if (path === "routing/strategy") return Response.json({ strategy: "fill-first" });
   if (path === "auth-files") return Response.json({ files: [{ name: "a.json", provider: "claude", auth_index: "1", priority: 1 }] });
-  if (path === "api-call") return Response.json({ status_code: 200, body: JSON.stringify(usage) });
+  if (path === "api-call") {
+    const forward = JSON.parse(String(init?.body));
+    if (!forward.url || !forward.auth_index) return new Response("bad request", { status: 400 });
+    return Response.json({ status_code: 200, body: JSON.stringify(usage) });
+  }
   if (path === "quota-ledger/samples") return Response.json({ accepted: 1 });
   return new Response("missing", { status: 404 });
 }) as typeof fetch;
@@ -91,3 +102,25 @@ test("through hedge, cli-proxy-balance posts quota history to the ledger only wh
     expect([panel, proxy.calls().includes("POST /v0/management/quota-ledger/samples\n")]).toEqual([panel, posted]);
   }
 });
+
+test("through hedge, cli-proxy usage on the hub prints each subscription and only reads the proxy, also while the Proxy panel workflow is on", async () => {
+  const home = await balancingDevbox();
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")), role: "hub" }));
+  mkdirSync(join(home, ".local/share/hedge-cli-proxy"), { recursive: true });
+  writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${"d2".repeat(32)}\n`);
+  const profilePath = join(home, "profile/hedge.json");
+  writeFileSync(profilePath, JSON.stringify({ ...JSON.parse(readFileSync(profilePath, "utf8")), workflows: { "own-account-balancing": true, "proxy-panel": true } }));
+  const proxy = fakeProxy(temp.make("hedge-fake-proxy-"), true);
+  const before = listing(join(home, ".local/share/hedge-cli-proxy"));
+  const run = await runHedge(["cli-proxy", "usage"], { HOME: home, ...proxy.env });
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  expect(run.stdout).toContain("this command changes nothing on the proxy.\n");
+  expect(run.stdout).toMatch(/Claude subscription 1: priority 1, 7d 20% resets in \d+d \d+h, 5h unknown\n/);
+  expect(proxy.calls().split("\n").filter(Boolean).every((line) => line.startsWith("GET ") || line === "POST /v0/management/api-call GET")).toBe(true);
+  expect(proxy.calls()).toContain("POST /v0/management/api-call GET\n");
+  expect(listing(join(home, ".local/share/hedge-cli-proxy"))).toEqual(before);
+});
+
+function listing(dir: string) {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort().map((name) => [name, statSync(join(dir, name)).isFile() ? readFileSync(join(dir, name), "utf8") : ""]);
+}

@@ -3,14 +3,12 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
-import { parseVerdict } from "./proof.ts";
 import { cleanFixtures, settings, lookup, checkout, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
-const escalate = "cat >/dev/null; echo 'ESCALATE: Round 2 undoes the rename round 1 asked for.'";
-
 async function twoRounds(pr: Checkout) {
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.reviewCeiling": 2 });
   const head = await pr.commit("feature.txt", "new\n");
   for (const round of ["1", "2"]) {
     await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
@@ -19,69 +17,9 @@ async function twoRounds(pr: Checkout) {
   return ["review-start", "--scope", "fixes", "--base", head];
 }
 
-test("the arbiter permits a round only with an exact CONTINUE line; no verdict stops the loop like an escalation", async () => {
-  const pr = await checkout();
-  const third = await twoRounds(pr);
-  for (const arbiter of ["cat >/dev/null; exit 97", "cat >/dev/null; echo 'CONTINUE is unsafe; ESCALATE instead.'", "cat >/dev/null; echo 'CONTINUE, but ESCALATE: round 2 undoes round 1.'", "cat >/dev/null; printf 'CONTINUE\\n\\nESCALATE: round 2 undoes round 1.\\n'"]) {
-    pr.env.HEDGE_REVIEW_ARBITER = arbiter;
-    await expect(pr.hedge(...third)).rejects.toThrow("The arbiter gave no verdict");
-    expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
-  }
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; printf 'CONTINUE\\n\\nEach finding is new.\\n'";
-  expect((await pr.hedge(...third)).code).toBe(0);
-});
-
-const echoedPrompt = "Your first line must be exactly CONTINUE, or ESCALATE: followed by one sentence.";
-const longTail = "The findings are new. ".repeat(5000);
-const arbiterAnswers: [string, string, "continue" | "escalate" | "unavailable"][] = [
-  ["CONTINUE alone", "CONTINUE", "continue"],
-  ["CONTINUE, a blank line and one sentence", "CONTINUE\n\nEach finding is new; none undoes an earlier one.", "continue"],
-  ["CONTINUE after blank lines and before a trailing newline", "\n\n  CONTINUE  \n", "continue"],
-  ["bold CONTINUE with a sentence", "**CONTINUE**\nThe findings are new.", "continue"],
-  ["CONTINUE in backticks", "`CONTINUE`", "continue"],
-  ["CONTINUE with Windows line ends and a sentence", "CONTINUE\r\n\r\nThe findings are new.\r\n", "continue"],
-  ["CONTINUE with prose that says escalate in lower case mid-line", "CONTINUE\nNew findings are not a reason to escalate.", "unavailable"],
-  ["CONTINUE with a reason that says escalate with a colon", "CONTINUE: There is no reason to escalate: the findings are new.", "unavailable"],
-  ["CONTINUE, then a bold Escalate verdict inside a sentence", "CONTINUE\nMy verdict is **Escalate**: round 2 undoes round 1.", "unavailable"],
-  ["CONTINUE and a very long sentence", `CONTINUE\n${longTail}`, "continue"],
-  ["CONTINUE, then an ESCALATE line", "CONTINUE\n\nESCALATE: Round 2 undoes the rename round 1 asked for.", "unavailable"],
-  ["CONTINUE, then ESCALATE inside a sentence", "CONTINUE\nOn reflection I would ESCALATE, since round 2 undoes round 1.", "unavailable"],
-  ["CONTINUE, then a bold Escalate line", "CONTINUE\n**Escalate**: round 2 undoes round 1.", "unavailable"],
-  ["CONTINUE, then a lower-case escalate line", "CONTINUE\n- escalate: round 2 undoes round 1.", "unavailable"],
-  ["CONTINUE, then a verdict of Escalate: inside a sentence", "CONTINUE\nAfter checking the previous answers, my verdict is Escalate: round 2 undoes round 1.", "unavailable"],
-  ["CONTINUE, then Escalated inside a sentence", "CONTINUE\nThe findings round 1 ESCALATED are fixed.", "unavailable"],
-  ["CONTINUE and a very long answer that ends in ESCALATE", `CONTINUE\n${longTail}\nESCALATE: round 2 undoes round 1.`, "unavailable"],
-  ["CONTINUE, then the echoed prompt", `CONTINUE\n${echoedPrompt}`, "unavailable"],
-  ["the echoed prompt, then CONTINUE", `${echoedPrompt}\nCONTINUE`, "unavailable"],
-  ["echoed findings, then CONTINUE", "# Review 1\n\n1. major: feature.txt:1 greets nobody.\n\nCONTINUE", "unavailable"],
-  ["ESCALATE first and CONTINUE later", "ESCALATE: Round 2 undoes the rename round 1 asked for.\nCONTINUE", "escalate"],
-  ["bold ESCALATE after blank lines", "\n**ESCALATE: Round 1 contradicts itself.**", "escalate"],
-  ["CONTINUE with a full stop", "CONTINUE.", "unavailable"],
-  ["Continue in mixed case", "Continue", "unavailable"],
-  ["CONTINUE with a reason on its line, as a real arbiter wrote it", "CONTINUE: Review 2's only open major is about new code and does not repeat or undo Review 1's findings.", "continue"],
-  ["bold CONTINUE with a reason and no space", "**CONTINUE:the findings are new.**", "continue"],
-  ["CONTINUE with a colon and no reason", "CONTINUE:", "unavailable"],
-  ["CONTINUE with a reason that names ESCALATE", "CONTINUE: no case for ESCALATE applies.", "unavailable"],
-  ["CONTINUE with a semicolon clause", "CONTINUE; the findings are new.", "unavailable"],
-  ["CONTINUE with a comma clause", "CONTINUE, but ESCALATE: round 2 undoes round 1.", "unavailable"],
-  ["CONTINUE inside a sentence", "I answer CONTINUE because the findings are new.", "unavailable"],
-  ["CONTINUE in a Markdown fence", "```\nCONTINUE\n```", "unavailable"],
-  ["CONTINUE with a zero-width space", "CONTINUE\u200b", "unavailable"],
-  ["a very long first line", "x".repeat(100_000), "unavailable"],
-  ["an empty answer", "", "unavailable"],
-  ["only blank lines", "\n \n\t\n", "unavailable"],
-];
-
-test.each(arbiterAnswers)("the arbiter's answer %s gives the verdict it must", (_, answer, verdict) => {
-  const parsed = parseVerdict(answer, "lookup-model");
-  expect(parsed.verdict).toBe(verdict);
-  if (verdict === "unavailable") expect(parsed.reason.length).toBeLessThan(260);
-});
-
 test("a refused newer answer with the same words shows its reason next to the used one, and a fresh plain card starts the round", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = escalate;
   const override = () => pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1");
   pr.choose("Run one more round");
   expect((await override()).code).toBe(0);
@@ -98,11 +36,10 @@ test("a refused newer answer with the same words shows its reason next to the us
 test("an override counts only when the user chose Run one more round in the question tool hedge named; a refusal or a typed message never does", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = escalate;
-  const question = "Run one more review round? example/product#42: The arbiter escalates: Round 2 undoes the rename round 1 asked for.";
+  const question = "Run one more review round? example/product#42: The review budget of 2 reviews is spent.";
   const stop = await pr.hedge(...third).catch((error: Error) => error.message);
   expect(stop).toContain(`Question: "${question}" Options: "Run one more round", "Stop here".`);
-  expect(stop).toEndWith(`run this command again with --override '<date> "Run one more round"'.`);
+  expect(stop).toContain(`--override '<date> "Run one more round"'. When they choose "Stop here":`);
   const override = (words: string) => pr.hedge(...third, "--override", `2026-10-25 "${words}"`, "--thread", "thread-1");
 
   pr.choose("Stop here", question);
@@ -454,18 +391,16 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
 test("an answer typed by the user never counts, whatever its message id looks like", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = escalate;
-  pr.say("Run one more round", "Run one more review round? example/product#42: The arbiter escalates: Round 2 undoes the rename round 1 asked for.", "message:123");
+  pr.say("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.", "message:123");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("is a message the user typed");
 });
 
 test("an approval counts only for the PR its question names", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = escalate;
-  pr.choose("Run one more round", "Run one more review round? example/product#43: The arbiter escalates.");
+  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reviews is spent.");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
-  pr.choose("Run one more round", "Run one more review round? example/product#420: The arbiter escalates.");
+  pr.choose("Run one more round", "Run one more review round? example/product#420: The review budget of 2 reviews is spent.");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
 });
 
@@ -474,7 +409,6 @@ test("one answer cannot start two rounds of one PR at once, nor one round after 
   const third = await twoRounds(pr);
   const reviewed = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "fixed\n");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   pr.choose("Run one more round");
   const override = (thread: string) => ["--override", `2026-10-25 "Run one more round"`, "--thread", thread];
   const results = await Promise.allSettled([pr.hedge(...third, ...override("thread-1")), pr.hedge("review-start", "--scope", "final", "--base", reviewed, ...override("thread-1"))]);
@@ -484,7 +418,6 @@ test("one answer cannot start two rounds of one PR at once, nor one round after 
 
   const pr2 = await checkout();
   const later = await twoRounds(pr2);
-  pr2.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   pr2.choose("Run one more round");
   expect((await pr2.hedge(...later, ...override("thread-1"))).code).toBe(0);
   await finishRound(pr2, "3");
@@ -538,9 +471,8 @@ test("a finding that quotes the anchor heading hides no later finding from the r
 test("a later identical choice for another PR does not hide the user's unused answer for this PR", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = escalate;
-  pr.choose("Run one more round", "Run one more review round? example/product#42: The arbiter escalates.");
-  pr.choose("Run one more round", "Run one more review round? example/product#43: The arbiter escalates.");
+  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.");
+  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reviews is spent.");
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);
   expect(ledgerDecisions(pr)).toMatchObject([{ class: "review", mark: "👤", where: { message: "request-1:0" } }]);
 });
@@ -548,8 +480,7 @@ test("a later identical choice for another PR does not hide the user's unused an
 test("a claim that another start is still writing counts as used", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = escalate;
-  pr.choose("Run one more round", "Run one more review round? example/product#42: The arbiter escalates.");
+  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.");
   const claims = join(pr.home, ".local/state/hedge/proof/claims");
   mkdirSync(claims, { recursive: true });
   writeFileSync(join(claims, `${createHash("sha256").update("mcp:thread-1/request-1:0").digest("hex")}.json`), "");
