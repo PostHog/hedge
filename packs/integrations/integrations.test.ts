@@ -168,8 +168,8 @@ describe("the Integrations pack", () => {
 
     const envWithoutHedge = (home: string) => ({ ...Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !name.startsWith("HEDGE_"))), HOME: home });
 
-    async function doctorWhileT3Lists(providers: Snapshot[] | undefined, machine = devbox, workflows: Record<string, boolean> = { antigravity: true }, sessions: string[] = [], tokenT3Saved?: string) {
-      const t3Code = providers ? await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "server.getConfig" ? { providers, settings: {} } : undefined) }) : undefined;
+    async function doctorWhileT3Lists(providers: Snapshot[] | "refuses" | undefined, machine = devbox, workflows: Record<string, boolean> = { antigravity: true }, sessions: string[] = [], tokenT3Saved?: string) {
+      const t3Code = providers ? await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "server.getConfig" && providers !== "refuses" ? { providers, settings: {} } : undefined) }) : undefined;
       const home = t3Code?.home ?? temp.make("home-");
       linuxProfileIn(home);
       if (tokenT3Saved !== undefined) {
@@ -189,7 +189,7 @@ describe("the Integrations pack", () => {
 
     const signedOut = [codex, antigravity(true, "unauthenticated")];
     const todo = { todo: true, say: expect.stringContaining("Settings → Providers → Antigravity"), repair: undefined };
-    const noInstance = { todo: false, say: expect.stringContaining("T3 Code lists no antigravity instance"), repair: "apply" as const };
+    const noInstance = { todo: false, say: expect.stringContaining("T3 Code lists none on the antigravity driver, or refused the request"), repair: "apply" as const };
 
     test("is off by default: apply writes no Antigravity instance, and doctor shows no Antigravity finding", async () => {
       expect(await instanceAfterApply(devbox, {})).toBeUndefined();
@@ -227,9 +227,10 @@ describe("the Integrations pack", () => {
       expect(await doctorWhileT3Lists(undefined)).toEqual([{ ...todo, say: expect.stringContaining("If T3 Code is not running, start it.") }]);
     });
 
-    test("doctor asks for hedge apply when T3 Code lists no antigravity instance on the antigravity driver", async () => {
+    test("doctor asks for hedge apply when T3 Code lists no antigravity instance on the antigravity driver, or refuses the request", async () => {
       expect(await doctorWhileT3Lists([codex])).toEqual([noInstance]);
       expect(await doctorWhileT3Lists([codex, antigravity(true, "authenticated", "codex")])).toEqual([noInstance]);
+      expect(await doctorWhileT3Lists("refuses")).toEqual([noInstance]);
     });
   });
 
