@@ -71,7 +71,7 @@ The module that resolves a plan, applies it, and checks it.
 _Avoid_: Installer, sync
 
 **Machine file**:
-`~/.config/hedge/machine.json`: this machine's role, whether it is a Coder workspace, its profile directory, and setup progress. It never enters the profile.
+`~/.config/hedge/machine.json`: this machine's role, its system (`darwin` or `linux`), whether it is a Coder workspace, its profile directory, and setup progress. It never enters the profile.
 _Avoid_: Local config, state file
 
 ## Machines
@@ -113,7 +113,7 @@ The kind of question a decision answers, such as a review round, a proof gap, or
 _Avoid_: Decision type, category
 
 **Tier**:
-The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non-critical. A pull request without it is ungraded. The tier limits what an agent may decide alone.
+The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non-critical. A pull request without it is ungraded, and an agent decides nothing alone on it.
 _Avoid_: Risk level, grade
 
 **Mode**:
@@ -125,7 +125,7 @@ A decision that lets the gate pass over a proof gap. The user's acceptance alway
 _Avoid_: Waiver, override
 
 **Lapse**:
-The gate no longer counts an agent's acceptance, because the tier changed, CI ran on HEAD, the user keeps the gap owed, or, on `ask`, the gap is a panel gap. The gate prints each lapsed decision of a kind that stays open.
+The gate no longer counts an agent's acceptance, because the pull request is ungraded, CI ran on HEAD, or the user keeps the gap owed. The gate prints each lapsed decision of a kind that stays open.
 _Avoid_: Expiry, revoke
 
 **Reversal**:

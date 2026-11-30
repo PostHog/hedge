@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPacks } from "../../src/pack/manifest.ts";
 import { apply } from "../../src/reconciler/apply.ts";
-import type { AiPlan, AvailableSource, MachineFile, Plan, Profile } from "../../src/pack/types.ts";
+import type { AiPlan, AvailableSource, KnownMachine, Plan, Profile } from "../../src/pack/types.ts";
 import { resolve } from "../../src/reconciler/resolve.ts";
 
 const plans: AiPlan[] = ["claude", "codex", "both"];
-const mac: MachineFile = { schema: 1, role: "mac" };
-const devbox: MachineFile = { schema: 1, role: "devbox" };
+const mac: KnownMachine = { schema: 1, role: "mac", os: "darwin" };
+const devbox: KnownMachine = { schema: 1, role: "devbox", os: "linux" };
 let engine: AvailableSource;
 
 beforeAll(async () => {
@@ -52,7 +52,7 @@ describe("the Base pack", () => {
   });
 
   test("signs with the Coder key in a Coder workspace and with an SSH key everywhere else", () => {
-    const coder: MachineFile = { schema: 1, role: "devbox", coder: true };
+    const coder: KnownMachine = { schema: 1, role: "devbox", os: "linux", coder: true };
     expect(plan("both", coder).settings["identity.signer"]).toBe("coder");
     expect(plan("both", devbox).settings["identity.signer"]).toBe("ssh");
     expect(plan("both", mac).settings["identity.signer"]).toBe("ssh");
@@ -62,7 +62,7 @@ describe("the Base pack", () => {
   test("lets a pack override the signer default", () => {
     const signer = { key: "identity.signer", question: "Which key signs?", type: "choice" as const, choices: [{ value: "1password", label: "1Password" }], default: "1password", ask: "never" as const };
     const team: AvailableSource = { ref: { name: "team", repo: "team/packs", ref: "main" }, dir: "/team", packs: [{ manifest: { schema: 1, name: "team", summary: "Team rules.", settings: [signer] }, dir: "/team/packs/team" }] };
-    const result = plan("both", { schema: 1, role: "devbox", coder: true }, {}, [engine, team]);
+    const result = plan("both", { schema: 1, role: "devbox", os: "linux", coder: true }, {}, [engine, team]);
     expect(result.settings["identity.signer"]).toBe("1password");
     expect(result.ask.filter((setting) => setting.key === "identity.signer")).toEqual([]);
   });
@@ -71,7 +71,7 @@ describe("the Base pack", () => {
     const signer = { key: "identity.signer", question: "Which key signs?", type: "choice" as const, choices: [{ value: "1password", label: "1Password" }], default: "1password", ask: "never" as const };
     const workflows = [{ id: "team-signing", name: "Team signing", sentence: "Signs with 1Password.", default: false, settings: ["identity.signer"] }];
     const team: AvailableSource = { ref: { name: "team", repo: "team/packs", ref: "main" }, dir: "/team", packs: [{ manifest: { schema: 1, name: "team", summary: "Team rules.", settings: [signer], workflows }, dir: "/team/packs/team" }] };
-    const coder: MachineFile = { schema: 1, role: "devbox", coder: true };
+    const coder: KnownMachine = { schema: 1, role: "devbox", os: "linux", coder: true };
     expect(plan("both", coder, {}, [engine, team]).settings["identity.signer"]).toBe("coder");
     expect(plan("both", coder, { "identity.signer": "ssh" }, [engine, team]).settings["identity.signer"]).toBe("ssh");
     const on = resolve({ schema: 1, dir: "/profile", engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: ["team"], plan: "both", settings: {}, workflows: { "team-signing": true } }, coder, [engine, team]);

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, settings } from "./proof-testing.ts";
+import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, inMode, settings } from "./proof-testing.ts";
 import { riskCalloutOf, tierOf } from "./decision-ledger.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -122,8 +122,9 @@ test("a judge that keeps failing goes to the arbiter, and only the user's accept
   expect(accepted.output.split("\n").at(-1)).toContain("judge: fail accepted by the user");
 });
 
-test("on a graded PR the agent's own judge decision accepts a judge gap on HEAD, never one made before the gap", async () => {
+test("in mode auto on a graded PR the agent's own judge decision accepts a judge gap on HEAD, never one made before the gap", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -133,9 +134,7 @@ test("on a graded PR the agent's own judge decision accepts a judge gap on HEAD,
   expect((await pr.hedge("gate")).output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why>, then grade the PR with merge-risk before you decide it: an agent never decides on an ungraded PR");
   await expect(decide()).rejects.toThrow("example/product#42 is ungraded");
   pr.pullRequestState({ body: graded("critical") });
-  const supervised = (await pr.hedge("gate")).output;
-  expect(supervised).toContain("decide it with hedge decision record --mark 🤖 --class proof-gap --kind judge --pr example/product#42");
-  expect(supervised).toContain("only when the user let you decide judge gaps; otherwise ask the user");
+  expect((await pr.hedge("gate")).output).toContain("decide it with hedge decision record --mark 🤖 --class proof-gap --kind judge --pr example/product#42 --question <q> --answer <a> --rejected <option> --reason <why>\n");
   const early = /\[(d-[0-9a-f]+)\]/.exec((await decide()).output)![1];
 
   pr.clock.now = new Date("2026-10-25T13:00:00Z");

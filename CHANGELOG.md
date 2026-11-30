@@ -13,8 +13,9 @@
   repo. It makes a new profile under the old name and says which redirect
   that ends. A profile clone whose repo GitHub now redirects stops setup
   before any write, with the command that fixes the clone.
-- With `base.profileOwner=own`, setup stops before any write when it finds
-  a profile repo of yours in the team org, and says how to go on.
+- With `base.profileOwner=own`, setup reuses a profile in your own account
+  first. When it finds only a profile repo of yours in the team org, it stops
+  before any write and says how to go on.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
 - Setup puts Hedge's Git commit signer in place before its first profile
@@ -22,6 +23,15 @@
   no longer fails it.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
+
+### A machine knows its system
+
+- The machine file records the system Hedge runs on, `darwin` or `linux`,
+  and `hedge apply` saves it. An old machine file gets it at its next apply.
+- The plan follows the system, not the role. A Mac that the profile names as
+  the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
+  again. Before, both got a Linux plan. The list of services the hub serves
+  still takes the hub to run Linux, on the hub as on every node.
 
 ### Page you for an urgent Slack mention
 
