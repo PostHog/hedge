@@ -360,7 +360,10 @@ describe("T3 settings while T3 Code is stopped", () => {
     expect(dropped.actions).toEqual([{ target: settingsFile, operation: "replace", reason: "remove storageCleanup" }]);
     expect(read(home, settingsFile)).toEqual({ defaultThreadEnvMode: "worktree", sidebarAutoSettleAfterDays: 3 });
     expect(read(home, desktopFile)).toEqual(desktop);
-    expect((await seed(plan("darwin", base.slice(0, 2)), home)).actions).toEqual([]);
+    const next = await seed(plan("darwin", base.slice(0, 1)), home);
+    expect(next.actions).toEqual([{ target: settingsFile, operation: "replace", reason: "remove sidebarAutoSettleAfterDays" }]);
+    expect(read(home, settingsFile)).toEqual({ defaultThreadEnvMode: "worktree" });
+    expect(read(home, desktopFile)).toEqual(desktop);
   });
 
   test("keeps T3's sparse copy of an owned setting while T3 is stopped, since a reset and a stripped default look the same", async () => {
