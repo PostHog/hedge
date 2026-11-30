@@ -59,4 +59,6 @@ Code uses it only in that folder, where it wins over a user-scope entry of
 the same name. Hedge writes MCP servers at user scope only, so
 `hedge apply` leaves the local entry alone. A server that the gateway serves
 sits inside the one `hedge-hub` entry, so the local entry does not replace
-it: both stay. Say in the repo's `AGENTS.md` which server agents use there.
+it: both stay. Say which server agents use there in the instructions they
+read in that repo, such as `CLAUDE.md` for Claude Code and `AGENTS.md` for
+Codex.

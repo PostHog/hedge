@@ -350,8 +350,8 @@ describe("the agent setup guide", () => {
     const gh = [
       'canon() { printf "%s\\n" "$1" | sed \'s#/*$##; s#\\.git$##\' | tr A-Z a-z; }',
       'case "$1 $2" in',
-      '  "repo view") if [ "$3" = --json ]; then o=$(git remote get-url origin 2>/dev/null) || exit 1; case "$o" in *github.com[:/]*) canon "${o#*github.com[:/]}" ;; *) exit 1 ;; esac; else canon "$3"; fi ;;',
-      '  "repo clone") git init -q "$4" && git -C "$4" remote add origin "git@github.com:$3.git" ;;',
+      '  "repo view") case "$3" in *github.com[:/]*) canon "${3#*github.com[:/]}" ;; *://*|*@*) exit 1 ;; *) canon "$3" ;; esac ;;',
+      '  "repo clone") git init -q "$4" && git -C "$4" remote add origin "git@github.com:$3.git" && git -C "$4" remote add upstream git@github.com:parent/widgets.git ;;',
       '  *) exit 1 ;;',
       'esac',
     ].join("\n");
