@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { lastProgramArgument } from "./download.ts";
 import { output, pipelinesIn, shellInput, shells, type Command } from "./shell-words.ts";
 
-type Options = { inline: string; valued: string; valuedLong: string[]; stopsAtInline: boolean };
+type Options = { inline: string; valued: string; valuedLong: string[]; stopsAtInline: boolean; lastInlineWins?: true };
 
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|bun|deno|perl|ruby|php|pwsh)$/;
 const nodeValuedOptions = [
@@ -17,7 +17,7 @@ const inlineFlags = new Set(["--eval", "--print", "--command", "-Command"]);
 const noOptions: Options = { inline: "", valued: "", valuedLong: [], stopsAtInline: false };
 const optionsByFamily: [RegExp, Options][] = [
   [/^(?:python|pypy)/, { inline: "c", valued: "WXm", valuedLong: ["--check-hash-based-pycs"], stopsAtInline: true }],
-  [/^(?:node|bun)$/, { inline: "ep", valued: "r", valuedLong: nodeValuedOptions, stopsAtInline: false }],
+  [/^(?:node|bun)$/, { inline: "ep", valued: "r", valuedLong: nodeValuedOptions, stopsAtInline: false, lastInlineWins: true }],
   [/^perl$/, { inline: "eE", valued: "IM", valuedLong: [], stopsAtInline: false }],
   [/^ruby$/, { inline: "e", valued: "rI", valuedLong: [], stopsAtInline: false }],
   [/^php$/, { inline: "r", valued: "dc", valuedLong: [], stopsAtInline: true }],
@@ -111,13 +111,17 @@ function blankOutsideFields(quoted: string): string {
   }).join("");
 }
 
-const blankLiterals = (text: string) =>
+const blankLiterals = (text: string): string =>
   text.replace(literal, (quoted: string, ...rest: unknown[]) => {
     if (encodingName.test(quoted)) return quoted;
     const offset = rest.at(-2) as number;
-    if (formatPrefix.test(text.slice(Math.max(0, offset - 2), offset))) return blankOutsideFields(quoted);
+    if (formatPrefix.test(text.slice(Math.max(0, offset - 2), offset))) {
+      return quoted[0] + blankLiterals(blankOutsideFields(quoted).slice(1, -1)) + quoted[quoted.length - 1];
+    }
     return quoted[0] + " ".repeat(quoted.length - 2) + quoted[0];
   });
+
+const usesDecoded = (text: string, names: Set<string>) => decodeCall.test(text) || (text.match(/\w+/g) ?? []).some((word) => names.has(word));
 
 function topLevelEnds(text: string): number[] {
   const ends: number[] = [];
@@ -131,8 +135,6 @@ function topLevelEnds(text: string): number[] {
   return ends;
 }
 
-const usesDecoded = (text: string, names: Set<string>) => decodeCall.test(text) || (text.match(/\w+/g) ?? []).some((word) => names.has(word));
-
 function decodedNames(text: string): Set<string> {
   const names = new Set([...text.matchAll(/\b\w*decode\w*\s+as\s+(\w+)/g)].map((match) => match[1]));
   const ends = topLevelEnds(text);
@@ -143,7 +145,6 @@ function decodedNames(text: string): Set<string> {
     while (next < ends.length && ends[next] < start) next++;
     const end = Math.min(ends[next] ?? text.length, assignments[index + 1]?.index ?? text.length);
     if (usesDecoded(text.slice(start, end), names)) names.add(match[1]);
-    else names.delete(match[1]);
   });
   return names;
 }
@@ -168,8 +169,13 @@ function djangoShellCommand(args: string[], from: number): Inline[] {
   }).slice(-1);
 }
 
-function interpreterArgs({ name, args }: Command): InterpreterArgs {
-  const options = optionsByFamily.find(([family]) => family.test(name))?.[1] ?? noOptions;
+function interpreterArgs(command: Command): InterpreterArgs {
+  const options = optionsByFamily.find(([family]) => family.test(command.name))?.[1] ?? noOptions;
+  const parsed = parseInterpreterArgs(command, options);
+  return options.lastInlineWins ? { ...parsed, inline: parsed.inline.slice(-1) } : parsed;
+}
+
+function parseInterpreterArgs({ name, args }: Command, options: Options): InterpreterArgs {
   const inline: Inline[] = [];
   const takeNext = (index: number) => inline.push({ index: index + 1, text: args[index + 1] ?? "" });
   for (let index = 0; index < args.length; index++) {
@@ -186,7 +192,7 @@ function interpreterArgs({ name, args }: Command): InterpreterArgs {
     if (letter === 0) continue;
     const attached = arg.slice(letter + 1);
     if (options.inline.includes(arg[letter])) {
-      if (attached) inline.push({ index, text: attached });
+      if (attached && !(options.lastInlineWins && [...attached].every((char) => options.inline.includes(char)))) inline.push({ index, text: attached });
       else takeNext(index++);
     } else if (arg[letter] === "m" && /^(?:python|pypy)/.test(name)) return { inline, operands: args.length, module: true };
     else if (!attached) index++;
@@ -245,18 +251,16 @@ function decodes(command: Command): boolean {
 
 const pipelineDecodes = (program: string) => pipelinesIn(program).flat().some(decodes);
 
-function carriedFrom(pipeline: Command[], decoder: number): Command[] {
-  const carried: Command[] = [];
-  for (const command of pipeline.slice(decoder + 1)) {
-    const previous = pipeline[decoder + carried.length];
-    if (writesOutput(previous) || ignoresStdin.has(command.name) || command.stdin || stdinFromFile(command)) break;
-    carried.push(command);
+function pipesDecodedIntoInterpreter(pipeline: Command[]): boolean {
+  let reachesProgram = false;
+  for (let index = pipeline.length - 2; index >= 0; index--) {
+    const next = pipeline[index + 1];
+    const passes = !writesOutput(pipeline[index]) && !ignoresStdin.has(next.name) && !next.stdin && !stdinFromFile(next);
+    reachesProgram = passes && (readsProgramFromStdin(next) || reachesProgram);
+    if (reachesProgram && decodes(pipeline[index])) return true;
   }
-  return carried;
+  return false;
 }
-
-const pipesDecodedIntoInterpreter = (pipeline: Command[]) =>
-  pipeline.some((command, index) => decodes(command) && carriedFrom(pipeline, index).some(readsProgramFromStdin));
 
 const isRunner = (name: string) => shells.has(name) || interpreter.test(name) || ["eval", "source", "."].includes(name);
 
