@@ -10,7 +10,8 @@
   changes nothing on the proxy, and it needs no panel.
 - Setup no longer asks `hub.coderUrl` when the Coder CLI is signed in on the
   machine: it takes the address from `~/.config/coderv2/url` when that file
-  holds a bare `http` or `https` address, and asks as before otherwise.
+  holds a bare `http` or `https` address with a host name or IPv4 address
+  and an optional port, and asks as before otherwise.
 
 ### A machine knows its system
 
