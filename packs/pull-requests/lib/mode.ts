@@ -66,7 +66,7 @@ export const t3Threads = (home: string): ReadThreads => (thread) =>
   withT3Session(async (client) => {
     const active = (await client.getShell<{ threads: ShellThread[] }>()).threads;
     if (thread && Array.isArray(active) && whole(active, thread)) return active;
-    const archived = await client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {}).catch(() => undefined);
+    const archived = await client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {});
     return [...active, ...Array.isArray(archived?.threads) ? archived.threads.filter((item) => typeof item?.id === "string") : []];
   }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
 
@@ -109,7 +109,7 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
   return undefined;
 }
 
-export const lostLineageGrant = (events: LedgerEvent[], answer: ModeGrant) => events.filter(isGrant).filter((grant) => Date.parse(grant.at) >= Date.parse(answer.at) && modes.indexOf(grant.mode) < modes.indexOf(answer.mode)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+export const lostLineageGrant = (events: LedgerEvent[], answer: ModeGrant) => events.filter(isGrant).filter((grant) => Date.parse(grant.at) >= Date.parse(answer.at) && (modes.indexOf(grant.mode) < modes.indexOf(answer.mode) || sameThread(grant.for, answer.for))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;

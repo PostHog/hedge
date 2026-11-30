@@ -89,6 +89,13 @@ describe("where a mode comes from", () => {
         expect(stub.rpcTags.includes("orchestration.getArchivedShellSnapshot")).toBe(chain[0] === "lane");
       } finally { await stub.stop(); }
     }
+    const down = await startT3Stub({ shell: { projects: [], threads: [thread("lane", "conductor")] }, archived: false as never });
+    try {
+      const home = temp.make("t3-home-");
+      mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+      copyFileSync(join(down.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
+      await expect(chainOf("lane", t3Threads(home))).rejects.toThrow("No mode: the T3 lineage of thread lane could not be read (T3 RPC request failed)");
+    } finally { await down.stop(); }
   });
 
   test("an answer from T3 that is not a list of threads gives no mode", async () => {
@@ -230,6 +237,8 @@ describe("hedge mode", () => {
       card("mode auto", "Which mode should thread lane run in?", "tie", "2026-11-27T09:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread lane run in?", "fresh", "2026-11-27T10:00:00.000Z", "lane"),
       card("mode full", "Which mode should thread other run in?", "unrelated", "2026-11-27T11:00:00.000Z", "other"),
+      card("mode full", "Which mode should thread lane run in?", "own", "2026-11-27T12:00:00.000Z", "lane"),
+      card("mode supervised", "Which mode should thread lane run in?", "under-own", "2026-11-27T11:30:00.000Z", "lane"),
     ], [thread("root"), thread("conductor", "root"), thread("lane", "conductor"), thread("other")], []);
     expect(await set(run, "supervised", "mode supervised", "parent", "root")).toBe(0);
     expect(await set(run, "full", "mode full", "unrelated", "other")).toBe(0);
@@ -239,6 +248,8 @@ describe("hedge mode", () => {
     }
     expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
     expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
+    expect(await set(orphaned, "full", "mode full", "own", "lane")).toBe(0);
+    await expect(set(orphaned, "supervised", "mode supervised", "under-own", "lane")).rejects.toThrow("the ledger holds a grant for thread lane in mode full, as new as this answer or newer");
   });
 
   test("a card names its thread in either T3 id form", async () => {
