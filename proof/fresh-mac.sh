@@ -305,9 +305,10 @@ fi
 if [ -d "$github/remotes/hedge-proof/hedge-proof-hedge.git" ]; then note "setup created the profile repo hedge-proof/hedge-proof-hedge (a local bare repo)"; else fail "profile repo" "setup did not create the profile repo"; fi
 
 say "Checks"
-for tool in bun gh claude codex hedge; do
-  where=$(in_home "$home" env PATH="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path" /bin/sh -c "command -v $tool" || true)
-  note "$tool: ${where:-none}${where:+: $(in_home "$home" "$where" --version 2>&1 | head -n 1)}"
+installed_path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
+for tool in bun gh claude codex; do
+  where=$(in_home "$home" env PATH="$installed_path" /bin/sh -c "command -v $tool" || true)
+  note "$tool: ${where:-none}${where:+: $(in_home "$home" env PATH="$installed_path" "$where" --version 2>&1 | head -n 1)}"
 done
 check_commit "$home"
 check_launch_agents "$home"
