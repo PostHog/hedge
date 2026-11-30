@@ -333,6 +333,13 @@ check_update_track() {
   fi
   desktop="$home/.t3/userdata/desktop-settings.json"
   record="$home/.config/hedge/t3-settings.json"
+  settings="$home/.t3/userdata/settings.json"
+  if [ ! -e "$desktop" ]; then
+    pass "no app track write" "setup and its reruns wrote no ~/.t3/userdata/desktop-settings.json"
+  else
+    note "desktop-settings.json after setup: $(cat "$desktop")"
+    fail "no app track write" "setup wrote ~/.t3/userdata/desktop-settings.json"
+  fi
   mkdir -p "$home/.t3/userdata" "$home/.config/hedge"
   printf '%s\n' '{"updateChannel":"latest","updateChannelConfiguredByUser":false}' >"$desktop"
   [ -e "$record" ] || printf '{}\n' >"$record"
@@ -356,6 +363,17 @@ check_update_track() {
     pass "adopt app track" "hedge apply refused to adopt desktop-settings.json (exit $code) and left it as it was"
   else
     fail "adopt app track" "expected hedge apply --adopt to refuse desktop-settings.json with exit 1 and leave it as it was, got exit $code"
+  fi
+  owned() { in_home "$home" env PATH="$path" bun -e 'const settings = JSON.parse(await Bun.file(process.argv[1]).text()); process.exit("defaultThreadEnvMode" in settings ? 0 : 1);' "$settings"; }
+  if owned; then had=yes; else had=no; fi
+  note "\$ hedge packs --workflows t3-tuned=off, which drops defaultThreadEnvMode from the profile"
+  code=$(logged "$work/drop-tuned" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" packs --workflows t3-tuned=off)
+  note "exit $code"
+  note "settings.json now: $(tr -d ' \n' <"$settings" 2>/dev/null || echo missing)"
+  if [ "$had" = yes ] && [ "$code" = 0 ] && [ -f "$settings" ] && ! owned && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
+    pass "settings kept after the migration" "after the apply over the old record, Hedge still owned settings.json: turning t3-tuned off removed defaultThreadEnvMode, and the app's track stayed"
+  else
+    fail "settings kept after the migration" "expected defaultThreadEnvMode in settings.json before, and hedge packs --workflows t3-tuned=off to exit 0 and remove it while the app's track stayed, got $had before and exit $code"
   fi
 }
 
