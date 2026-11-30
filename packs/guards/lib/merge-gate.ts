@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, isStandingOrderEntry, prRef, standingOrderEnd, standingOrderRuns, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, lastGateResult, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
-import { heardLedger, t3Reader, threadMode, unreadLedger, type HeardLedger, type Mode, type T3Reader } from "../../pull-requests/lib/mode.ts";
+import { heardLedger, t3Reader, threadMode, type HeardLedger, type Mode, type T3Reader } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { githubSlug } from "./git.ts";
@@ -603,7 +603,7 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
     ledger: () => hubLedger(home, env).read(),
     mode: async (repository, events) => {
       const read = await (heard ??= heardLedger(thread, events, reader));
-      return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, read, { unread: unreadLedger, session: processSettings }).of(repository).mode;
+      return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, read, { session: processSettings }).of(repository).mode;
     },
     thread,
     now: () => Date.now(),

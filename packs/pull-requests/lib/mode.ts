@@ -86,7 +86,6 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
 const counted = (chain: Lineage) => chain.complete ? chain.threads : chain.threads.slice(0, 1);
 
 export type ModeRead = { events: LedgerEvent[]; lineage: Lineage };
-export type ModeOptions = { unread: ResolvedMode; session?: string };
 export type ThreadMode = { own?: ResolvedMode; of: (repository?: string) => ResolvedMode };
 
 const unreadSession: ResolvedMode = { mode: "supervised", from: "the session's settings could not be read" };
@@ -98,8 +97,8 @@ function ownMode({ events, lineage: chain }: ModeRead): ResolvedMode | undefined
   return { mode: grant.mode, from: grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}` };
 }
 
-export function threadMode(env: Env, read: ModeRead | undefined, { unread, session }: ModeOptions): ThreadMode {
-  const own = read ? ownMode(read) : unread;
+export function threadMode(env: Env, read: ModeRead | undefined, { session }: { session?: string } = {}): ThreadMode {
+  const own = read ? ownMode(read) : unreadLedger;
   const of = (repository?: string) => {
     const configured = (settings: string | undefined) => own ?? configuredMode({ ...env, HEDGE_SETTINGS: withoutThreadMode(settings) }, repository);
     const applied = configured(env.HEDGE_SETTINGS);
