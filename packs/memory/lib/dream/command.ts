@@ -63,8 +63,8 @@ function analyzeRun(run: string, args: string[], io: DreamIo): Promise<string> {
 }
 
 async function auditRun(run: string, args: string[], io: DreamIo): Promise<string> {
-  const limit = option(args, "--limit") ?? "40";
-  if (!/^\d+$/.test(limit)) throw new Error(`--limit takes a whole number of notes, not ${limit}.`);
+  const limit = args.includes("--limit") ? option(args, "--limit") ?? "" : "40";
+  if (!/^\d+$/.test(limit)) throw new Error(`--limit takes a whole number of notes, not ${limit || "nothing"}.`);
   return audit(run, { home: io.home, env: io.env, now: io.now, limit: Number(limit), git: io.git, checker: io.checker(), say: io.say });
 }
 

@@ -395,28 +395,6 @@ test("a note whose check failed waits behind the notes that did not fail", async
   expect(named(again.asked)).toEqual(["tech/trap.md"]);
 });
 
-test("a git failure stops the run from picking more notes", async () => {
-  const { home, run } = await hubWithSyncedNotes();
-  const listed: string[] = [];
-  const broken = async (args: string[]) => (args.includes("ls-tree") && args.includes("--") ? (listed.push(args.at(-1)!), { code: 128, stdout: "", stderr: "fatal: bad object" }) : realGit(args));
-
-  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => checker().check }).io)).toBe(0);
-
-  expect(listed).toEqual(["projects/app/lone.md"]);
-  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 3 wait for the next run.");
-});
-
-test("audit refuses a limit that is not a whole number of notes, and asks no model", async () => {
-  const { home } = await hubWithSyncedNotes();
-  for (const limit of ["abc", "-1", "1.5"]) {
-    const { asked, check } = checker();
-    const { io, said } = quietIo(home, { git: realGit, checker: () => check });
-    expect([limit, await dreamCommand(["audit", "--limit", limit], io)]).toEqual([limit, 1]);
-    expect(said.at(-1)).toBe(`Hedge dream: audit failed: --limit takes a whole number of notes, not ${limit}.`);
-    expect(asked).toEqual([]);
-  }
-});
-
 test("the first audit after the upgrade reads the old audit.json, checks its range once, and then moves on", async () => {
   const { home } = await hubWithSyncedNotes();
   const writer = join(home, "writer");
@@ -461,22 +439,22 @@ test("a git failure on a note is reported and the note waits for the next run", 
 
 test("a git failure stops the run from picking more notes", async () => {
   const { home, run } = await hubWithSyncedNotes();
-  const listed: string[] = [];
-  const broken = async (args: string[]) => (args.includes("ls-tree") && args.includes("--") ? (listed.push(args.at(-1)!), { code: 128, stdout: "", stderr: "fatal: bad object" }) : realGit(args));
+  const broken = async (args: string[]) => (args.includes("ls-tree") && args.includes("--") ? { code: 128, stdout: "", stderr: "fatal: bad object" } : realGit(args));
+  const { asked, check } = checker();
 
-  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => checker().check }).io)).toBe(0);
+  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => check }).io)).toBe(0);
 
-  expect(listed).toEqual(["projects/app/lone.md"]);
-  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 3 wait for the next run.");
+  expect(asked).toEqual([]);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 3 wait for the next run.\nChecks failed on:\n- projects/app/lone.md: git ls-tree failed\n\n");
 });
 
 test("audit refuses a limit that is not a whole number of notes, and asks no model", async () => {
   const { home } = await hubWithSyncedNotes();
-  for (const limit of ["abc", "-1", "1.5"]) {
+  for (const limit of ["abc", "-1", "1.5", undefined]) {
     const { asked, check } = checker();
     const { io, said } = quietIo(home, { git: realGit, checker: () => check });
-    expect([limit, await dreamCommand(["audit", "--limit", limit], io)]).toEqual([limit, 1]);
-    expect(said.at(-1)).toBe(`Hedge dream: audit failed: --limit takes a whole number of notes, not ${limit}.`);
+    expect([limit, await dreamCommand(["audit", "--limit", ...(limit === undefined ? [] : [limit])], io)]).toEqual([limit, 1]);
+    expect(said.at(-1)).toBe(`Hedge dream: audit failed: --limit takes a whole number of notes, not ${limit ?? "nothing"}.`);
     expect(asked).toEqual([]);
   }
 });
