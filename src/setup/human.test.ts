@@ -199,14 +199,14 @@ describe("hedge setup sign-ins", () => {
     expect(box.calls.map((call) => call.command.join(" "))).toContain("gh auth status --active --hostname github.com");
   });
 
-  test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack before it is found", async () => {
+  test("a rerun of the same command after a stop fetches the team pack again, and --remove takes a team pack before it is found", async () => {
     const home = temp.make("home-");
     const fetch = teamSource();
     const stopped = await hedgeSetup(home, [...team, "--plan", "claude"], [], fakeMachine(home), fetch);
     expect(stopped.code).toBe(130);
-    expect(machineFile(home).setup.done).toContain("github");
+    expect(JSON.stringify(machineFile(home).setup)).not.toContain("posthog");
     const fetched: string[] = [];
-    const resumed = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }), async (ref) => (fetched.push(ref.name), fetch(ref)));
+    const resumed = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }), async (ref) => (fetched.push(ref.name), fetch(ref)));
     expect(resumed.code).toBe(0);
     expect(fetched).toEqual(["posthog"]);
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");

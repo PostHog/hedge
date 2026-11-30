@@ -100,7 +100,7 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * A machine signed in to GitHub as nora, whose sign-ins pass after a number
  * of 2 s polls: 0 means already signed in, and a sign-in that is never
  * started never passes. Its gh makes repos as bare repos under the home,
- * except in the org named by createFails (createFailsAfterMaking makes the
+ * and, as GitHub does, refuses a name that is taken, except in the org named by createFails (createFailsAfterMaking makes the
  * repo, then reports a 502; lookupFails answers a lookup of a repo that
  * exists there with a 502; topicFails refuses every topic edit; gh repo list
  * answers the topics that markRepo or a topic edit set), and
@@ -439,6 +439,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
         const owner = command[3]!.split("/")[0]!;
         if (owner === options.createFails) return result(false, `GraphQL: you cannot create repos in ${owner}`);
         const bare = githubRepo(home, command[3]!);
+        if (existsSync(bare)) return result(false, "GraphQL: Name already exists on this account (createRepository)");
         mkdirSync(bare, { recursive: true });
         const made = await realGit(home, ["init", "-q", "--bare", "-b", "main", bare]);
         return owner === options.createFailsAfterMaking ? result(false, "HTTP 502: Bad Gateway") : made;

@@ -705,15 +705,17 @@ work. Each node keeps working when the hub is down.
 
 Read the setup note of each team pack on the hub first. A team pack comes
 from `--source` on a new profile, or from a profile that already lists its
-source, and only the first prints a line in step 7. The first command marks
-each pack that is on with ✓, and the second lists every note the hub keeps:
+source, and only the first prints a line in step 7. The first command lists
+each pack and marks it, and the second lists every note the hub keeps:
 
 ```sh
 ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs'
 ssh coder.<hub> 'ls ~/.local/share/hedge/sources/*/packs/*/SETUP.md'
 ```
 
-Read only the notes of packs that `hedge packs` marks with ✓, each with:
+Read only the notes of packs that are on. `hedge packs` marks a pack that is
+on with ✓, `~` when it still needs setup, or `?` when its check did not
+finish, and a pack that is off with `·`. Read each note with:
 
 ```sh
 ssh coder.<hub> 'cat ~/.local/share/hedge/sources/<source>/packs/<pack>/SETUP.md'

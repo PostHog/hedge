@@ -55,6 +55,18 @@ describe("hedge setup --source on a machine with no profile", () => {
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
+  test.each([
+    ["as passed", (repo: string) => repo],
+    ["in capitals", (repo: string) => repo.toUpperCase()],
+    ["in mixed case", (repo: string) => repo.replace("acme-corp", "Acme-Corp")],
+  ])("names the source and never its repository when Git prints the repository %s", async (_, cased) => {
+    const home = temp.make("home-");
+    const unreachable = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: `fatal: repository 'https://github.com/${cased(ref.repo)}.git/' not found` });
+    const result = await hedgeSetup(home, [...quiet, ...passed], [], fakeMachine(home), unreachable);
+    expect([result.code, result.output]).toEqual([1, expect.stringContaining("could not fetch the acme source: fatal: repository 'https://github.com/<acme source>.git/' not found.")]);
+    expect(result.output.toLowerCase()).not.toContain("acme-corp/hedge-pack");
+  });
+
   test("takes a checkout that stands in for the fetch as a failed fetch, and saves nothing", async () => {
     const home = temp.make("home-");
     const fresh = teamSource();
@@ -227,6 +239,27 @@ describe("hedge setup --source when the profile step finds a profile the lookup 
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
+  test("that GitHub answers already exists when setup creates it", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, quiet)).code).toBe(0);
+    forgetMachine(home);
+    const head = await spawnGit(githubRepo(home, "nora/nora-hedge"), "rev-parse", "main");
+    const sources = (await pushedAnswers(home)).sources;
+    const args = [...quiet, ...passed];
+    const aside = join(temp.make("aside-"), "repo.git");
+    renameSync(githubRepo(home, "nora/nora-hedge"), aside);
+    const racing = fakeMachine(home);
+    const exec = racing.machine.exec;
+    racing.machine.exec = (command, run) => (command.slice(0, 3).join(" ") === "gh repo create" && existsSync(aside) && renameSync(aside, githubRepo(home, "nora/nora-hedge")), exec(command, run));
+    const stopped = await hedgeSetup(home, args, [], racing, teamSource());
+    expect([stopped.code, stopped.output]).toEqual([1, expect.stringContaining(foundLate("nora/nora-hedge"))]);
+    expect(await spawnGit(githubRepo(home, "nora/nora-hedge"), "rev-parse", "main")).toBe(head);
+    const rerun = await hedgeSetup(home, args, [], fakeMachine(home), teamSource());
+    expect([rerun.code, rerun.output.split("\n").filter((line) => line.includes("--source"))]).toEqual([0, [ignored]]);
+    expect(rerun.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
+    expect((await pushedAnswers(home)).sources).toEqual(sources);
+  });
+
   test("your own account's profile wins over a profile name in the source owner's org", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, quiet)).code).toBe(0);
@@ -241,19 +274,22 @@ describe("hedge setup --source when the profile step finds a profile the lookup 
 describe("hedge setup --source after a stop, when a profile appears before the rerun", () => {
   const region = { key: "acme.region", question: "Which region?", type: "choice", default: "us", ask: "setup", choices: [{ value: "us", label: "US" }, { value: "eu", label: "EU" }] };
 
-  test("the rerun that finds another machine's profile puts nothing of the flag's source into it", async () => {
+  test.each([
+    ["the same command", [...passed, "--plan", "claude"], [ignored]],
+    ["a plain hedge setup", ["--plan", "claude"], []],
+  ])("a stop saves nothing of the flag and prints the rerun, and %s that finds another machine's profile puts nothing of the flag's source into it", async (_, args, lines) => {
     const home = temp.make("home-");
-    expect((await hedgeSetup(home, [...passed, "--plan", "claude"], [], fakeMachine(home), teamSource())).code).toBe(130);
-    expect(JSON.stringify(machineFile(home).setup.draft.sources)).toContain("acme-corp");
+    const stopped = await hedgeSetup(home, [...passed, "--plan", "claude"], [], fakeMachine(home), teamSource());
+    expect([stopped.code, stopped.output]).toEqual([130, expect.stringContaining("Setup made no profile, so it kept nothing of --source. Run the same command again: hedge setup --source acme=<repository> --plan claude")]);
+    expect(JSON.stringify(machineFile(home).setup)).not.toContain("acme");
     const other = temp.make("home-");
     expect((await hedgeSetup(other, quiet)).code).toBe(0);
     cpSync(githubRepo(other, "nora/nora-hedge"), githubRepo(home, "nora/nora-hedge"), { recursive: true });
     const before = await pushedAnswers(home);
-    const rerun = await hedgeSetup(home, [...passed, "--plan", "claude"], ["", "", ""], fakeMachine(home), teamSource());
-    expect([rerun.code, rerun.output.split("\n").filter((line) => line.includes("--source"))]).toEqual([0, [ignored]]);
+    const rerun = await hedgeSetup(home, args, ["", "", ""], fakeMachine(home), teamSource());
+    expect([rerun.code, rerun.output.split("\n").filter((line) => line.includes("--source"))]).toEqual([0, lines]);
     const after = await pushedAnswers(home);
-    expect(after.sources).toEqual(before.sources);
-    expect(after.packs).toEqual(before.packs);
+    expect([after.sources, after.packs, after.settings]).toEqual([before.sources, before.packs, before.settings]);
   });
 
   test("the stop on a profile found late drops the dropped pack's settings too, so a plain rerun leaves the profile's settings as they are", async () => {

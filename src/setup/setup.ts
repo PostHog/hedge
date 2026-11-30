@@ -55,7 +55,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
-  const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
+  let passed: SourceRef[] = [];
+  const remember = async () => {
+    if (machine.profileDir || !passed.length) await saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
+  };
+  const keptNothing = () => (!machine.profileDir && passed.length ? `Setup made no profile, so it kept nothing of --source. Run the same command again: hedge setup ${args.map((arg, index) => (args[index - 1] === "--source" ? `${arg.split("=")[0]}=<repository>` : arg)).join(" ")}` : undefined);
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const loadTeams = async () => {
     for (const ref of teamRefs(progress.draft)) {
@@ -108,17 +112,16 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
-  let passed: SourceRef[] = [];
   const addTeamSources = async () => {
     const found = machine.profileDir || (await startFromExisting());
     if (found && !machine.profileDir) ignoreSources();
     if (found) await loadTeams();
     if (!found) passed = flags.sources;
     const fetched: AvailableSource[] = [];
-    for (const ref of found ? [] : flags.sources.filter((passed) => !catalog.sources.some((source) => source.ref.name === passed.name))) {
+    for (const ref of passed) {
       const source = await fetchTeam(ref);
       const failure = "error" in source ? source.error : source.stale;
-      if ("error" in source || failure !== undefined) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source: ${String(failure).split(ref.repo).join(`<${ref.name} source>`)}. Check that this GitHub account can read the repository of --source ${ref.name}, then run hedge setup again, or leave out --source ${ref.name}.`));
+      if ("error" in source || failure !== undefined) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source: ${String(failure).replace(new RegExp(ref.repo.replace(/[.]/g, "\\."), "gi"), `<${ref.name} source>`)}. Check that this GitHub account can read the repository of --source ${ref.name}, then run hedge setup again, or leave out --source ${ref.name}.`));
       fetched.push(source);
     }
     for (const source of fetched) {
@@ -137,8 +140,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return false;
     const saved = profileDraft(existing);
-    const pending = flags.sources.length ? [] : (progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name));
-    const sources = [...existing.sources, ...pending];
+    const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
     return true;
   };
@@ -153,13 +155,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     packs: () => catalog.packs.map((pack) => pack.manifest),
     async foundSaved(repo) {
       if (!passed.length) return;
-      const dropped = catalog.sources.filter((source) => passed.some((flag) => flag.name === source.ref.name)).flatMap((source) => source.packs.map((pack) => pack.manifest.name));
-      const kept = (key: string) => !dropped.some((name) => key.startsWith(`${name}.`));
-      progress.draft.sources = progress.draft.sources?.filter((ref) => !passed.some((flag) => flag.name === ref.name));
-      progress.draft.packs = progress.draft.packs?.filter((name) => !dropped.includes(name));
-      if (progress.draft.settings) progress.draft.settings = Object.fromEntries(Object.entries(progress.draft.settings).filter(([key]) => kept(key)));
-      progress.done = progress.done.filter((id) => id !== "github");
-      await remember();
+      passed = [];
       throw new Error(`${repo} is your profile, but setup found it only after it fetched --source. It saved nothing there. Run hedge setup again: it uses ${repo} and ignores --source.`);
     },
     async saved(dir) {
@@ -251,7 +247,12 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         await remember();
       },
     });
-    if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered), 2;
+    if (result.unanswered.length) {
+      printNeeds(terminal, steps(), result.unanswered);
+      const lost = keptNothing();
+      if (lost) terminal.print(lost);
+      return 2;
+    }
     const { plan } = planFor(context, machine);
     const summary = {
       role: machine.role,
@@ -272,10 +273,12 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       terminal.print(`hedge setup: ${error.message}`);
       return 2;
     }
-    if (!(error instanceof Stopped)) throw error;
+    const lost = keptNothing();
+    if (!(error instanceof Stopped)) throw lost && error instanceof Error ? new Error(`${error.message} ${lost}`) : error;
     const next = steps().find((step) => !progress.done.includes(step.id));
     terminal.print("");
     terminal.print(`Stopped. Run hedge setup again to pick up${next ? ` at ${next.title}` : ""}.`);
+    if (lost) terminal.print(lost);
     return 130;
   }
 }
