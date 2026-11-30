@@ -239,6 +239,12 @@ describe("an unread decision ledger in the merge hook", () => {
     expect(await hookSays(at)).toBeUndefined();
   });
 
+  test("on the standing-order path, mode supervised holds a gap an agent accepted in mode auto, and only a merge card lifts it", async () => {
+    const place = await machine({ session: supervised, passes: [], events: [agentGap(product), order] });
+    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
+    expect(await hookSays(place)).toBe(`${heldAt(product, place.head)} A standing order lifts no hold in mode supervised: only a merge card that names the decision does.`);
+  });
+
   test("on the standing-order path, a ledger that turns unreadable while the hook reads T3 refuses the merge", async () => {
     const at = await machine({ session: auto, events: [order] });
     at.reads.onThreads = async () => { rmSync(ledgerPath(at.pr.home)); mkdirSync(ledgerPath(at.pr.home)); };

@@ -471,6 +471,8 @@ const runs = standingOrderRuns;
 const orderCovers = (decision: DecisionState, thread: string | undefined, now: number) => isOrder(decision) && runs(decision, now) && inThread(decision, thread);
 const orderName = (order: DecisionState) => `${order.id} of ${order.at.slice(0, 10)}`;
 
+const supervisedOrderNote = " A standing order lifts no hold in mode supervised: only a merge card that names the decision does.";
+
 function uncoveredWhy(decisions: DecisionState[], thread: string | undefined, now: number) {
   const orders = decisions.filter(isOrder);
   const here = orders.filter((order) => inThread(order, thread));
@@ -506,11 +508,15 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   let hubError: string | undefined;
   const missing: string[] = [];
   const held: string[] = [];
+  let heldSupervised = false;
   const now = () => io.now?.() ?? Date.now();
   const order = () => decisions.find((decision) => orderCovers(decision, io.thread, now()));
   const modeOf = async (repository: string): Promise<Mode> => io.mode ? io.mode(repository, events ?? []) : "supervised";
   const hold = async (results: GateResult[], layer: Layer) => {
-    if (await modeOf(layer.repository) !== "full") held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
+    const mode = await modeOf(layer.repository);
+    const lines = mode === "full" ? [] : heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread));
+    held.push(...lines);
+    heldSupervised ||= mode === "supervised" && lines.length > 0;
   };
   const readLedger = async () => {
     if (events !== undefined || hubError !== undefined) return;
@@ -540,7 +546,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     return `Hedge blocked this merge: the merge gate could not check it (${(error as Error).message}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
   }
   if (!missing.length && hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))]);
-  const standing = held.length ? order() : undefined;
+  const standing = held.length && !heldSupervised ? order() : undefined;
   if (!missing.length && standing) {
     let fresh: LedgerEvent[];
     try { fresh = await io.ledger(); } catch { return unreadReason([...new Set([...intent.targets, ...intent.exempt ?? []].map((target) => target.repository))]); }
@@ -548,7 +554,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     decisions = fold(fresh);
     if (order()) return undefined;
   }
-  if (!missing.length) return held.length ? heldReason(held, person) + uncoveredWhy(decisions, io.thread, now()) : undefined;
+  if (!missing.length) return held.length ? heldReason(held, person) + (heldSupervised && order() ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
   const hub = hubError ? ` The decision ledger could not be read (${hubError}), so only this machine's gate records counted.` : "";
   const covering = order();
   const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";
