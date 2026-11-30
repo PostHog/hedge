@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
 
-import { cleanFixtures, fixture, settings, lookup, checkout, reviewHead, finishRound, recordingModel, markPanel, graded, acceptGap, ledgerDecisions } from "./proof-testing.ts";
+import { cleanFixtures, fixture, settings, lookup, checkout, reviewHead, finishRound, recordingModel, markPanel, graded, acceptGap, inMode, ledgerDecisions } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -69,6 +69,7 @@ test("a clean merge of the base carries the review of the PR forward and records
 
 test("commits that change only test files carry the final read, and a final read of them needs a decision", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
   await pr.commit("README.md", "Run `bun test feature.test.ts` before a release.\n");
@@ -322,8 +323,9 @@ test("a standing rule from the user's guides accepts its kind's gaps until its d
   expect(await standingFor(pr.home, "prod-shape", new Date("2026-11-01T23:00:00Z"), "example/product")).toBeUndefined();
 });
 
-test("an agent answers an arbiter escalation itself with --agent on a graded PR, and the round keeps the escalation and its 🤖 decision", async () => {
+test("an agent answers an arbiter escalation itself with --agent on a graded PR in mode auto, and the round keeps the escalation and its 🤖 decision", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   const head = await pr.commit("feature.txt", "new\n");
   for (const round of ["1", "2"]) {
     await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
@@ -336,7 +338,6 @@ test("an agent answers an arbiter escalation itself with --agent on a graded PR,
   await expect(pr.hedge(...third, "--agent", reason)).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD");
   await expect(pr.hedge("standing", "--kind", "review", "--until", "2026-11-26", "--rule", "Decide review rounds yourself until the date.")).rejects.toThrow("A standing rule no longer takes review");
   await expect(pr.hedge(...third)).rejects.toThrow("The arbiter escalates: Round 2 undoes the rename round 1 asked for. Ask the user with your question tool");
-  await expect(pr.hedge(...third)).rejects.toThrow("Or decide the round yourself with --agent '<your reason>'");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
   expect(ledgerDecisions(pr)).toEqual([]);
 
@@ -369,7 +370,7 @@ test("at the review budget hedge asks nothing for a fixes round, --agent cannot 
   const refusal = pr.hedge(...fourth);
   await expect(refusal).rejects.toThrow("The review budget of 3 reviews is spent. hedge proof asks nothing more. For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body");
   await expect(pr.hedge(...fourth)).rejects.not.toThrow("question tool");
-  await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 3 reviews is spent");
+  await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
   expect(ledgerDecisions(pr)).toEqual([]);
   pr.choose("Run one more round");
   expect((await pr.hedge(...fourth, "--override", `2026-11-14 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);
