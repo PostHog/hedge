@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
@@ -597,7 +597,7 @@ describe("the Mac path of the agent setup guide", () => {
 
   test("its install command takes get.sh past the stop that keeps it off a Mac, with the PATH line, and runs everything here, without SSH or Coder", async () => {
     const install = blockWith(macPath(), `export PATH="${guidePath}"; `, "get.sh --install-only");
-    const onMac = fakeTools({ uname: 'echo Darwin' });
+    const onMac = fakeTools({ uname: 'echo Darwin', launchctl: "true" });
     const run = async (command: string) => {
       const home = temp.make("home-");
       cpSync(join(root, "get.sh"), join(home, ".cache/hedge-setup/get.sh"));
@@ -607,8 +607,9 @@ describe("the Mac path of the agent setup guide", () => {
       return `${stdout}${stderr}`;
     };
     const pastTheStop = "is a link, and Hedge finds and stops only a Fleet engine";
-    expect((await run(install)).includes(pastTheStop)).toBe(true);
-    expect((await run(install.replace("HEDGE_MAC_PREVIEW=1 ", ""))).includes(pastTheStop)).toBe(false);
+    const stopped = await run(install.replace("HEDGE_MAC_PREVIEW=1 ", ""));
+    expect({ preview: (await run(install)).includes(pastTheStop), stopped: stopped.includes("Hedge runs on cloud boxes, not on a Mac"), pastTheStop: stopped.includes(pastTheStop) }).toEqual({ preview: true, stopped: true, pastTheStop: false });
+    expect(codeIn(guide()).flatMap((code) => code.split("\n")).filter((line) => line.includes("HEDGE_MAC_PREVIEW"))).toEqual([install, "HEDGE_MAC_PREVIEW=1"]);
     expect(codeIn(macPath()).filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
   });
 
@@ -622,13 +623,24 @@ describe("the Mac path of the agent setup guide", () => {
     }
   });
 
+  test("a Mac that joins a profile from another machine runs its hedge setup command without --preset and keeps the profile's packs", async () => {
+    const home = temp.make("home-");
+    const args = (preset?: string) => (preset ? macSetupArgs().replace("<id>", preset) : macSetupArgs().replace(" --preset <id>", "")).replace("<claude|codex|both>", "claude").split(" ");
+    expect(args().includes("--preset")).toBe(false);
+    expect((await hedgeSetup(home, args("starter"), [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+    const joined = await hedgeSetup(home, args(), [], fakeMachine(home), undefined, 0, "darwin");
+    expect({ code: joined.code, prompts: joined.prompts, reused: joined.output.includes("Reusing your repo"), packs: savedAnswers(home).packs }).toEqual({ code: 0, prompts: [], reused: true, packs: ["pull-requests"] });
+  });
+
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
     const question = words(macStep("Mac 2. Ask everything in one call"));
     const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
     const waits = macStep("Mac: while something runs");
     const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
     const order = words(waits).match(/one or two at each wait, in this order: (.+?)\. /)![1]!;
-    expect({ options: options.toSorted(), order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]).toSorted() }).toEqual({ options: titles.toSorted(), order: titles.toSorted() });
+    expect({ options, order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]) }).toEqual({ options: ["T3 Code", "Hedge", "Your profile", "Packs"], order: ["Hedge", "Packs", "Your profile", "T3 Code"] });
     expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
     for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
