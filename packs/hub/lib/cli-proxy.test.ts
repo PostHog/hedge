@@ -729,6 +729,13 @@ test("a proxy that serves Claude without Haiku routes Claude Code, keeps its hel
   expect(await cliProxy("check", machine, "haiku")).toBe(1);
 });
 
+test("check haiku passes and says so while the proxy serves claude-haiku-5-5", async () => {
+  const { machine, home, printed } = client();
+  connected(home);
+  expect(await cliProxy("check", machine, "haiku")).toBe(0);
+  expect(printed).toEqual(["The proxy serves claude-haiku-5-5, so Claude Code runs its helper calls there."]);
+});
+
 test("disconnect keeps a Haiku model with Hedge's value that you set yourself", async () => {
   const { machine, home } = client();
   connected(home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });

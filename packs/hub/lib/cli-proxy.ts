@@ -436,7 +436,8 @@ async function checkHaiku(machine: ProxyMachine): Promise<number> {
   const models = key ? await listModels(machine.fetch, key) : undefined;
   const held = models === silent && (await readClaude(machine.home).then(({ settings }) => settings.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL === haikuModel).catch(() => false));
   const missing = models === silent ? !held : Array.isArray(models) && !unserved(models, "claude") && !models.includes(haikuModel);
-  machine.print(missing ? `The proxy at ${proxyUrl} does not serve ${haikuModel} now, so hedge apply leaves Claude Code's helper calls on the session's model.` : `Claude Code's helper calls follow its proxy route: hedge cli-proxy check says whether the route goes on.`);
+  const served = Array.isArray(models) && models.includes(haikuModel);
+  machine.print(missing ? `The proxy at ${proxyUrl} does not serve ${haikuModel} now, so hedge apply leaves Claude Code's helper calls on the session's model.` : served ? `The proxy serves ${haikuModel}, so Claude Code runs its helper calls there.` : `Claude Code's helper calls follow its proxy route: hedge cli-proxy check says whether the route goes on.`);
   return missing ? 1 : 0;
 }
 
