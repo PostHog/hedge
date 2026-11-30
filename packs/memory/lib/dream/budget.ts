@@ -13,9 +13,7 @@ export type MemoryFile = { file: string; text: string };
 
 const day = 86_400_000;
 
-const folderDepth = 6;
-
-export function markdownFiles(root: string, depth = folderDepth): string[] {
+export function markdownFiles(root: string, depth = 6): string[] {
   if (!existsSync(root) || depth < 0) return [];
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
     const path = join(root, entry.name);
@@ -27,9 +25,8 @@ export function markdownFiles(root: string, depth = folderDepth): string[] {
 export const isIndex = (file: string) => basename(file) === "MEMORY.md" || basename(file) === "INDEX.md";
 const isNote = (file: string) => !isIndex(file) && file !== "README.md";
 
-export function isMemoryPath(file: string): boolean {
-  const folders = file.split("/").slice(0, -1);
-  return file.endsWith(".md") && folders.length <= folderDepth && !folders.some((folder) => notMemory.has(folder) || folder.startsWith("."));
+export function readMemory(memory: string): MemoryFile[] {
+  return markdownFiles(memory).map((path) => relative(memory, path)).filter((file) => isIndex(file) || isNote(file)).map((file) => ({ file, text: readFileSync(join(memory, file), "utf8") }));
 }
 
 export function memoryRootIn(folder: string, subtree: unknown): string {
@@ -69,7 +66,7 @@ export const lineCount = (text: string) => text.split("\n").length - (text.endsW
 
 const relativePaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => posix.normalize(match[1]!)).filter((path) => !path.startsWith("../") && !path.startsWith("/")))];
 const namedPaths = (text: string) => relativePaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => relativePaths(text, /`(packs(?:\/[\w@.-]+){2,})`/g).filter((path) => path.startsWith("packs/"));
+const packPaths = (text: string) => relativePaths(text, /`(packs(?:\/[\w@.-]+){2,})\/?`/g).filter((path) => path.startsWith("packs/"));
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 
@@ -124,7 +121,7 @@ export function budget(memory: string, context: BudgetContext): Problem[] {
   const { usage, now } = context;
   const problems: Problem[] = [];
   if (!existsSync(join(memory, "MEMORY.md"))) return [{ file: "MEMORY.md", problem: "missing" }];
-  const files = markdownFiles(memory).map((path) => ({ file: relative(memory, path), text: readFileSync(path, "utf8") }));
+  const files = readMemory(memory);
   const notes = files.filter(({ file }) => isNote(file));
   const names = new Set(notes.flatMap(({ file }) => [basename(file, ".md"), withoutMd(file)]));
   const linked = new Set<string>();
