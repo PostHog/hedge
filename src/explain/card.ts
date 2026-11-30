@@ -36,7 +36,7 @@ html, body { margin: 0; background: none; }
 .hx-eyebrow > span:first-child { display: flex; flex: none; }
 .hx-eyebrow svg { width: 20px; height: 20px; }
 .hx h2 { margin: 0; font-size: 26px; line-height: 1.1; letter-spacing: -.02em; font-weight: 700; text-wrap: balance; }
-.hx mark { color: inherit; background: linear-gradient(transparent 56%, var(--yellow) 56% 92%, transparent 92%); padding-inline: .06em; }
+.hx mark { color: inherit; background: none; text-decoration: underline var(--yellow); text-decoration-thickness: .2em; text-underline-offset: .12em; }
 .hx-stage { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 14px; align-items: end; padding: 14px 14px 0; border: 2px solid var(--ink); border-radius: 18px; box-shadow: 0 5px 0 var(--edge); background-image: radial-gradient(rgb(21 21 21 / .16) 1.4px, transparent 1.6px); background-size: 18px 18px; color: var(--ink); }
 .hx-stage > img { width: 130px; height: auto; display: block; }
 .hx-strip { align-self: center; margin-bottom: 14px; padding: 10px 12px; background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; box-shadow: 0 3px 0 var(--ink); font-size: 14px; line-height: 1.45; }
@@ -54,7 +54,6 @@ html, body { margin: 0; background: none; }
 .hx-ticks code { font: 600 12.5px var(--font-mono, ui-monospace), monospace; padding: 1px 5px; border-radius: 5px; background: rgb(127 127 127 / .22); }
 .hx-foot { font-size: 13px; }
 .hx-foot a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
-@media (prefers-color-scheme: dark) { .hx mark { background: none; color: var(--yellow); } }
 @media (max-width: 480px) { .hx-stage { grid-template-columns: 80px minmax(0, 1fr); } .hx-stage > img { width: 80px; } .hx-items { grid-template-columns: 1fr 1fr; } }
 `;
 
