@@ -6,23 +6,20 @@ export type PromptPack = { name: string; title: string; requires: string[]; alwa
 
 export type PagePack = PromptPack & { summary: string; cost?: string; risk?: string; workflows: PageWorkflow[]; settings: PackSetting[] };
 
-export type PromptData<Pack extends PromptPack = PromptPack> = {
-  engineRepo: string;
-  packs: Pack[];
+export type PromptData<Pack extends PromptPack = PromptPack> = { engineRepo: string; packs: Pack[] };
+
+export type PageData = PromptData<PagePack> & {
   teamPacks: string[];
   startPacks: string[];
   hubStartPacks: string[];
   needsHubPacks: string[];
+  needLabels: Partial<Record<Need, string>>;
 };
-
-export type PageData = PromptData<PagePack> & { needLabels: Partial<Record<Need, string>> };
 
 export const listed = (words: string[]) => (words.length < 3 ? words.join(" and ") : `${words.slice(0, -1).join(", ")}, and ${words.at(-1)}`);
 
-export function promptData(data: PromptData): PromptData {
-  const { engineRepo, teamPacks, startPacks, hubStartPacks, needsHubPacks } = data;
-  const packs = data.packs.map(({ name, title, requires, always, setupNote }) => ({ name, title, requires, always, ...(setupNote ? { setupNote } : {}) }));
-  return { engineRepo, packs, teamPacks, startPacks, hubStartPacks, needsHubPacks };
+export function promptData({ engineRepo, packs }: PromptData): PromptData {
+  return { engineRepo, packs: packs.map(({ name, title, requires, always, setupNote }) => ({ name, title, requires, always, ...(setupNote ? { setupNote } : {}) })) };
 }
 
 function inPageOrder(data: PromptData, names: Iterable<string>) {

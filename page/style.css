@@ -325,7 +325,7 @@ details > summary::-webkit-details-marker { display: none; }
 .step { counter-increment: step; display: grid; grid-template-columns: 46px minmax(0, 1fr); column-gap: 18px; padding: 22px 24px; border: 2px solid var(--edge); border-radius: 22px; background: var(--surface); box-shadow: 0 7px 0 var(--shadow); }
 .step::before { content: counter(step); grid-row: 1 / span 3; width: 44px; height: 44px; border: 2px solid var(--edge); border-radius: 12px; background: var(--yellow); color: var(--ink); display: grid; place-items: center; font: 700 1.1rem var(--f-mono); }
 .step > * { grid-column: 2; }
-.step-title { margin: 0; font-size: 1.3rem; line-height: 44px; }
+.steps .step-title { margin: 0; font-size: 1.3rem; line-height: 44px; }
 .step-body { display: grid; gap: 18px; justify-items: start; padding-top: 6px; }
 .step-body > .prompt, .step-body > .clip, .step-body > .by-hand { justify-self: stretch; }
 .step-back { display: none; justify-self: start; font-size: 0.92rem; color: var(--muted); }

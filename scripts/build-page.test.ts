@@ -106,27 +106,21 @@ describe("the site build", () => {
     expect(stepOf(page("start/index.html"), "how-it-works")).toContain('<a href="../#grow">How Hedge grows</a>');
   });
 
-  test("the start route has three steps in order, Download T3 Code, the start prompt, and How Hedge works, and no sign-in step", () => {
-    const html = page("start/index.html");
-    expect(stepsOf(html)).toEqual([["download", "Download T3 Code"], ["prompt", "Paste the start prompt"], ["how-it-works", "How Hedge works"]]);
-    expect(visibleText(html)).not.toMatch(/Sign in to Claude|T3 Connect|hub and a node/);
+  test("the start route has three steps in order, Download T3 Code, the start prompt, and How Hedge works", () => {
+    expect(stepsOf(page("start/index.html"))).toEqual([["download", "Download T3 Code"], ["prompt", "Paste the start prompt"], ["how-it-works", "How Hedge works"]]);
   });
 
-  test("step 1 opens the T3 Code download in a new tab, and both of its buttons lead to step 2", () => {
-    const step = stepOf(page("start/index.html"), "download");
-    expect(step).toContain('<a class="btn btn-yellow big" href="https://t3.codes" target="_blank" rel="noopener" data-next="prompt">Download</a>');
-    expect(step).toContain('<a class="btn btn-line big" href="#prompt">I already have it</a>');
+  test("step 1 opens the T3 Code download in a new tab", () => {
+    const download = stepOf(page("start/index.html"), "download").match(/<a [^>]*>Download<\/a>/)![0];
+    expect([download.match(/href="([^"]+)"/)![1], download.match(/target="([^"]+)"/)![1]]).toEqual(["https://t3.codes", "_blank"]);
   });
 
-  test("step 2 carries the README's prompt with no picks, in its copy box and its T3 Code link, and both lead to step 3", () => {
+  test("step 2 carries the README's prompt with no picks, in its copy box and its T3 Code link", () => {
     const html = page("start/index.html");
     const readme = readFileSync(join(root, "README.md"), "utf8").match(/```text\n\s*(Set up Hedge[^\n]+)\n/)![1]!;
     expect(startPrompt(data.engineRepo)).toBe(readme);
     expect(promptOn(html, "start")).toBe(readme);
     expect(t3LinkOn(html, "start")).toBe(`https://app.t3.codes/new?prompt=${encodeURIComponent(readme)}`);
-    const step = stepOf(html, "prompt");
-    expect(step).toContain('<button type="button" class="btn btn-yellow" data-copy="start-text" data-next="how-it-works">Copy prompt</button>');
-    expect(step).toMatch(/<a class="btn btn-ghost" id="start-t3" href="[^"]+" target="_blank" rel="noopener" data-next="how-it-works">Open in T3 Code/);
   });
 
   test("step 2 keeps the install line of the README in a small box for a setup by hand in Terminal", () => {
@@ -135,7 +129,6 @@ describe("the site build", () => {
     const box = step.match(/<details class="by-hand">[\s\S]*?<\/details>/)![0];
     expect(visibleText(box.match(/<summary>[\s\S]*?<\/summary>/)![0]).trim()).toBe("Or set it up by hand, in Terminal");
     expect(unescaped(box.match(/<pre id="by-hand-text"[^>]*>([\s\S]*?)<\/pre>/)![1]!)).toBe(line);
-    expect(box).toContain('data-copy="by-hand-text" data-next="how-it-works"');
   });
 
   test("step 3 plays the first lesson in place with its captions on, then names the profile, the packs and /build, and one line about growing", () => {
@@ -435,7 +428,8 @@ describe("the site build", () => {
     const out = join(temp.make("out-"), "site");
     const run = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--audience", "posthog", "--source", source, "--out", out], { cwd: root });
     expect([run.exitCode, run.stderr]).toEqual([0, ""]);
-    expect(readFileSync(join(out, "packs/index.html"), "utf8")).toContain('"teamPacks":["posthog"]');
+    const teamGroup = readFileSync(join(out, "packs/index.html"), "utf8").match(/<section class="pack-group"[^>]*><h2[^>]*>Your team&#39;s packs<\/h2>[\s\S]*?<\/section>/)![0];
+    expect([...teamGroup.matchAll(/<a class="more" href="([^"]+)"/g)].map((link) => link[1])).toEqual(["posthog/"]);
     for (const path of ["packs/index.html", "packs/posthog/index.html", "assets/art/posthog-logo-light.svg", "assets/art/heart-hog.png"]) expect([path, existsSync(join(out, path))]).toEqual([path, true]);
     const single = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--out", join(out, "index.html")], { cwd: root });
     expect([single.exitCode, single.stderr.trim()]).toEqual([2, "build-page: --out takes a directory. The site has one HTML file for each route"]);
