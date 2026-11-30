@@ -316,6 +316,8 @@ test("a model that fails keeps the redacted tail of its error, from Claude's JSO
   expect(await detailOf("codex", { code: 1, stdout: "partial answer from the note", stderr: "" })).toBe("");
   expect(await detailOf("claude", { code: 1, stdout: JSON.stringify({ is_error: false, result: "the model's answer" }), stderr: "" })).toBe("");
   expect(await detailOf("claude", { code: 1, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" })).toBe("Error: not signed in");
+  const zero = await modelAsk(lookup("claude"), home, {}, async () => ({ code: 0, stdout: JSON.stringify({ is_error: true, result: "API Error: 400 prompt is too long" }) }), analystPrompt, {})("input", home).catch((error: unknown) => error);
+  expect([(zero as AnalystFailure).reason, (zero as AnalystFailure).detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
 });
 
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {

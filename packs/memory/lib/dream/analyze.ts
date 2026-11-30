@@ -111,7 +111,10 @@ export class AnalystFailure extends Error {
 }
 
 export const reasonOf = (error: unknown): FailureReason => error instanceof AnalystFailure ? error.reason : "not started";
-export const failureOf = (error: unknown) => error instanceof AnalystFailure && error.detail ? `${error.reason}: ${error.detail}` : reasonOf(error);
+export function failureOf(error: unknown) {
+  if (error instanceof AnalystFailure) return error.detail ? `${error.reason}: ${error.detail}` : error.reason;
+  return error instanceof Error ? error.message : "not started";
+}
 
 type Answer = { code: number; stdout: string; stderr?: string; timedOut?: boolean };
 export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: string; timeoutMs: number }) => Promise<Answer>;
@@ -127,9 +130,10 @@ function resultOf(stdout: string) {
   }
 }
 
+const tailOf = (text: string) => redactCredentials(text).trim().slice(-errorTail).trim();
+
 function checked(answer: Answer) {
-  const said = resultOf(answer.stdout) || answer.stderr || "";
-  const detail = redactCredentials(said).trim().slice(-errorTail).trim();
+  const detail = tailOf(resultOf(answer.stdout) || answer.stderr || "");
   if (answer.timedOut) throw new AnalystFailure("timed out", detail);
   if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
 }
@@ -153,6 +157,8 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
       checked(answer);
+      const reported = resultOf(answer.stdout);
+      if (reported) throw new AnalystFailure("bad answer", tailOf(reported));
       return answerIn(() => {
         const parsed = JSON.parse(answer.stdout) as { is_error?: boolean; structured_output?: T };
         return parsed.is_error ? undefined : parsed.structured_output;

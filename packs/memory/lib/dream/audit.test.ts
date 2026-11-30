@@ -318,8 +318,7 @@ test("audit shows the checker only what sessions wrote, never the dream's own la
   expect(input).not.toContain("hedge suite");
 });
 
-test("a limited audit moves its pointer to main each run, carries the notes it left oldest first, and checks a note again only after a session changes it", async () => {
-  const { home, run } = await hubWithSyncedNotes();
+async function limitedAudits(home: string, run: string) {
   const writer = join(home, "writer");
   commitAt(writer, "2026-11-04T15:00:00Z", "memory: devbox-2", { "memory/projects/app/aaa.md": note("aaa", { originSessionId: "s-2" }) });
   const audit = async (...args: string[]) => {
@@ -327,22 +326,45 @@ test("a limited audit moves its pointer to main each run, carries the notes it l
     expect(await dreamCommand(["audit", ...args], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
     return { asked, text: readFileSync(join(run, "audit.md"), "utf8") };
   };
-
   const first = await audit("--limit", "2");
   const firstHead = git(writer, "rev-parse", "HEAD").slice(0, 12);
   commitAt(writer, "2026-11-05T01:00:00Z", "Condense: rule", { "memory/projects/app/rule.md": note("rule", { originSessionId: "s-2" }, "Deploy on Tuesdays only.") });
   commitAt(writer, "2026-11-05T02:00:00Z", "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, "Run the slow suite once.") });
   const second = await audit("--limit", "2");
   const third = await audit();
+  return { first, firstHead, second, third };
+}
+
+test("a limited audit checks the notes that waited longest first, not the first by name", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { first } = await limitedAudits(home, run);
 
   expect(named(first.asked)).toEqual(["projects/app/rule.md"]);
   expect(first.text).toContain("4 notes changed by sessions since");
   expect(first.text).toContain("; 2 checked. 2 wait for the next run.");
+});
+
+test("a limited audit moves its pointer to main, so the next run reads only newer sync commits and carries the rest", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { firstHead, second } = await limitedAudits(home, run);
+
   expect(named(second.asked).sort()).toEqual(["projects/app/aaa.md", "tech/trap.md"]);
   expect(second.text).toContain(`1 notes changed by sessions since ${firstHead}, and 1 carried from earlier runs; 2 checked.\n`);
+});
+
+test("a carried note shows the checker every sync patch it gathered while it waited", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { second } = await limitedAudits(home, run);
+
   const trap = second.asked.find((input) => input.includes("Memory: tech/trap.md"))!;
   expect(trap).toContain("+Always run the slow suite twice.");
   expect(trap).toContain("+Run the slow suite once.");
+});
+
+test("a checked note waits again only after a session changes it, never after a dream edit", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const { third } = await limitedAudits(home, run);
+
   expect(third.asked).toEqual([]);
   expect(third.text).toContain("0 notes changed by sessions since");
 });
@@ -387,4 +409,15 @@ test("the first audit after the upgrade reads the old audit.json, checks its ran
 
   expect(named(once.asked).sort()).toEqual(["projects/app/rule.md", "tech/trap.md"]);
   expect(twice.asked).toEqual([]);
+});
+
+test("a note that its last session deleted is not checked, even when the dream restored it", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  commitAt(join(home, "writer"), "2026-11-04T15:00:00Z", "Restore: gone", { "memory/tech/gone.md": note("gone") });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(named(asked)).not.toContain("tech/gone.md");
+  expect(readFileSync(join(run, "audit.md"), "utf8")).not.toContain("tech/gone.md");
 });

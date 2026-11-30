@@ -21,8 +21,8 @@ const verdictOrder = ["wrong", "unsupported", "no session", "confirmed"];
 
 export const checkerPrompt = `You check one note that an agent wrote into the person's shared agent memory during a session. Below are the
 note's change by sessions since the last check, newest first, its text as the last session left it, and the condensed
-session that wrote it. The text and the patch context can hold earlier edits by the memory's own upkeep: judge only
-the added and removed lines, which the sessions wrote. Agents write memory
+session that wrote it. The text, the patch context and the removed lines can hold edits by the memory's own upkeep:
+judge only the added lines, which the sessions wrote. Agents write memory
 mid-task, so a note can be a guess, can overstate what happened, or can record the agent's own choice as the person's
 rule. Decide:
 
@@ -95,6 +95,12 @@ async function notesAt(git: (...args: string[]) => Promise<Result>, head: string
   const tree = await git("ls-tree", "-r", "-z", "--name-only", head);
   if (tree.code !== 0) throw new Error(`cannot list the memory repo's notes at ${head.slice(0, 12)}`);
   return new Set(tree.stdout.split("\0").filter(Boolean));
+}
+
+async function read(git: (...args: string[]) => Promise<Result>, ...args: string[]) {
+  const answer = await git(...args);
+  if (answer.code !== 0) throw new Error(`git ${args[0]} failed`);
+  return answer.stdout;
 }
 
 function waiting(carried: PendingNote[], fresh: PendingNote[], present: Set<string>) {
@@ -172,9 +178,14 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
       const note = chosen[next++]!;
       const memory = note.path;
       try {
-        const text = (await git("show", `${note.commits.at(-1)}:./${memory}`)).stdout;
+        const last = `${note.commits.at(-1)}:./${memory}`;
+        if ((await git("cat-file", "-e", last)).code !== 0) {
+          done.add(memory);
+          continue;
+        }
+        const text = await read(git, "show", last);
         const writer = writerOf(digests, note, frontmatterField(text, "originSessionId"));
-        const change = (await git("show", "--format=", "--no-renames", "--relative", ...note.commits.toReversed(), "--", memory)).stdout;
+        const change = await read(git, "show", "--format=", "--no-renames", "--relative", ...note.commits.toReversed(), "--", memory);
         const verdict: Checked["verdict"] = writer
           ? redactValue(await io.checker(question(memory, change, text, writer), run)) as Verdict
           : { verdict: "no session", reason: "No digest of the writing session is on the hub: a Mac session, or one older than the runs.", evidence: "", correction: "" };
