@@ -73,9 +73,9 @@ type At = Awaited<ReturnType<typeof machine>>;
 const unreadHub = " The decision ledger could not be read (EISDIR: illegal operation on a directory, read), so only this machine's gate records counted.";
 const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the hub answers.`;
 const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
-const changedText = "Hedge blocked this merge: the gate results or a thread's mode changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
+const changedText = "Hedge blocked this merge: the gate results, a thread's mode, or a gap an agent accepted changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
 
-const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
+const heldAt = (target: Target, head: string, supervised = false) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`, supervised);
 const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
 
 async function hookSays({ pr, head, threads, words }: At, command = merge(product)) {
@@ -104,7 +104,7 @@ const overrideRefused = "In mode full the user is not asked about review rounds,
 const overrideUnheard = `"run one more round" is not in a message of the user's in thread thread-1. Quote their whole answer, so a refusal such as "Do not accept the gap." never reads as an acceptance. Only their answer to a question tool in the T3 app counts`;
 const gapQuestion = ({ repository, pr }: Target) => `Accept the prod-shape gap? ${repository}#${pr}: ${reason}`;
 const decideGap = (target: Target) => `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr} --question '${gapQuestion(target)}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and the user reads it in hedge decision report, under Decisions.`;
-const criticalRefused = ({ repository, pr }: Target) => `${repository}#${pr} is critical at HEAD: an agent decides only process there (review and status asks, judge and post-deploy-watch gaps). Ask the user`;
+const supervisedRefused = ({ repository, pr }: Target) => `${repository}#${pr}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`;
 const askGap = (target: Target) => `Ask the user with your question tool. Question: "${gapQuestion(target)}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr}`;
 
 async function startCommands({ pr, threads }: At) {
@@ -124,7 +124,7 @@ async function commandsRead({ pr }: At, target = product) {
     : override === overrideUnheard && gap === askGap(target) ? "supervised"
     : undefined;
   if (mode === undefined) return override === gap && gap === decision ? override : `${override} | ${gap} | ${decision}`;
-  return decision === (mode === "supervised" ? criticalRefused(target) : "recorded") ? mode : `${mode} | ${decision}`;
+  return decision === (mode === "supervised" ? supervisedRefused(target) : "recorded") ? mode : `${mode} | ${decision}`;
 }
 
 async function threePlaces(given: Machine, target = product) {
@@ -153,7 +153,7 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
     ["a profile default", { session: auto }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["the profile default of mode supervised", { session: supervised }, { show: ["supervised", "the profile default"], commands: "supervised", hook: "supervised" }],
     ["legacy autonomy end", { session: { "pull-requests.autonomy": "end" } }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
-    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised | EISDIR: illegal operation on a directory, read", hook: (head) => missingAt(product, head, unreadHub) }],
+    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised", hook: (head) => missingAt(product, head, unreadHub) }],
     ["unread T3 with the thread's own full grant: the commands and show count it, the hook drops it", { session: auto, threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "supervised" }],
     ["unread T3 without a grant", { session: full, threads: "unreadable" }, { show: ["supervised", "the thread's lineage could not be read in full, so it has no grant of its own to go by"], commands: "supervised", hook: "supervised" }],
     ["the thread words fail to read while the lineage reads: the commands and show count the full grant, the hook drops it", { session: auto, grants: [grant("full")], cards: "unreadable" }, { show: ["full", granted()], commands: "full", hook: "auto" }],
@@ -237,6 +237,12 @@ describe("an unread decision ledger in the merge hook", () => {
   test("on the standing-order path, a held gap merges under the order while the ledger reads twice", async () => {
     const at = await machine({ session: auto, events: [order] });
     expect(await hookSays(at)).toBeUndefined();
+  });
+
+  test("on the standing-order path, mode supervised holds a gap an agent accepted in mode auto, and only a merge card lifts it", async () => {
+    const place = await machine({ session: supervised, passes: [], events: [agentGap(product), order] });
+    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
+    expect(await hookSays(place)).toBe(heldAt(product, place.head, true));
   });
 
   test("on the standing-order path, a ledger that turns unreadable while the hook reads T3 refuses the merge", async () => {

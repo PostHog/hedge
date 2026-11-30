@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Env, Result } from "../../../hub/lib/coder.ts";
-import { reasonOf, render, type Ask } from "./analyze.ts";
+import { failureOf, render, type Ask } from "./analyze.ts";
 import { frontmatterField, isIndex } from "./budget.ts";
 import { clip, memoryCheckout, stateDir, type Digest } from "./digest.ts";
 import { redactCredentials, redactValue } from "./redact.ts";
@@ -10,8 +10,8 @@ import { mostRead, recordRuns } from "./scorecard.ts";
 export type Verdict = { verdict: "confirmed" | "wrong" | "unsupported"; reason: string; evidence: string; correction: string };
 export type Checker = Ask<Verdict>;
 export type AuditIo = { home: string; env: Env; now(): number; limit: number; git(args: string[]): Promise<Result>; checker: Checker; say(line: string): void };
-type ChangedNote = { path: string; syncedAt: string; blob: string };
-type AuditState = { audited?: string; checked?: Record<string, string> };
+type PendingNote = { path: string; since: string; last: string; syncedAt: string; waitingSince: string };
+type AuditState = { audited?: string; pending?: PendingNote[] };
 type Checked = { memory: string; session?: string; verdict: Omit<Verdict, "verdict"> & { verdict: Verdict["verdict"] | "no session" } };
 
 const day = 86_400_000;
@@ -20,7 +20,9 @@ const recheckDays = 30;
 const verdictOrder = ["wrong", "unsupported", "no session", "confirmed"];
 
 export const checkerPrompt = `You check one note that an agent wrote into the person's shared agent memory during a session. Below are the
-note's change since the last check, its current text, and the condensed session that wrote it. Agents write memory
+lines that sessions added to the note since the last check and that its text still holds, its text as the last session
+left it, and the condensed session that wrote it. The rest of the text can hold edits by the memory's own upkeep: judge
+only the listed lines. Agents write memory
 mid-task, so a note can be a guess, can overstate what happened, or can record the agent's own choice as the person's
 rule. Decide:
 
@@ -55,7 +57,7 @@ function sessionOf(digests: Digest[], session: string): Digest | undefined {
   return found;
 }
 
-function writerOf(digests: Digest[], note: ChangedNote, origin: string | undefined): Digest | undefined {
+function writerOf(digests: Digest[], note: PendingNote, origin: string | undefined): Digest | undefined {
   const before = digests.filter((item) => item.memoryWrites.includes(note.path) && Date.parse(item.startedAt) <= Date.parse(note.syncedAt));
   const latest = before.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)).at(-1);
   return latest ? sessionOf(digests, latest.session) : origin ? sessionOf(digests, origin) : undefined;
@@ -72,25 +74,66 @@ function readText(path: string) {
   }
 }
 
-async function changedNotes(git: (...args: string[]) => Promise<Result>, since: string, head: string, checked: Record<string, string>): Promise<ChangedNote[]> {
+async function syncedNotes(git: (...args: string[]) => Promise<Result>, since: string, head: string): Promise<PendingNote[]> {
   if (since === head) return [];
-  const log = await git("log", "-z", "--format=%x1e%cI%x1f%s", "--name-only", "--no-renames", "--relative", since ? `${since}..${head}` : head, "--", ".");
+  const log = await git("log", "-z", "--format=%x1e%H%x1f%cI%x1f%s", "--name-only", "--no-renames", "--relative", since ? `${since}..${head}` : head, "--", ".");
   if (log.code !== 0) throw new Error(`cannot read the memory repo's history from ${since ? since.slice(0, 12) : "the start"}`);
-  const changed = new Map<string, ChangedNote>();
+  const notes = new Map<string, PendingNote>();
   for (const chunk of log.stdout.split("\x1e").slice(1)) {
     const [header = "", ...paths] = chunk.split("\0");
-    const [syncedAt = "", subject = ""] = header.split("\x1f");
+    const [commit = "", syncedAt = "", subject = ""] = header.split("\x1f");
     if (!subject.startsWith("memory: ")) continue;
-    for (const path of paths.map((name) => name.replace(/^\n/, "")).filter((name) => isNote(name) && !changed.has(name))) {
-      const blob = (await git("rev-parse", "--verify", "--quiet", `${head}:./${path}`)).stdout.trim();
-      if (blob && checked[path] !== blob) changed.set(path, { path, syncedAt, blob });
+    for (const path of paths.map((name) => name.replace(/^\n/, "")).filter(isNote)) {
+      const known = notes.get(path);
+      notes.set(path, known ? { ...known, waitingSince: syncedAt } : { path, since, last: commit, syncedAt, waitingSince: syncedAt });
     }
   }
-  return [...changed.values()].sort((a, b) => a.path.localeCompare(b.path));
+  return [...notes.values()];
 }
 
-function question(memory: string, change: string, text: string, writer: Digest) {
-  return redactCredentials([`Memory: ${memory}`, `Change since the last check:\n${clip(redactCredentials(change), 6000)}`, `Current text:\n${clip(redactCredentials(text), 6000)}`, `Session:\n${render(writer)}`].join("\n\n"));
+async function notesAt(git: (...args: string[]) => Promise<Result>, head: string) {
+  const tree = await git("ls-tree", "-r", "-z", "--name-only", head);
+  if (tree.code !== 0) throw new Error(`cannot list the memory repo's notes at ${head.slice(0, 12)}`);
+  return new Set(tree.stdout.split("\0").filter(Boolean));
+}
+
+async function read(git: (...args: string[]) => Promise<Result>, ...args: string[]) {
+  const answer = await git(...args);
+  const reason = answer.stderr.trim().split("\n").at(-1);
+  if (answer.code !== 0) throw new Error(`git ${args[0]} failed${reason ? `: ${reason}` : ` with exit ${answer.code}`}`);
+  return answer.stdout;
+}
+
+async function stillWritten(git: (...args: string[]) => Promise<Result>, note: PendingNote) {
+  return (await read(git, "ls-tree", "--name-only", note.last, "--", note.path)).trim() !== "";
+}
+
+function waiting(carried: PendingNote[], fresh: PendingNote[], present: Set<string>) {
+  const notes = new Map(carried.map((note) => [note.path, note]));
+  for (const note of fresh) {
+    const known = notes.get(note.path);
+    notes.set(note.path, known ? { ...note, since: known.since, waitingSince: known.waitingSince } : note);
+  }
+  return [...notes.values()].filter((note) => present.has(note.path))
+    .sort((a, b) => Date.parse(a.waitingSince) - Date.parse(b.waitingSince) || a.path.localeCompare(b.path));
+}
+
+async function linesAdded(git: (...args: string[]) => Promise<Result>, note: PendingNote, text: string) {
+  const log = await read(git, "log", "--format=%x1e%s", "-p", "-U0", "--no-renames", "--relative", note.since ? `${note.since}..${note.last}` : note.last, "--", note.path);
+  const added = new Set<string>();
+  for (const entry of log.split("\x1e").slice(1).filter((item) => item.startsWith("memory: "))) {
+    let inHunk = false;
+    for (const line of entry.split("\n")) {
+      if (line.startsWith("diff --git ")) inHunk = false;
+      else if (line.startsWith("@@ ")) inHunk = true;
+      else if (inHunk && line.startsWith("+")) added.add(line.slice(1));
+    }
+  }
+  return text.split("\n").filter((line) => line.trim() && added.has(line)).join("\n");
+}
+
+function question(memory: string, lines: string, text: string, writer: Digest) {
+  return redactCredentials([`Memory: ${memory}`, `Lines that sessions added since the last check and that the text still holds:\n${clip(redactCredentials(lines), 6000)}`, `Text after the last session:\n${clip(redactCredentials(text), 6000)}`, `Session:\n${render(writer)}`].join("\n\n"));
 }
 
 function recheck(state: string, checkout: string, now: number) {
@@ -102,7 +145,9 @@ function recheck(state: string, checkout: string, now: number) {
   }).slice(0, 5);
 }
 
-function report(run: string, since: string, changed: number, limit: number, results: Checked[], failed: string[], rechecks: Array<{ path: string; sessions: number }>) {
+type Tally = { fresh: number; carried: number; left: number; empty: number };
+
+function report(run: string, since: string, tally: Tally, results: Checked[], failed: string[], rechecks: Array<{ path: string; sessions: number }>) {
   const groups = verdictOrder.flatMap((verdict) => {
     const group = results.filter((result) => result.verdict.verdict === verdict).sort((a, b) => a.memory.localeCompare(b.memory));
     return group.length ? [`## ${verdict} (${group.length})`, "", ...group.map(({ memory, session, verdict: answer }) => [
@@ -114,12 +159,12 @@ function report(run: string, since: string, changed: number, limit: number, resu
   });
   return [
     `# Write audit ${basename(run)}`, "",
-    `${changed} notes changed by sessions since ${since ? since.slice(0, 12) : "the start"}; ${results.length} checked.${changed > limit ? ` ${changed - limit} left for the next run by --limit.` : ""}`,
-    failed.length ? `Checks failed on:\n${failed.map((line) => `- ${line}`).join("\n")}` : "", "",
+    `${tally.fresh} notes changed by sessions since ${since ? since.slice(0, 12) : "the start"}${tally.carried ? `, and ${tally.carried} carried from earlier runs` : ""}; ${results.length} checked.${tally.empty ? ` ${tally.empty} had no line left that a session added.` : ""}${tally.left ? ` ${tally.left} wait for the next run.` : ""}`,
+    failed.length ? `Checks failed on:\n${failed.map((line) => `- ${oneLine(line)}`).join("\n")}` : "", "",
     ...groups,
     "## Recheck", "",
     rechecks.length ? "The most-read notes that nobody wrote or verified for 30 days. Check each against the code or the machines." : "No much-read note is older than 30 days.",
-    ...rechecks.map(({ path, sessions }) => `- \`${path}\`: read or shown in ${sessions} sessions`),
+    ...rechecks.map(({ path, sessions }) => `- \`${path}\`: opened in ${sessions} sessions`),
   ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
 }
 
@@ -135,37 +180,62 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
   const kept = saved.audited === "" || (saved.audited !== undefined && (await git("merge-base", "--is-ancestor", saved.audited, head)).code === 0);
   const rewound = saved.audited !== undefined && !kept;
   const since = kept ? saved.audited! : rewound ? "" : (await git("rev-list", "-1", `--before=${new Date(io.now() - day).toISOString()}`, "origin/main")).stdout.trim();
-  const checked = since === saved.audited ? { ...saved.checked } : {};
-  const changed = await changedNotes(git, since, head, checked);
+  const fresh = await syncedNotes(git, since, head);
+  const list = waiting(kept ? saved.pending ?? [] : [], fresh, await notesAt(git, head));
+  const freshPaths = new Set(fresh.map((note) => note.path));
   const digests = runDirs(state).flatMap((name) => digestsOf(join(state, name)));
   mkdirSync(join(run, "audit"), { recursive: true, mode: 0o700 });
-  const chosen = changed.slice(0, io.limit);
   const results: Checked[] = [];
   const failed: string[] = [];
+  const done = new Set<string>();
+  const failedAt = new Date(io.now()).toISOString();
+  const retried = new Set<string>();
+  let empty = 0;
+  const chosen: PendingNote[] = [];
+  const deleted = new Set<string>();
+  for (const note of list) {
+    if (chosen.length >= io.limit) break;
+    try {
+      if (await stillWritten(git, note)) chosen.push(note);
+      else deleted.add(note.path);
+    } catch (error) {
+      failed.push(`${note.path}: ${failureOf(error)}`);
+      retried.add(note.path);
+      break;
+    }
+  }
   let next = 0;
   await Promise.all(Array.from({ length: jobs }, async () => {
     while (next < chosen.length) {
       const note = chosen[next++]!;
       const memory = note.path;
       try {
-        const text = (await git("show", `${head}:./${memory}`)).stdout;
+        const text = await read(git, "show", `${note.last}:./${memory}`);
+        const lines = await linesAdded(git, note, text);
+        if (!lines) {
+          empty++;
+          done.add(memory);
+          continue;
+        }
         const writer = writerOf(digests, note, frontmatterField(text, "originSessionId"));
-        const change = since ? (await git("diff", since, head, "--relative", "--", memory)).stdout : text;
         const verdict: Checked["verdict"] = writer
-          ? redactValue(await io.checker(question(memory, change, text, writer), run)) as Verdict
+          ? redactValue(await io.checker(question(memory, lines, text, writer), run)) as Verdict
           : { verdict: "no session", reason: "No digest of the writing session is on the hub: a Mac session, or one older than the runs.", evidence: "", correction: "" };
         const session = writer && `${writer.machine} ${writer.provider} ${writer.session}`;
         writeFileSync(join(run, "audit", `${memory.replaceAll("/", "__")}.json`), JSON.stringify({ memory, session, verdict }), { mode: 0o600 });
         results.push({ memory, session, verdict });
-        checked[memory] = note.blob;
+        done.add(memory);
       } catch (error) {
-        failed.push(`${memory}: ${reasonOf(error)}`);
+        failed.push(`${memory}: ${failureOf(error)}`);
+        retried.add(memory);
       }
     }
   }));
-  const complete = !failed.length && changed.length <= io.limit;
-  writeFileSync(statePath, JSON.stringify(complete ? { audited: head, checked: {} } : { audited: since, checked }), { mode: 0o600 });
-  writeFileSync(join(run, "audit.md"), report(run, since, changed.length, io.limit, results, failed, recheck(state, checkout, io.now())), { mode: 0o600 });
-  io.say(`Hedge dream: audited ${results.length} of ${changed.length} notes written since the last audit. Audit: ${join(run, "audit.md")}`);
+  const alive = list.filter((note) => !deleted.has(note.path));
+  const pending = alive.filter((note) => !done.has(note.path)).map((note) => retried.has(note.path) ? { ...note, waitingSince: failedAt } : note);
+  const tally = { fresh: alive.filter((note) => freshPaths.has(note.path)).length, carried: alive.filter((note) => !freshPaths.has(note.path)).length, left: pending.length, empty };
+  writeFileSync(statePath, JSON.stringify({ audited: head, pending }), { mode: 0o600 });
+  writeFileSync(join(run, "audit.md"), report(run, since, tally, results, failed, recheck(state, checkout, io.now())), { mode: 0o600 });
+  io.say(`Hedge dream: audited ${results.length} of ${alive.length} notes waiting for a check. Audit: ${join(run, "audit.md")}`);
   return run;
 }

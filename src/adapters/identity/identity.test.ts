@@ -17,7 +17,7 @@ const coderKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICoderCoderCoderCoderCoder
 
 function plan(os: "darwin" | "linux", settings: Record<string, SettingValue> = {}): Plan {
   return {
-    machine: { schema: 1, role: os === "darwin" ? "mac" : "devbox" },
+    machine: { schema: 1, role: os === "darwin" ? "mac" : "devbox", os },
     os,
     ai: "both",
     packs: [{ name: "base", source: "engine", ref: "main", available: true }],

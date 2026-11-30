@@ -35,6 +35,13 @@ function profileRepo(file: unknown = profile) {
 }
 
 describe("profile", () => {
+  test("a machine takes the kind of the system it runs on, whatever its saved role says, and a saved hub stays the hub", () => {
+    expect(thisMachine({ schema: 1, role: "linux", name: "laptop" }, "darwin", {})).toEqual({ schema: 1, role: "mac", os: "darwin", name: "laptop" });
+    expect(thisMachine({ schema: 1, role: "mac", name: "box" }, "linux", {})).toEqual({ schema: 1, role: "linux", os: "linux", name: "box" });
+    expect(thisMachine({ schema: 1, role: "devbox", os: "darwin", name: "box" }, "linux", {})).toEqual({ schema: 1, role: "devbox", os: "linux", name: "box" });
+    expect(thisMachine({ schema: 1, role: "hub", name: "laptop" }, "darwin", {})).toEqual({ schema: 1, role: "hub", os: "darwin", name: "laptop" });
+  });
+
   test("rejects a schema it does not know", async () => {
     const dir = await profileRepo({ ...profile, schema: 3 });
     expect(loadProfile(dir)).rejects.toThrow(new ProfileError(`${join(dir, "hedge.json")}: unknown schema 3`));
@@ -60,6 +67,7 @@ describe("a source pinned by an older engine default", () => {
     { name: "agent-skills", repo: "Silthus/agent-skills", ref: "6595e9ffecd03afdede25947d8d09361026cda92" },
     { name: "agent-skills", repo: "Silthus/agent-skills", ref: "f699760221f6f7dc17495590283977aefda2ecbc" },
     { name: "agent-skills", repo: "Silthus/agent-skills", ref: "1b7330a7f1efb3809d54f4940a687fa45185c684" },
+    { name: "agent-skills", repo: "Silthus/agent-skills", ref: "d5c4315a1dcd81e79dffb59eb9168c7fd97a5ed6" },
   ];
   const current = defaultSources.find((source) => source.name === "agent-skills")!;
 
@@ -70,10 +78,10 @@ describe("a source pinned by an older engine default", () => {
     }
   });
 
-  test("moves a profile on the previous default pin to the build skill that writes PR: lines", async () => {
-    const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref: "d5c4315a1dcd81e79dffb59eb9168c7fd97a5ed6" };
+  test("moves a profile on the previous default pin to the impact skill that starts a request when no goals are set", async () => {
+    const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref: "ba84cce4fa229a3780d38737ad03cf85c6f5969c" };
     const dir = await profileRepo({ ...profile, sources: [previous] });
-    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "ba84cce4fa229a3780d38737ad03cf85c6f5969c" }]);
+    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "9713b08d301b842be2d212e4f5eca304bcb5ef65" }]);
   });
 
   test("keeps a pin the person chose, and a source of the same name from another repo", async () => {
@@ -378,10 +386,10 @@ describe("machine file", () => {
 
   test("a new Mac is a mac and never a Coder devbox, even with Coder's variables set", () => {
     const coder = { CODER_AGENT_URL: "https://coder.example", CODER: "true" };
-    expect(thisMachine(undefined, "darwin", {}, "laptop")).toEqual({ schema: 1, role: "mac", name: "laptop" });
-    expect(thisMachine(undefined, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", name: "laptop" });
-    expect(thisMachine({ schema: 1, role: "mac", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" }, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" });
-    expect(thisMachine(undefined, "linux", coder, "not a host")).toEqual({ schema: 1, role: "devbox", coder: true });
+    expect(thisMachine(undefined, "darwin", {}, "laptop")).toEqual({ schema: 1, role: "mac", os: "darwin", name: "laptop" });
+    expect(thisMachine(undefined, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", os: "darwin", name: "laptop" });
+    expect(thisMachine({ schema: 1, role: "mac", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" }, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", os: "darwin", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" });
+    expect(thisMachine(undefined, "linux", coder, "not a host")).toEqual({ schema: 1, role: "devbox", os: "linux", coder: true });
   });
 
   test("rejects a schema it does not know", async () => {

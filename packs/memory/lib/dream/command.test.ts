@@ -200,6 +200,13 @@ test("render shortens a long session from the middle and keeps the opening and t
   expect(text).toMatch(/\[… \d+ entries left out …\]/);
 });
 
+test("render tells the analyst which memories the session opened and which indexes the hook loaded", () => {
+  const text = render(digest({ memoryReads: ["tech/proof-traps.md"], indexesLoaded: ["MEMORY.md", "projects/app/INDEX.md"] }));
+  expect(text).toContain("Memory opened: tech/proof-traps.md\nMemory indexes the hook loaded: MEMORY.md, projects/app/INDEX.md\n");
+  expect(render(digest({}))).toContain("Memory indexes the hook loaded: none recorded\n");
+  expect(render(digest({ provider: "codex" }))).toContain("Memory indexes the hook loaded: none recorded\n");
+});
+
 test("the analyst comes from the model table's lookup row, for Claude and for Codex, and its prompt names no one", () => {
   expect(analystPrompt).toContain("for the person who runs");
   expect(analystPrompt).not.toMatch(/\b(he|his|him)\b/);
@@ -291,6 +298,50 @@ test("a Claude analyst gets the key helper of the user's settings in front of it
   const spawn: Spawn = async (argv) => (seen.push(argv), { code: 0, stdout: JSON.stringify({ structured_output: { done: true } }) });
   expect(await modelAsk(lookup("claude"), home, {}, spawn, analystPrompt, {})("input", home)).toEqual({ done: true });
   expect(seen).toEqual([["claude", "--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...analystCommand(lookup("claude"), home, analystPrompt, {}).slice(1)]]);
+});
+
+const failedTail = `${"warming up\n".repeat(100)}auth ghp_${"c3".repeat(18)}\nAPI Error: 529 overloaded\n`;
+
+async function failureFrom(provider: "claude" | "codex", answer: Awaited<ReturnType<Spawn>>) {
+  const failure = await modelAsk(lookup(provider), hubHome(), {}, async () => answer, analystPrompt, {})("input", "/tmp").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AnalystFailure);
+  return failure as AnalystFailure;
+}
+
+test("a failed Claude check keeps the redacted tail of its JSON error result, over a warning on stderr", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: failedTail }), stderr: "Warning: the key helper took 2 s\n" });
+  expect(reason).toBe("exit 1");
+  expect(detail).toEndWith("API Error: 529 overloaded");
+  expect(detail).not.toContain("ghp_");
+  expect(detail.length).toBeLessThanOrEqual(400);
+});
+
+test("a failed Codex check keeps the redacted tail of its error output", async () => {
+  const { reason, detail } = await failureFrom("codex", { code: 1, stdout: "partial answer from the note", stderr: failedTail });
+  expect(reason).toBe("exit 1");
+  expect(detail).toEndWith("API Error: 529 overloaded");
+  expect(detail).not.toContain("ghp_");
+  expect(detail.length).toBeLessThanOrEqual(400);
+});
+
+test("a failed check never keeps the model's answer from stdout", async () => {
+  expect((await failureFrom("codex", { code: 1, stdout: "partial answer from the note", stderr: "" })).detail).toBe("");
+  expect((await failureFrom("codex", { code: 1, stdout: JSON.stringify({ is_error: true, result: "the model's answer" }), stderr: "" })).detail).toBe("");
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ is_error: false, result: "the model's answer" }), stderr: "" })).detail).toBe("");
+});
+
+test("a failed Claude check with an empty error result falls back to stderr", async () => {
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" })).detail).toBe("Error: not signed in");
+});
+
+test("a Claude error result that exits 0 is a bad answer with its message", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "API Error: 400 prompt is too long" }) });
+  expect([reason, detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
+});
+
+test("a Claude error envelope that exits 0 with an empty result keeps its stderr", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" });
+  expect([reason, detail]).toEqual(["bad answer", "Error: not signed in"]);
 });
 
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {

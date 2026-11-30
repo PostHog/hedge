@@ -188,10 +188,15 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
 
 An earlier Hedge or Fleet that runs on this Mac stays as it is until the hub
 works. Then offer to stop it. On a Mac, `get.sh` installs nothing: it only
-stops and turns off the launchd jobs of an earlier Fleet or Hedge, and keeps
-their files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
-`sh ~/.cache/hedge-setup/get.sh` here. Tell them they can delete
-`~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
+stops and turns off the launchd jobs of an earlier Fleet, and keeps their
+files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
+`sh ~/.cache/hedge-setup/get.sh` here. `get.sh` leaves the `dev.hedge.*`
+jobs of an earlier Hedge alone: stop each one with
+`launchctl bootout gui/$(id -u)/<label>`, and move its
+`~/Library/LaunchAgents/<label>.plist` out of that folder so that it does
+not start at the next login. Do not run `launchctl disable` on it: a later
+Hedge on this Mac loads its jobs under the same labels. Tell them they can
+delete `~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
 
 ## 2. Ask everything in one call
 
@@ -953,8 +958,8 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$P
 Tell the person in two lines what it adds when missing: Bun, the engine in
 `~/.local/share/hedge/engine`, `hedge` in `~/.local/bin`, and one `PATH`
 line in their login file. It needs the GitHub CLI, `gh`. On a Mac, it also
-stops and turns off the launchd jobs of an earlier Fleet or Hedge, and moves
-an earlier Fleet's setup into Hedge. Look for
+stops and turns off the launchd jobs of an earlier Fleet, and moves an
+earlier Fleet's setup into Hedge. Look for
 them first, with `launchctl list | grep -E '(dev|com)[.]fleet[.]'`. When
 there are any, or the script does more than this, tell them what, and ask
 before you start it.

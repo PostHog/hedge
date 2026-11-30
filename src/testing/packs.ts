@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
-import type { AiPlan, AvailableSource, MachineFile, Plan, Profile } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, KnownMachine, Plan, Profile } from "../pack/types.ts";
 import type { Runner } from "../reconciler/apply.ts";
 import { resolve } from "../reconciler/resolve.ts";
 
 const engineDir = join(import.meta.dir, "../..");
 
-export const mac: MachineFile = { schema: 1, role: "mac" };
-export const devbox: MachineFile = { schema: 1, role: "devbox" };
+export const mac: KnownMachine = { schema: 1, role: "mac", os: "darwin" };
+export const devbox: KnownMachine = { schema: 1, role: "devbox", os: "linux" };
 
 export async function engineSource(): Promise<AvailableSource> {
   return { ref: { name: "engine", repo: "PostHog/hedge", ref: "main" }, dir: engineDir, packs: await loadPacks(engineDir) };

@@ -140,10 +140,25 @@ manages that home as the account's own.
 6. It checks that each LaunchAgent Hedge wrote is loaded in `gui/<uid>`,
    that a fresh `/bin/zsh -lc` without the installer's `PATH` runs
    `~/.local/bin/hedge`, and that launchd runs one Hedge job on
-   `launchctl kickstart` and the job writes its log, the marker.
+   `launchctl kickstart` and the job writes its log, the marker. The exit
+   code and the "no profile on this machine" line must come from one run,
+   the run that started after the read before the kickstart. So that read
+   must succeed and show a run count and the state `not running`; the
+   check waits for that state. The proof empties the marker before the
+   kickstart and fails when it cannot. A failed read after the kickstart is
+   tried again, and the read that ends the wait must succeed, show the state
+   `not running`, and show a larger run count. The run passes with exit 0,
+   or with exit 1 when the count grew by exactly one and the marker holds
+   the "no profile on this machine" line. A signal or any other exit fails.
+   `proof/launchd-run.sh` holds this check, and
+   `src/proof-launchd-run.test.ts` tests it with a stubbed `launchctl`.
+   Then it runs that job's launcher with the proof's home, which must exit
+   0.
 7. It runs the one-liner a third time. It must exit 2 with only sign-ins
    open and leave the managed files and LaunchAgents as they were. Then it
-   checks the LaunchAgents and the marker again.
+   checks the LaunchAgents and the marker again. Last, it runs the one-liner
+   without the switch. It must exit 1 with the cloud-boxes stop and change
+   no file, LaunchAgent, or launchd switch of Hedge.
 8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
    homes before it loaded. They hold no check yet.
@@ -157,4 +172,5 @@ Everything but GitHub and T3 Code: get.sh's downloads, the Claude Code and
 Codex installs, launchd, and the login shell. The runner's own `gh` stays
 signed out up to the sign-in stop. A launchd job runs with the runner
 user's real `HOME`, not the proof's home, so the marker shows that launchd
-started Hedge's job, not what the job did.
+started Hedge's job, not what the job did. The launcher run with the
+proof's home shows what the job does.
