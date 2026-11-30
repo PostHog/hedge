@@ -275,6 +275,15 @@ describe("provider config", () => {
     expect(read(home, claude).env).toEqual({ ANTHROPIC_BASE_URL: "https://gateway.example.com" });
   });
 
+  test("a gateway you set by hand keeps a Haiku model that another pack recorded", async () => {
+    const home = temp.make("home-");
+    await apply(plan([{ provider: "claude", key: "env.ANTHROPIC_DEFAULT_HAIKU_MODEL", value: "claude-haiku-5-5", pack: "team" }]), { home, adapters: adapters() });
+    write(home, claude, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_BASE_URL: "https://gateway.example.com" } });
+    const offline = { ...plan(proxyHaiku), packs: [{ name: "team", source: "", ref: "", available: false, reason: "not found" }] };
+    await apply(offline, { home, adapters: adapters() });
+    expect(read(home, claude).env).toEqual({ ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_BASE_URL: "https://gateway.example.com" });
+  });
+
   test("a profile Haiku model with Hedge's value is written beside a gateway you hold, since only the hub's own goes with the route", async () => {
     const home = temp.make("home-");
     write(home, claude, { env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" } });

@@ -732,11 +732,19 @@ test("a proxy that serves Claude without Haiku routes Claude Code, keeps its hel
   expect(await cliProxy("check", machine, "haiku")).toBe(1);
 });
 
+test("check haiku fails while the proxy refuses the key or answers without a model list", async () => {
+  for (const proxy of [{ refuses: true }, { modelList: "not json" }]) {
+    const { machine, home } = client({}, proxy);
+    connected(home);
+    expect(await cliProxy("check", machine, "haiku")).toBe(1);
+  }
+});
+
 test("check haiku passes and says so while the proxy serves claude-haiku-5-5", async () => {
   const { machine, home, printed } = client();
   connected(home);
   expect(await cliProxy("check", machine, "haiku")).toBe(0);
-  expect(printed).toEqual(["The proxy serves claude-haiku-5-5, so Claude Code runs its helper calls there."]);
+  expect(printed).toEqual(["The proxy serves claude-haiku-5-5, so hedge apply may set it as Claude Code's Haiku model."]);
 });
 
 test("disconnect keeps a Haiku model with Hedge's value that you set yourself", async () => {

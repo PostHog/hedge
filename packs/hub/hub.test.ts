@@ -502,6 +502,16 @@ describe("the Own-account balancing workflow", () => {
       expect(reports[1]!.actions).toEqual([]);
     });
 
+    test("a profile gateway and key helper during a pack-source outage take Hedge's Haiku model off with the route", async () => {
+      const home = homeWith();
+      expect((await applied(home, both, 1)).claude.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
+      const overrides = { config: [{ provider: "claude" as const, key: "env.ANTHROPIC_BASE_URL", value: "https://gateway.example.com" }, { provider: "claude" as const, key: "apiKeyHelper", value: "my-helper" }] };
+      const result = plan({ ...balancing, plan: "both", overrides }, devbox);
+      const gateway = offline({ ...routeOnly(result), config: result.config.filter((entry) => entry.pack === "hub" || (entry.pack === "profile" && entry.provider === "claude")) });
+      await apply(gateway, { home, adapters: [providerConfigAdapter()], run: realCheck(home, both) });
+      expect(JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" }, apiKeyHelper: "my-helper" });
+    });
+
     test("takes off the Codex route that an earlier apply wrote once the proxy serves no model, even while a pack source cannot be fetched", async () => {
       const home = homeWith({ ".codex/config.toml": stringify({ model: "gpt-6.1-sol" }) });
       expect((await applied(home, both, 1)).codex.model_provider).toBe("hedge-proxy");

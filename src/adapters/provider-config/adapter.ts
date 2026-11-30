@@ -138,7 +138,7 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
       const old = oldOf(field);
       if (yours(field)) continue;
       if (heldCompanion(field)) {
-        if (old && same(get(current, field.path), old.value)) {
+        if (old && old.pack === field.pack && same(get(current, field.path), old.value)) {
           remove(current, field.path);
           removed.push(field.path.join("."));
         }
