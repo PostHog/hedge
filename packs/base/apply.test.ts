@@ -45,7 +45,7 @@ async function appliedHome() {
 }
 
 const emptyPlan: Plan = {
-  machine: { schema: 1, role: "linux" },
+  machine: { schema: 1, role: "linux", os: "linux" },
   os: "linux",
   ai: "both",
   packs: [{ name: "base", source: "engine", ref: "main", available: true }],

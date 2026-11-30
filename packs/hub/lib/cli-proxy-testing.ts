@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { providerConfigAdapter } from "../../../src/adapters/provider-config/adapter.ts";
-import type { AiPlan, MachineFile, Plan } from "../../../src/pack/types.ts";
+import type { AiPlan, KnownMachine, Plan } from "../../../src/pack/types.ts";
 import { apply } from "../../../src/reconciler/apply.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../../src/testing/packs.ts";
 import { cliProxy, proxyUrl, type ProxyMachine } from "./cli-proxy.ts";
@@ -70,7 +70,7 @@ export const hedgeProxy = (machine: ProxyMachine, engineRoot: string | undefined
 
 const answers = { "hub.alias": "my-hub", "hub.coderUrl": "https://coder.example.com", "hub.boxTemplate": "linux" };
 
-export async function balancingPlan(make: (prefix: string) => string, plan: AiPlan, on = true, machine: MachineFile = devbox): Promise<Plan> {
+export async function balancingPlan(make: (prefix: string) => string, plan: AiPlan, on = true, machine: KnownMachine = devbox): Promise<Plan> {
   const engine = await engineSource();
   return proxyOnly(resolveEngine([engine, ...skillSources(make("skills-"), engine)], { settings: answers, packs: ["hub"], workflows: { "own-account-balancing": on }, plan }, machine));
 }
