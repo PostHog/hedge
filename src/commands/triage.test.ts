@@ -184,6 +184,17 @@ describe("hedge triage", () => {
     expect(result.sent.some((call) => call.command[1] === "issue")).toBe(false);
   });
 
+  test("on a Mac with no t3 on PATH, names the version of the T3 Code app's own launcher", async () => {
+    const home = temp.make("home-");
+    const launcher = join(home, ".t3/bin/t3");
+    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+    writeFileSync(launcher, "#!/bin/sh\n", { mode: 0o755 });
+    const io = scripted([]);
+    const answer: CommandRunner = async (command) => (command[0] === launcher && command[1] === "--version" ? { code: 0, stdout: "t3 0.0.43\n" } : { code: 127, stdout: "", stderr: "not found" });
+    expect(await main(["triage", "--print"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: answer, hostname: () => "a-mac.local", run: async () => 0 })).toBe(0);
+    expect(io.output()).toContain("- T3 Code: t3 0.0.43");
+  });
+
   test("with 1, opens a public issue on the engine repo, with the shown report on gh's standard input", async () => {
     const home = temp.make("home-");
     const leaked = failedMachine(home);
