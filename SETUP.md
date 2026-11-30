@@ -181,9 +181,12 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
 
 An earlier Hedge or Fleet that runs on this Mac stays as it is until the hub
 works. Then offer to stop it. On a Mac, `get.sh` installs nothing: it only
-stops and turns off the launchd jobs of an earlier Fleet or Hedge, and keeps
-their files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
-`sh ~/.cache/hedge-setup/get.sh` here. Tell them they can delete
+stops and turns off the launchd jobs of an earlier Fleet, and keeps their
+files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
+`sh ~/.cache/hedge-setup/get.sh` here. `get.sh` leaves the `dev.hedge.*`
+jobs of an earlier Hedge alone: stop each one with
+`launchctl bootout gui/$(id -u)/<label>` and turn it off with
+`launchctl disable gui/$(id -u)/<label>`. Tell them they can delete
 `~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
 
 ## 2. Ask everything in one call
