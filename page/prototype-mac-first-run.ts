@@ -2,7 +2,7 @@ import { packCast, scenes, type Art, type Tone } from "./cast.ts";
 import { esc } from "./prompt.ts";
 import type { PrototypeKit, Route } from "./views.ts";
 
-// PROTOTYPE, throw away. Round 1: three first screens on their own routes, the Mac start route, and the first run as a storyboard. Built only with HEDGE_PROTOTYPE=1.
+// PROTOTYPE, throw away. Round 2: first screen B only (A and C stay behind All), a start route that moves step by step, and a storyboard with the explainers a person picks. Built only with HEDGE_PROTOTYPE=1.
 
 const base = "prototype/mac-first-run";
 const installLine = "curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh";
@@ -15,11 +15,17 @@ type Variant = { key: string; name: string; lead: Lead; bet: string };
 
 const variants: Variant[] = [
   { key: "a", name: "Cloud headline, Mac start", lead: "agent", bet: "People come for agents that keep working in the cloud, and the Mac is only the quickest way in." },
-  { key: "b", name: "Start on your Mac, grow to the cloud", lead: "agent", bet: "People want agents on their own laptop today, and the cloud is the reason to stay." },
+  { key: "b", name: "Start now, grow to the cloud", lead: "agent", bet: "People want agents on the machine they have today, and the cloud is the reason to stay." },
   { key: "c", name: "The install line is the page", lead: "hand", bet: "Developers trust one Terminal line, and a count of questions and sign-ins tells them what it costs." },
 ];
 
-const pages = [...variants.map((variant) => ({ path: `${variant.key}/`, label: `${variant.key.toUpperCase()} · ${variant.name}` })), { path: "start/", label: "Start route" }, { path: "first-run/", label: "First run storyboard" }];
+type Page = { path: string; label: string };
+
+const variantPage = (variant: Variant): Page => ({ path: `${variant.key}/`, label: `${variant.key.toUpperCase()} · ${variant.name}` });
+
+const cycle: Page[] = [{ path: "b/", label: "First screen" }, { path: "start/", label: "Start route" }, { path: "first-run/", label: "First run storyboard" }];
+
+const roundOne: Page[] = variants.filter((variant) => variant.key !== "b").map(variantPage);
 
 type Status = "today" | "missing" | "unverified" | "outside";
 
@@ -35,9 +41,11 @@ const demoTag: Record<Demo, string> = { before: "Before the demo", live: "Show l
 
 type Screen = { kind: "terminal" | "t3" | "browser" | "macos"; lines: string[] };
 
-type Frame = { title: string; where: string; screen: Screen; marks: Mark[]; questions?: number; when?: string; status: Status; change?: string; demo: Demo; note: string };
+type Frame = { title: string; where: string; screen: Screen; marks: Mark[]; questions?: number; when?: string; status: Status; change?: string; demo: Demo; note: string; explainer?: boolean };
 
 const you = "you";
+
+const everydayPacks: Record<string, string> = { "pull-requests": "Pull requests", orchestration: "Orchestration", communication: "Communication", memory: "Memory" };
 
 const download: Frame = {
   title: "Download T3 Code",
@@ -67,7 +75,7 @@ const welcome: Frame = {
   marks: ["sign-in"],
   status: "outside",
   demo: "before",
-  note: "T3 Code's Welcome page sets up one agent and signs it in: this is the Claude sign-in. The app brings its own t3 command for Apple silicon and Intel and runs the server, so Hedge installs no second t3.",
+  note: "T3 Code's Welcome page sets up one agent and signs it in: this is the Claude sign-in. The start route does not show this step, because T3 Code leads it. The app brings its own t3 command for Apple silicon and Intel and runs the server, so Hedge installs no second t3.",
 };
 
 const devTools: Frame = {
@@ -111,23 +119,23 @@ const agentPath: Frame[] = [
   {
     title: "Paste the start prompt",
     where: "T3 Code",
-    screen: { kind: "t3", lines: ["New thread", "", "Set up Hedge on this Mac with me. Read", "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md", "and follow its Mac path step by step.", "", "My picks from the Hedge page: …"] },
+    screen: { kind: "t3", lines: ["New thread", "", "Set up Hedge with me. Read", "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md", "and follow it step by step."] },
     marks: [],
     status: "missing",
     change: "The Mac path of SETUP.md",
     demo: "live",
-    note: "The person copies the prompt from the site, or opens it in T3 Code with one click. From here the agent leads.",
+    note: "The prompt is the one the site gives today, with no picks: the packs are picked in this thread. The person copies it, or opens it in T3 Code with one click. From here the agent leads. SETUP.md has no Mac path yet.",
   },
   {
     title: "One round of question cards",
     where: "T3 Code",
-    screen: { kind: "t3", lines: ["Which of these are new to you?   [ ] T3 Code  [ ] Hedge  [ ] Remote machines", "Which packs?   (•) Everyday (Recommended)  ( ) Starter  ( ) Everything", "Which AI plan?   (•) Claude (Recommended)  ( ) Claude and ChatGPT", "", "[ Submit ]"] },
+    screen: { kind: "t3", lines: ["What parts of Hedge do you want to learn about?", "  [ ] T3 Code   [ ] Hedge   [ ] Your profile   [ ] The packs", "Which packs?   (•) Everyday (Recommended)  ( ) Starter  ( ) Everything", "Which AI plan?   (•) Claude (Recommended)  ( ) Claude and ChatGPT", "", "[ Submit ]"] },
     marks: ["question"],
     questions: 3,
     status: "missing",
-    change: "The Mac path of SETUP.md",
+    change: "The learn-about question",
     demo: "live",
-    note: "SETUP.md asks these in one call today, for the cloud. Picks from the page leave out the packs question.",
+    note: "The first question is a multi-select. Each pick adds an explainer to a long step below. Today SETUP.md asks “Which of these are new to you?” with T3 Code, Hedge and Cloud boxes, in one call with the nodes, the packs and the AI plan.",
   },
   {
     title: "The agent installs Hedge on the Mac",
@@ -137,7 +145,18 @@ const agentPath: Frame[] = [
     status: "missing",
     change: "Changes 1, 2 and 4",
     demo: "live",
-    note: "Today get.sh stops here on every Mac and installs nothing: this is its output now. Once it runs, it installs gh, Bun and the engine, and uses the t3 command that T3 Code brings. The agent plays the “What Hedge is” lesson in the chat while it waits.",
+    note: "Today get.sh stops here on every Mac and installs nothing: this is its output now. Once it runs, it installs gh, Bun and the engine, and uses the t3 command that T3 Code brings. This is the first long step.",
+  },
+  {
+    title: "Explainer: what Hedge is",
+    where: "T3 Code, while get.sh runs",
+    screen: { kind: "t3", lines: ["Agent: While this installs, here is a short lesson.", "", "  ▶ What Hedge is   video, 2:22", "  posthog.github.io/hedge/learn/what-hedge-is/", "", "  A new lesson about the build flow on a Mac is planned."] },
+    marks: [],
+    when: "When they picked Hedge",
+    status: "today",
+    demo: "live",
+    explainer: true,
+    note: "SETUP.md plays this lesson in the chat at the first wait today, for every person. What is new: it plays only for the pick. Today's lesson shows two boxes in the cloud, so it does not fit a start on a Mac. A new lesson about the build flow on a Mac is planned, and not made yet.",
   },
   devTools,
   {
@@ -149,6 +168,17 @@ const agentPath: Frame[] = [
     change: "Change 3",
     demo: "live",
     note: "--chat asks nothing in the terminal: the cards already answered. Setup checks for a bare t3 on PATH today; change 3 makes it find the app's own t3 when that is off PATH.",
+  },
+  {
+    title: "Explainer: T3 Code",
+    where: "T3 Code, while setup runs",
+    screen: { kind: "t3", lines: ["Agent: A thread is one agent conversation with its own task.", "A worktree is a separate checkout of the same repo, so several", "threads change code at once. A thread that finishes or waits", "for you shows up in the inbox, on this Mac or your phone."] },
+    marks: [],
+    when: "When they picked T3 Code",
+    status: "today",
+    demo: "before",
+    explainer: true,
+    note: "SETUP.md has this text today: the T3 Code row of its explainer table, and the inbox topic of “While something runs”.",
   },
   {
     title: "Sign in to GitHub",
@@ -169,6 +199,17 @@ const agentPath: Frame[] = [
     note: "With --chat, setup takes the proposed name and asks nothing. The agent says the name first, so the person can ask for another.",
   },
   {
+    title: "Explainer: packs and your profile",
+    where: "T3 Code, before apply",
+    screen: { kind: "t3", lines: ["Agent: A workflow is one way of working that agents follow,", "such as a draft pull request for every fix. A pack is a set of", "workflows that you turn on as a whole. Your answers go to your", `profile, the private repo ${you}/${you}-hedge, so every machine`, "you add gets the same setup."] },
+    marks: [],
+    when: "When they picked Your profile or The packs",
+    status: "today",
+    demo: "live",
+    explainer: true,
+    note: "SETUP.md step 3 says this today, for every person. What is new: it comes for the pick, while the next long step runs.",
+  },
+  {
     title: "Set up this Mac",
     where: "T3 Code, the agent's shell",
     screen: { kind: "terminal", lines: ["▶ Set up this Mac: hedge apply installs your packs", "  ✓ Claude Code, rules, skills and hooks", "  ✓ T3 Code settings", "  ✓ A signing key, added to GitHub", "  ✓ Scheduled jobs in launchd"] },
@@ -176,7 +217,19 @@ const agentPath: Frame[] = [
     status: "missing",
     change: "Change 7",
     demo: "live",
-    note: "Today the Mac settings write moves the T3 desktop app to the nightly update channel. With change 7 the app keeps its own update track. macOS may show a “Background items added” notice for the jobs.",
+    note: "Today the Mac settings write moves the T3 desktop app to the nightly update channel. With change 7 the app keeps its own update track. macOS may show a “Background items added” notice for the jobs. This is the last long step.",
+  },
+  {
+    title: "Explainer: each pack you picked",
+    where: "T3 Code, while apply runs",
+    screen: { kind: "t3", lines: ["Agent: Here is what each of your packs does.", "", ...Object.entries(everydayPacks).map(([pack, title]) => `  ${title}: ${packCast[pack]!.line.split(". ")[0]!.replace(/\.$/, "")}.`)] },
+    marks: [],
+    when: "When they picked The packs",
+    status: "missing",
+    change: "One explainer per pack",
+    demo: "live",
+    explainer: true,
+    note: "One short explainer for each pack they picked, one at a time while apply runs. The site has a short clip today for Pull requests, Orchestration and Memory, and none for Communication. No step in SETUP.md shows them.",
   },
   {
     title: "Claude is already signed in",
@@ -386,6 +439,24 @@ const stylesheet = `<style>
 .proto-journey .now { font: 700 .75rem var(--f-mono); text-transform: uppercase; letter-spacing: .06em; }
 .proto-journey h3 { margin: 0; font-size: 1.3rem; }
 .proto-journey p { margin: 0; }
+.proto-steps > li[hidden] { display: none; }
+.proto-flow > li.done { opacity: .75; align-items: center; }
+.proto-flow > li.done > div > :not(h3, .proto-back) { display: none; }
+.proto-flow > li.done h3 { margin: 0; }
+.proto-back { display: none; margin-top: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: .88rem; color: var(--muted); text-decoration: underline; cursor: pointer; }
+.proto-flow > li.done .proto-back { display: inline; }
+.proto-points { margin: 14px 0; padding-left: 20px; display: grid; gap: 6px; }
+.proto-flow > li.done::before { content: "✓"; background: #d9f2e3; }
+.proto-flow > li.now { box-shadow: 5px 5px 0 var(--ink); }
+.proto-choice { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.proto-video { margin-top: 12px; }
+.proto-video video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #151515; border: 2px solid var(--edge); border-radius: 14px; }
+.proto-note { border: 2px dashed #8a1630; background: #ffe0e6; color: #8a1630; padding: 10px 14px; border-radius: 12px; font: 600 .82rem/1.45 var(--f-mono); }
+.proto-byhand { margin-top: 18px; font-size: .92rem; }
+.proto-byhand summary { cursor: pointer; color: var(--muted); }
+.proto-alt { font-size: .85rem; color: var(--muted); font-style: italic; }
+.proto-journey .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.proto-flag.explainer { background: #fff3c4; color: #151515; border-color: #151515; }
 .proto-c-hero { padding: 72px 0 40px; text-align: center; }
 .proto-c-hero h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); line-height: 1.05; margin: 0 auto 18px; max-width: 18ch; }
 .proto-c-hero .lead { margin: 0 auto 28px; max-width: 54ch; }
@@ -403,9 +474,9 @@ body { padding-bottom: 80px; }
 
 const switcherScript = (index: number) => `<script>
 (() => {
-  const pages = ${JSON.stringify(pages.map((page) => page.path))};
+  const pages = ${JSON.stringify(cycle.map((page) => page.path))};
   const here = ${index};
-  const go = (step) => { location.href = "../" + pages[(here + step + pages.length) % pages.length]; };
+  const go = (step) => { if (here < 0) return; location.href = "../" + pages[(here + step + pages.length) % pages.length]; };
   document.addEventListener("keydown", (event) => {
     const target = event.target;
     if (target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
@@ -420,8 +491,11 @@ const switcherScript = (index: number) => `<script>
 })();
 </script>`;
 
-const switcher = (index: number) =>
-  `<nav class="proto-bar" aria-label="Prototype switcher"><button type="button" data-go="-1" aria-label="Previous screen">←</button><span class="proto-now">${esc(pages[index]!.label)}</span><button type="button" data-go="1" aria-label="Next screen">→</button><span class="proto-sep"></span><a href="../">All</a></nav>${switcherScript(index)}`;
+const switcher = (path: string) => {
+  const index = cycle.findIndex((page) => page.path === path);
+  const now = index < 0 ? `<a href="../b/">Round 1, kept to compare · back to B</a>` : `<button type="button" data-go="-1" aria-label="Previous screen">←</button><span class="proto-now">${esc(cycle[index]!.label)}</span><button type="button" data-go="1" aria-label="Next screen">→</button>`;
+  return `<nav class="proto-bar" aria-label="Prototype switcher">${now}<span class="proto-sep"></span><a href="../">All</a></nav>${switcherScript(index)}`;
+};
 
 const banner = `<div class="proto-banner">PROTOTYPE · not the live site · arrow keys switch screens</div>`;
 
@@ -457,13 +531,13 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
   const art = (name: keyof typeof packCast) => packCast[name]!;
   const hero = (root: string, tone: Tone, picture: Art) => kit.stage(root, picture, tone, true);
 
-  const page = (index: number, title: string, body: string, root = deep) => {
-    const variant = variants[index];
+  const page = (path: string, title: string, body: string, root = deep) => {
+    const variant = variants.find((item) => `${item.key}/` === path);
     const lead = variant ? `<div class="wrap" style="padding-top:12px"><p class="proto-lead">${leadFlag(variant.lead)} <span class="muted">Bet: ${esc(variant.bet)}</span></p></div>` : "";
-    return kit.frame({ root, title: `PROTOTYPE · ${title}`, description: "A throwaway prototype of the Hedge site for a Mac-first start.", body: `${banner}${stylesheet}${lead}${body}${switcher(index)}` });
+    return kit.frame({ root, title: `PROTOTYPE · ${title}`, description: "A throwaway prototype of the Hedge site for a Mac-first start.", body: `${banner}${stylesheet}${lead}${body}${switcher(path)}` });
   };
 
-  const startPromptText = [
+  const roundOnePromptText = [
     "Set up Hedge on this Mac with me. Read https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md and follow its Mac path step by step.",
     "",
     "My picks from the Hedge page:",
@@ -471,9 +545,11 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
     "- AI plan: Claude",
   ].join("\n");
 
+  const startPromptText = "Set up Hedge with me. Read https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md and follow it step by step.";
+
   const variantA = () =>
     page(
-      0,
+      "a/",
       "Cloud headline, Mac start",
       `<section class="hero"><div class="wrap hero-in">
   <div class="hero-text">
@@ -490,7 +566,7 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
 </div></section>
 <section class="band band-pick" id="start" aria-labelledby="start-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">Get started</p><h2 id="start-h">Start on your Mac.</h2><p class="lead">Paste this prompt into T3 Code on your Mac. Your agent installs Hedge on the Mac, asks you each choice as a card, and opens each sign-in in your browser. When it is done, it offers to add a cloud machine.</p></header>
-  ${kit.promptCard("start", "Your Getting started prompt", startPromptText, `<ol class="mini-steps"><li><a href="https://t3.codes" target="_blank" rel="noopener">Download T3 Code</a></li><li>Sign in to Claude there</li><li>Paste this prompt</li></ol>`)}
+  ${kit.promptCard("start", "Your Getting started prompt", roundOnePromptText, `<ol class="mini-steps"><li><a href="https://t3.codes" target="_blank" rel="noopener">Download T3 Code</a></li><li>Sign in to Claude there</li><li>Paste this prompt</li></ol>`)}
   <p class="after"><a class="link-arrow" href="../start/#by-hand">Or set it up by hand in Terminal</a></p>
   <p class="after"><span class="proto-flag missing">Not built yet · the Mac path of SETUP.md</span></p>
 </div></section>`,
@@ -498,22 +574,21 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
 
   const variantB = () =>
     page(
-      1,
-      "Start on your Mac, grow to the cloud",
+      "b/",
+      "Start now, grow to the cloud",
       `<section class="hero hero-small"><div class="wrap">
   <div class="hero-text" style="max-width:none">
-    <h1 class="pitch" style="max-width:20ch">Start on your Mac. <mark>Grow to the cloud.</mark></h1>
-    <p class="lead" style="max-width:60ch">Hedge sets up Claude Code and T3 Code on your Mac with safe rules, skills, and a review flow for every change. It saves your answers in a private GitHub repo. Each machine you add later reads the same repo.</p>
-    <p class="cta"><a class="btn btn-yellow big" href="../start/">Get started on your Mac</a></p>
+    <h1 class="pitch" style="max-width:20ch">Start now. <mark>Grow to the cloud.</mark></h1>
+    <p class="lead" style="max-width:60ch">Hedge sets up Claude Code and T3 Code with safe rules, skills, and a review flow for every change. It saves your answers in a private GitHub repo. Each machine you add later reads the same repo.</p>
+    <p class="cta"><a class="btn btn-yellow big" href="../start/">Get started</a></p>
   </div>
 </div></section>
 <section class="band band-tight" aria-label="How Hedge grows"><div class="wrap">
   <ol class="proto-journey">
-    <li><span class="now">Today</span>${kit.stage(deep, scenes.lessons, "yellow", true)}<h3>Your Mac</h3><p>Paste one prompt into T3 Code. Your agent installs Hedge, asks you one round of questions, and hands you <code>/build</code>.</p></li>
-    <li><span class="now">When you need more</span>${kit.stage(deep, art("orchestration").art, "sky", true)}<h3>Any Linux machine</h3><p><code>hedge devbox add &lt;ssh host&gt;</code> installs the same profile there over SSH. Agents keep working when your Mac sleeps.</p></li>
-    <li><span class="now">For a team</span>${kit.stage(deep, scenes.hub, "lilac", true)}<h3>A hub</h3><p>One machine keeps your pack secrets and links your machines. Steer every thread from your phone.</p></li>
+    <li><span class="now">Today</span>${kit.stage(deep, scenes.lessons, "yellow", true)}<h3>Your Mac</h3><p>Paste one prompt into T3 Code. Your agent installs Hedge, asks you one round of questions, and hands you <code>/build</code>.</p><p class="tags">${flag("missing", "Changes 1 to 8")}</p></li>
+    <li><span class="now">When you need more</span>${kit.stage(deep, art("orchestration").art, "sky", true)}<h3>Any machine, Linux or Mac</h3><p>Take another machine into your Hedge. <code>hedge devbox add &lt;ssh host&gt;</code> installs the same profile there over SSH. Agents keep working when your laptop sleeps.</p><p class="tags">${flag("unverified", "Linux outside Coder")}${flag("missing", "A Mac to add")}</p></li>
+    <li><span class="now">For a large Hedge</span>${kit.stage(deep, scenes.hub, "lilac", true)}<h3>A hub</h3><p>Promote any of your machines to the hub, at any time. Keep it a dedicated hub, or let a node also do the hub's work. The hub keeps your pack secrets, links your machines, and lets you steer every thread from your phone.</p><p class="tags">${flag("today", "hedge hub here on Linux")}${flag("missing", "A Mac as the hub")}</p><p class="proto-alt">Other wording: “For many machines”</p></li>
   </ol>
-  <p class="after"><span class="proto-flag unverified">Not verified · step 2 on a machine that is not Coder</span></p>
 </div></section>
 <section class="band band-ink" aria-labelledby="why-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">Why</p><h2 id="why-h">Good agents need a good setup.</h2></header>
@@ -523,7 +598,7 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
 
   const variantC = () =>
     page(
-      2,
+      "c/",
       "The install line is the page",
       `<section class="proto-c-hero"><div class="wrap">
   <h1>One line sets up your coding agents on this Mac.</h1>
@@ -558,43 +633,81 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
 </div></section>`,
     );
 
-  type StartStep = { title: string; body: string; status: Status; change?: string; extra?: string };
+  const lessonBase = "https://posthog.github.io/hedge/assets/lessons/what-hedge-is";
 
-  const startSteps: StartStep[] = [
-    { title: "Download T3 Code for Mac", body: `Get it from <a href="https://t3.codes" target="_blank" rel="noopener">t3.codes</a>, move it to Applications, and open it.`, status: "outside" },
-    { title: "Sign in to Claude in T3 Code", body: "The Welcome page sets up one agent and signs you in. Pick Claude Code. The app brings everything else T3 needs.", status: "outside" },
-    { title: "Paste the start prompt into a new thread", body: "Your agent leads from here. It runs every command on this Mac itself.", extra: kit.promptCard("start", "Your Getting started prompt", startPromptText), status: "missing", change: "The Mac path of SETUP.md" },
-    { title: "Answer one round of questions", body: "What is new to you, which packs (Everyday), and which AI plan (Claude). They come as cards in the thread.", status: "missing", change: "The Mac path of SETUP.md" },
-    { title: "Allow the Command Line Tools, and sign in to GitHub", body: "macOS asks to install the Command Line Tools: click Install. Then your browser opens, and the agent gives you a code. Hedge uses GitHub for your private profile repo and your signing key.", status: "missing", change: "Change 1, the wait for the tools" },
-    { title: "Watch while it sets up this Mac", body: "The agent installs Hedge, makes your profile repo, sets up this Mac, and runs <code>hedge doctor</code>. A short lesson plays in the chat meanwhile.", status: "missing", change: "Changes 1 to 5" },
-    { title: "Type /build in a new thread", body: "Add your project folder in T3 Code, start a new thread, and type <code>/build</code> and what you want. The agent asks its questions as cards and ends with a draft pull request.", status: "missing", change: "Change 8, the first prompt and a goal default" },
-  ];
+  const startScript = `<script>
+(() => {
+  const steps = [...document.querySelectorAll("[data-step]")];
+  document.querySelectorAll('[data-copy="start-text"], #start-t3, #by-hand [data-copy-text]').forEach((control) => control.setAttribute("data-advance", ""));
+  const asked = Number(new URLSearchParams(location.search).get("step"));
+  let current = asked >= 1 && asked <= steps.length ? asked - 1 : location.hash === "#by-hand" ? 1 : 0;
+  const show = (scroll) => {
+    steps.forEach((step, position) => {
+      step.hidden = position > current;
+      step.classList.toggle("done", position < current);
+      step.classList.toggle("now", position === current);
+    });
+    if (scroll) steps[current].scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  show(false);
+  document.querySelectorAll("[data-back]").forEach((control) => control.addEventListener("click", () => {
+    current = steps.indexOf(control.closest("[data-step]"));
+    show(true);
+  }));
+  document.querySelectorAll("[data-advance]").forEach((control) => control.addEventListener("click", () => {
+    if (steps.indexOf(control.closest("[data-step]")) !== current || current === steps.length - 1) return;
+    current += 1;
+    show(true);
+  }));
+  const byHand = document.getElementById("by-hand");
+  if (byHand && location.hash === "#by-hand") byHand.open = true;
+})();
+</script>`;
 
   const start = () =>
     page(
-      3,
-      "Start on your Mac",
-      `<section class="hero hero-small"><div class="wrap hero-in">
-  <div class="hero-text">
-    <h1>Start on your <mark>Mac</mark>.</h1>
-    <p class="lead">Seven steps, from the T3 Code download to your first <code>/build</code>. You need a GitHub account and a Claude plan. An agent in T3 Code does the work.</p>
-    <p><span class="proto-flag open">Not run on a real Mac yet</span></p>
-  </div>
-  ${kit.stage(deep, scenes.lessons, "sky", true)}
+      "start/",
+      "Get started",
+      `<section class="hero hero-small"><div class="wrap">
+  <h1 style="margin-bottom:18px">Get <mark>started</mark>.</h1>
+  <p class="lead">Two steps, then your agent leads. You need a GitHub account and a Claude plan.</p>
+  <p><span class="proto-flag open">Not run on a real Mac yet</span></p>
 </div></section>
 <section class="band band-tight"><div class="wrap">
-  <ol class="proto-steps">${startSteps
-    .map((step) => `<li><div><h3>${step.title}</h3><p>${step.body}</p>${step.extra ?? ""}<p class="tags">${flag(step.status, step.change)}</p></div></li>`)
-    .join("")}</ol>
-  <section class="proto-hand" id="by-hand" aria-labelledby="by-hand-h">
-    <h2 id="by-hand-h">By hand, in Terminal</h2>
-    <p>After steps 1 and 2, paste this line into Terminal. Setup asks the same questions in the terminal: packs, AI plan, and the name of your profile repo. Then go on with step 7.</p>
-    ${copyLine(installLine)}
-    <p class="tags">${flag("missing", "Changes 1 to 4")}</p>
-  </section>
-  <h2 style="margin-top:40px">After the first build: grow</h2>
-  <p>Sign in with T3 Connect in T3 Code's Settings to see your threads on your phone. Then run <code>hedge devbox add &lt;ssh host&gt;</code> on your Mac. It installs the same profile on any Linux machine with systemd that you reach over SSH. <span class="proto-flag unverified">Not verified · change 10</span></p>
-</div></section>`,
+  <ol class="proto-steps proto-flow">
+    <li data-step="1"><div>
+      <h3>Download T3 Code</h3>
+      <button type="button" class="proto-back" data-back>Back to this step</button>
+      <p>T3 Code is the app your agents work in. Get the desktop app for Mac, move it to Applications, and open it.</p>
+      <p class="proto-choice"><a class="btn btn-yellow big" href="https://t3.codes" target="_blank" rel="noopener" data-advance>Download</a><button type="button" class="btn btn-line big" data-advance>I already have it</button></p>
+      <p class="tags">${flag("outside")}</p>
+    </div></li>
+    <li data-step="2"><div>
+      <h3>Paste the start prompt</h3>
+      <button type="button" class="proto-back" data-back>Back to this step</button>
+      <p>Start a new thread in T3 Code and paste this prompt. Your agent asks a few questions as cards, opens each sign-in in your browser, and installs Hedge on this Mac. You pick your packs there.</p>
+      ${kit.promptCard("start", "Your start prompt", startPromptText)}
+      <p class="tags">${flag("missing", "The Mac path of SETUP.md")}</p>
+      <details class="proto-byhand" id="by-hand"><summary>Or set it up by hand, in Terminal</summary>
+        <p>Paste this line into Terminal. Setup asks its questions there: packs, AI plan, and the name of your profile repo.</p>
+        ${copyLine(installLine)}
+        <p class="tags">${flag("missing", "Changes 1 to 4")}</p>
+      </details>
+    </div></li>
+    <li data-step="3"><div>
+      <h3>How Hedge works</h3>
+      <p>Your agent is setting up. Watch this while it runs, and answer its cards when they come.</p>
+      <div class="proto-video"><video controls preload="none" crossorigin="anonymous" poster="${lessonBase}.jpg" src="${lessonBase}.mp4"><track kind="captions" src="${lessonBase}.vtt" srclang="en" label="English" default></video></div>
+      <p class="proto-note">Prototype note: this is today's lesson “What Hedge is”. It shows two boxes in the cloud. A new video about the build flow on a Mac is planned.</p>
+      <ul class="proto-points">
+        <li><span><b>Your profile.</b> A private GitHub repo with your answers. Every machine you add reads it.</span></li>
+        <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
+        <li><span><b>Then /build.</b> When setup is done, start a new thread in your project and type <code>/build</code> and what you want.</span></li>
+      </ul>
+      <p>Later, take another machine into your Hedge with <code>hedge devbox add &lt;ssh host&gt;</code>, and promote any machine to the hub with <code>hedge hub here</code>. <a href="../first-run/">Every step of the first run</a></p>
+    </div></li>
+  </ol>
+</div></section>${startScript}`,
     );
 
   const screen = ({ kind, lines }: Screen, where: string) => {
@@ -603,7 +716,7 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
   };
 
   const frameItem = (frame: Frame) =>
-    `<li class="proto-frame ${frame.demo}"><h3>${esc(frame.title)}</h3>${screen(frame.screen, frame.where)}<p class="tags">${markFlags(frame.marks)}${frame.questions ? `<span class="proto-flag mark">× ${frame.questions}</span>` : ""}${demoFlag(frame.demo)}${flag(frame.status, frame.change)}${frame.when ? `<span class="proto-flag when">${esc(frame.when)}</span>` : ""}</p><p>${esc(frame.note)}</p></li>`;
+    `<li class="proto-frame ${frame.demo}"><h3>${esc(frame.title)}</h3>${screen(frame.screen, frame.where)}<p class="tags">${frame.explainer ? `<span class="proto-flag explainer">Explainer</span>` : ""}${markFlags(frame.marks)}${frame.questions ? `<span class="proto-flag mark">× ${frame.questions}</span>` : ""}${demoFlag(frame.demo)}${flag(frame.status, frame.change)}${frame.when ? `<span class="proto-flag when">${esc(frame.when)}</span>` : ""}</p><p>${esc(frame.note)}</p></li>`;
 
   const live = (frames: Frame[]) => frames.filter((frame) => frame.demo === "live").length;
 
@@ -617,7 +730,7 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
 
   const firstRun = () =>
     page(
-      4,
+      "first-run/",
       "The first run, step by step",
       `<section class="hero hero-small"><div class="wrap">
   <h1>The first run on a <mark>Mac</mark>, step by step.</h1>
@@ -626,14 +739,24 @@ export function macFirstRunPrototype(kit: PrototypeKit): Route[] {
   <p class="after">The sign-ins and prompts a person always meets on a plain Mac: the Claude sign-in on T3 Code's Welcome page, the Command Line Tools prompt, and the GitHub device sign-in. The higher count adds every step that can show up: the plan Claude and ChatGPT, SSH hosts, the open-app dialog, and the goal question.</p>
   <p class="proto-paths"><a class="btn btn-yellow" href="#agent">With an agent in T3 Code</a><a class="btn btn-line" href="#hand">By hand in Terminal</a></p>
   <p class="after">For a demo of 5 to 7 minutes: a blue frame is worth showing live. A dotted “Before the demo” step can be done before it starts.</p>
+  <p class="after"><span class="proto-flag explainer">Explainer</span> The first card asks “What parts of Hedge do you want to learn about?”: T3 Code, Hedge, Your profile, The packs. While the long steps run, the agent explains what the person picked: first what Hedge is, then the packs in general and the profile, then one explainer for each pack they picked. Each explainer frame says whether it is in the code today.</p>
 </div></section>
 ${pathSection("agent", "With an agent in T3 Code", "The main path, as the README starts today: the agent runs the install on this Mac itself and asks on question cards.", agentPath)}
 ${pathSection("hand", "By hand in Terminal", "The same setup from one line in Terminal. Setup asks its questions in the terminal.", handPath)}
 <section class="band band-tight" aria-labelledby="grow-h"><div class="wrap">
   <h2 id="grow-h">After the first build: grow</h2>
-  <p class="lead">T3 Connect and a second machine come after the first build, not before it. Sign in with T3 Connect in T3 Code's Settings to see your threads on your phone, then run <code>hedge devbox add &lt;ssh host&gt;</code> to add a Linux machine. <span class="proto-flag unverified">Not verified · change 10</span></p>
+  <p class="lead">T3 Connect and a second machine come after the first build, not before it. Sign in with T3 Connect in T3 Code's Settings to see your threads on your phone. Then take any machine, Linux or Mac, into your Hedge with <code>hedge devbox add &lt;ssh host&gt;</code>. At any point, promote one of your machines to the hub with <code>hedge hub here</code>: a dedicated hub, or a node that also does the hub's work.</p>
+  <p class="tags">${flag("unverified", "Linux outside Coder, change 10")}${flag("missing", "A Mac to add, or a Mac as the hub")}${flag("today", "hedge hub here on Linux")}</p>
 </div></section>`,
     );
+
+  const describe: Record<string, string> = {
+    "b/": "Start now, grow to the cloud: one machine today, any machine later, and any machine can become the hub.",
+    "start/": "Get started in two steps: download T3 Code, then paste the start prompt. Then it moves on to how Hedge works, with the lesson video.",
+    "first-run/": "Every step of the first run on both paths, with each sign-in, question and explainer, and what to show live in a demo.",
+  };
+
+  const indexItem = (item: Page, text: string) => `<li><a href="${item.path}"><b>${esc(item.label)}</b><span>${esc(text)}</span></a></li>`;
 
   const index = () =>
     kit.frame({
@@ -642,10 +765,10 @@ ${pathSection("hand", "By hand in Terminal", "The same setup from one line in Te
       description: "A throwaway prototype of the Hedge site for a Mac-first start.",
       body: `${banner}${stylesheet}<section class="hero hero-small"><div class="wrap">
   <h1>The first ten minutes on a <mark>Mac</mark>.</h1>
-  <p class="lead">A throwaway prototype. Three first screens, the start route, and the first run as a storyboard. Arrow keys switch screens.</p>
-  <ul class="proto-index">${pages
-    .map((item, position) => `<li><a href="${item.path}"><b>${esc(item.label)}</b><span>${esc(variants[position] ? `${leadTag[variants[position]!.lead]}. Bet: ${variants[position]!.bet}` : item.path === "start/" ? "The steps a person follows, from the T3 Code download to the first /build. Leads with the agent in T3 Code." : "Every step of the first run on both paths, with each sign-in and question, and what to show live in a demo.")}</span></a></li>`)
-    .join("")}</ul>
+  <p class="lead">A throwaway prototype, round 2. The first screen, the start route, and the first run as a storyboard. Arrow keys switch screens.</p>
+  <ul class="proto-index">${cycle.map((item) => indexItem(item, describe[item.path]!)).join("")}</ul>
+  <h2 style="margin-top:40px">Round 1, kept to compare</h2>
+  <ul class="proto-index">${roundOne.map((item) => indexItem(item, `${leadTag[variants.find((variant) => `${variant.key}/` === item.path)!.lead]}. Bet: ${variants.find((variant) => `${variant.key}/` === item.path)!.bet}`)).join("")}</ul>
 </div></section>`,
     });
 
