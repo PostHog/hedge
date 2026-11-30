@@ -56,15 +56,18 @@ export async function readModeLedger(env: Env, read: () => Promise<LedgerEvent[]
   try { return await read(); } catch (error) { throw noMode("the decision ledger", (error as Error).message); }
 }
 
-export type ReadThreads = () => Promise<ShellThread[]>;
+export type ReadThreads = (thread?: string) => Promise<ShellThread[]>;
 
 const t3CallMs = 3_000;
 
-export const t3Threads = (home: string): ReadThreads => () =>
+const whole = (threads: ShellThread[], thread: string) => { try { return lineage(threads, thread).length > 0; } catch { return false; } };
+
+export const t3Threads = (home: string): ReadThreads => (thread) =>
   withT3Session(async (client) => {
-    const [active, archived] = await Promise.allSettled([client.getShell<{ threads: ShellThread[] }>(), client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {})]);
-    if (active.status === "rejected") throw active.reason;
-    return [...active.value.threads, ...archived.status === "fulfilled" && Array.isArray(archived.value?.threads) ? archived.value.threads.filter((item) => typeof item?.id === "string") : []];
+    const active = (await client.getShell<{ threads: ShellThread[] }>()).threads;
+    if (thread && Array.isArray(active) && whole(active, thread)) return active;
+    const archived = await client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {}).catch(() => undefined);
+    return [...active, ...Array.isArray(archived?.threads) ? archived.threads.filter((item) => typeof item?.id === "string") : []];
   }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
 
 export function lineage(threads: ShellThread[], thread: string): string[] {
@@ -77,7 +80,7 @@ export function lineage(threads: ShellThread[], thread: string): string[] {
     chain.push(current.id);
     const link: unknown = current.lineage;
     if (link !== undefined && link !== null && (typeof link !== "object" || !("parentThreadId" in link))) throw broken(`T3 gives thread ${current.id} the lineage ${JSON.stringify(link)}`);
-    const parent: unknown = (link as { parentThreadId?: unknown } | null | undefined)?.parentThreadId;
+    const parent = parentOf(current);
     if (parent === undefined || parent === null) return chain;
     if (typeof parent !== "string" || !parent) throw broken(`T3 gives thread ${current.id} the parent ${JSON.stringify(parent)}`);
     current = matchThread(threads, parent, (item) => item.id);
@@ -86,9 +89,11 @@ export function lineage(threads: ShellThread[], thread: string): string[] {
   return chain;
 }
 
+const parentOf = (thread: ShellThread): unknown => (thread.lineage as { parentThreadId?: unknown } | null | undefined)?.parentThreadId;
+
 export async function chainOf(thread: string, threads: ReadThreads): Promise<string[]> {
   let listed: unknown;
-  try { listed = await threads(); } catch (error) { throw noMode(`the T3 lineage of thread ${thread}`, (error as Error).message); }
+  try { listed = await threads(thread); } catch (error) { throw noMode(`the T3 lineage of thread ${thread}`, (error as Error).message); }
   if (!Array.isArray(listed) || !listed.every((item) => typeof item?.id === "string")) throw noMode(`the T3 lineage of thread ${thread}`, "T3 gave no list of threads");
   return lineage(listed, thread);
 }
@@ -104,7 +109,14 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
   return undefined;
 }
 
-export const newestGrant = (events: LedgerEvent[]) => events.filter(isGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+export async function lostLineageGrant(events: LedgerEvent[], thread: string, threads: ReadThreads): Promise<ModeGrant | undefined> {
+  const listed = await threads(thread).then((all) => Array.isArray(all) ? all.filter((item) => typeof item?.id === "string") : [], () => []);
+  const known: string[] = [];
+  const up = (at: ShellThread) => { const parent = parentOf(at); return typeof parent === "string" && parent ? matchThread(listed, parent, (item) => item.id) : undefined; };
+  for (let at = matchThread(listed, thread, (item) => item.id); at && !known.includes(at.id); at = up(at)) known.push(at.id);
+  const mayStart = (event: ModeGrant) => known.some((id) => sameThread(id, event.for)) || !listed.some((item) => sameThread(item.id, event.for));
+  return events.filter(isGrant).filter(mayStart).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+}
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;

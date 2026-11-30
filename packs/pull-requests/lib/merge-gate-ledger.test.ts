@@ -201,7 +201,7 @@ test("a gate run that finds no mode records no failure, so the merge hook still 
     pr.t3.threads = lane;
     expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true]);
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github })).toBeUndefined();
+    for (const home of [pr.home, other]) expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: undefined }, github })).toBeUndefined();
   } finally {
     pr.t3.threads = lane;
     rmSync(other, { recursive: true, force: true });

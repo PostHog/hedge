@@ -6,10 +6,8 @@ export const ledgerReason = (person: string) => "Hedge blocked this command: onl
   + `Run the hedge command that records what you need, or stop and ask ${person}.`;
 
 const readers = new Set(["cat", "head", "tail", "less", "more", "grep", "rg", "jq", "wc", "diff", "stat", "ls"]);
-
 const isLedger = (path: string) => /^(?:\.\.\/)*decisions\.jsonl$|(?:^|\/)\.?(?:hedge|fleet)\/decisions\.jsonl$/.test(normalize(path));
 const setsGuard = (arg: string) => /^guards\.[^=\s]*=/.test(arg);
-
 const writesLedger = ({ name, args, writes }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && args.some(isLedger));
 const launchers = new Set(["hedge", "fleet"]);
 const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some(setsGuard);
@@ -17,4 +15,3 @@ const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) 
 export function ledgerRisk(command: string, person: string): string | undefined {
   return commandsIn(command).some((each) => writesLedger(each) || changesGuard(each)) ? ledgerReason(person) : undefined;
 }
-

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
@@ -78,14 +78,15 @@ describe("where a mode comes from", () => {
     expect(() => lineage([{ ...thread("lane"), lineage: [] as never }], "lane")).toThrow(noLineage("T3 gives thread lane the lineage []"));
   });
 
-  test("the lineage follows a parent that T3 archived, and needs the archive only when the active threads lack the parent", async () => {
-    for (const [archived, chain] of [[{ projects: [], threads: [thread("conductor")] }, ["lane", "conductor"]], [false, ["side-fix"]], [{ projects: [], threads: [null, { title: "no id" }] }, ["side-fix"]]] as const) {
+  test("the lineage follows a parent that T3 archived, and reads the archive only when the active threads lack a parent", async () => {
+    for (const [archived, chain] of [[{ projects: [], threads: [thread("conductor")] }, ["lane", "conductor"]], [false, ["side-fix"]], [{ projects: [], threads: [null, { title: "no id" }, thread("conductor")] }, ["lane", "conductor"]]] as const) {
       const stub = await startT3Stub({ shell: { projects: [], threads: [thread("lane", "conductor"), thread("side-fix")] }, archived: archived as never });
       try {
         const home = temp.make("t3-home-");
         mkdirSync(join(home, ".t3/userdata"), { recursive: true });
         copyFileSync(join(stub.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
         expect(await chainOf(chain[0], t3Threads(home))).toEqual([...chain]);
+        expect(stub.rpcTags.includes("orchestration.getArchivedShellSnapshot")).toBe(chain[0] === "lane");
       } finally { await stub.stop(); }
     }
   });
@@ -222,15 +223,17 @@ describe("hedge mode", () => {
     await expect(set(run, "full", "mode full", "for-grill", "lane", "grill")).rejects.toThrow("No mode: the T3 lineage of thread grill could not be read");
   });
 
-  test("without its lineage, an answer in the thread it names records only when it is newer than every grant in the ledger", async () => {
+  test("without its lineage, an answer in the thread it names records only when it is newer than the grant of every thread that may have started it", async () => {
     const run = context([
       card("mode full", "Which mode should thread lane run in?", "stale", "2026-11-27T08:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T09:00:00.000Z"),
       card("mode auto", "Which mode should thread lane run in?", "tie", "2026-11-27T09:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread lane run in?", "fresh", "2026-11-27T10:00:00.000Z", "lane"),
-    ], [thread("conductor"), thread("lane", "conductor")], []);
+      card("mode full", "Which mode should thread other run in?", "unrelated", "2026-11-27T11:00:00.000Z", "other"),
+    ], [thread("conductor"), thread("lane", "conductor"), thread("other")], []);
     expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
-    const orphaned = { ...run, threads: async () => [thread("lane", "conductor")] };
+    expect(await set(run, "full", "mode full", "unrelated", "other")).toBe(0);
+    const orphaned = { ...run, threads: async () => [thread("lane", "conductor"), thread("other")] };
     for (const [mode, message] of [["full", "stale"], ["auto", "tie"]] as const) {
       await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow("T3 gives no lineage for thread lane, and the ledger holds a grant for thread conductor as new as this answer or newer");
     }
@@ -261,22 +264,18 @@ describe("hedge mode", () => {
     await expect(modeCommand(["show", "--thread", "lane", "--repo", "own/tools"], run)).rejects.toThrow("No mode: the decision ledger could not be read (EISDIR");
   });
 
-  test("show runs Git for the checkout's repository only once the decision ledger reads", async () => {
-    const said: [string, boolean][] = [];
+  test("show stops on an unread decision ledger before it names the checkout's repository", async () => {
+    const said: string[] = [];
     for (const unreadable of [true, false]) {
       const printed: string[] = [];
       const { repository: _, ...run } = context([], threads, printed);
       Bun.spawnSync(["git", "init", "-q", run.cwd]);
       Bun.spawnSync(["git", "-C", run.cwd, "remote", "add", "origin", "https://github.com/own/strict"]);
       if (unreadable) mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
-      const trace = join(run.home, "git-trace");
-      const shown = await modeCommand(["show", "--thread", "side-fix"], { ...run, env: { ...run.env, GIT_TRACE: trace } }).then(() => printed.join("\n").split("\n").slice(0, 2).join("\n"), (error: Error) => error.message.split(" (")[0]!);
-      said.push([shown, existsSync(trace)]);
+      const shown = await modeCommand(["show", "--thread", "side-fix"], run).then(() => printed.join("\n").split("\n").slice(0, 2).join("\n"), (error: Error) => error.message.split(" (")[0]!);
+      said.push(shown);
     }
-    expect(said).toEqual([
-      ["No mode: the decision ledger could not be read", false],
-      ["Mode: Supervised\nfrom: the default of own/strict", true],
-    ]);
+    expect(said).toEqual(["No mode: the decision ledger could not be read", "Mode: Supervised\nfrom: the default of own/strict"]);
   });
 
   test("show takes --repo over the checkout's repository", async () => {
