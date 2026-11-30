@@ -5,6 +5,7 @@ import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
 import { addressHere, devboxSteps, type LeftStep, linkFromHub, listInProfile, nameBox, overSsh, printLeftForYou, profileForBox, tellHub } from "../setup/devbox.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
+import { preflight } from "../setup/preflight.ts";
 import { runSteps } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
@@ -25,7 +26,9 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   if ((action !== "add" && action !== "remove") || !host || rest.length || !validHost(host)) throw new FlagError(usage);
   if (action === "remove") return await removeDevbox(host, context), 0;
   refuseUnusableDevbox(host);
-  await nameBox(overSsh(context.machine, host), host);
+  const box = overSsh(context.machine, host);
+  await preflight(box, host, { rerun: `hedge devbox add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
+  await nameBox(box, host);
   const remember = () => saveMachine(context.home, machineFile);
   if (!machineFile.devboxes?.includes(host)) {
     machineFile.devboxes = [...(machineFile.devboxes ?? []), host];
