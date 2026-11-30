@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { haikuJudge, isFailure, type Call, type Judge } from "./pager-judge.ts";
+import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { Names, renderMention, type SlackMessage } from "./pager-render.ts";
 import type { SlackApi } from "./slack.ts";
 
@@ -9,8 +10,8 @@ export type Page = (args: string[]) => Promise<{ code: number; output: string }>
 export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slack: SlackApi; now: () => number; log: (line: string) => void; page: Page; claude?: string };
 export type Pager = { onEvent(event: Record<string, any>): Promise<void>; check(): Promise<void> };
 
-type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; paged?: true; finished?: true };
-type State = { mentions: Record<string, Tracked>; lastPage: Record<string, { at: number; ts: string }>; channels: Record<string, string> };
+type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; paged?: true; answered?: number; resolved?: true; finished?: true };
+type State = { mentions: Record<string, Tracked>; lastPage: Record<string, { at: number; ts: string }> };
 type Step = "next" | "finished";
 
 const minute = 60_000;
@@ -19,6 +20,7 @@ const answerLastAt = 60;
 const keepFor = 3 * 86_400_000;
 const dedupeFor = 3 * 3_600_000;
 const votesToPage = 2;
+const lateBy = 5 * minute;
 
 export function inPagingHours(now: number, { timeZone, from, until }: Pick<PagerSettings, "timeZone" | "from" | "until">): boolean {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now));
@@ -48,14 +50,14 @@ export function mentionPager(deps: PagerDeps): Pager {
   const logPath = join(deps.stateDir, "mention-pager.jsonl");
   const names = new Names(deps.slack, deps.ownerId);
   const judge: Judge = haikuJudge({ claude: deps.claude, home: deps.home, dir: join(deps.stateDir, "mention-pager-judge") });
-  let checking = false;
+  const busy = new Set<string>();
 
   function readState(): State {
     try {
       const state = JSON.parse(readFileSync(statePath, "utf8")) as Partial<State>;
-      return { mentions: state.mentions ?? {}, lastPage: state.lastPage ?? {}, channels: state.channels ?? {} };
+      return { mentions: state.mentions ?? {}, lastPage: state.lastPage ?? {} };
     } catch {
-      return { mentions: {}, lastPage: {}, channels: {} };
+      return { mentions: {}, lastPage: {} };
     }
   }
 
@@ -70,20 +72,35 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   function record(entry: Record<string, unknown>): void {
     mkdirSync(deps.stateDir, { recursive: true, mode: 0o700 });
-    appendFileSync(logPath, `${JSON.stringify({ at: new Date(deps.now()).toISOString(), ...entry })}\n`);
+    appendFileSync(logPath, `${redactSecrets(JSON.stringify({ at: new Date(deps.now()).toISOString(), ...entry }))}\n`);
   }
 
   const about = (mention: Tracked) => ({ channel: mention.channel, channelName: mention.channelName, ts: mention.ts, ...(mention.permalink ? { permalink: mention.permalink } : {}), ...(mention.author ? { author: mention.author } : {}) });
-  const change = (mention: Tracked, fields: Partial<Tracked>) => updateState((state) => void Object.assign(state.mentions[`${mention.channel}:${mention.ts}`] ?? {}, fields));
+  const keyOf = (mention: Tracked) => `${mention.channel}:${mention.ts}`;
+  const change = (mention: Tracked, fields: Partial<Tracked>) => updateState((state) => void Object.assign(state.mentions[keyOf(mention)] ?? {}, fields));
+  const awaitsResolve = (mention: Tracked) => !!mention.paged && mention.answered !== undefined && !mention.resolved;
 
   async function channelName(channel: string, channelType?: string): Promise<string> {
     if (channelType === "im") return "direct message";
-    const known = readState().channels[channel];
-    if (known) return known;
     const name = await deps.slack("conversations.info", { channel }).then((result) => result.channel?.name as string | undefined, (error: Error) => void deps.log(`mention pager: no name for ${channel}: ${error.message}`));
-    if (!name) return channel;
-    updateState((state) => void (state.channels[channel] = name));
-    return name;
+    return name ?? channel;
+  }
+
+  function answered(mention: Tracked, at: number): void {
+    const first = updateState((state) => {
+      const entry = state.mentions[keyOf(mention)];
+      if (!entry || entry.answered !== undefined) return false;
+      entry.answered = at;
+      if (!entry.paged) entry.finished = true;
+      return true;
+    });
+    if (first) record({ kind: "answered", ...about(mention), minutes: Number(((at - Number(mention.ts)) / 60).toFixed(1)) });
+  }
+
+  async function resolve(mention: Tracked): Promise<void> {
+    const resolved = await deps.page(["--key", pageKey(mention), "--resolve"]);
+    record({ kind: "resolved", ...about(mention), code: resolved.code, output: resolved.output });
+    if (resolved.code === 0) change(mention, { resolved: true, finished: true });
   }
 
   async function ownerAnswer(mention: Tracked): Promise<number | undefined> {
@@ -118,23 +135,21 @@ export function mentionPager(deps: PagerDeps): Pager {
     mention.author ??= await names.of(mention.user);
     mention.permalink ??= String((await deps.slack("chat.getPermalink", { channel: mention.channel, message_ts: mention.ts })).permalink);
     change(mention, { author: mention.author, permalink: mention.permalink });
-    const answered = await ownerAnswer(mention);
-    if (answered !== undefined) {
-      record({ kind: "answered", ...about(mention), minutes: Number(((answered - Number(mention.ts)) / 60).toFixed(1)) });
-      if (!mention.paged) return "finished";
-      const resolved = await deps.page(["--key", pageKey(mention), "--resolve"]);
-      record({ kind: "resolved", ...about(mention), code: resolved.code, output: resolved.output });
-      return "finished";
-    }
-    if (mention.paged) return "next";
+    const posted = await ownerAnswer(mention);
+    if (posted !== undefined) answered(mention, posted);
+    if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";
+    if (deps.now() > Number(mention.ts) * 1000 + checkpoint * minute + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
     const { prompt, excerpt } = await renderMention(deps.slack, mention, checkpoint, names);
-    const calls: Call[] = await judge(prompt);
+    const calls: Call[] = await judge(redactSecrets(prompt));
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
-    return pages.length >= votesToPage ? sendPage(mention, checkpoint, needsYou(mention, excerpt, (pages[0] as { reason: string }).reason, checkpoint)) : "next";
+    if (pages.length < votesToPage) return "next";
+    if (readState().mentions[keyOf(mention)]?.answered !== undefined) return "finished";
+    return sendPage(mention, checkpoint, needsYou(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason, checkpoint));
   }
 
   async function checkMention(key: string, mention: Tracked): Promise<void> {
+    if (awaitsResolve(mention)) await resolve(mention);
     for (const checkpoint of [...judgedAt, answerLastAt]) {
       if (mention.done.includes(checkpoint) || deps.now() < Number(mention.ts) * 1000 + checkpoint * minute) continue;
       const step = await checkAt(mention, checkpoint).catch((error: Error): Step => {
@@ -149,6 +164,7 @@ export function mentionPager(deps: PagerDeps): Pager {
         if (step === "finished" || checkpoint === answerLastAt || (checkpoint === judgedAt.at(-1) && !entry.paged)) entry.finished = true;
         return entry;
       });
+      if (current && awaitsResolve(current)) return resolve(current);
       if (!current || current.finished) return;
       Object.assign(mention, current);
     }
@@ -156,6 +172,12 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   return {
     async onEvent(event) {
+      if (event.type === "message" && event.user === deps.ownerId && [undefined, "thread_broadcast", "file_share"].includes(event.subtype)) {
+        const open = Object.values(readState().mentions).filter((mention) => mention.channel === event.channel && Number(mention.ts) < Number(event.ts) && mention.answered === undefined);
+        for (const mention of open) answered(mention, Number(event.ts));
+        await Promise.all(open.filter((mention) => mention.paged).map(resolve));
+        return;
+      }
       const found = mentionOf(event, deps.ownerId, deps.settings.ignoredUsers);
       if (!found) return;
       const key = `${found.channel}:${found.ts}`;
@@ -167,16 +189,19 @@ export function mentionPager(deps: PagerDeps): Pager {
       if (added) record({ kind: "mention", ...about(added), author: await names.of(found.user) });
     },
     async check() {
-      if (checking) return;
-      checking = true;
-      try {
-        updateState((state) => {
-          for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
-        });
-        for (const [key, mention] of Object.entries(readState().mentions)) if (!mention.finished) await checkMention(key, mention);
-      } finally {
-        checking = false;
-      }
+      updateState((state) => {
+        for (const [key, mention] of Object.entries(state.mentions)) if (deps.now() - Number(mention.ts) * 1000 > keepFor) delete state.mentions[key];
+      });
+      const open = Object.entries(readState().mentions).filter(([, mention]) => !mention.finished || awaitsResolve(mention));
+      const channels = [...new Set(open.map(([, mention]) => mention.channel))].filter((channel) => !busy.has(channel));
+      await Promise.all(channels.map(async (channel) => {
+        busy.add(channel);
+        try {
+          for (const [key, mention] of open) if (mention.channel === channel) await checkMention(key, mention);
+        } finally {
+          busy.delete(channel);
+        }
+      }));
     },
   };
 }

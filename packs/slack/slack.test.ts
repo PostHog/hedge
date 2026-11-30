@@ -1024,6 +1024,14 @@ describe("where the trigger runs", () => {
     expect(unset.unanswered).toEqual([]);
   });
 
+  test("keeps the mention pager off, and the trigger running, until its time zone is set", () => {
+    const pagerOn = (settings: Record<string, string>) => resolve({ packs: ["slack", "incident-io"], workflows: { "slack-thread": true, "page-owner": true, "mention-pager": true }, settings: { "slack.userId": ownerId, ...settings } });
+    const unset = pagerOn({});
+    expect([unset.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(unset), unset.settings["slack.pagerFrom"]]).toEqual([false, true, undefined]);
+    const set = pagerOn({ "slack.pagerTimeZone": "Europe/Berlin" });
+    expect([set.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(set), set.settings["slack.pagerFrom"]]).toEqual([true, true, 5]);
+  });
+
   test("is on with the pack, and off once turned off", () => {
     expect(runsHere(resolve({ packs: ["slack"], workflows: {} }))).toBe(true);
     expect(runsHere(resolve({ packs: ["slack"], workflows: { "slack-thread": false } }))).toBe(false);

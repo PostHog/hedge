@@ -87,6 +87,7 @@ export default {
       name: "Page you for an urgent Slack mention",
       default: false,
       requires: ["slack-thread", "page-owner"],
+      offUntilSet: ["slack.pagerTimeZone"],
       settings: [userId, pagerTimeZone, pagerFrom, pagerUntil, pagerIgnoredUsers, pagerIgnoredChannels],
       sentence: "When a person @-mentions you in Slack and you do not answer, Haiku reads the conversation at 5, 15, and 30 minutes, and when 2 of its 3 reads say it is urgent, you get a page through incident.io, at most once per channel in 3 hours and only on weekdays within your paging hours. Your answer in Slack withdraws the page.",
       risk: "The conversations around your mentions go to Haiku. A wrong judgement can page you for nothing or miss an urgent mention. The pager only reads Slack and never writes to it.",

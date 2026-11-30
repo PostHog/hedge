@@ -44,16 +44,19 @@ export class Names {
 
 const readThread = (slack: SlackApi, channel: string, threadTs: string) => readMessages(slack, channel, threadTs) as Promise<SlackMessage[]>;
 
+async function withMention(slack: SlackApi, mention: Mentioned, parentTs: string, messages: SlackMessage[]): Promise<SlackMessage[]> {
+  if (messages.some((message) => message.ts === mention.ts)) return messages;
+  const page = await slack("conversations.replies", { channel: mention.channel, ts: parentTs, oldest: mention.ts, latest: mention.ts, inclusive: "true", limit: "2" });
+  const own = (page.messages as SlackMessage[] | undefined)?.find((message) => message.ts === mention.ts);
+  return own ? [...messages, own].sort(byTs) : messages;
+}
+
 async function around(slack: SlackApi, mention: Mentioned, until: number): Promise<{ before: SlackMessage[]; after: SlackMessage[] }> {
   if (mention.threadTs) {
-    const thread = shown(await readThread(slack, mention.channel, mention.threadTs)).sort(byTs);
+    const thread = await withMention(slack, mention, mention.threadTs, shown(await readThread(slack, mention.channel, mention.threadTs)).sort(byTs));
     return { before: thread.filter((message) => Number(message.ts) <= Number(mention.ts)).slice(-25), after: thread.filter((message) => Number(message.ts) > Number(mention.ts)) };
   }
-  const earlier = shown((await slack("conversations.history", { channel: mention.channel, oldest: String(Number(mention.ts) - 3 * 3600), latest: mention.ts, inclusive: "true", limit: "15" })).messages ?? []).sort(byTs);
-  if (!earlier.some((message) => message.ts === mention.ts)) {
-    const own = (await slack("conversations.replies", { channel: mention.channel, ts: mention.ts, limit: "1" })).messages?.[0] as SlackMessage | undefined;
-    if (own) earlier.push(own);
-  }
+  const earlier = await withMention(slack, mention, mention.ts, shown((await slack("conversations.history", { channel: mention.channel, oldest: String(Number(mention.ts) - 3 * 3600), latest: mention.ts, inclusive: "true", limit: "15" })).messages ?? []).sort(byTs));
   const replies = shown(await readThread(slack, mention.channel, mention.ts));
   const channel = shown((await slack("conversations.history", { channel: mention.channel, oldest: mention.ts, latest: String(until), limit: "200" })).messages ?? []);
   const after = [...new Map([...replies, ...channel].map((message) => [message.ts, message])).values()].filter((message) => Number(message.ts) > Number(mention.ts)).sort(byTs);

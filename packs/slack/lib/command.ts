@@ -33,7 +33,6 @@ export type SlackCommandDeps = {
   now?: () => number;
   stop?: AbortSignal;
   pager?: PagerSettings;
-  page?: Page;
 };
 
 export const usage = "Usage: hedge slack-trigger manifest | setup | check | launch";
@@ -128,7 +127,7 @@ function hedgePage(env: Env, run: Run): Page {
 function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run): Pager | undefined {
   if (!deps.pager) return undefined;
   trigger.log("mention pager on");
-  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: deps.page ?? hedgePage(deps.env, run) });
+  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run) });
 }
 
 export async function listen(deps: SlackCommandDeps): Promise<void> {

@@ -116,7 +116,9 @@ never writes to Slack.
    channels of `slack.pagerIgnoredChannels` (default `github`), do not count.
 2. At 5, 15, and 30 minutes after the mention, the pager first looks for a
    post by you since the mention: in its thread, in the channel, and in each
-   thread of the channel with a reply since then. When you posted, it stops.
+   thread of the channel with a reply since then. It also counts each post
+   by you in the channel as soon as the trigger receives it. When you posted,
+   it stops.
 3. Otherwise it gives Haiku (`claude-haiku-5-5`, high effort) the
    conversation around the mention three times, with the prompt in
    `packs/slack/lib/pager-gate.md`. When 2 of the 3 answers say page, it runs
@@ -127,9 +129,15 @@ never writes to Slack.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours it only logs.
-5. After a page, it keeps looking for your answer at the next checkpoints and
-   at 60 minutes. When you answer, it runs `hedge page --resolve` with the
-   same key, and incident.io withdraws the page.
+5. After a page, it keeps watching for your answer for 3 days. When you
+   answer, it runs `hedge page --resolve` with the same key, and incident.io
+   withdraws the page. When the withdrawal fails, it tries again each minute.
+
+A checkpoint that passed more than 5 minutes ago, such as after a restart, is
+only logged. Each channel is checked on its own, so a slow check in one
+channel does not hold up another. The pager replaces secret-shaped text, such
+as tokens, before it sends text to Haiku or incident.io and before it writes
+its log.
 
 Each mention, check, answer, and page is one JSON line in
 `~/.local/state/hedge/slack/mention-pager.jsonl`. A check line holds all
