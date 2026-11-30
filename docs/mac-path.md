@@ -41,14 +41,16 @@ folder so that it does not start at the next login. Do not turn it off
 with `launchctl disable`: Hedge on a Mac could not load a job under that
 label again.
 
-With `-- --dry-run`, it changes nothing. It only names each job that it
-would stop and turn off.
+Without the switch and with `-- --dry-run`, it changes nothing. It only
+names each job that it would stop and turn off.
 
 With `HEDGE_MAC_PREVIEW=1`, exactly, set on the shell side of the pipe,
 `get.sh` goes past the stop. It still stops the Fleet jobs, checks for
 `gh`, installs Bun when it is missing, installs the engine, and starts
 `hedge setup`. It installs no `t3`. This is a preview until the Mac
-install is rehearsed.
+install is rehearsed. With the switch, `-- --dry-run` works as on Linux:
+it installs Bun, the engine and its packages, and the `PATH` line in the
+login file, and only previews the setup.
 
 **Code.** `get.sh`: `retire_mac_jobs` and the `uname -s` check after it.
 

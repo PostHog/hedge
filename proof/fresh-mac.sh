@@ -216,10 +216,12 @@ check_marker() {
   done
   after=$(job_runs "$label")
   exit_line=$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*last exit code = //p' | head -n 1)
-  if [ -e "$marker" ] && [ "$after" != "$before" ]; then
+  running=no
+  ! launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running' || running=yes
+  if [ -e "$marker" ] && [ "$after" != "$before" ] && [ "$running" = no ]; then
     pass "launchd job $when" "launchd ran $label (runs ${before:-0} to $after, last exit ${exit_line:-unknown}) and it wrote its marker ~/${marker#"$home"/}"
   else
-    fail "launchd job $when" "launchd did not run $label within 120 seconds (runs ${before:-0} to ${after:-0}, marker $([ -e "$marker" ] && echo present || echo absent))"
+    fail "launchd job $when" "launchd did not run $label to its end within 120 seconds (runs ${before:-0} to ${after:-0}, marker $([ -e "$marker" ] && echo present || echo absent), still running: $running)"
   fi
   [ ! -s "$marker" ] || { note "what the job wrote under launchd, with the runner's own home folder:"; tail -n 5 "$marker" | sed 's/^/     /'; }
   launcher="$home/.local/state/hedge/jobs/${label#dev.hedge.}.sh"
@@ -346,6 +348,21 @@ else
 fi
 check_launch_agents "$home"
 check_marker "$home" "after the rerun"
+
+say "The one-liner without the switch, over Hedge's loaded jobs"
+plain="curl -fsSL file://$work/get.sh | sh"
+note "\$ $plain"
+snapshot "$home" >"$work/before-plain"
+code=$(logged "$work/run4" in_home "$home" sh -c "$plain")
+note "exit $code"
+snapshot "$home" >"$work/after-plain"
+if [ "$code" = 1 ] && grep -q 'Hedge runs on cloud boxes, not on a Mac' "$work/run4" && cmp -s "$work/before-plain" "$work/after-plain"; then
+  pass "stop without the switch" "exit 1 with the cloud-boxes stop, and Hedge's files and loaded LaunchAgents stayed as they were"
+else
+  diff "$work/before-plain" "$work/after-plain" | sed 's/^/   diff: /' || true
+  fail "stop without the switch" "expected exit 1 with the cloud-boxes stop and nothing changed, got exit $code"
+fi
+check_launch_agents "$home"
 
 say "Reserved checks"
 check_t3_app
