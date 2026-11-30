@@ -5,6 +5,7 @@ import type {
   AvailableSource,
   DesiredFile,
   FetchedSource,
+  KnownMachine,
   LoadedPack,
   MachineFile,
   ModelRow,
@@ -45,9 +46,9 @@ const contextPathSetting = "context.path";
 
 type Candidate = LoadedPack & { source: AvailableSource };
 
-export function resolve(profile: Profile, saved: MachineFile, sources: FetchedSource[]): Plan {
-  const machine = placedMachine(saved, profile.hub);
-  const os: Os = machine.role === "mac" ? "darwin" : "linux";
+export function resolve(profile: Profile, known: KnownMachine, sources: FetchedSource[]): Plan {
+  const machine = placedMachine(known, profile.hub);
+  const os = machine.os;
   const { order, packs, aliases, byOldName } = choosePacks(profile, sources);
   checkUniqueIds(order);
   const engine = sources.find((source): source is AvailableSource => source.ref.name === "engine" && !("error" in source));
@@ -99,7 +100,7 @@ export function resolve(profile: Profile, saved: MachineFile, sources: FetchedSo
     return !reason;
   };
 
-  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, machine.role === "hub" ? os : "linux");
+  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, "linux");
   const packFiles: DesiredFile[] = [];
   const unfit: Plan["config"] = [];
   for (const { manifest, dir } of order) {
@@ -140,8 +141,8 @@ export function resolve(profile: Profile, saved: MachineFile, sources: FetchedSo
       plan.config.push({ ...entry, pack });
     }
   }
-  if (forwardsToHub(profile, machine, os)) plan.reachesHub = true;
-  if (plan.reachesHub || macOnHub(profile, machine, os)) plan.pullsFromHub = true;
+  if (forwardsToHub(profile, machine)) plan.reachesHub = true;
+  if (plan.reachesHub || macOnHub(profile, machine)) plan.pullsFromHub = true;
   if (plan.reachesHub && plan.catalog.length) plan.jobs.push(hubForward(profile.hub!, plan.catalog));
   for (const entry of profile.overrides?.config ?? []) {
     refuseProxySetting("profile", entry);
@@ -173,7 +174,6 @@ export function resolve(profile: Profile, saved: MachineFile, sources: FetchedSo
   return plan;
 }
 
-/** Every served service of the profile, judged the same way on every node: plans and workflows from the profile, the os of the hub (Linux off the hub), and no gate, which only the hub can test. Two services that claim one port fail. */
 function serviceCatalog(order: Candidate[], profile: Profile, active: Set<string>, byOldName: ByOldName, hubOs: Os) {
   const ports = new Map<number, string>();
   return order.flatMap(({ manifest }) =>
@@ -189,15 +189,15 @@ function serviceCatalog(order: Candidate[], profile: Profile, active: Set<string
 }
 
 /** A node that the profile names, other than the hub, reaches the hub's services through its own forward. The Mac and boxes keep today's forwards. */
-function forwardsToHub(profile: Profile, machine: MachineFile, os: Os) {
-  return os === "linux" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub && !boxName.test(machine.name) && Boolean(profile.devboxes?.includes(machine.name));
+function forwardsToHub(profile: Profile, machine: KnownMachine) {
+  return machine.os === "linux" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub && !boxName.test(machine.name) && Boolean(profile.devboxes?.includes(machine.name));
 }
 
 const boxName = /^box-/;
 
 /** A Mac keeps its own tunnel to the hub, so it gets no forward, but it pulls its credentials from the hub like any node. */
-function macOnHub(profile: Profile, machine: MachineFile, os: Os) {
-  return os === "darwin" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub;
+function macOnHub(profile: Profile, machine: KnownMachine) {
+  return machine.os === "darwin" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub;
 }
 
 /** Workflow and job ids are global: the profile and the Jobs adapter key on them alone. */

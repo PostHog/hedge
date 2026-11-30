@@ -1,3 +1,4 @@
+import { quote } from "../hub/ssh.ts";
 import type { Machine } from "./commands.ts";
 import { repoName } from "./done.ts";
 
@@ -8,7 +9,10 @@ export const neededTools = ["curl", "git", "tar", "sha256sum", "python3"];
 export const boxProfile = "$HOME/.local/share/hedge/profile";
 export const userBus = `export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}";`;
 
+const startsHere = "hedge-preflight";
+
 export const preflightScript = [
+  `echo ${startsHere};`,
   `printf 'system=%s\\n' "$(uname -s)";`,
   `[ "$(uname -s)" = Linux ] || exit 0;`,
   `printf 'arch=%s\\n' "$(uname -m)";`,
@@ -28,7 +32,7 @@ export class RefusedTarget extends Error {}
 export type PreflightContext = { profileUrl: string; rerun: string };
 
 export async function preflight(box: Machine, host: string, context: PreflightContext): Promise<void> {
-  const facts = factsFrom(await reach(box, host, ["sh", "-c", preflightScript]));
+  const facts = factsFrom(await reach(box, host, ["sh", "-c", preflightScript], context.rerun));
   systemOf(host, facts.system);
   const refusal = sessionRefusal(host, facts) ?? otherProfile(host, facts.profile, context.profileUrl);
   if (refusal) throw new RefusedTarget(`${refusal} Then run ${context.rerun} again.`);
@@ -38,14 +42,15 @@ export async function readSystem(box: Machine, host: string): Promise<System> {
   return systemOf(host, (await reach(box, host, ["uname", "-s"])).trim());
 }
 
-async function reach(box: Machine, host: string, command: string[]) {
+async function reach(box: Machine, host: string, command: string[], rerun?: string) {
   const read = await box.exec(command);
-  if (read.code !== 0) throw new RefusedTarget(`Hedge could not reach ${host} over SSH: ${read.output.trim()}`);
+  if (read.code !== 0) throw new RefusedTarget(`Hedge could not reach ${host} over SSH: ${read.output.trim()}${rerun ? ` Then run ${rerun} again.` : ""}`);
   return read.stdout;
 }
 
 function factsFrom(stdout: string): Facts {
-  const lines = stdout.split("\n").flatMap((line) => {
+  const all = stdout.split("\n");
+  const lines = all.slice(all.lastIndexOf(startsHere) + 1).flatMap((line) => {
     const at = line.indexOf("=");
     return at > 0 ? [[line.slice(0, at), line.slice(at + 1).trim()] as const] : [];
   });
@@ -78,7 +83,10 @@ function sessionRefusal(host: string, facts: Facts): string | undefined {
   if (facts.uid === "0") return `Hedge logs in to ${host} as root, and Hedge runs as a person's own user. Give ${host} an SSH name that logs in as your user.`;
   if (facts.missing.length) return `${host} has no ${and(facts.missing)}, which Hedge needs to install. Install ${facts.missing.length === 1 ? "it" : "them"} on ${host}.`;
   if (!bootedStates.includes(facts.systemd ?? "")) return `${host} does not run systemd, which T3 Code needs to run as a service there.`;
-  if (!facts.manager && facts.linger !== "yes") return `systemd's user manager for ${user} on ${host} does not answer over SSH, and lingering is off there. Run on ${host}: sudo loginctl enable-linger ${user}. When the manager still does not answer, install your system's systemd user-session support on ${host}.`;
+  const login = quote(user);
+  const stillSilent = `When the manager still does not answer, install your system's systemd user-session support on ${host}.`;
+  if (!facts.manager && facts.linger === "no") return `systemd's user manager for ${user} on ${host} does not answer over SSH, and lingering is off there. Run on ${host}: sudo loginctl enable-linger ${login}. ${stillSilent}`;
+  if (!facts.manager && facts.linger !== "yes") return `systemd's user manager for ${user} on ${host} does not answer over SSH, and Hedge could not read whether lingering is on there. Run on ${host}: loginctl show-user ${login} -p Linger. When it says no, run sudo loginctl enable-linger ${login}. ${stillSilent}`;
   if (!facts.manager) return `systemd's user manager for ${user} on ${host} does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on ${host}.`;
   return undefined;
 }
