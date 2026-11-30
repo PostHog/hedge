@@ -24,7 +24,7 @@ import { reviewPrompt } from "./proof-review.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, changedFiles, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, reviewTier, tierCeiling, tierLenses, topLevel, type ReviewTier } from "./proof-checkout.ts";
-import { arbiterOf, failSavedGate, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { arbiterOf, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { armOf, pathOf, readTriage, treatedBudget, triageSetting, type TriageSetting } from "./proof-triage.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
@@ -567,10 +567,10 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (!(error instanceof RoundBusy)) await shareGateResult(head, false, gatedAt, context);
         throw waited?.failedRead ? new Error(message) : error;
       }
-      if (unshared?.failed) gate = await unsharedGate(home, head, gate, `--wait did not wait: the decision ledger did not take the failure (${unshared.error})`);
+      if (unshared?.failed) gate = unsharedGate(gate, `--wait did not wait: the decision ledger did not take the failure (${unshared.error})`);
       await record({ code: gate.code, reason: gate.reason, ...ranOnEnd(context, head.repository), ...heldGaps(gate) });
       const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate));
-      if (gate.code === 0 && sharing?.failed) gate = await unsharedGate(home, head, gate, `the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
+      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
@@ -1305,9 +1305,8 @@ function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
 }
 
-async function unsharedGate(home: string, head: ProofIdentity, gate: FinalGate, why: string): Promise<FinalGate> {
+function unsharedGate(gate: FinalGate, why: string): FinalGate {
   const reason = `${gate.reason}. ${why}`;
-  await failSavedGate(home, head);
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
 }
 

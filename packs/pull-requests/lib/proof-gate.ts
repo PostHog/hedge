@@ -92,11 +92,6 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }
 
-export async function failSavedGate(home: string, head: ProofIdentity) {
-  const saved = await readJson<SavedGate | undefined>(savedPath(home, head, head.commit), undefined);
-  if (saved) await writeJson(savedPath(home, head, head.commit), { ...saved, gate: { ...saved.gate, code: 1, summary: { ...saved.gate.summary, code: 1 } } } satisfies SavedGate);
-}
-
 const verdictOf = (code: number, reason: string, covered: string) =>
   code === 0 ? `gate: pass (${covered})`
     : code === ciRunningCode ? `gate: pending (exit ${code}): ${reason}. Run the gate again with --wait <minutes>, such as --wait 10, to wait for CI to finish`

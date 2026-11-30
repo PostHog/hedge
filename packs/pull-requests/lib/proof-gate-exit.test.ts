@@ -277,7 +277,7 @@ test("--wait does not wait when it cannot share the failure first, writes the le
   expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: failure recorded on this machine only \(/) });
 });
 
-test("a pass that the ledger refuses to take exits 1, since the merge gate counts only passes in the ledger, and leaves no merge card at the gate or on the receipt", async () => {
+test("a pass that the ledger refuses to take exits 1, since the merge gate counts only passes in the ledger, and prints no merge card", async () => {
   const { pr } = await reviewed();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   pr.ci([{ name: "test", bucket: "pass" }]);
@@ -292,9 +292,6 @@ test("a pass that the ledger refuses to take exits 1, since the merge gate count
   expect(gate.output).toContain("); no merge counts this pass unless the ledger kept it");
   expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
   expect(gate.output).not.toContain("merge card:");
-  const receipt = await pr.hedge("receipt");
-  expect(receipt.output).toContain("receipt written");
-  expect(receipt.output).not.toContain("merge card:");
 });
 
 test("while --wait waits, the gate record says CI is still running", async () => {
