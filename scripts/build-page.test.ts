@@ -91,7 +91,7 @@ describe("the site build", () => {
 
   test("step 1 opens the T3 Code download in a new tab", () => {
     const download = stepOf(page("start/index.html"), "download").match(/<a [^>]*>Download<\/a>/)![0];
-    expect([download.match(/href="([^"]+)"/)![1], download.match(/target="([^"]+)"/)![1]]).toEqual(["https://t3.codes", "_blank"]);
+    expect([download.match(/href="([^"]+)"/)![1], download.match(/target="([^"]+)"/)![1], download.match(/rel="([^"]+)"/)![1]]).toEqual(["https://t3.codes", "_blank", "noopener"]);
   });
 
   test("step 2 carries the README's prompt with no picks, in its copy box and its T3 Code link", () => {
@@ -110,8 +110,9 @@ describe("the site build", () => {
     expect(unescaped(box.match(/<pre id="by-hand-text"[^>]*>([\s\S]*?)<\/pre>/)![1]!)).toBe(line);
   });
 
-  test("step 3 plays the first lesson in place with its captions on, then names the profile, the packs and /build, and one line about growing", () => {
+  test("step 3 says setup starts once the prompt or the line is pasted, plays the first lesson in place with its captions on, then names the profile, the packs and /build, and one line about growing", () => {
     const step = stepOf(page("start/index.html"), "how-it-works");
+    expect(visibleText(step)).toContain("Setup starts once you paste the prompt in T3 Code, or the line in Terminal.");
     expect(step).toContain('<video class="clip" src="../assets/lessons/tour.mp4" poster="../assets/lessons/tour.jpg" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="../assets/lessons/tour.vtt" default></video>');
     const points = [...step.matchAll(/<li><span><b>([^<]+)<\/b>/g)].map((match) => match[1]);
     expect(points).toEqual(["Your profile.", "Packs.", "Then /build."]);
