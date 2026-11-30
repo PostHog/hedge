@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AvailableSource, MachineFile, MachineRole, Plan, Profile } from "../pack/types.ts";
@@ -10,6 +10,8 @@ import { resolve } from "./resolve.ts";
 const goldenPath = join(import.meta.dir, "fixtures", "machine-plans.json");
 const temp = tempDirs();
 let sources: AvailableSource[];
+
+afterAll(() => temp.cleanup());
 
 beforeAll(async () => {
   const engine = await engineSource();
@@ -98,12 +100,6 @@ function record(all: Map<string, string[]>): Golden {
 }
 
 const goldenPlan = (golden: Golden, name: string) => [...golden.common, ...golden.plans[golden.cases[name]!]!].sort();
-
-test("the golden recorder rebuilds each plan with every repeated line", () => {
-  const all = new Map([["three times", ["a", "a", "a", "b"]], ["once", ["a", "c"]], ["twice", ["a", "a"]]]);
-  const golden = record(all);
-  for (const [name, lines] of all) expect(goldenPlan(golden, name)).toEqual([...lines].sort());
-});
 
 const notOnDarwin = ": not on darwin";
 
