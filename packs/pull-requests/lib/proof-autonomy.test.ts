@@ -211,7 +211,7 @@ test("on end, the gate counts the agent's acceptance of a panel gap and of a pro
   expect(gate).toMatch(/panel gap from \w+, accepted by 🤖 decision/);
 });
 
-test("on ask, the agent cannot accept a panel gap", async () => {
+test("on ask, the agent accepts no gap alone, a panel gap included", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   await pr.commit("feature.txt", "new\n");
