@@ -96,6 +96,10 @@ _Avoid_: Worker box
 The one cloud box that the profile's `hub` names, with `hedge hub here`. Setup starts on it. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge devbox add`, and manages them.
 _Avoid_: Controller, master box
 
+**T3 Connect**:
+T3 Code's own link from the T3 Code app on the Mac or the phone to the T3 Code server on a cloud box. The person pairs the app with each box once. Hedge turns T3 Connect on for each box and links the boxes' T3 Code to each other, but the pairing stays T3 Code's. Hedge sets up what agents get on each machine: the packs, the profile, and the jobs.
+_Avoid_: Hedge Connect, the Hedge link
+
 ## Threads
 
 **Question card**:

@@ -51,3 +51,10 @@ hub, and it starts with no servers.
    settings, under **Apps**. Then turn the workflow on with
    `--workflows gmail=on`, and run `hedge mcp-gateway sign-in gmail` on the
    hub as in item 4.
+
+A repo that needs its own account on an MCP server, such as a second
+workspace of the same app, gets a local-scope entry in that project: run
+`claude mcp add --scope local <name> ...` in the project's folder. Claude
+Code uses it only in that folder, where it wins over the user-scope entry of
+the same name. Hedge writes MCP servers at user scope only, so
+`hedge apply` leaves the local entry alone.

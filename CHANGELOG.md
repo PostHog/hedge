@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### The setup guide covers what a Coder setup needs
+
+- `scripts/template-parameters.sh` no longer marks a parameter as secret
+  because its name or description says "author", such as a Git author name.
+  "Authorization" and other `auth` words still count as secret.
+- Step 7 of `SETUP.md` signs the hub in to Coder at an address it reaches,
+  and runs `coder config-ssh` from a copy in `~/.local/bin`, so the SSH
+  config does not point at the workspace agent's copy in `/tmp`.
+- Step 10 says that the Mac pairs with every box, and clones the projects
+  the person picks onto each node, so threads can start there.
+- The Hub note shows the provider terms before the Provider recovery
+  question, and says how the proxy's Codex sign-in works.
+- A new Integrations note asks about GitHub's plugin and Context7, and says
+  why Codex needs `codex login` for its plugins, also behind the proxy. The
+  `To do:` line says it too.
+- The MCP gateway note says how a repo gets its own MCP account, and the
+  glossary names T3 Connect.
+
 ### Page you for an urgent Slack mention
 
 - The new workflow `mention-pager` of the Slack pack pages you through
