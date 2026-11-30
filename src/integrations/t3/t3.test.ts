@@ -289,17 +289,26 @@ test("question answers stored as option values resolve to their option labels wh
                   { label: "Keep it open", value: "2" },
                 ],
               },
+              {
+                id: "q4",
+                options: [
+                  { label: "Approve", value: "1" },
+                  { label: "Reject", value: "2" },
+                ],
+              },
             ],
             questionAnswer: {
               questionTextById: {
                 q1: "Override the gate for example/product#42?",
                 q2: "Which fixes should start?",
-                q3: "Any notes?",
+                q3: "Merge example/product#42?",
+                q4: "Any notes?",
               },
               answers: {
                 q1: "1",
-                q2: ["1", "3", "Custom fix"],
-                q3: "toString",
+                q2: ["1", "3"],
+                q3: "Hold off until tomorrow",
+                q4: "toString",
               },
             },
           },
@@ -338,8 +347,9 @@ test("question answers stored as option values resolve to their option labels wh
 
   expect(words.map((word) => [word.id, word.text, word.answered, word.source])).toEqual([
     ["elicitation-1:0", "Override the gate (Recommended)", "Override the gate for example/product#42?", "question"],
-    ["elicitation-1:1", "First fix, Third fix, Custom fix", "Which fixes should start?", "question"],
-    ["elicitation-1:2", "toString", "Any notes?", "question"],
+    ["elicitation-1:1", "First fix, Third fix", "Which fixes should start?", "question"],
+    ["elicitation-1:2", "Hold off until tomorrow", "Merge example/product#42?", "question"],
+    ["elicitation-1:3", "toString", "Any notes?", "question"],
     ["claude-1:0", "Accept both (Recommended)", "Accept both gaps?", "question"],
   ]);
 });
