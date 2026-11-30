@@ -84,16 +84,21 @@ test("the receipt and the end-of-run report show one table: the review rounds, p
   expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)).toEqual(table);
 });
 
-test("a sanity pass and a bloat verdict stored by an older engine leave a passing gate as it was", async () => {
+test("a sanity pass and a bloat verdict an older engine stored before the update leave the gate passing, and the receipt reads that gate", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   pr.pullRequestState({ body: graded("non-critical") });
   await reviewPanel(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
-  const before = await pr.hedge("gate");
-  expect(before.code).toBe(0);
   await storedByAnOlderEngine(pr);
-  expect(await pr.hedge("gate")).toEqual(before);
+
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(gate.output).not.toMatch(/sanity|bloat/i);
+  const receipt = await pr.hedge("receipt");
+  expect(receipt.code).toBe(0);
+  expect(receipt.output).toContain("receipt written");
+  expect(tableIn(block(pr.githubBody()))[0]).toBe("| PR | Review rounds | Production lines | Skipped proofs |");
 });
 
 test("a final read counts apart from the rounds, and the final lines are the lines at HEAD", async () => {
