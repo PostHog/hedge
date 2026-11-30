@@ -493,6 +493,9 @@ describe("the encoded code guard", () => {
     `python3 - < <(echo ${python} | base64 -d)`,
     `bash < <(echo ${shell} | base64 -d)`,
     `echo ${shell} | python3 -mbase64 -d | sh`,
+    `echo ${shell} | base64 -d | ssh box 'cat | sh'`,
+    `ssh box 'python3 -; echo done' <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `ssh box 'bash -s' <<'EOF'\necho ${shell} | base64 -d | sh\nEOF`,
     `echo "import base64; exec(base64.b64decode('${python}'))" | python3 -c "import sys; exec(sys.stdin.read())"`,
     `echo ${python} | base64 -d | python3 -c "import sys; exec(sys.stdin.read())"`,
     `uv run python -c "$(echo ${python} | base64 -d)"`,
@@ -564,6 +567,7 @@ describe("the encoded code guard", () => {
     `python3 -c 'import sys; print(sys.argv)' -m base64 -d | sh`,
     `docker exec -i worker python3 - <<'EOF'\nprint(1)\nEOF`,
     `echo ${python} | base64 -d | ssh box 'cat > /tmp/check.txt'`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" > /dev/null | docker exec -i worker python3 -`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();

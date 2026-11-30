@@ -145,15 +145,26 @@ function wrappedPrograms(command: Command): string[] {
   return command.args.some((arg) => dataTools.has(basename(arg))) ? [] : command.args.filter((arg) => /\s/.test(arg));
 }
 
-function dispatchedReadsStdin(command: Command): boolean {
-  return wrappedPrograms(command).some((program) => {
+function stdinReader(pipeline: Command[]): Command | undefined {
+  for (const command of pipeline) {
+    if (command.stdin || stdinFromFile(command) || ignoresStdin.has(command.name)) return undefined;
+    if (readsProgramFromStdin(command)) return command;
+    if (writesOutput(command)) return undefined;
+  }
+  return undefined;
+}
+
+function wrappedReaders(command: Command): Command[][] {
+  return wrappedPrograms(command).map((program) => {
     try {
-      return parse(program).some(([inner]) => inner !== undefined && !inner.stdin && !stdinFromFile(inner) && readsProgramFromStdin(inner));
+      return parse(program).flatMap((pipeline) => stdinReader(pipeline) ?? []);
     } catch {
-      return false;
+      return [];
     }
   });
 }
+
+const dispatchedReadsStdin = (command: Command) => wrappedReaders(command).some((readers) => readers.length > 0);
 
 function programArgumentIndexes(command: Command): number[] {
   if (!interpreter.test(command.name)) return Array.from({ length: lastProgramArgument(command) + 1 }, (_, index) => index);
@@ -170,19 +181,20 @@ function programSubstitutions(command: Command): string[] {
   return [...named, ...fromArgs, ...fromStdin];
 }
 
-function withStdin(program: string, text: string | undefined): string {
-  if (text === undefined) return program;
-  let marker = "HEDGE_STDIN";
-  while (text.includes(marker)) marker += "_";
-  return `${program} <<'${marker}'\n${text}\n${marker}`;
+function runsAsProgram(reader: Command, stdin: string, depth: number): boolean {
+  if (interpreter.test(reader.name)) return decodesAndRuns(`${interpreterArgs(reader).inline[0]?.text ?? ""}\n${stdin}`);
+  return shells.has(reader.name) && runsEncodedCode(stdin, depth + 1);
 }
 
 function opaqueRuns(pipeline: Command[], index: number, depth: number): boolean {
   const command = pipeline[index];
-  const stdin = command.stdin?.body ?? (stdinFromFile(command) ? undefined : output(pipeline, index - 1));
+  const previous = pipeline[index - 1];
+  const piped = previous && !writesOutput(previous) ? output(pipeline, index - 1) : undefined;
+  const stdin = command.stdin?.body ?? (stdinFromFile(command) ? undefined : piped);
+  if (stdin !== undefined && wrappedReaders(command).flat().some((reader) => runsAsProgram(reader, stdin, depth))) return true;
   return wrappedPrograms(command).some((program) => {
     try {
-      return runsEncodedCode(withStdin(program, stdin), depth + 1);
+      return runsEncodedCode(program, depth + 1);
     } catch {
       return false;
     }
