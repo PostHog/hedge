@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { onHub } from "../../../src/hub/ssh.ts";
 import { profileFile } from "../../../src/legacy.ts";
-import { isTheHub, thisMachine } from "../../../src/profile/profile.ts";
+import { isTheHub, thisMachine, validHost } from "../../../src/profile/profile.ts";
 import type { MachineFile } from "../../../src/pack/types.ts";
 
 export class HubUnreachable extends Error {}
@@ -29,12 +29,27 @@ function savedMachine(home: string): MachineFile | undefined {
   catch { return undefined; }
 }
 
+function profileHub(env: Env): string | undefined {
+  let named: unknown;
+  try { named = profileFileOf(env).hub; }
+  catch { return undefined; }
+  if (named === undefined) return undefined;
+  if (typeof named !== "string" || !validHost(named)) throw new Error("The profile's hub must be the SSH name of a machine.");
+  return named;
+}
+
+function placedHub(home: string, env: Env, host: string) {
+  const hub = profileHub(env);
+  return { hub, here: isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) };
+}
+
+export const isThisTheHub = (home: string, env: Env, host = hostname()) => placedHub(home, env, host).here;
+
 export function remoteHub(home: string, env: Env, host = hostname()) {
   const alias = optionalStringSetting("hub.alias", env);
   if (!alias) return undefined;
-  const named = profileFileOf(env).hub;
-  const hub = typeof named === "string" ? named : undefined;
-  return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : (hub ?? alias);
+  const { hub, here } = placedHub(home, env, host);
+  return here ? undefined : (hub ?? alias);
 }
 
 export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-1)!;

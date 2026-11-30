@@ -139,7 +139,7 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     const waited = human ?? check;
     need(item.after === undefined || (typeof item.after === "string" && waited !== undefined), `${label}: after must name a human step${orCheck ? " or a check" : ""} of this pack`);
     for (const scope of ["on", "roles", "notOnHub", "plans", "workflow"]) {
-      const wider = waited?.[scope] !== undefined && (Array.isArray(waited[scope]) ? !(Array.isArray(item[scope]) && (item[scope] as unknown[]).every((value) => (waited[scope] as unknown[]).includes(value))) : item[scope] !== waited[scope]);
+      const wider = scope === "notOnHub" ? waited?.notOnHub === true && item.notOnHub !== true : waited?.[scope] !== undefined && (Array.isArray(waited[scope]) ? !(Array.isArray(item[scope]) && (item[scope] as unknown[]).every((value) => (waited[scope] as unknown[]).includes(value))) : item[scope] !== waited[scope]);
       need(!wider, `${label}: runs where its ${check ? "check" : "human step"} ${String(item.after)} does not; give it the same ${scope}`);
     }
   };

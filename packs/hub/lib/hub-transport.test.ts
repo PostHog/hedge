@@ -48,3 +48,17 @@ test("without the hub pack's alias setting every call stays on this machine", ()
   const { home } = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-hub" });
   expect(remoteHub(home, { HEDGE_SETTINGS: "{}" }, "node-1")).toBeUndefined();
 });
+
+test("a profile hub that is not an SSH name never becomes an SSH destination", () => {
+  const { home, env } = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "-oProxyCommand=x" }, "my-hub");
+  expect(() => remoteHub(home, env, "node-1")).toThrow("The profile's hub must be the SSH name of a machine.");
+});
+
+test("a profile file caught mid-write falls back to the hub alias and the saved role", () => {
+  const { home, env } = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-hub" });
+  writeFileSync(join(env.HEDGE_PROFILE_DIR!, "hedge.json"), '{"hub": "my-');
+  expect(remoteHub(home, env, "node-1")).toBe("my-hub");
+  const hub = machineWith({ schema: 1, role: "hub", name: "my-hub" }, { hub: "my-hub" });
+  writeFileSync(join(hub.env.HEDGE_PROFILE_DIR!, "hedge.json"), "");
+  expect(remoteHub(hub.home, hub.env, "my-hub")).toBeUndefined();
+});

@@ -22,7 +22,7 @@ function hub(fields: Partial<HttpsHub> & { listening?: string; waits?: number } 
   const printed: string[] = [];
   const slept: number[] = [];
   const { listening: _listening, waits: _waits, ...overrides } = fields;
-  const deps: HttpsHub = { home, alias: "my-hub", httpsHost: host, relayPort: 60002, user: "me", uid: 1000, caddyInstalled: () => true, run: fake.run, sleep: async (ms) => void slept.push(ms), print: (line) => printed.push(line), ...overrides };
+  const deps: HttpsHub = { home, alias: "my-hub", httpsHost: host, relayPort: 60002, user: "me", uid: 1000, caddyInstalled: () => true, hereIsTheHub: () => false, run: fake.run, sleep: async (ms) => void slept.push(ms), print: (line) => printed.push(line), ...overrides };
   return { deps, home, calls: fake.calls, printed, slept };
 }
 
@@ -170,20 +170,30 @@ test("trusted passes at once without an HTTPS host, and runs nothing", async () 
   expect(off.calls).toEqual([]);
 });
 
-function trustSandbox(fields: { trusted: boolean; answer?: string; sshCode?: number; ownAuthority?: string }) {
-  const home = roleHome(temp.make("hedge-https-"), "mac");
+function trustSandbox(fields: { trusted: boolean; answer?: string; sshCode?: number; ownAuthority?: string; machine?: Record<string, unknown>; profile?: Record<string, unknown> }) {
+  const home = temp.make("hedge-https-");
+  mkdirSync(join(home, ".config/hedge"), { recursive: true });
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(fields.machine ?? { schema: 1, role: "mac" }));
   if (fields.ownAuthority !== undefined) {
     mkdirSync(join(home, ".local/share/hedge-hub-https/caddy/pki/authorities/local"), { recursive: true });
     writeFileSync(join(home, ".local/share/hedge-hub-https/caddy/pki/authorities/local/root.crt"), fields.ownAuthority);
   }
   const bin = temp.make("hedge-bin-");
   const log = join(bin, "calls.log");
+  const trustedCertificate = join(bin, "trusted.crt");
+  writeFileSync(trustedCertificate, certificate);
   writeFileSync(join(bin, "answer"), fields.answer ?? `Hub HTTPS root certificate: /home/me/.local/share/hedge-hub-https/caddy/pki/authorities/local/root.crt\n${certificate}`);
   writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "ssh $*" >> "${log}"\n/bin/cat "${join(bin, "answer")}"\nexit ${fields.sshCode ?? 0}\n`);
-  writeFileSync(join(bin, "security"), `#!/bin/sh\necho "security $*" >> "${log}"\nwhile [ $# -gt 0 ]; do [ "$1" = -c ] && /bin/cat "$2" > "${join(bin, "checked.crt")}"; shift; done\n${fields.trusted ? "exit 0" : "echo 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED' >&2; exit 1"}\n`);
+  writeFileSync(join(bin, "security"), `#!/bin/sh\necho "security $*" >> "${log}"\nwhile [ $# -gt 0 ]; do [ "$1" = -c ] && /bin/cat "$2" > "${join(bin, "checked.crt")}"; shift; done\n[ "$(/bin/cat "${join(bin, "checked.crt")}")" = "$(/bin/cat "${trustedCertificate}")" ] || { echo 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED' >&2; exit 1; }\n${fields.trusted ? "exit 0" : "echo 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED' >&2; exit 1"}\n`);
   for (const name of ["ssh", "security"]) chmodSync(join(bin, name), 0o755);
   const settings = { "hub.alias": "my-hub", "hub.httpsHost": host, "hub.relayPort": 60002 };
-  const probe = () => Bun.spawnSync([process.execPath, join(import.meta.dir, "../commands/hub-https.ts"), "trusted"], { env: { HOME: home, PATH: bin, TMPDIR: temp.make("hedge-tmp-"), HEDGE_SETTINGS: JSON.stringify(settings) } });
+  const env: Record<string, string> = { HOME: home, PATH: bin, TMPDIR: temp.make("hedge-tmp-"), HEDGE_SETTINGS: JSON.stringify(settings) };
+  if (fields.profile) {
+    const dir = temp.make("hedge-profile-");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify(fields.profile));
+    env.HEDGE_PROFILE_DIR = dir;
+  }
+  const probe = () => Bun.spawnSync([process.execPath, join(import.meta.dir, "../commands/hub-https.ts"), "trusted"], { env });
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
   return { bin, probe, calls };
 }
@@ -203,13 +213,29 @@ test("trusted fetches the hub's root certificate over SSH and passes only when t
 });
 
 test("on the hub itself trusted reads the hub's own root certificate and never dials the hub over SSH", () => {
-  const own = trustSandbox({ trusted: true, ownAuthority: certificate });
+  const onTheHub = { machine: { schema: 1, role: "hub", name: "my-hub" }, profile: { hub: "my-hub", devboxes: ["my-hub"] } };
+  const own = trustSandbox({ trusted: true, ownAuthority: certificate, ...onTheHub });
   expect(own.probe().exitCode).toBe(0);
   expect(own.calls().map((call) => call.split(" ")[0])).toEqual(["security"]);
   expect(readFileSync(join(own.bin, "checked.crt"), "utf8")).toBe(certificate);
-  const broken = trustSandbox({ trusted: true, ownAuthority: "not a certificate" });
+  const broken = trustSandbox({ trusted: true, ownAuthority: "not a certificate", ...onTheHub });
   expect(broken.probe().exitCode).toBe(1);
   expect(broken.calls()).toEqual([]);
+  const missing = trustSandbox({ trusted: true, ...onTheHub });
+  const result = missing.probe();
+  expect(result.exitCode).toBe(1);
+  expect(result.stdout.toString()).toContain("Hub HTTPS has no root certificate yet.");
+  expect(missing.calls()).toEqual([]);
+});
+
+test("a former hub fetches the current hub's root certificate over SSH and ignores the one it kept", () => {
+  const kept = "-----BEGIN CERTIFICATE-----\nMIIBoldroot\n-----END CERTIFICATE-----\n";
+  const former = trustSandbox({ trusted: true, ownAuthority: kept, machine: { schema: 1, role: "hub", name: "old-hub" }, profile: { hub: "my-hub" } });
+  expect(former.probe().exitCode).toBe(0);
+  expect(former.calls().map((call) => call.split(" ")[0])).toEqual(["ssh", "security"]);
+  expect(readFileSync(join(former.bin, "checked.crt"), "utf8")).toBe(certificate);
+  const onlyKept = trustSandbox({ trusted: true, ownAuthority: kept, answer: `Hub HTTPS root certificate: /x/root.crt\n${kept}`, machine: { schema: 1, role: "hub", name: "old-hub" }, profile: { hub: "my-hub" } });
+  expect(onlyKept.probe().exitCode).toBe(1);
 });
 
 test("trusted gives the SSH call and the keychain check a time limit", async () => {

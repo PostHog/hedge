@@ -252,6 +252,8 @@ describe("loadPacks", () => {
     const human = [{ id: "trust", say: "Trust the hub", probe: ["trusted"], roles: ["devbox"], notOnHub: true }];
     await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], notOnHub: true }] } }))).resolves.toHaveLength(1);
     await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"] }] } }))).rejects.toThrow("steps tunnel: runs where its human step trust does not; give it the same notOnHub");
+    const anywhere = [{ ...human[0], notOnHub: false }];
+    for (const notOnHub of [undefined, false, true]) await expect(loadPacks(sourceWith({ base: { ...base, human: anywhere, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], ...(notOnHub === undefined ? {} : { notOnHub }) }] } }))).resolves.toHaveLength(1);
   });
 
   test("rejects a job that waits for a human step the pack does not declare, or runs where that step does not", async () => {
