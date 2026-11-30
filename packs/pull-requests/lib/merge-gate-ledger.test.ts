@@ -324,7 +324,6 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
     const held = (supervised = false) => heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`, supervised);
-    const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
       supervised: held(true), auto: held(), full: "merges",
     });

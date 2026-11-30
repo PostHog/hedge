@@ -1092,7 +1092,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
   test.each([
     ["a failed gate run", async (records: string, run: () => ReturnType<typeof startGateRun>) => { await (await run())({ code: 1, reason: "CI is red" }); }],
     ["a gate run still going or stopped without a result", async (records: string, run: () => ReturnType<typeof startGateRun>) => { await run(); }],
-    ["an unreadable gate record", async (records: string) => { mkdirSync(records, { recursive: true }); writeFileSync(join(records, "1.json"), JSON.stringify({ code: 1, reason: "CI is red", startedAt: "2026-11-16T08:10:00Z" })); chmodSync(join(records, "1.json"), 0o000); }],
+    ["an unreadable gate record", async (records: string) => { mkdirSync(join(records, "1.json"), { recursive: true }); }],
   ])("%s on this machine that never reached the ledger leaves an earlier ledger pass at the head counting", async (_state, leave) => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
     const identity = { repository: "example/product", pr: 9, commit: head };
@@ -1104,6 +1104,17 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const dir = temp.make("checkout-");
     git(dir, "init", "-q");
     expect(await machine({})("gh pr merge 9", dir)).toContain("without naming the PR");
+  });
+
+  test("a ledger the hook cannot read refuses the merge, alone and as the lower layer of a stack, even with a gate pass on this machine", async () => {
+    const hook = machine({ "repos/example/product/pulls/9": pull(head), "repos/example/product/pulls/7": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lower), [openHead("layer-1")]: [{ number: 6 }] });
+    const ledger = join(hook.home, ".local/state/hedge/decisions.jsonl");
+    rmSync(ledger);
+    mkdirSync(ledger);
+    for (const [pr, commit] of [[9, head], [7, head], [6, lower]] as const) await (await startGateRun(hook.home, { repository: "example/product", pr, commit }))({ code: 0, reason: "every proof is in" });
+    for (const command of ["gh pr merge 9 --repo example/product", "gh pr merge 7 --repo example/product"]) {
+      expect(await hook(command)).toContain("the decision ledger could not be read, so no gate pass counts");
+    }
   });
 
   test("a later failure in the ledger refuses an earlier pass at the head, and a later ledger pass lifts it", async () => {
