@@ -75,7 +75,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [], explain: ["packs"] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -97,7 +97,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
-    if (command === "explain") return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print });
+    if (command === "explain" && rest[0] === "packs") return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print });
     return await runPackCommand(command, rest, options);
   } catch (error) {
     if (!(error instanceof Error)) throw error;

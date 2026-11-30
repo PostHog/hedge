@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { packCast } from "../../page/cast.ts";
+import { packCast, scenes } from "../../page/cast.ts";
 import { main } from "../cli.ts";
 import { repoRoot } from "../testing/cli.ts";
 import { tempDirs } from "../testing/git.ts";
@@ -61,17 +61,15 @@ describe("hedge explain packs", () => {
     expect(text.output.split("\n")).toContain("  ada/ada-hedge");
   });
 
-  test("the card is a document html_preview takes, and carries each hedgehog as the bytes of a file of page/art", async () => {
+  test("the card is a document html_preview takes, and carries each pack's own hedgehog as the bytes of its file in page/art", async () => {
     const { html, document } = await card(["orchestration", "memory", "--profile", "ada/ada-hedge"]);
     expect(html).toStartWith("<!doctype html>");
-    const art = readdirSync(join(repoRoot, "page/art")).map((file) => readFileSync(join(repoRoot, "page/art", file)).toString("base64"));
-    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
-    expect(sources).toHaveLength(3);
-    expect(document.querySelector('[aria-label="Your packs"]')!.textContent).toMatch(/^Orchestration.*Memory/s);
-    for (const source of sources) {
-      expect(source).toStartWith("data:image/png;base64,");
-      expect(art).toContain(source.slice("data:image/png;base64,".length));
-    }
+    const dataUri = (file: string) => `data:image/png;base64,${readFileSync(join(repoRoot, "page/art", file)).toString("base64")}`;
+    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src"));
+    expect(sources).toEqual([scenes.packs.file, packCast.orchestration!.art.file, packCast.memory!.art.file].map(dataUri));
+    const list = document.querySelector('[aria-label="Your packs"]')!;
+    expect(list.tagName).toBe("UL");
+    expect([...list.children].map((item) => [item.tagName, item.querySelector("b")!.textContent])).toEqual([["LI", "Orchestration"], ["LI", "Memory"]]);
   });
 
   test("the terminal text fits 50 columns, and only a terminal that shows colour gets the headline in yellow", async () => {
@@ -107,6 +105,7 @@ describe("hedge explain packs", () => {
     expect(await shown("base", "memory", "memory", "context-library", "recovery", "hub")).toEqual(["Memory", "Hub"]);
     expect(await shown("recovery", "memory", "hub")).toEqual(["Memory", "Hub"]);
     expect(await shown("recovery", "context-library")).toEqual([]);
+    expect(await shown("posthog", "memory")).toEqual(["PostHog team", "Memory"]);
   });
 
   test("a setup with only base still explains the profile", async () => {
@@ -133,6 +132,13 @@ describe("hedge explain packs", () => {
     expect(unknown.output).not.toMatch(/\bbase\b/);
     expect(await explain(["orchestration"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
     expect(await explain(["orchestration", "--profile", "--card", "--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
-    expect(await explain(["orchestration", "--profile", "ada/.."])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
+    for (const profile of ["ada/..", "../repo", "-ada/hedge", "ada/"]) expect(await explain(["orchestration", "--profile", profile])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
+  });
+
+  test("hedge explain with another topic stays a pack's command", async () => {
+    const lines: string[] = [];
+    const code = await main(["explain", "status"], { home: temp.make("home-"), engineRoot: repoRoot, platform: "linux", env: {}, print: (line) => lines.push(line) });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("no profile on this machine");
   });
 });

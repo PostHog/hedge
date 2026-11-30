@@ -3,7 +3,7 @@ import { packTitle } from "../setup/questions.ts";
 import type { PackManifest } from "../pack/types.ts";
 import type { Explainer } from "./explainer.ts";
 
-export function packsExplainer(picked: PackManifest[], profile: string): Explainer {
+export function packsExplainer(picked: Array<Pick<PackManifest, "name" | "title" | "summary">>, profile: string): Explainer {
   return {
     moment: "while your packs install",
     headline: { lead: "A pack adds", mark: "one way of working" },
