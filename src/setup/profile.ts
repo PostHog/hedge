@@ -187,14 +187,14 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   if (inUse && now && !same(now, inUse)) {
     const back = owned === "own" && !same(owner(inUse), login) ? `${login}/${name}` : inUse;
     const taken = !same(back, inUse) && !same(now, back) && (await exists(back));
-    throw new Error(movedClone(dir, inUse, now, back, taken, `${owner(now)}/${name}`, kept(now) && !(await exists(`${owner(now)}/${name}`)), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
+    throw new Error(movedClone(dir, inUse, now, back, taken && (isPrivate(await visibility(back)) ? "private" : "public"), `${owner(now)}/${name}`, kept(now) && !(await exists(`${owner(now)}/${name}`)), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   }
   let found = now || undefined;
   const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login)) : [];
   for (const repo of ownFirst) if (!found && (await exists(repo)) && (!same(repo, personal) || isPrivate(await visibility(repo)))) found = repo;
   for (const repo of candidates) if (!found && !ownFirst.includes(repo) && (await exists(repo))) found = repo;
-  if (found && owned === "own" && !same(owner(found), login)) found = (!now && (await markedProfile(gh, login))) || stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${owner(found)} org is a Hedge profile of yours, so Hedge pushes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${owner(found)} owner to move or delete ${found}, then run hedge setup again.`);
-  found ??= await markedProfile(gh, login);
+  if (found && owned === "own" && !same(owner(found), login)) found = (!now && (await markedProfile(gh, login, true))) || stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${owner(found)} org is a Hedge profile of yours, so Hedge pushes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${owner(found)} owner to move or delete ${found}, then run hedge setup again.`);
+  found ??= await markedProfile(gh, login, owned === "own");
   return { gh, login, exists, named, name, org, team, dir, found, personal };
 }
 
@@ -202,10 +202,10 @@ const stop = (message: string): never => {
   throw new Error(message);
 };
 
-function movedClone(dir: string, was: string, now: string, back: string, backTaken: boolean, profileName: string, nameFree: boolean, privateProfile: boolean) {
+function movedClone(dir: string, was: string, now: string, back: string, backTaken: false | "private" | "public", profileName: string, nameFree: boolean, privateProfile: boolean) {
   const url = `https://github.com/${now}.git`;
   const toProfileName = nameFree && !same(owner(now), owner(back));
-  const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : backTaken ? `move ${quote(dir)} away, then run git clone https://github.com/${back}.git ${quote(dir)}` : undefined;
+  const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : backTaken ? `${backTaken === "public" ? `make ${back} private on GitHub, ` : ""}move ${quote(dir)} away, then run git clone https://github.com/${back}.git ${quote(dir)}` : undefined;
   const rename = arrived ?? (toProfileName ? `rename ${now} to ${profileName} on GitHub` : `${same(owner(now), owner(back)) ? "rename" : "move"} ${now} ${same(back, was) ? "back " : ""}to ${back} on GitHub`);
   const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
   return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge pushes nothing to it. ${point} Then run hedge setup again.`;
@@ -222,9 +222,10 @@ async function lookUp(machine: Machine, home: string, packs: PackManifest[], pic
 
 type Topics = { repositoryTopics: Array<{ name: string }> | null };
 
-async function markedProfile(gh: (...args: string[]) => Promise<string>, login: string) {
-  const repos = JSON.parse(await gh("repo", "list", login, "--limit", "10000", "--json", "nameWithOwner,repositoryTopics")) as Array<Topics & { nameWithOwner: string }>;
-  return repos.find((repo) => repo.repositoryTopics?.some((topic) => topic.name === profileTopic(login)))?.nameWithOwner;
+async function markedProfile(gh: (...args: string[]) => Promise<string>, login: string, preferPrivate = false) {
+  const repos = JSON.parse(await gh("repo", "list", login, "--limit", "10000", "--json", "nameWithOwner,visibility,repositoryTopics")) as Array<Topics & { nameWithOwner: string; visibility?: string }>;
+  const marked = repos.filter((repo) => repo.repositoryTopics?.some((topic) => topic.name === profileTopic(login)));
+  return (preferPrivate ? (marked.find((repo) => isPrivate(repo.visibility)) ?? marked[0]) : marked[0])?.nameWithOwner;
 }
 
 const owner = (repo: string) => repo.split("/")[0]!;

@@ -445,7 +445,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line.startsWith("gh repo view ")) return repoView(command);
       if (line.startsWith("gh repo edit ") && options.topicFails) return result(false, "HTTP 403: Resource not accessible by integration");
       if (line.startsWith("gh repo edit ") && command[4] === "--add-topic") return existsSync(githubRepo(home, command[3]!)) ? (markRepo(home, command[3]!, command[5]!), result(true)) : result(false, "Could not resolve to a Repository");
-      if (line.startsWith("gh repo list ")) return result(true, JSON.stringify(ownedRepos(home, command[3]!).map((repo) => ({ nameWithOwner: repo, repositoryTopics: repoTopics(home, repo).length ? repoTopics(home, repo).map((name) => ({ name })) : null }))));
+      if (line.startsWith("gh repo list ")) return result(true, JSON.stringify(ownedRepos(home, command[3]!).map((repo) => ({ nameWithOwner: repo, visibility: options.publicRepos?.includes(repo) ? "PUBLIC" : "PRIVATE", repositoryTopics: repoTopics(home, repo).length ? repoTopics(home, repo).map((name) => ({ name })) : null }))));
       if (line.startsWith("gh repo create ")) {
         const owner = command[3]!.split("/")[0]!;
         if (owner === options.createFails) return result(false, `GraphQL: you cannot create repos in ${owner}`);

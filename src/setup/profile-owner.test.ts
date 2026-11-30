@@ -449,6 +449,32 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(working.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
   });
 
+  test("own says to make the person's existing profile private before the swap when it is public", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/nora-hedge-archive"));
+    await bareRepo(home, "nora/nora-hedge");
+
+    const rerun = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=own"], [], fakeMachine(home, {}, { org: true, renamed: { "acme/nora-hedge": "acme/nora-hedge-archive" }, publicRepos: ["nora/nora-hedge"] }), teamSource({ profileOrg: "acme" }));
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain(`Make nora/nora-hedge private on GitHub, move ${profilePath(home)} away, then run git clone https://github.com/nora/nora-hedge.git ${profilePath(home)}. Then run hedge setup again.`);
+  });
+
+  test("own reuses a private profile found by its topic, even beside a public legacy profile with the same topic", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, [...starter, "--devbox", "skip"], ["", "2", "my-hedge", ""])).code).toBe(0);
+    await bareRepo(home, "nora/hedge-profile");
+    markRepo(home, "nora/hedge-profile", profileTopic("nora"));
+    await bareRepo(home, "acme/nora-hedge");
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+
+    const rerun = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"], [], fakeMachine(home, {}, { org: true, publicRepos: ["nora/hedge-profile"] }), teamSource({ profileOrg: "acme" }));
+    expect(rerun.code).toBe(0);
+    expect(rerun.output).toContain("  ✓ Reusing your repo nora/my-hedge");
+    expect(await spawnGit(githubRepo(home, "nora/hedge-profile"), "branch", "--list")).toBe("");
+  });
+
   test("with the team pack removed but org chosen, setup still finds the person's profile in the org on a fresh machine", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
