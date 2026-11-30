@@ -12,7 +12,7 @@ const on = (pr: Checkout, day: string, time = "10:00") => { pr.clock.now = new D
 const decideAlone = (pr: Checkout, decisionClass: string, question: string) => pr.decide("record", "--mark", "🤖", "--class", decisionClass, "--pr", "example/product#42", "--question", question, "--answer", "Go ahead", "--rejected", "Ask the user", "--reason", "Small change");
 const reverse = (pr: Checkout, id: string, day: string, words: string, ...more: string[]) => pr.decide("reverse", id, "--words", `${day} "${words}"`, "--thread", "thread-1", ...more);
 
-test("two reversals of the agent's decisions in one class leave it free to decide alone there, and an old lift row reads as nothing", async () => {
+test("two reversals of the agent's decisions in one class leave it free to decide alone there", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   on(pr, "2026-10-10");
@@ -24,12 +24,15 @@ test("two reversals of the agent's decisions in one class leave it free to decid
   }
   on(pr, "2026-10-21");
   const third = idIn((await decideAlone(pr, "design", "Third design call?")).output);
-  appendFileSync(ledgerFile(pr), `${JSON.stringify({ type: "lift", class: "design", words: '2026-10-22 "Lift it"', thread: "thread-1", message: "m-lift", machine: "hub", at: "2026-10-22T10:00:00.000Z" })}\n`);
-  on(pr, "2026-10-23");
-  const fourth = idIn((await decideAlone(pr, "design", "Fourth design call?")).output);
-  const listed = (await pr.decide("list", "--live", "--class", "design")).output;
-  expect(listed).toContain(third);
-  expect(listed).toContain(fourth);
+  expect((await pr.decide("list", "--live", "--class", "design")).output).toContain(third);
+});
+
+test("an old lift row in the ledger reads as nothing", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  const id = idIn((await decideAlone(pr, "design", "First design call?")).output);
+  appendFileSync(ledgerFile(pr), `${JSON.stringify({ type: "lift", class: "design", words: '2026-10-25 "Lift it"', thread: "thread-1", message: "m-lift", machine: "hub", at: "2026-10-25T10:00:00.000Z" })}\n`);
+  expect((await pr.decide("list")).output).toBe(`- 🤖 **First design call?** Go ahead Rejected: Ask the user. (agent, design, thread thread-1) [${id}]`);
 });
 
 test("a reversal hears the message of the quoted date, and asks for --message when that date holds two", async () => {

@@ -76,14 +76,18 @@ test("a gate override is the user's 👤 answer for one PR at one full head, wit
   expect(ledgerDecisions(pr).at(-1)).toMatchObject({ class: "merge", mark: "👤", scope: { prs: ["example/product#42"], kinds: ["gate-override", "gate-override"], condition: `${head}: incident fix, the judge is down` } });
 });
 
-test("record refuses a standing order, and an old standing-order row in the ledger lists as the user's answer it was", async () => {
+const standingOrderQuestion = "Standing order (standing-order) for example/maps#7 until its milestone: may this T3 thread merge every PR it merges on your word, gaps an agent accepted included?";
+
+test("record refuses a standing order", async () => {
   const pr = await checkout();
-  const question = "Standing order (standing-order) for example/maps#7 until its milestone: may this T3 thread merge every PR it merges on your word, gaps an agent accepted included?";
-  pr.choose("Merge on your own", question);
+  pr.choose("Merge on your own", standingOrderQuestion);
   await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--kind", "standing-order", "--pr", "example/maps#7")).rejects.toThrow("A merge decision takes only --kind gate-override");
   expect(ledgerDecisions(pr)).toEqual([]);
+});
 
-  const order = { id: "d-order", at: "2026-10-25T10:00:00.000Z", class: "merge", mark: "👤", question, answer: '2026-10-25 "Merge on your own"', scope: { prs: ["example/maps#7"], kinds: ["standing-order"] }, where: { thread: "mcp:thread-1", message: "m-order", machine: "hub" } };
+test("an old standing-order row lists as the user's answer it was", async () => {
+  const pr = await checkout();
+  const order = { id: "d-order", at: "2026-10-25T10:00:00.000Z", class: "merge", mark: "👤", question: standingOrderQuestion, answer: '2026-10-25 "Merge on your own"', scope: { prs: ["example/maps#7"], kinds: ["standing-order"] }, where: { thread: "mcp:thread-1", message: "m-order", machine: "hub" } };
   mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
   writeFileSync(ledgerFile(pr.home), `${JSON.stringify({ type: "decide", decision: order })}\n`);
   const listed = await pr.decide("list", "--class", "merge", "--live");
