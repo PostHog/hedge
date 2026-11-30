@@ -541,7 +541,6 @@ test("while the hub is down, a round at an older commit whose decision is not re
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "drops appends");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   pr.choose("Run one more round");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).rejects.toThrow("Not recorded");
   const stranded = readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8");
@@ -765,13 +764,13 @@ test("a braked review class refuses review --agent", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
-  const round = () => pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "example/product#42", "--question", "Run another round?", "--answer", "Run it", "--rejected", "Ask the user", "--reason", "The arbiter escalated");
+  const round = () => pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "example/product#42", "--question", "Run another round?", "--answer", "Run it", "--rejected", "Ask the user", "--reason", "One more read checks the last fix.");
   for (const words of ["Stop the rounds", "No more rounds"]) {
     const id = idIn((await round()).output);
     pr.say(words);
     await pr.decide("reverse", id, "--words", `2026-10-25 "${words}"`, "--thread", "thread-1");
   }
-  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "The arbiter escalated")).rejects.toThrow("The review class is braked");
+  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "One more read checks the last fix.")).rejects.toThrow("The review class is braked");
 });
 
 test("the user's override takes a round whose agent decision never reached the ledger before its class was braked", async () => {
@@ -779,15 +778,15 @@ test("the user's override takes a round whose agent decision never reached the l
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
   const hub = hubAt(pr, "drops appends");
-  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "The arbiter escalated")).rejects.toThrow("Not recorded");
+  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "One more read checks the last fix.")).rejects.toThrow("Not recorded");
   hub.state.hub = "up";
-  const round = () => pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "example/product#42", "--question", "Run another round?", "--answer", "Run it", "--rejected", "Ask the user", "--reason", "The arbiter escalated");
+  const round = () => pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "example/product#42", "--question", "Run another round?", "--answer", "Run it", "--rejected", "Ask the user", "--reason", "One more read checks the last fix.");
   for (const words of ["Stop the rounds", "No more rounds"]) {
     const id = idIn((await round()).output);
     pr.say(words);
     await pr.decide("reverse", id, "--words", `2026-10-25 "${words}"`, "--thread", "thread-1");
   }
-  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "The arbiter escalated")).rejects.toThrow("braked");
+  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "One more read checks the last fix.")).rejects.toThrow("braked");
 
   pr.choose("Run one more round");
   const started = await pr.hedge("review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`);

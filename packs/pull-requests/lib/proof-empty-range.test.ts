@@ -11,7 +11,6 @@ async function reviewedPr() {
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHead(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   return { pr, reviewed };
 }
 
@@ -116,7 +115,6 @@ async function revertedAfterBaseRename(rewritten: (guide: string) => string) {
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHead(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await mergeBaseRename(pr);
   await pr.commit("handbook.txt", guide);
   const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
@@ -140,7 +138,6 @@ test("a final read reads a PR edit made before a clean merge of a base that rena
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHead(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.commit("guide.txt", `${guide}greet the member by name\n`);
   await pr.commit("feature.txt", "greet by name\n");
   await mergeBaseRename(pr);
@@ -157,7 +154,6 @@ test("a final read after two clean merges of a base that added the PR's new file
   await pr.commit("guide.txt", guide);
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHead(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.advanceBase("base.md", "the base moves on\n");
   await pr.advanceBase("guide.txt", guide);
   await pr.git("merge", "-q", "--no-edit", "main");

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The review ceiling alone ends the review loop
+
+- No model weighs a review round anymore. The review arbiter, the judge's
+  retry arbiter, the three extra agent reads and the `--council` flag are
+  gone, and so is the `pull-requests.freeReviews` setting.
+- Below `pull-requests.reviewCeiling` every review runs. At the ceiling, a
+  thread in mode auto or mode full runs each further read on its own reason
+  with `--agent`, and mode supervised prints the round question for the
+  user.
+- A proof record from an older engine with an arbiter's read or a judge
+  escalation still loads, prints and passes the gate.
+
 ### Page you for an urgent Slack mention
 
 - The new workflow `mention-pager` of the Slack pack pages you through

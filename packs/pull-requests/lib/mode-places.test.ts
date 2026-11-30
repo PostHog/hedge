@@ -100,7 +100,7 @@ async function showReads({ pr, threads, words }: At, ...args: string[]) {
 }
 
 const reason = "No production read access";
-const overrideRefused = "In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>', and when the review arbiter escalates, with the council's answer in --council. On a PR without a Tier line in its merge-risk callout, add the callout first";
+const overrideRefused = "In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>'. On a PR without a Tier line in its merge-risk callout, add the callout first";
 const overrideUnheard = `"run one more round" is not in a message of the user's in thread thread-1. Quote their whole answer, so a refusal such as "Do not accept the gap." never reads as an acceptance. Only their answer to a question tool in the T3 app counts`;
 const gapQuestion = ({ repository, pr }: Target) => `Accept the prod-shape gap? ${repository}#${pr}: ${reason}`;
 const decideGap = (target: Target) => `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr} --question '${gapQuestion(target)}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and the user reads it in hedge decision report, under Decisions.`;

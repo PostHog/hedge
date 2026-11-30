@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, startGateRun, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Arbiter, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, startGateRun, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf } from "./decision-cli.ts";
 import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, decidesAll, gradeOf, type Autonomy, type Grade } from "./proof-autonomy.ts";
@@ -24,7 +24,7 @@ import { reviewPrompt } from "./proof-review.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, changedFiles, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, reviewTier, tierCeiling, tierLenses, topLevel, type ReviewTier } from "./proof-checkout.ts";
-import { arbiterOf, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { armOf, pathOf, readTriage, treatedBudget, triageSetting, type TriageSetting } from "./proof-triage.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
@@ -52,23 +52,18 @@ type Subcommand = {
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
 };
 
-const overrideHelp = `--override takes the user's answer to the question that review-start prints when the arbiter escalates or gives no
-verdict. At the review budget hedge asks nothing. In mode auto or full (hedge mode show), --agent runs up to 3 more
-reads past the budget, and after them each further read that the review arbiter lets run. In mode supervised only the
-user's --override runs another review or final read past the budget,
-except a final read of a HEAD whose commits since the last read are only clean base merges and quiet commits past what
-the gate carries and change files of the PR. Ask it with your question tool, with the options "Run one more round" and "Stop
-here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
+const overrideHelp = `In mode auto or full (hedge mode show), --agent runs each review or final read past the review ceiling. In
+mode supervised only the user's --override runs another review or final read past it, except a final read of a HEAD
+whose commits since the last read are only clean base merges and quiet commits past what the gate carries and change
+files of the PR. At the ceiling hedge proof prints the question: ask it with your question tool, with the options "Run
+one more round" and "Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
 answer lands in the decision ledger as a 👤 review decision; one answer records one decision and starts one round.
---agent takes your own reason for a round that the arbiter escalates, or, in mode auto or full, for a read past the review
-budget: 3 run on your reason alone, and each one after them runs only when the arbiter answers CONTINUE. In mode full,
-when the arbiter escalates such a read, ask the council skill instead of the user, and pass its scores and answer with
---council beside --agent; mode full refuses --override, since it asks the user nothing. It lands in the ledger as a 🤖 review decision, refused on a PR whose merge-risk callout has no Tier line at HEAD.
-In mode auto or full, an escalation tells you to decide the round with --agent, one-way doors and
-critical PRs included, unless the PR is ungraded. --standing is its old name. The round keeps the decision and the arbiter's verdict. List decisions with hedge decision list.
+--agent takes your own reason for a read past the ceiling in mode auto or full; mode full refuses --override, since it
+asks the user nothing. It lands in the ledger as a 🤖 review decision, refused on a PR whose merge-risk callout has no
+Tier line at HEAD. --standing is its old name. The round keeps the decision. List decisions with hedge decision list.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
 ledger is dropped when the next round starts: its decision never counted. It stays reserved while the hub is down or
@@ -82,20 +77,17 @@ its lock already held. A command that finds another hedge proof command at work 
 process and lock file; wait for it to end, then run the command again, or, on a panel, run hedge proof review --wait,
 which waits for it. A round is taken over when its command is gone, when its process id now names a process that
 started later, or when its lock file stays empty for a minute. A new review reads the reviews and reserves its round
-under the lock of the PR's reviews directory, which is taken over by the same rule, and runs git, GitHub, and the
-arbiter outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
-The settings pull-requests.freeReviews and pull-requests.reviewCeiling set how many reviews run before the arbiter weighs
-one more and where the loop stops: the panel rounds and the final reads of the review phase count together, and the
+under the lock of the PR's reviews directory, which is taken over by the same rule, and runs git and GitHub outside
+it; when another review starts or ends meanwhile, it stops and asks you to run it again.
+The setting pull-requests.reviewCeiling sets where the loop stops: the panel rounds and the final reads of the review phase count together, and the
 final reads of the babysit phase count apart. Only a review that leads to fixes counts: a finished review
 counts when the gate asks for an answer to one of its findings, so one with only minor and nit findings spends nothing,
 and an unfinished one counts. The default budget is the panel, the fixes read, and the last read. On a PR of the Read
 tier the ceiling is two reviews that count: its one read and one final read of its fixes. At the ceiling no review or
-final read runs without the user's --override, or, on end, the agent's --agent: one of its 3 reads past the budget, and
-after them a read the arbiter lets run. A production fix of the PR after the last read is then reverted, and the finding
+final read runs without the user's --override, or, on end, the agent's --agent. A production fix of the PR after the last read is then reverted, and the finding
 it fixed is listed under Known issues; the gate carries the revert. One final read still runs at the ceiling: of a
 HEAD whose commits since the last read are only clean base merges and quiet commits, past what the gate carries, that change files of the PR. Below
-the ceiling, and on end past it, --agent still reads a carried HEAD. The arbiter is the lookup model of your AI plan;
-HEDGE_REVIEW_ARBITER replaces its command.`;
+the ceiling, and on end past it, --agent still reads a carried HEAD.`;
 
 const subcommands: Record<string, Subcommand> = {
   path: {
@@ -267,7 +259,7 @@ with the merge time and the time it was saved.`,
     },
   },
   review: {
-    usage: "review [--lens <name>[:same|:other]]... [--knowledge <lens>=<file>]... [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--single] [--override <dated quote> [--thread <id>] | --agent <reason> [--council <answer>]] | review --wait [--round <number|final>]",
+    usage: "review [--lens <name>[:same|:other]]... [--knowledge <lens>=<file>]... [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--single] [--override <dated quote> [--thread <id>] | --agent <reason>] | review --wait [--round <number|final>]",
     summary: `Without --lens, --scope full runs the panel of the PR's review tier, which hedge picks from the merge-risk grade
 of the PR description and the authored production lines of the diff: lines outside tests, docs, lockfiles, and
 generated files. Read: grade low or no grade, and under 50 authored lines; one combined Correctness and Risk lens on the
@@ -324,7 +316,7 @@ lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed
 hedge proof command works on the round.
 ${overrideHelp}`,
     examples: ["hedge proof review", "hedge proof review --lens security", "hedge proof review --scope final --base 1a2b3c4", "hedge proof review --lens team-billing --knowledge team-billing=perspective.md", "hedge proof review --wait"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--council", "--standing", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
+    options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--standing", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
     run: async (parsed, identity, context) => {
       if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       if (await panelRequested(parsed, identity(), context)) return runPanel(parsed, identity(), context);
@@ -516,7 +508,7 @@ callout passes it. A failed question or a high quality finding fails the
 gate; medium and low findings are listed. The verdict is cached per set of inputs, and a later run asks an unavailable
 judge again. Each run saves its proof summary for its commit, with the PR's head, base and base SHA on GitHub, the tier,
 --landed, and a fingerprint of the PR's proof files, the standing rules and the ledger decisions that cover the PR.
-hedge decision report prints that summary only while all of them still match. From the third failing verdict on a PR, the arbiter may escalate to the user. Once the judge failed as often
+hedge decision report prints that summary only while all of them still match. Once the judge failed as often
 as pull-requests.reviewCeiling allows on a PR, the gate runs it no more and says the judge budget is spent. Then no judge checks the
 condition of an accepted gap, so while one rests on a condition the gate names it, passes no judge gap, and says
 how to end it: void a decision and decide it again without a condition, or have the user raise the ceiling for a
@@ -639,7 +631,7 @@ change the judge. Exit 1 when no case was scored.`,
     run: async ({ options, lists }, _, context) => runEval(options, lists, context),
   },
   "review-start": {
-    usage: "review-start [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--override <dated quote> [--thread <id>] | --agent <reason> [--council <answer>]]",
+    usage: "review-start [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--override <dated quote> [--thread <id>] | --agent <reason>]",
     summary: `Reserve a review round before you dispatch its reviewers. Round 1 is --scope full and takes no --base. A later
 round is --scope fixes, and a final read is --scope final; both take --base with the commit of the latest finished
 review. The printed id names the round for review-finish and respond. A final read of a HEAD that the gate carries
@@ -653,7 +645,7 @@ holds the findings of the read off that history until you answer them with respo
 review-start refuse a checkout whose HEAD is neither the PR's head on GitHub nor a commit on top of it.
 ${overrideHelp}`,
     examples: ["hedge proof review-start --scope full", "hedge proof review-start --scope fixes --base 1a2b3c4", "hedge proof review-start --scope final --base 1a2b3c4"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--council", "--standing"],
+    options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--standing"],
     run: async ({ options }, identity, context) => {
       const head = identity();
       requireCheckoutOfPull(options, head, context.run);
@@ -1135,19 +1127,14 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ arbiter: Arbiter; autonomy: () => Autonomy; councilDecides: () => boolean; council?: string; limits: { free: number; ceiling: number }; decision?: Decision }> {
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ autonomy: () => Autonomy; limits: { ceiling: number }; decision?: Decision }> {
   const autonomy = () => autonomyOf(context.env, () => gradeAt(head, context), "review", undefined, head.repository);
-  const full = () => configuredMode(context.env, head.repository).mode === "full";
-  const councilDecides = () => full() && autonomy() === "end";
-  const council = options.get("--council");
-  const rest = { arbiter: arbiterOf(context), autonomy, councilDecides, ...council === undefined ? {} : { council }, limits: { free: numberSetting("pull-requests.freeReviews", context.env), ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
+  const rest = { autonomy, limits: { ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
   if (words !== undefined && reason !== undefined) throw new Error("Pass --override with the user's answer or --agent with your reason, not both");
-  if (council !== undefined && (reason === undefined || !council.trim())) throw new Error("--council takes the council's scores and answer, beside --agent with your reason");
-  if (council !== undefined && !councilDecides()) throw new Error("--council counts only in mode full (hedge mode show), where the council decides a read the review arbiter escalates");
-  if (words !== undefined && full()) throw new Error("In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>', and when the review arbiter escalates, with the council's answer in --council. On a PR without a Tier line in its merge-risk callout, add the callout first");
+  if (words !== undefined && configuredMode(context.env, head.repository).mode === "full") throw new Error("In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>'. On a PR without a Tier line in its merge-risk callout, add the callout first");
   if (words === undefined && reason === undefined) return rest;
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;
@@ -1155,7 +1142,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const ledger = ledgerOf(context);
   const decision = words !== undefined
     ? await hearUser({ ...ask, mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, lead, [runOption, stopOption], "Stop the review loop") }, context, ledger)
-    : await decideAlone({ ...ask, question: `Run another review round of ${refText(head)} at ${short(head.commit)}?`, answer: `Run it: ${reason}${council === undefined ? "" : ` Council: ${council}`}`, rejected: "Ask the user", reason: reason!, thread: options.get("--thread") }, context, ledger);
+    : await decideAlone({ ...ask, question: `Run another review round of ${refText(head)} at ${short(head.commit)}?`, answer: `Run it: ${reason}`, rejected: "Ask the user", reason: reason!, thread: options.get("--thread") }, context, ledger);
   return { ...rest, decision };
 }
 
