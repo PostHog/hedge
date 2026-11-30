@@ -255,12 +255,15 @@ check_launch_agents() {
 
 check_installed_tools() {
   home=$1
-  note "get.sh installed into ~/.local/bin: $(ls "$home/.local/bin" 2>/dev/null | tr '\n' ' ')"
-  note "get.sh installed into ~/.bun/bin: $(ls "$home/.bun/bin" 2>/dev/null | tr '\n' ' ')"
-  note "~/.zprofile: $(cat "$home/.zprofile" 2>/dev/null || echo none)"
+  for dir in .local/bin .bun/bin; do
+    names=
+    for file in "$home/$dir"/*; do [ -e "$file" ] && names="$names ${file##*/}"; done
+    note "get.sh installed into ~/$dir:${names:- nothing}"
+  done
+  note "the PATH line in ~/.zprofile: $(cat "$home/.zprofile" 2>/dev/null || echo none)"
   pinned=$(sed -n 's/^gh_mac_version=//p' "$work/get.sh")
   gh_line=$(in_home "$home" "$home/.local/bin/gh" --version 2>&1 | head -n 1 || true)
-  note "~/.local/bin/gh --version: ${gh_line:-nothing}"
+  note "the installed gh says: ${gh_line:-nothing}"
   case "$gh_line" in
     "gh version $pinned "*) pass "gh install" "get.sh installed gh $pinned from the release into ~/.local/bin, and setup's signed-out stop came from it" ;;
     *) fail "gh install" "expected gh $pinned in ~/.local/bin, got: ${gh_line:-no gh}" ;;
