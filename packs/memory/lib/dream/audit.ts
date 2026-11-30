@@ -177,14 +177,16 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
   const failedAt = new Date(io.now()).toISOString();
   const retried = new Set<string>();
   const chosen: PendingNote[] = [];
+  const deleted = new Set<string>();
   for (const note of list) {
     if (chosen.length >= io.limit) break;
     try {
       if (await stillWritten(git, note)) chosen.push(note);
-      else done.add(note.path);
+      else deleted.add(note.path);
     } catch (error) {
       failed.push(`${note.path}: ${failureOf(error)}`);
       retried.add(note.path);
+      break;
     }
   }
   let next = 0;
@@ -209,10 +211,11 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
       }
     }
   }));
-  const pending = list.filter((note) => !done.has(note.path)).map((note) => retried.has(note.path) ? { ...note, waitingSince: failedAt } : note);
-  const tally = { fresh: list.filter((note) => freshPaths.has(note.path)).length, carried: list.filter((note) => !freshPaths.has(note.path)).length, left: pending.length };
+  const alive = list.filter((note) => !deleted.has(note.path));
+  const pending = alive.filter((note) => !done.has(note.path)).map((note) => retried.has(note.path) ? { ...note, waitingSince: failedAt } : note);
+  const tally = { fresh: alive.filter((note) => freshPaths.has(note.path)).length, carried: alive.filter((note) => !freshPaths.has(note.path)).length, left: pending.length };
   writeFileSync(statePath, JSON.stringify({ audited: head, pending }), { mode: 0o600 });
   writeFileSync(join(run, "audit.md"), report(run, since, tally, results, failed, recheck(state, checkout, io.now())), { mode: 0o600 });
-  io.say(`Hedge dream: audited ${results.length} of ${list.length} notes waiting for a check. Audit: ${join(run, "audit.md")}`);
+  io.say(`Hedge dream: audited ${results.length} of ${alive.length} notes waiting for a check. Audit: ${join(run, "audit.md")}`);
   return run;
 }
