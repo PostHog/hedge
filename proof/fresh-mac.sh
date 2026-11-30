@@ -27,11 +27,12 @@ die() { printf 'proof: %s\n' "$*" >&2; exit 2; }
 [ "$uid" -ne 0 ] || die "run this as the logged-in user, without sudo."
 [ -n "$source_engine" ] || die "set HEDGE_PROOF_ENGINE to a Git repo of the engine."
 for tool in curl git shasum ditto launchctl; do command -v "$tool" >/dev/null 2>&1 || die "$tool is missing."; done
+hedge_labels() { launchctl print "$domain" 2>/dev/null | sed '/disabled services = {/,/^[[:space:]]*}/d' | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true; }
 launchctl print "$domain" >/dev/null 2>&1 || die "launchd has no GUI domain $domain, so no LaunchAgent can load. Run this in a logged-in GUI session."
 commit=$(git -c safe.directory='*' -C "$source_engine" rev-parse HEAD)
 expected=${HEDGE_PROOF_COMMIT:-$commit}
 [ "$commit" = "$expected" ] || die "HEDGE_PROOF_ENGINE is at $commit, not at HEDGE_PROOF_COMMIT $expected."
-taken=$(launchctl print "$domain" 2>/dev/null | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true)
+taken=$(hedge_labels)
 [ -z "$taken" ] || die "launchd runs Hedge jobs already ($(printf '%s' "$taken" | tr '\n' ' ')), so the proof could not tell its own jobs apart. Run it on a Mac without Hedge."
 runner_gh=$(command -v gh || true)
 
@@ -84,7 +85,7 @@ cleanup() {
   [ ! -s "$fails" ] || failure_report
   say "Cleanup"
   release_launchd
-  if [ -n "$(launchctl print "$domain" 2>/dev/null | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u)" ]; then
+  if [ -n "$(hedge_labels)" ]; then
     note "launchd still runs a Hedge job, so the proof keeps $work"
     [ "$code" -ne 0 ] || code=1
   else

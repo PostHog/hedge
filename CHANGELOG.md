@@ -29,6 +29,16 @@
 - `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
   is nothing to adopt.
 
+### `impact` starts your request when you set no goals
+
+- The pinned `impact` skill starts work you asked for when your
+  instructions name no goals source. It says once that no goals are set
+  and how to turn the checks on, and it parks or asks nothing for that
+  reason. Work the agent thought of still runs **Worth** and **Start**,
+  and work on your focus list still starts on a report or a count.
+- A profile still pinned to the previous default of agent-skills follows
+  the new pin.
+
 ### The thread you write in conducts a map
 
 - The pinned `build` skill conducts a map itself, in the thread you wrote

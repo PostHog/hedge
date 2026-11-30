@@ -140,7 +140,8 @@ manages that home as the account's own.
 6. It checks that each LaunchAgent Hedge wrote is loaded in `gui/<uid>`,
    that a fresh `/bin/zsh -lc` without the installer's `PATH` runs
    `~/.local/bin/hedge`, and that launchd runs one Hedge job on
-   `launchctl kickstart` and the job writes its log, the marker.
+   `launchctl kickstart` and the job writes its log, the marker. Then it
+   runs that job's launcher with the proof's home, which must exit 0.
 7. It runs the one-liner a third time. It must exit 2 with only sign-ins
    open and leave the managed files and LaunchAgents as they were. Then it
    checks the LaunchAgents and the marker again.
@@ -163,4 +164,5 @@ Everything but GitHub and T3 Code: get.sh's downloads, the Claude Code and
 Codex installs, launchd, and the login shell. The runner's own `gh` stays
 signed out up to the sign-in stop. A launchd job runs with the runner
 user's real `HOME`, not the proof's home, so the marker shows that launchd
-started Hedge's job, not what the job did.
+started Hedge's job, not what the job did. The launcher run with the
+proof's home shows what the job does.

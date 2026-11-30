@@ -50,7 +50,7 @@ describe("get.sh on macOS", () => {
     expect(result.calls).not.toMatch(/^curl /m);
   });
 
-  onLinuxHost("with the preview switch at 1, takes the flags for hedge setup", () => {
+  onLinuxHost("with the preview switch at 1, takes flags for hedge after -- besides --dry-run", () => {
     const box = previewBox();
     const result = getSh(box, ["--ref", "v0.1.0", "--", "--non-interactive", "--dry-run"], preview);
     expect(result.output).not.toContain("takes only --dry-run");
@@ -98,8 +98,8 @@ esac`);
     expect(result.code).toBe(0);
     expect(result.output).toBe(
       [
-        "Hedge: stopped and turned off the launchd job com.fleet.mcphub of an earlier Fleet or Hedge, and kept its files.",
-        "Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet or Hedge, and kept its files.",
+        "Hedge: stopped and turned off the launchd job com.fleet.mcphub of an earlier Fleet, and kept its files.",
+        "Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.",
         "Hedge: Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start",
         "",
       ].join("\n"),
@@ -117,7 +117,7 @@ esac`);
     expect(result.code).toBe(0);
     expect(result.output).toBe(
       [
-        ...["com.fleet.mcphub", "dev.fleet.nightly"].map((label) => `Hedge: This is a preview, so Hedge did not stop or turn off the launchd job ${label} of an earlier Fleet or Hedge. Without --dry-run, get.sh stops it and turns it off.`),
+        ...["com.fleet.mcphub", "dev.fleet.nightly"].map((label) => `Hedge: This is a preview, so Hedge did not stop or turn off the launchd job ${label} of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off.`),
         "Hedge: Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start",
         "",
       ].join("\n"),
@@ -156,10 +156,10 @@ esac`);
     const uid = result.output.match(/gui\/(\d+)\//)?.[1];
     expect(result.output).toBe(
       [
-        `Hedge: the launchd job com.fleet.mcphub of an earlier Fleet or Hedge still runs. Stop it with: launchctl bootout gui/${uid}/com.fleet.mcphub`,
-        `Hedge: launchd still has the job com.fleet.mcphub of an earlier Fleet or Hedge turned on, so it starts again at the next login. Turn it off with: launchctl disable gui/${uid}/com.fleet.mcphub`,
-        `Hedge: launchd still has the job dev.fleet.nightly of an earlier Fleet or Hedge turned on, so it starts again at the next login. Turn it off with: launchctl disable gui/${uid}/dev.fleet.nightly`,
-        "Hedge: these launchd jobs of an earlier Fleet or Hedge are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run get.sh again.",
+        `Hedge: the launchd job com.fleet.mcphub of an earlier Fleet still runs. Stop it with: launchctl bootout gui/${uid}/com.fleet.mcphub`,
+        `Hedge: launchd still has the job com.fleet.mcphub of an earlier Fleet turned on, so it starts again at the next login. Turn it off with: launchctl disable gui/${uid}/com.fleet.mcphub`,
+        `Hedge: launchd still has the job dev.fleet.nightly of an earlier Fleet turned on, so it starts again at the next login. Turn it off with: launchctl disable gui/${uid}/dev.fleet.nightly`,
+        "Hedge: these launchd jobs of an earlier Fleet are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run get.sh again.",
         "",
       ].join("\n"),
     );
@@ -172,16 +172,16 @@ esac`);
     const result = getSh(box, []);
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("stopped and turned off");
-    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet or Hedge are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run get.sh again.\n");
+    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run get.sh again.\n");
   });
 
-  onLinuxHost("says so and exits 1 when a job of an earlier Fleet or Hedge does not stop", () => {
+  onLinuxHost("says so and exits 1 when a job of an earlier Fleet does not stop", () => {
     const box = sandbox("Darwin");
     earlierJobs(box, { keepRunning: ["dev.fleet.nightly"] });
     const result = getSh(box, []);
     expect(result.code).toBe(1);
-    expect(result.output).toContain("Hedge: the launchd job dev.fleet.nightly of an earlier Fleet or Hedge still runs. Stop it with: launchctl bootout gui/");
-    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet or Hedge are not off yet: dev.fleet.nightly. Run the commands above, then run get.sh again.\n");
+    expect(result.output).toContain("Hedge: the launchd job dev.fleet.nightly of an earlier Fleet still runs. Stop it with: launchctl bootout gui/");
+    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: dev.fleet.nightly. Run the commands above, then run get.sh again.\n");
   });
 
   onLinuxHost("without the preview switch, leaves a Mac that runs only the current Hedge's jobs as it is, and stops", () => {
@@ -202,7 +202,7 @@ esac`);
     const jobs = earlierJobs(box);
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
     expect(result.code).toBe(0);
-    expect(result.output).toContain("Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet or Hedge, and kept its files.");
+    expect(result.output).toContain("Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.");
     expect(result.output).not.toContain("dev.hedge.update");
     expect(jobs.login()).toEqual(["com.apple.other", "dev.hedge.update"]);
   });
