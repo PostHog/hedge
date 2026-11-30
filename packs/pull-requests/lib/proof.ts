@@ -188,13 +188,14 @@ async function reviewsSpent(reviews: string, phase: FinalReadPhase, spending: Sp
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
 
-const reserveWeighed = <T>(reviews: string, lockBudget: LockBudget, snapshot: () => Promise<T>, permit: (weighed: T) => Promise<Permitted>, reserveIt: (weighed: T, permitted: Permitted) => Promise<Reserved>) =>
-  lockBudget(reviews, async () => {
-    const weighed = await snapshot();
-    const permitted = await permit(weighed);
+async function reserveWeighed<T>(reviews: string, lockBudget: LockBudget, snapshot: () => Promise<T>, permit: (weighed: T) => Promise<Permitted>, reserveIt: (weighed: T, permitted: Permitted) => Promise<Reserved>) {
+  const weighed = await lockBudget(reviews, snapshot);
+  const permitted = await permit(weighed);
+  return lockBudget(reviews, async () => {
     if (budgetState(await snapshot()) !== budgetState(weighed)) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     return reserveIt(weighed, permitted);
   });
+}
 
 const weighAgain = "Run this command again to weigh it anew";
 

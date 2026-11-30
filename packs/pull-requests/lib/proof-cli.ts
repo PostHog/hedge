@@ -74,9 +74,9 @@ first when its review-start ended before it did. Commands on one round take turn
 its lock already held. A command that finds another hedge proof command at work on the round stops and names its
 process and lock file; wait for it to end, then run the command again, or, on a panel, run hedge proof review --wait,
 which waits for it. A round is taken over when its command is gone, when its process id now names a process that
-started later, or when its lock file stays empty for a minute. A new review reads the reviews, weighs the budget with
-its git and GitHub reads, and reserves its round under one hold of the lock of the PR's reviews directory, which is
-taken over by the same rule.
+started later, or when its lock file stays empty for a minute. A new review reads the reviews and reserves its round
+under the lock of the PR's reviews directory, which is taken over by the same rule, and runs its git and GitHub reads
+outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
 The setting pull-requests.reviewCeiling sets where the loop stops: the panel rounds and the final reads of the review phase count together, and the
 final reads of the babysit phase count apart. Only a review that leads to fixes counts: a finished review
 counts when the gate asks for an answer to one of its findings, so one with only minor and nit findings spends nothing,

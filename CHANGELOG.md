@@ -21,8 +21,8 @@
 - Below `pull-requests.reviewCeiling` every review runs. At the ceiling, a
   thread in mode auto or mode full runs each further read on its own reason
   with `--agent`, and mode supervised prints the round question for the
-  user. A PR with no Tier line in its merge-risk callout is told to add one
-  first, and the user is not asked.
+  user. In mode auto or full, a PR with no Tier line in its merge-risk
+  callout is told to add one first, and the user is not asked.
 - A proof record from an older engine with an arbiter's read or a judge
   escalation still loads, prints and passes the gate. `hedge lessons` no
   longer lists an arbiter's escalation from an old round record; the receipt
