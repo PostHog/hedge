@@ -492,9 +492,11 @@ const renewedUntil = "2099-01-01T00:00:00.000Z";
 
 const sshLostExit = 255;
 
-export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" };
+export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no"; sudo?: boolean };
 
 const preflightLine = ["sh", "-c", preflightScript].map(quote).join(" ");
+
+export const lingerFile = (home: string, host: string) => join(home, "target-state", host, "lingering");
 
 function targetBin(home: string, host: string, target: Target) {
   const bin = join(home, "target-bin", host);
@@ -510,7 +512,10 @@ function targetBin(home: string, host: string, target: Target) {
   if (state === "none") return bin;
   const manager = target.manager ?? true ? "echo HOME=$HOME" : 'echo "Failed to connect to bus: No medium found" >&2\nexit 1';
   write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);
-  write("loginctl", `[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\necho ${target.linger ?? "yes"}`);
+  const lingered = lingerFile(home, host);
+  mkdirSync(dirname(lingered), { recursive: true });
+  write("sudo", target.sudo ? '[ "$1" != -n ] || shift\nexec "$@"' : 'echo "sudo: a password is required" >&2\nexit 1');
+  write("loginctl", `[ "$1 $2" != "enable-linger ${user}" ] || { ${Bun.which("touch")} ${quote(lingered)}; exit 0; }\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n[ ! -f ${quote(lingered)} ] || { echo yes; exit 0; }\necho ${target.linger ?? "yes"}`);
   return bin;
 }
 

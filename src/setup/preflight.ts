@@ -16,11 +16,12 @@ export const preflightScript = [
   `for t in ${neededTools.join(" ")}; do command -v "$t" >/dev/null 2>&1 || printf 'missing=%s\\n' "$t"; done;`,
   `printf 'systemd=%s\\n' "$(systemctl is-system-running 2>/dev/null)";`,
   `${userBus} systemctl --user show-environment >/dev/null 2>&1 && echo manager=yes;`,
+  `printf 'linger=%s\\n' "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)";`,
   `[ ! -d "${boxProfile}/.git" ] || printf 'profile=%s\\n' "$(git -C "${boxProfile}" config --get remote.origin.url)";`,
   "exit 0",
 ].join(" ");
 
-type Facts = { system: string; arch?: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; profile?: string };
+type Facts = { system: string; arch?: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; profile?: string };
 
 export class RefusedTarget extends Error {}
 
@@ -57,6 +58,7 @@ function factsFrom(stdout: string): Facts {
     missing: lines.filter(([name]) => name === "missing").map(([, value]) => value),
     systemd: one("systemd"),
     manager: one("manager") === "yes",
+    linger: one("linger"),
     profile: one("profile"),
   };
 }
@@ -76,6 +78,7 @@ function sessionRefusal(host: string, facts: Facts): string | undefined {
   if (facts.uid === "0") return `Hedge logs in to ${host} as root, and Hedge runs as a person's own user. Give ${host} an SSH name that logs in as your user.`;
   if (facts.missing.length) return `${host} has no ${and(facts.missing)}, which Hedge needs to install. Install ${facts.missing.length === 1 ? "it" : "them"} on ${host}.`;
   if (!bootedStates.includes(facts.systemd ?? "")) return `${host} does not run systemd, which T3 Code needs to run as a service there.`;
+  if (!facts.manager && facts.linger !== "yes") return `systemd's user manager for ${user} on ${host} does not answer over SSH, and lingering is off there. Run on ${host}: sudo loginctl enable-linger ${user}. When the manager still does not answer, install your system's systemd user-session support on ${host}.`;
   if (!facts.manager) return `systemd's user manager for ${user} on ${host} does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on ${host}.`;
   return undefined;
 }

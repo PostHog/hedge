@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
-import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
+import { neededTools } from "./preflight.ts";
+import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, lingerFile, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -67,11 +68,21 @@ describe("hedge devbox add checks the machine before it registers it", () => {
   test("a machine without lingering is added, and Hedge leaves lingering to hedge apply there", async () => {
     const home = await setUp();
 
-    const result = await add(home, { linger: "no" });
+    const result = await add(home, { linger: "no", sudo: true });
 
     expect(result.code).toBe(0);
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
-    expect(result.box.calls.map((call) => call.command.join(" ")).filter((line) => line.includes("sudo"))).toEqual([]);
+    expect(existsSync(lingerFile(home, "node-2"))).toBe(false);
+  });
+
+  test.each(neededTools)("a machine without %s is refused, and nothing is registered", async (tool) => {
+    const home = await setUp();
+
+    const result = await add(home, { missing: [tool] });
+
+    expect(result.code).toBe(1);
+    expect(result.output.split("\n").at(-1)).toBe(`hedge: node-2 has no ${tool}, which Hedge needs to install. Install it on node-2. Then run hedge devbox add node-2 again.`);
+    await expectNothingRegistered(home);
   });
 
   test.each<[string, Target, string]>([
@@ -83,7 +94,8 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     ["a machine without the tools the install needs", { missing: ["sha256sum", "python3"] }, "hedge: node-2 has no sha256sum or python3, which Hedge needs to install. Install them on node-2. Then run hedge devbox add node-2 again."],
     ["a machine without systemd", { systemd: "none" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge devbox add node-2 again."],
     ["a machine whose systemd did not boot", { systemd: "offline" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge devbox add node-2 again."],
-    ["a machine whose user manager does not answer", { manager: false }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
+    ["a machine whose user manager does not answer although lingering is on", { manager: false }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
+    ["a machine whose user manager does not answer over SSH with lingering off", { manager: false, linger: "no" }, "hedge: systemd's user manager for nora on node-2 does not answer over SSH, and lingering is off there. Run on node-2: sudo loginctl enable-linger nora. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
   ])("%s is refused, and nothing is registered", async (_, target, line) => {
     const home = await setUp();
 
