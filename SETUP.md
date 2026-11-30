@@ -225,10 +225,12 @@ It installs agent rules, skills, and workflows on your hub and your nodes. A
 request for every fix. A **pack** is a set of workflows that you turn on as
 a whole. Your answers go to your **profile**, a private GitHub repo named
 `<login>-hedge`, so every box you add gets the same setup. Setup proposes the
-name, and you can type another. A team pack can keep its members' profiles in
-the team's GitHub org instead, as `<login>-hedge`, so teammates can
-read each other's setup. A profile from before keeps its name, such as
-`hedge-profile` or `hedge-profile-<login>`.
+name, and you can type another. When a team pack keeps its members' profiles
+in the team's GitHub org, setup asks where the profile goes before it makes
+one: in the org, as `<login>-hedge`, where teammates and their agents can read
+it, or in the person's own account. The org is recommended, but an org member
+often cannot delete or move a repo there. A profile from before keeps its
+name and its place, such as `hedge-profile` or `hedge-profile-<login>`.
 
 ## 4. The hub and the nodes
 
@@ -525,6 +527,13 @@ Every command in this step runs on the hub over SSH. Wait until
 
    - **A line `--set <pack.key>=<value>   <question>`.** Ask the question with
      your question tool, then add `--set <pack.key>=<answer>` to the command.
+     When the line shows `<a|b>`, the answer is one of those words. When it
+     ends with `Optional: --set <pack.key>= skips it.`, offer a skip as an
+     option, and add `--set <pack.key>=` when the person takes it.
+   - **The line `--set base.profileOwner=<org|own>`.** It asks where the
+     profile repo goes. Offer `org` first, as recommended: teammates and their
+     agents can read the profile there, but the person may not be allowed to
+     delete or move it. `own` keeps it in their own GitHub account.
    - **A line `Needs you: <sign-in>`, then `In a terminal, run: <command>`.**
      Say what it is for. When the pack's setup note says how to give the
      command its secrets, such as `hedge slack-trigger setup` in the Slack

@@ -147,7 +147,7 @@ async function runSetup(args: string[], options: CliOptions) {
   const fail = options.fail ?? options.print;
   const recorded: CliOptions = { ...options, print: (line) => (record.print(line), options.print(line)), fail: (line) => (record.print(line), fail(line)) };
   try {
-    return await setup(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, ...(options.env ? { env: options.env } : {}), terminal: record.terminal, apply: (dir, skip) => applyProfile(dir, recorded, skip), doctor: (dir) => reconcile("doctor", ["--profile", dir], recorded), ...options.setup });
+    return await setup(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, ...(options.env ? { env: options.env } : {}), terminal: record.terminal, apply: (dir, skip) => applyProfile(dir, recorded, skip), sign: (plan) => signCommits(plan, recorded), doctor: (dir) => reconcile("doctor", ["--profile", dir], recorded), ...options.setup });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     record.failed(error.message);
@@ -155,6 +155,12 @@ async function runSetup(args: string[], options: CliOptions) {
     fail("Stuck? Run hedge triage. It shows a report of this setup that you can send to the Hedge maintainer.");
     return 1;
   }
+}
+
+async function signCommits(plan: Plan, options: CliOptions) {
+  const identity = (options.adapters ?? engineAdapters)().find((adapter) => adapter.name === "identity");
+  const result = await identity?.apply(plan, { home: options.home, dryRun: false, adopt: [] });
+  printFindings(result?.findings ?? [], options.print);
 }
 
 async function triage(args: string[], options: CliOptions) {

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Setup asks where a team profile goes, and signs its first commit
+
+- When a team pack keeps profiles in its GitHub org and no profile exists
+  yet, setup asks where the profile goes: in the org, recommended, or in
+  your own account. `hedge setup --chat` and `--non-interactive` list it as
+  `--set base.profileOwner=<org|own>` and create nothing until it is
+  answered. A name you type for a profile in your account now wins.
+- Setup no longer reuses a profile name that GitHub redirects to a renamed
+  repo. It makes a new profile under that name.
+- The note on how to move a personal profile to the org prints only until
+  you set `base.profileOwner`, and it says how to stop it.
+- Setup puts Hedge's Git commit signer in place before its first profile
+  commit, so a `~/.gitconfig` that signs with a key only an SSH agent holds
+  no longer fails it.
+- `hedge setup --chat` lists an optional setting that setup asks, such as a
+  Slack member ID, as a question. `--set <pack.key>=` skips it.
+
 ### Page you for an urgent Slack mention
 
 - The new workflow `mention-pager` of the Slack pack pages you through

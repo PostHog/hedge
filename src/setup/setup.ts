@@ -1,18 +1,18 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
-import type { AvailableSource, FetchedSource, MachineFile, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
+import type { AvailableSource, FetchedSource, MachineFile, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, profileForBox, type DevboxContext } from "./devbox.ts";
 import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileStep, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -29,6 +29,7 @@ export type SetupOptions = {
   apply?: (profileDir: string, skip?: string[]) => Promise<number>;
   /** Runs hedge doctor with this profile and prints its report. */
   doctor?: (profileDir: string) => Promise<number>;
+  sign?: (plan: Plan) => Promise<void>;
   /** This machine's IANA time zone, which picks a setting's time-zone default. */
   timeZone?: string;
   /** The environment the standalone check reads, and that tells a Coder workspace apart. */
@@ -126,7 +127,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
   };
-  const profile = profileStep({
+  const profile = () => profileSteps({
     terminal,
     machine: box,
     home: options.home,
@@ -135,6 +136,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     draft: progress.draft,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
+    answer: context.answer,
+    sign: async () => options.sign?.(planFor(context, machine).plan),
     async saved(dir) {
       machine.profileDir = dir;
       await remember();
@@ -205,7 +208,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
-  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [profile, ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
   try {
     const result = await runSteps(steps, {
@@ -223,7 +226,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         await remember();
       },
     });
-    if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered), 2;
+    if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered, catalog.packs.flatMap((pack) => pack.manifest.settings ?? [])), 2;
     const { plan } = planFor(context, machine);
     const summary = {
       role: machine.role,
@@ -376,11 +379,18 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
   return catalog;
 }
 
-function printNeeds(terminal: Terminal, steps: Step[], open: string[]) {
+function printNeeds(terminal: Terminal, steps: Step[], open: string[], settings: PackSetting[]) {
   terminal.print("");
   terminal.print("hedge setup --non-interactive needs these answers and sign-ins. Add the answers to the command and run it again:");
   for (const step of steps.filter((item) => open.includes(item.id))) {
-    if (step.kind === "question") terminal.print(`  --set ${step.id.replace(/^setting:/, "")}=<value>   ${step.title}`);
+    if (step.kind === "question") terminal.print(`  ${setFlag(step, settings)}`);
     else terminal.print(`  ${step.title}: do it once in a terminal, then run hedge setup again`);
   }
+}
+
+function setFlag(step: Step, settings: PackSetting[]) {
+  const key = step.id.replace(/^setting:/, "");
+  const setting = settings.find((item) => item.key === key);
+  const value = setting?.type === "choice" && setting.choices?.length ? setting.choices.map((choice) => String(choice.value)).join("|") : "value";
+  return `--set ${key}=<${value}>   ${step.title}${setting && skippable(setting) ? ` Optional: --set ${key}= skips it.` : ""}`;
 }

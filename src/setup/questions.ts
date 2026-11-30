@@ -146,6 +146,7 @@ export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs"> 
       const setting = settings.find((item) => item.key === key);
       if (!setting && later(key)) return [];
       if (!setting) throw new FlagError(`--set ${key}: no pack has this setting`);
+      if (skipped(setting, raw)) return [];
       return [[key, parseSettingValue(setting, raw)]];
     }),
   );
@@ -204,6 +205,10 @@ async function askPlan(context: QuestionContext): Promise<StepOutcome> {
   show(order[index]!);
 }
 
+const skipped = (setting: PackSetting, raw: string) => skippable(setting) && raw.trim() === "";
+
+export const skippable = (setting: Pick<PackSetting, "optional" | "ask">) => setting.optional === true && setting.ask === "setup";
+
 async function askSetting(context: QuestionContext, setting: PackSetting): Promise<StepOutcome> {
   const { terminal, flags, draft } = context;
   const save = async (value: SettingValue, inferred = false) => {
@@ -211,14 +216,16 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
     await context.answer(inferred ? { ...answer, inferred: [...(answer.inferred ?? []), setting.key] } : answer);
     terminal.print(`  ✓ ${label(setting, value)}`);
   };
-  if (flags.set[setting.key] !== undefined) return save(parseSettingValue(setting, flags.set[setting.key]!));
+  const given = flags.set[setting.key];
+  if (given !== undefined && skipped(setting, given)) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
+  if (given !== undefined) return save(parseSettingValue(setting, given));
   const saved = draft.settings?.[setting.key];
   const zoned = timeZoneDefault(setting, context.timeZone);
   if (flags.nonInteractive) {
     if (saved === undefined && zoned !== undefined && !context.draftMayBeBehind) return save(zoned, true);
     const fallback = saved ?? setting.default;
     if (fallback !== undefined) return terminal.print(`  ✓ ${label(setting, fallback)}`);
-    if (setting.optional) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
+    if (setting.optional && !(flags.chat && skippable(setting))) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
     return "unanswered";
   }
   const fallback = saved ?? zoned ?? setting.default;
@@ -244,7 +251,7 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   return save(value);
 }
 
-async function chooseFrom(terminal: Terminal, lines: string[], fallback: number, fallbackLabel?: string, skip = false) {
+export async function chooseFrom(terminal: Terminal, lines: string[], fallback: number, fallbackLabel?: string, skip = false) {
   lines.forEach((line, index) => terminal.print(`  ${index + 1}) ${line}${index === fallback ? " (default)" : ""}`));
   const prompt = fallbackLabel ? `Press ↵ for ${fallbackLabel}, or type a number: ` : skip ? "Press ↵ to skip, or type a number: " : "Type a number: ";
   return askUntil(terminal, prompt, (text) => {
