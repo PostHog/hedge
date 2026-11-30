@@ -13,7 +13,8 @@
   repo. It makes a new profile under the old name and says which redirect
   that ends. A profile clone whose repo GitHub now redirects stops setup
   before any write, with the command that fixes the clone.
-- With `base.profileOwner=own`, setup skips a profile repo in the team org.
+- With `base.profileOwner=own`, setup stops before any write when it finds
+  a profile repo of yours in the team org, and says how to go on.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
 - Setup puts Hedge's Git commit signer in place before its first profile
