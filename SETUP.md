@@ -958,8 +958,8 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$P
 Tell the person in two lines what it adds when missing: Bun, the engine in
 `~/.local/share/hedge/engine`, `hedge` in `~/.local/bin`, and one `PATH`
 line in their login file. It needs the GitHub CLI, `gh`. On a Mac, it also
-stops and turns off the launchd jobs of an earlier Fleet or Hedge, and moves
-an earlier Fleet's setup into Hedge. Look for
+stops and turns off the launchd jobs of an earlier Fleet, and moves an
+earlier Fleet's setup into Hedge. Look for
 them first, with `launchctl list | grep -E '(dev|com)[.]fleet[.]'`. When
 there are any, or the script does more than this, tell them what, and ask
 before you start it.
