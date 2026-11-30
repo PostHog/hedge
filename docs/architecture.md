@@ -109,8 +109,10 @@ flowchart LR
   human step or a check with `notOnHub` says it too. A pack source that
   uses `notOnHub` needs an engine that knows it: an older engine ignores the
   field and plans the item on the hub wherever its other scopes let it, such
-  as an item with no `roles`, `roles` that name `hub` or `solo`, or an
-  elected `oncePerHedge` item.
+  as an item with no `roles`, `roles` that name `hub`, or an elected
+  `oncePerHedge` item. `notOnHub` leaves out only the machine that is the
+  hub. A solo machine, which has no hub, still plans the item when its
+  other scopes match.
 - **Node facts for a `pack.ts`.** `MachineRole` mixes three questions. A
   `pack.ts` asks them apart: `os`, `isHub`, and `name`.
 
