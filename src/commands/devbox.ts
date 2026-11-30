@@ -3,7 +3,7 @@ import { saveMachine, validHost } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
-import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, notTakenByHub, overSsh, printLeftForYou, profileForBox, registerId, startedId, stepHost } from "../setup/devbox.ts";
+import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, overSsh, printLeftForYou, profileForBox, registerId, startedId, stepHost } from "../setup/devbox.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
@@ -30,8 +30,8 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const box = overSsh(context.machine, host);
   await preflight(box, host, { rerun: `hedge devbox add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
   const remember = () => saveMachine(context.home, machineFile);
-  const took = new Map<string, boolean>();
-  const hub = hubSteps(host, { terminal, machine: context.machine, profileDir: machineFile.profileDir, took, ...(machineFile.name ? { self: machineFile.name } : {}) });
+  const unsettled = new Set<string>();
+  const hub = hubSteps(host, { terminal, machine: context.machine, profileDir: machineFile.profileDir, unsettled, ...(machineFile.name ? { self: machineFile.name } : {}) });
   const register: Step = {
     ...hub.register,
     async run() {
@@ -55,7 +55,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
       terminal,
       done: (machineFile.setup?.done ?? []).filter((id) => id !== `devbox:${host}:coder` && id !== registerId(host)),
       async save(done) {
-        machineFile.setup = { ...machineFile.setup, done: done.filter((id) => !notTakenByHub(id, took)) };
+        machineFile.setup = { ...machineFile.setup, done: done.filter((id) => !unsettled.has(id)) };
         await remember();
       },
     });
