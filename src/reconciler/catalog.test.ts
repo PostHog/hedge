@@ -5,7 +5,7 @@ import { providerConfigAdapter } from "../adapters/provider-config/adapter.ts";
 import { main, type CliOptions } from "../cli.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { AiPlan, KnownMachine, Plan, Profile } from "../pack/types.ts";
-import type { Scope, Service } from "../sdk/index.ts";
+import type { Hedge, ServedService } from "../sdk/index.ts";
 import { tempDirs } from "../testing/git.ts";
 import { engineSteps } from "../testing/packs.ts";
 import { filesAdapter } from "./apply.ts";
@@ -144,8 +144,19 @@ describe("register refuses a service it cannot place", () => {
     for (const value of ["null", "false"]) await expect(refused(`hedge.service({ on: "hub", id: "odd-two", served: ${value}, run: async () => {} });`)).rejects.toThrow("service odd-two: served belongs on an item that uses a service, not on a service");
     await expect(refused(`const worker = hedge.service({ id: "odd-worker", run: async () => {} }); hedge.config({ provider: "codex", served: worker, key: "mcp_servers.odd", value: {} });`)).rejects.toThrow("served names odd-worker, which serves no port");
     for (const value of ["null", "false"]) await expect(refused(`hedge.config({ provider: "codex", served: ${value}, key: "mcp_servers.odd", value: {} });`)).rejects.toThrow("names a service that the");
-    const runOnlyHandleTypechecksAsServed: Service extends NonNullable<Scope["served"]> ? true : false = false;
-    expect(runOnlyHandleTypechecksAsServed).toBe(false);
+    const typedPack = (hedge: Hedge) => {
+      const worker = hedge.service({ id: "odd-worker", run: async () => {} });
+      const api = hedge.service({ on: "hub", id: "odd-api", serve: { port: 4600, health: "/health", credential: async () => "x" } });
+      hedge.config({ provider: "codex", served: api, key: "mcp_servers.odd", value: {} });
+      const workerIsServed: typeof worker extends ServedService ? true : false = false;
+      const apiIsServed: typeof api extends ServedService ? true : false = true;
+      return [workerIsServed, apiIsServed];
+    };
+    expect(typedPack).toBeFunction();
+    const probe = `const api = hedge.service({ on: "hub", id: "odd-api", serve: { port: 4600, health: "/health", credential: async () => "x" } }); const probe = hedge.check({ id: "odd-probe", say: "Probe.", test: async () => true, served: api });`;
+    await expect(refused(`${probe} hedge.service({ on: "hub", id: "odd-worker", after: probe, run: async () => {} });`)).rejects.toThrow("runs where its human step odd-probe does not; give it the same whenServed");
+    await expect(refused(`${probe} hedge.config({ provider: "codex", after: probe, key: "mcp_servers.odd", value: {} });`)).rejects.toThrow("config mcp_servers.odd: runs where its human step odd-probe does not; give it the same whenServed");
+    await expect(refused(`${probe} hedge.config({ provider: "codex", after: probe, served: api, key: "mcp_servers.odd", value: {} });`)).resolves.toBeDefined();
   });
 });
 
