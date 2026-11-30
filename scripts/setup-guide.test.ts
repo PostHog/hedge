@@ -266,6 +266,8 @@ describe("the agent setup guide", () => {
       { name: "authority", type: "string", default_value: authorized, options: [{ value: authorized }] },
       { name: "commit_author_name", type: "string", default_value: "", options: [] },
       { name: "gitAuthorName", display_name: "Git authorship", type: "string", default_value: "", options: [] },
+      { name: "authOrgPin", type: "number", default_value: password },
+      { name: "AUTHORIZATION", type: "string", default_value: authorized, options: [{ value: authorized }] },
     ]));
     const bin = fakeTools({
       coder: `case "$*" in\n  "templates list -o json") cat "${fixtures}/templates.json" ;;\n  "whoami -o json") printf '[{"url":"https://coder.example.com"}]' ;;\n  "login token") echo stored-session ;;\n  *) exit 1 ;;\nesac`,
@@ -280,7 +282,7 @@ describe("the agent setup guide", () => {
     const fromEnvironment = await runShell(command, { ...env, CODER_SESSION_TOKEN: "environment-session", CODER_ACCEPTS: "environment-session" });
 
     expect([stored.code, stored.stderr]).toEqual([0, ""]);
-    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", "git_name (Git author name): string, mutable, no default", "git_email (Git author email): string, no default", "authorization: string, secret, default hidden", "authority: string, secret, default hidden", "commit_author_name: string, no default", "gitAuthorName (Git authorship): string, no default", ""].join("\n"));
+    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", "git_name (Git author name): string, mutable, no default", "git_email (Git author email): string, no default", "authorization: string, secret, default hidden", "authority: string, secret, default hidden", "commit_author_name: string, no default", "gitAuthorName (Git authorship): string, no default", "authOrgPin: number, secret, default hidden", "AUTHORIZATION: string, secret, default hidden", ""].join("\n"));
     for (const value of [credential, key, masked, maskedOption, password, namedOption, authorized]) expect(stored.stdout).not.toContain(value);
     expect([fromEnvironment.code, fromEnvironment.stdout]).toEqual([0, stored.stdout]);
     expect(readFileSync(join(fixtures, "curl-args"), "utf8")).not.toContain("session");
@@ -352,22 +354,23 @@ describe("the agent setup guide", () => {
       'canon() { printf "%s\\n" "$1" | sed \'s#^[a-z]*://##; s#^[^@/]*@##; s#^[^:/]*[:/]##; s#/*$##; s#\\.git$##\' | tr A-Z a-z; }',
       'case "$1 $2" in',
       '  "repo view") case "$3" in "") canon "x/$GH_REPO" ;; *[:@]*) canon "$3" ;; *) canon "x/$3" ;; esac ;;',
-      '  "repo clone") git init -q "$4" && git -C "$4" remote add origin "git@github.com:$3.git" && git -C "$4" remote add upstream git@github.com:parent/widgets.git ;;',
+      '  "repo clone") git init -q "$4" && git -C "$4" remote add origin "git@${GH_HOST:-github.com}:$3.git" && git -C "$4" remote add upstream git@github.com:parent/widgets.git ;;',
       '  *) exit 1 ;;',
       'esac',
     ].join("\n");
     const t3 = 'line=$(printf "[%s]" "$@"); grep -qxF "$line" "$HOME/projects" 2>/dev/null && { echo "Project already exists." >&2; exit 1; }; echo "$line" >> "$HOME/projects"';
     const bin = fakeTools({ gh, t3 });
     const command = (repo: string, name: string) => remotePart(blockWith(step(10), "ssh coder.<node> '", "t3 project add")).replaceAll("<owner>/<repo>", repo).replaceAll("<name>", name);
-    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node, GH_REPO: "acme/widgets" };
+    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node, GH_REPO: "acme/widgets", GH_HOST: "ghe.example.com" };
     const folder = join(node, "dev/My Widgets");
     const existing = (name: string, origin?: string) => `git init -q "${join(node, "dev", name)}"${origin ? ` && git -C "${join(node, "dev", name)}" remote add origin ${origin}` : ""}`;
+    await runShell(`git init -q "${join(node, "dev")}" && git -C "${join(node, "dev")}" remote add origin git@github.com:acme/widgets.git && mkdir "${join(node, "dev/plain")}"`, env);
     await runShell([existing("bare"), existing("enterprise", "git@ghe.example.com:acme/widgets.git"), existing("lab", "https://gitlab.com/acme/widgets.git"), existing("https", "https://github.com/Acme/widgets/"), existing("relative", "acme/widgets"), existing("ssh443", "ssh://git@ssh.github.com:443/acme/widgets.git")].join(" && "), env);
 
     const first = await runShell(command("acme/widgets", "My Widgets"), env);
     const again = await runShell(command("Acme/Widgets", "My Widgets"), env);
     const clash = await runShell(command("other/widgets", "My Widgets"), env);
-    const refused = await Promise.all(["bare", "enterprise", "lab", "relative"].map((name) => runShell(command("acme/widgets", name), env)));
+    const refused = await Promise.all(["bare", "enterprise", "lab", "relative", "plain"].map((name) => runShell(command("acme/widgets", name), env)));
     const https = await runShell(command("acme/widgets", "https"), env);
     const ssh443 = await runShell(command("acme/widgets", "ssh443"), env);
 
@@ -376,7 +379,8 @@ describe("the agent setup guide", () => {
     expect(await spawnGit(folder, "remote", "get-url", "origin")).toBe("git@github.com:acme/widgets.git");
     expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title][My Widgets][${folder}]\n[project][add][--title][https][${join(node, "dev/https")}]\n[project][add][--title][ssh443][${join(node, "dev/ssh443")}]\n`);
     expect(clash.stderr).toBe(`${folder} holds another repo.\n`);
-    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab", "relative"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
+    expect(words(step(10))).toContain("with each character other than a letter, a digit, `.`, `_`, `-` or a space replaced by `-`");
+    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab", "relative", "plain"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
     expect(new Set(readFileSync(join(node, "gh-calls"), "utf8").split("\n").filter((call) => call.startsWith("repo view")).map((call) => call.split(" ")[2]))).toEqual(new Set(["acme/widgets", "Acme/Widgets", "other/widgets"]));
   });
 
