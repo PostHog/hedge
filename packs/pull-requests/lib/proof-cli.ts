@@ -24,7 +24,7 @@ import { reviewPrompt } from "./proof-review.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, changedFiles, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, reviewTier, tierCeiling, tierLenses, topLevel, type ReviewTier } from "./proof-checkout.ts";
-import { arbiterOf, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { arbiterOf, failSavedGate, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { armOf, pathOf, readTriage, treatedBudget, triageSetting, type TriageSetting } from "./proof-triage.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
@@ -453,7 +453,7 @@ is not reviewed, a blocker or major finding has no answer, a "## Known issues" s
 or misses a finding answered known,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
-or the judge failed or was unavailable; 3 means only unaccepted gaps remain; 75 means only CI that is still running
+or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
 holds the gate. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
 on any other exit it names the check that held the gate, also when the gate itself fails with an error. On a pass, the line before the verdict, or after a ledger
 line, starts "merge card:": the merge-risk grade and door, the review rounds and final reads and how many ran past the
@@ -567,10 +567,10 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (!(error instanceof RoundBusy)) await shareGateResult(head, false, gatedAt, context);
         throw waited?.failedRead ? new Error(message) : error;
       }
-      if (unshared?.failed) gate = unsharedGate(gate, `--wait did not wait: the decision ledger did not take the failure (${unshared.error})`);
+      if (unshared?.failed) gate = await unsharedGate(home, head, gate, `--wait did not wait: the decision ledger did not take the failure (${unshared.error})`);
       await record({ code: gate.code, reason: gate.reason, ...ranOnEnd(context, head.repository), ...heldGaps(gate) });
       const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate));
-      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
+      if (gate.code === 0 && sharing?.failed) gate = await unsharedGate(home, head, gate, `the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
@@ -1305,8 +1305,9 @@ function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
 }
 
-function unsharedGate(gate: FinalGate, why: string): FinalGate {
+async function unsharedGate(home: string, head: ProofIdentity, gate: FinalGate, why: string): Promise<FinalGate> {
   const reason = `${gate.reason}. ${why}`;
+  await failSavedGate(home, head);
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
 }
 
@@ -1316,7 +1317,7 @@ async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: 
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
-    const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); no merge counts this pass unless the ledger kept it` : `merge gate: failure recorded on this machine only (${error}); another machine may still count an earlier pass at this head`;
+    const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); no merge counts this pass unless the ledger kept it` : `merge gate: failure recorded on this machine only (${error}); a merge may still count an earlier pass at this head`;
     return { line, failed: true, error };
   }
 }

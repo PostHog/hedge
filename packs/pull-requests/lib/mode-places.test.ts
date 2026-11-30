@@ -8,7 +8,6 @@ import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeG
 import { modeCommand, threadModeEnv } from "./mode-cli.ts";
 import { givenReader, modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { startGateRun } from "./proof.ts";
 import { checkout, cleanFixtures, graded, heldText, layer, missingAt, settings, type Target } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -70,7 +69,7 @@ async function machine(given: Machine) {
 
 type At = Awaited<ReturnType<typeof machine>>;
 
-const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the hub answers.`;
+const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
 const changedText = "Hedge blocked this merge: the gate results, a thread's mode, or a gap an agent accepted changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
 
@@ -205,12 +204,8 @@ describe("the merge hook resolves a mode for each repository of one call", () =>
 });
 
 describe("an unread decision ledger in the merge hook", () => {
-  test("on the target path, the unread ledger refuses the merge whatever the mode, and a pass on this machine changes nothing", async () => {
-    for (const session of [full, supervised]) {
-      const place = await machine({ session, ledger: "unreadable" });
-      await (await startGateRun(place.pr.home, { ...product, commit: place.head }, new Date(at)))({ code: 0, reason: "every proof is in" });
-      expect(await hookSays(place)).toBe(unreadText("example/product"));
-    }
+  test("on the target path, the unread ledger refuses the merge whatever the mode", async () => {
+    for (const session of [full, supervised]) expect(await hookSays(await machine({ session, ledger: "unreadable" }))).toBe(unreadText("example/product"));
   });
 
   test("on the exempt path, the unread ledger refuses the merge whatever the mode", async () => {

@@ -531,7 +531,7 @@ describe("the gate pass each layer needs", () => {
   });
 
   test("an unreadable ledger refuses a merge, since the ledger holds every gate pass and every gap an agent accepted", async () => {
-    expect(await risk(one(9), gate({ hubDown: true }))).toContain("the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
+    expect(await risk(one(9), gate({ hubDown: true }))).toContain("the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
   });
 
   test("GitHub not answering refuses the merge; a comment on an issue GitHub shows as no PR passes, and one it hides does not", async () => {
@@ -837,7 +837,7 @@ describe("the PreToolUse hook", () => {
 
   test("in an exempt repository, a ledger the hook cannot read refuses the merge, since a gap an agent accepted may hold it", async () => {
     const where = { home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ hubDown: true }), intent: io };
-    expect((await mergeGate(call("gh pr merge 9 --repo own/tooling"), where))?.hookSpecificOutput.permissionDecisionReason).toContain("the decision ledger could not be read, so the merge gate cannot tell");
+    expect((await mergeGate(call("gh pr merge 9 --repo own/tooling"), where))?.hookSpecificOutput.permissionDecisionReason).toContain("the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell");
   });
 
   test("settings it cannot read refuse a merge rather than skip the gate, and leave other calls alone", async () => {
@@ -1089,17 +1089,15 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(refusal).toContain("(🤖 d-agent for live-run)");
   });
 
-  test("a later failure in the ledger refuses an earlier pass at the head, while a failed, unfinished or unreadable run on this machine that never reached the ledger leaves that pass counting", async () => {
+  test.each([
+    ["a failed gate run", async (records: string, run: () => ReturnType<typeof startGateRun>) => { await (await run())({ code: 1, reason: "CI is red" }); }],
+    ["a gate run still going or stopped without a result", async (records: string, run: () => ReturnType<typeof startGateRun>) => { await run(); }],
+    ["an unreadable gate record", async (records: string) => { mkdirSync(records, { recursive: true }); writeFileSync(join(records, "1.json"), JSON.stringify({ code: 1, reason: "CI is red", startedAt: "2026-11-16T08:10:00Z" })); chmodSync(join(records, "1.json"), 0o000); }],
+  ])("%s on this machine that never reached the ledger leaves an earlier ledger pass at the head counting", async (_state, leave) => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
     const identity = { repository: "example/product", pr: 9, commit: head };
-    const merge = () => hook("gh pr merge 9 --repo example/product");
-    await (await startGateRun(hook.home, identity, new Date("2026-11-16T08:10:00Z")))({ code: 1, reason: "CI is red" });
-    await startGateRun(hook.home, identity, new Date("2026-11-16T08:20:00Z"));
-    writeFileSync(join(gateRunDirectory(hook.home, identity), "9.json"), JSON.stringify({ code: 1, reason: "CI is red", startedAt: "2026-11-16T08:30:00Z" }));
-    chmodSync(join(gateRunDirectory(hook.home, identity), "9.json"), 0o000);
-    expect(await merge()).toBeUndefined();
-    appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ ...pass("example/product", 9, head), passed: false, at: "2026-11-16T08:40:00Z" }) + "\n");
-    expect(await merge()).toContain("has not passed at the head of example/product#9");
+    await leave(gateRunDirectory(hook.home, identity), () => startGateRun(hook.home, identity, new Date("2026-11-16T08:10:00Z")));
+    expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
   });
 
   test("a PR number in a checkout without a GitHub remote is refused, since no repository can be checked", async () => {
@@ -1108,21 +1106,13 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await machine({})("gh pr merge 9", dir)).toContain("without naming the PR");
   });
 
-  test("ordered by when each run started, a run that started later decides, however late the older one finishes", async () => {
+  test("a later failure in the ledger refuses an earlier pass at the head, and a later ledger pass lifts it", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [
       { ...pass("example/product", 9, head), passed: false, at: "2026-11-16T08:10:00Z" } as LedgerEvent,
       pass("example/product", 9, head),
     ]);
-    const identity = { repository: "example/product", pr: 9, commit: head };
-    const older = await startGateRun(hook.home, identity, new Date("2026-11-16T08:00:00Z"));
-    const newer = await startGateRun(hook.home, identity, new Date("2026-11-16T08:10:00Z"));
-    await newer({ code: 1, reason: "CI is red" });
-    await older({ code: 0, reason: "pass" });
-    expect(await hook("gh pr merge 9 --repo example/product")).toContain("has not passed");
+    expect(await hook("gh pr merge 9 --repo example/product")).toContain("has not passed at the head of example/product#9");
     appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ ...pass("example/product", 9, head), at: "2026-11-16T08:15:00Z" }) + "\n");
-    expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
-    const later = await startGateRun(hook.home, identity, new Date("2026-11-16T08:20:00Z"));
-    await later({ code: 0, reason: "pass" });
     expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
   });
 
