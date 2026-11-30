@@ -698,12 +698,14 @@ test("disconnect removes only Hedge's own values: a base URL, key helper or Haik
   expect(readJson(settingsFile(home))).toEqual(mine);
 });
 
-test("disconnect takes off the Haiku model that hedge apply wrote with the route", async () => {
-  const { machine, home, connectAndApply } = connecting();
+test("the hedge apply after disconnect takes off the Haiku model that hedge apply wrote with the route", async () => {
+  const { machine, home, apply, connectAndApply } = connecting();
   expect((await connectAndApply()).code).toBe(0);
   expect(readJson(settingsFile(home)).env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(haikuModel);
   expect(await cliProxy("disconnect", machine)).toBe(0);
-  expect(existsSync(settingsFile(home)) ? readJson(settingsFile(home)) : {}).toEqual({});
+  expect(readJson(settingsFile(home))).toEqual({ env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
+  await apply();
+  expect(readJson(settingsFile(home))).toEqual({});
 });
 
 test("disconnect keeps a Haiku model with Hedge's value that you set yourself", async () => {

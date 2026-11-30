@@ -129,11 +129,14 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
     return !same(value, field.value) && value !== undefined && !(old && same(value, old.value)) && !adopt;
   };
   const routeHeld = wanted.some((field) => onRoute(field) && keeps(field));
-  const heldCompanion = (field: Field) => routeHeld && !!route && isCompanion(route, field) && !keeps(field);
+  const companion = (field: Field) => !!route && isCompanion(route, field);
+  const yours = (field: Field) => companion(field) && !oldOf(field) && same(get(current, field.path), field.value);
+  const heldCompanion = (field: Field) => routeHeld && companion(field) && !keeps(field);
   const reconcile = (fields: Field[]) => {
     const applied: Field[] = [];
     for (const field of fields) {
       const old = oldOf(field);
+      if (yours(field)) continue;
       if (heldCompanion(field)) {
         if (old && same(get(current, field.path), old.value)) {
           remove(current, field.path);
