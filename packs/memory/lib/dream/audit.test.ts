@@ -421,3 +421,27 @@ test("a note that its last session deleted is not checked, even when the dream r
   expect(named(asked)).not.toContain("tech/gone.md");
   expect(readFileSync(join(run, "audit.md"), "utf8")).not.toContain("tech/gone.md");
 });
+
+test("a git failure on a note is reported and the note waits for the next run", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const broken = async (args: string[]) => (args.includes("ls-tree") && args.at(-1) === "tech/trap.md" ? { code: 128, stdout: "", stderr: "fatal: unable to read tree" } : realGit(args));
+  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => checker().check }).io)).toBe(0);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("Checks failed on:\n- tech/trap.md: git ls-tree failed");
+  const again = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => again.check }).io)).toBe(0);
+
+  expect(named(again.asked)).toEqual(["tech/trap.md"]);
+});
+
+test("a note that waits through many syncs keeps only its newest sync patches", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const writer = join(home, "writer");
+  for (let index = 0; index < 25; index++) commitAt(writer, `2026-11-04T15:${String(index).padStart(2, "0")}:00Z`, "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, `Run the slow suite ${index + 2} times.`) });
+
+  expect(await dreamCommand(["audit", "--limit", "0"], quietIo(home, { git: realGit, checker: () => checker().check }).io)).toBe(0);
+
+  const state = JSON.parse(readFileSync(join(home, ".local/state/hedge/dream/audit.json"), "utf8")) as { pending: Array<{ path: string; commits: string[] }> };
+  const trap = state.pending.find((pending) => pending.path === "tech/trap.md")!;
+  expect(trap.commits).toEqual(git(writer, "rev-list", "-20", "main", "--", "memory/tech/trap.md").split("\n").toReversed());
+});

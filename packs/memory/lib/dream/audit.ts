@@ -17,6 +17,7 @@ type Checked = { memory: string; session?: string; verdict: Omit<Verdict, "verdi
 const day = 86_400_000;
 const jobs = 4;
 const recheckDays = 30;
+const keptSyncs = 20;
 const verdictOrder = ["wrong", "unsupported", "no session", "confirmed"];
 
 export const checkerPrompt = `You check one note that an agent wrote into the person's shared agent memory during a session. Below are the
@@ -103,13 +104,17 @@ async function read(git: (...args: string[]) => Promise<Result>, ...args: string
   return answer.stdout;
 }
 
+async function stillWritten(git: (...args: string[]) => Promise<Result>, note: PendingNote) {
+  return (await read(git, "ls-tree", "--name-only", note.commits.at(-1)!, "--", note.path)).trim() !== "";
+}
+
 function waiting(carried: PendingNote[], fresh: PendingNote[], present: Set<string>) {
   const notes = new Map(carried.map((note) => [note.path, note]));
   for (const note of fresh) {
     const known = notes.get(note.path);
     notes.set(note.path, known ? { ...note, commits: [...known.commits, ...note.commits], waitingSince: known.waitingSince } : note);
   }
-  return [...notes.values()].filter((note) => present.has(note.path))
+  return [...notes.values()].filter((note) => present.has(note.path)).map((note) => ({ ...note, commits: note.commits.slice(-keptSyncs) }))
     .sort((a, b) => Date.parse(a.waitingSince) - Date.parse(b.waitingSince) || a.path.localeCompare(b.path));
 }
 
@@ -166,24 +171,29 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
   const freshPaths = new Set(fresh.map((note) => note.path));
   const digests = runDirs(state).flatMap((name) => digestsOf(join(state, name)));
   mkdirSync(join(run, "audit"), { recursive: true, mode: 0o700 });
-  const chosen = list.slice(0, io.limit);
   const results: Checked[] = [];
   const failed: string[] = [];
   const done = new Set<string>();
   const failedAt = new Date(io.now()).toISOString();
   const retried = new Set<string>();
+  const chosen: PendingNote[] = [];
+  for (const note of list) {
+    if (chosen.length >= io.limit) break;
+    try {
+      if (await stillWritten(git, note)) chosen.push(note);
+      else done.add(note.path);
+    } catch (error) {
+      failed.push(`${note.path}: ${failureOf(error)}`);
+      retried.add(note.path);
+    }
+  }
   let next = 0;
   await Promise.all(Array.from({ length: jobs }, async () => {
     while (next < chosen.length) {
       const note = chosen[next++]!;
       const memory = note.path;
       try {
-        const last = `${note.commits.at(-1)}:./${memory}`;
-        if ((await git("cat-file", "-e", last)).code !== 0) {
-          done.add(memory);
-          continue;
-        }
-        const text = await read(git, "show", last);
+        const text = await read(git, "show", `${note.commits.at(-1)}:./${memory}`);
         const writer = writerOf(digests, note, frontmatterField(text, "originSessionId"));
         const change = await read(git, "show", "--format=", "--no-renames", "--relative", ...note.commits.toReversed(), "--", memory);
         const verdict: Checked["verdict"] = writer

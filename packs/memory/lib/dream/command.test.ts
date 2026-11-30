@@ -293,31 +293,42 @@ test("a Claude analyst gets the key helper of the user's settings in front of it
   expect(seen).toEqual([["claude", "--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...analystCommand(lookup("claude"), home, analystPrompt, {}).slice(1)]]);
 });
 
-test("a model that fails keeps the redacted tail of its error, from Claude's JSON result and from Codex's error output", async () => {
-  const home = hubHome();
-  const token = `ghp_${"c3".repeat(18)}`;
-  const error = `${"warming up\n".repeat(100)}auth ${token}\nAPI Error: 529 overloaded\n`;
-  const answers = {
-    claude: { code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: error }), stderr: "Warning: the key helper took 2 s\n" },
-    codex: { code: 1, stdout: "partial answer from the note", stderr: error },
-  };
-  for (const provider of ["claude", "codex"] as const) {
-    const spawn: Spawn = async () => answers[provider];
-    const failure = await modelAsk(lookup(provider), home, {}, spawn, analystPrompt, {})("input", home).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(AnalystFailure);
-    const { reason, detail } = failure as AnalystFailure;
-    expect([provider, reason]).toEqual([provider, "exit 1"]);
-    expect(detail).toEndWith("API Error: 529 overloaded");
-    expect(detail).not.toContain(token);
-    expect(detail.length).toBeLessThanOrEqual(400);
-  }
-  const detailOf = async (provider: "claude" | "codex", answer: Awaited<ReturnType<Spawn>>) =>
-    ((await modelAsk(lookup(provider), home, {}, async () => answer, analystPrompt, {})("input", home).catch((error: unknown) => error)) as AnalystFailure).detail;
-  expect(await detailOf("codex", { code: 1, stdout: "partial answer from the note", stderr: "" })).toBe("");
-  expect(await detailOf("claude", { code: 1, stdout: JSON.stringify({ is_error: false, result: "the model's answer" }), stderr: "" })).toBe("");
-  expect(await detailOf("claude", { code: 1, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" })).toBe("Error: not signed in");
-  const zero = await modelAsk(lookup("claude"), home, {}, async () => ({ code: 0, stdout: JSON.stringify({ is_error: true, result: "API Error: 400 prompt is too long" }) }), analystPrompt, {})("input", home).catch((error: unknown) => error);
-  expect([(zero as AnalystFailure).reason, (zero as AnalystFailure).detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
+const failedTail = `${"warming up\n".repeat(100)}auth ghp_${"c3".repeat(18)}\nAPI Error: 529 overloaded\n`;
+
+async function failureFrom(provider: "claude" | "codex", answer: Awaited<ReturnType<Spawn>>) {
+  const failure = await modelAsk(lookup(provider), hubHome(), {}, async () => answer, analystPrompt, {})("input", "/tmp").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AnalystFailure);
+  return failure as AnalystFailure;
+}
+
+test("a failed Claude check keeps the redacted tail of its JSON error result, over a warning on stderr", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: failedTail }), stderr: "Warning: the key helper took 2 s\n" });
+  expect(reason).toBe("exit 1");
+  expect(detail).toEndWith("API Error: 529 overloaded");
+  expect(detail).not.toContain("ghp_");
+  expect(detail.length).toBeLessThanOrEqual(400);
+});
+
+test("a failed Codex check keeps the redacted tail of its error output", async () => {
+  const { reason, detail } = await failureFrom("codex", { code: 1, stdout: "partial answer from the note", stderr: failedTail });
+  expect(reason).toBe("exit 1");
+  expect(detail).toEndWith("API Error: 529 overloaded");
+  expect(detail).not.toContain("ghp_");
+  expect(detail.length).toBeLessThanOrEqual(400);
+});
+
+test("a failed check never keeps the model's answer from stdout", async () => {
+  expect((await failureFrom("codex", { code: 1, stdout: "partial answer from the note", stderr: "" })).detail).toBe("");
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ is_error: false, result: "the model's answer" }), stderr: "" })).detail).toBe("");
+});
+
+test("a failed Claude check with an empty error result falls back to stderr", async () => {
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" })).detail).toBe("Error: not signed in");
+});
+
+test("a Claude error result that exits 0 is a bad answer with its message", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "API Error: 400 prompt is too long" }) });
+  expect([reason, detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
 });
 
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {
