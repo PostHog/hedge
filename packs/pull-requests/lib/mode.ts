@@ -104,7 +104,7 @@ export async function chainOf(thread: string, threads: ReadThreads): Promise<str
 }
 
 const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode" && "for" in event && grantedBy(event.words) === event.mode;
-const isRepoGrant = (event: LedgerEvent): event is RepoGrant => event.type === "mode" && "repo" in event && grantedBy(event.words) === event.mode;
+export const isRepoGrant = (event: LedgerEvent): event is RepoGrant => event.type === "mode" && "repo" in event && grantedBy(event.words) === event.mode;
 const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 2;
 
 export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.filter(isRepoGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map((grant) => [grant.repo, grant])).values()];
@@ -173,7 +173,7 @@ export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a
 
 const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
 export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));
-export const repoAskedFor = (question: string) => asked("repository", question.trim().replace(/^\*\*(.*?\?)\*\*/, "$1").replace(/(?<!\S)\*\*(\S+?)\*\*(?!\S)/g, "$1"));
+export const repoAskedFor = (question: string) => asked("repository", question.trim().replace(/^\*\*/, "").replace(/(?<!\S)\*\*(\S+?)\*\*(?!\S)/g, "$1"));
 
 const heldAtAuto = (settings: Record<string, unknown>) => ({
   ...settings,

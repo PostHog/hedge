@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoModeQuestion, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoModeQuestion, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -119,7 +119,7 @@ async function setRepo(mode: Mode, scope: string, words: string, thread: string,
   const ledger = ledgerOf(context);
   const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await readModeLedger(context.env, () => ledger.read());
-  const same = events.some((event) => event.type === "mode" && "repo" in event && event.repo === scope && event.message === grant.message && sameThread(event.thread, grant.thread));
+  const same = events.filter(isRepoGrant).some((event) => event.repo === scope && event.mode === mode && event.message === grant.message && sameThread(event.thread, grant.thread));
   const newest = newestRepoGrants(events).find((event) => event.repo === scope);
   if (!same && newest && Date.parse(newest.at) > Date.parse(grant.at)) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   const recorded = newestRepoGrants(same ? events : await appendHeard(ledger, grant));

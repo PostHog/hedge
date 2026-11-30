@@ -324,8 +324,10 @@ describe("hedge mode", () => {
       card("mode full", "Which mode should repository **own/*** run in?", "bold-scope"),
       card("mode full", "Which mode should repository `example/***` run in?", "stars"),
       card("mode full", "**Which mode should repository example/*** run in?**", "bold-stars"),
+      card("mode full", "**Which mode should repository own/docs run in? Full merges alone.**", "bold-all"),
     ], threads, printed));
     expect(await setRepo("full", "bold-question", "own/tools")).toBe(0);
+    expect(await setRepo("full", "bold-all", "own/docs")).toBe(0);
     expect(await setRepo("full", "bold-scope", "own/*")).toBe(0);
     await expect(setRepo("full", "stars", "example/*")).rejects.toThrow('does not start with "Which mode should repository example/* run in?"');
     await expect(setRepo("full", "bold-stars", "example/*")).rejects.toThrow('does not start with "Which mode should repository example/* run in?"');
@@ -360,6 +362,18 @@ describe("hedge mode", () => {
     };
     expect(await setRepoIn(hub)("full", "late", "own/tools")).toBe(0);
     expect(printed.at(-1)).toStartWith("Mode: Full for repository own/tools.");
+  });
+
+  test("a repository answer recorded only in a row that grants nothing is recorded again", async () => {
+    const printed: string[] = [];
+    const run = context([card("mode full", "Which mode should repository own/tools run in?", "answer")], threads, printed);
+    const file = join(run.home, ".local/state/hedge/decisions.jsonl");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ type: "mode", mode: "auto", repo: "own/tools", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "answer", machine: "box", at: "2026-11-27T08:00:00.000Z" })}\n`);
+    expect(await setRepoIn(run)("full", "answer", "own/tools")).toBe(0);
+    expect(printed.at(-1)).toBe("Mode: Full for repository own/tools. A thread's own or inherited grant still comes first.");
+    await modeCommand(["show", "--thread", "side-fix"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: granted for repository own/tools");
   });
 
   test("a ledger row that names both a thread and a repository, or a scope that is no repository, grants nothing", async () => {
