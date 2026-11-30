@@ -1,12 +1,15 @@
 # The Mac in Hedge
 
-Hedge runs on cloud boxes: one hub and one or more nodes. The Mac and the
-phone run only the T3 Code app. This document says what still touches the
-Mac, how each part is tested, and which Mac code is still in the engine.
+The Mac is a full machine in Hedge: Hedge installs there, and agents run
+there ([ADR 0001](adr/0001-the-mac-is-a-full-machine.md)). The install is not
+open yet. Until a full install has run on a real Mac, `get.sh` stops on macOS,
+and the setup agent sets up cloud boxes from the Mac. This document says what
+touches the Mac today, how each part is tested, and which Mac code the
+install will use.
 
 A test name is written as `file › describe › test`.
 
-## What runs on the Mac
+## What runs on the Mac today
 
 | Part | Who | Test |
 | --- | --- | --- |
@@ -42,11 +45,10 @@ would stop and turn off.
 - `with an unknown flag, stops before it touches a launchd job`
 - `with sudo, stops before it touches a launchd job`
 
-## Mac code kept for outside engineers
+## Mac code for the install
 
 The engine still holds code that runs only on a Mac. Nothing in the setup
-path reaches it now. It stays for a later map that lets engineers outside
-PostHog run Hedge on their own machines, a Mac among them.
+path reaches it now. The Mac install will use it again.
 
 | Code | What it did on the Mac |
 | --- | --- |
