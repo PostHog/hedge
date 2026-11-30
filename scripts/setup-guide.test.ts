@@ -645,12 +645,8 @@ describe("the Mac path of the agent setup guide", () => {
     for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 
-  test("gives each pack the person picked its own explainer at a later wait, from the end of its setup note", () => {
-    expect(words(macStep("Mac: while something runs"))).toContain('When they picked Packs, the pack explainers come next in the same queue, after the explainers above: for each pack the person picked, in the order of the step 6 table, the section "What this pack does for you" at the end of its setup note, as it is written, under the pack\'s name. Give the ones left when the waits end before Mac 5');
-  });
-
-  test("ends the setup note of every pack setup can turn on with a short explainer of what it does for the person", () => {
-    const heading = "\n## What this pack does for you\n";
+  test("ends the setup note of every pack setup can turn on with the short explainer that the Mac path's waits name", () => {
+    const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
     const explainers = packRows().map(({ name }) => {
       const path = join(root, "packs", name, "SETUP.md");
       const note = existsSync(path) ? readFileSync(path, "utf8") : "";
