@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Window } from "happy-dom";
 import { main } from "../cli.ts";
 import { repoRoot } from "../testing/cli.ts";
@@ -61,16 +61,13 @@ describe("hedge explain packs", () => {
     expect(terminal).toContain("ada/ada-hedge");
   });
 
-  test("the card is a document html_preview takes, and each hedgehog is a file of page/art", async () => {
+  test("the card is a document html_preview takes, and carries each hedgehog as the bytes of a file of page/art", async () => {
     const { html, document } = await card(["orchestration", "memory", "--profile", "ada/ada-hedge"]);
     expect(html).toStartWith("<!doctype html>");
+    const art = readdirSync(join(repoRoot, "page/art")).map((file) => readFileSync(join(repoRoot, "page/art", file)).toString("base64"));
     const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
     expect(sources).toHaveLength(3);
-    for (const source of sources) {
-      expect(isAbsolute(source)).toBe(true);
-      expect(relative(join(repoRoot, "page/art"), source)).not.toContain("/");
-      expect(existsSync(source)).toBe(true);
-    }
+    for (const source of sources) expect(art).toContain(source.replace(/^data:image\/png;base64,/, ""));
   });
 
   test("the terminal text fits 50 columns, and only a color terminal gets the headline in yellow", async () => {

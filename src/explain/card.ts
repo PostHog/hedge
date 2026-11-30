@@ -58,7 +58,7 @@ html, body { margin: 0; background: none; }
 
 export function explainerCard(explainer: Explainer, engineRoot: string) {
   const look = siteLook(engineRoot);
-  const art = (file: string) => `<img src="${esc(join(engineRoot, "page/art", file))}" alt="">`;
+  const art = (file: string) => `<img src="data:image/png;base64,${readFileSync(join(engineRoot, "page/art", file)).toString("base64")}" alt="">`;
   const items = explainer.items.map((item) => `<div class="hx-item"><div class="hx-mini" style="background-color:${look.tone(item.tone)}">${art(item.art)}</div><b>${esc(item.title)}</b><span>${esc(item.line)}</span></div>`).join("");
   const ticks = explainer.ticks.map((line) => `<li><i>${tick}</i><span>${phrase(line)}</span></li>`).join("");
   return `<!doctype html>

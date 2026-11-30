@@ -8,7 +8,7 @@ export type Explainer = {
   art: string;
   tone: Tone;
   strip: string;
-  root: string;
+  diagramRoot: string;
   items: Item[];
   ticks: string[];
   link: { label: string; url: string };

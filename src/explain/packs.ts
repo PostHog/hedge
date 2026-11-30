@@ -12,7 +12,7 @@ export function packsExplainer(picked: PackManifest[], profile: string): Explain
     art: scenes.packs.file,
     tone: "sky",
     strip: `Your profile keeps your picks: \`${profile}\`, a private GitHub repo. Every machine you add reads it, so they all match.`,
-    root: profile,
+    diagramRoot: profile,
     items: picked.map((manifest) => {
       const role = packCast[manifest.name] ?? teamRole(manifest.summary);
       return { title: packTitle(manifest), line: firstSentence(role.line), art: role.art.file, tone: role.tone };

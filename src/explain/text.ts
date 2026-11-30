@@ -30,7 +30,7 @@ function wrap(phrase: string, first = "", rest = first) {
 
 function diagram(explainer: Explainer) {
   return [
-    `  ${explainer.root}`,
+    `  ${explainer.diagramRoot}`,
     ...explainer.items.flatMap((item, index) => {
       const last = index === explainer.items.length - 1;
       return [`  ${last ? "└─" : "├─"} ${item.title}`, ...wrap(item.line, last ? "     " : "  │  ")];
