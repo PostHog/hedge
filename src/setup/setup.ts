@@ -56,31 +56,23 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
-  const unreachable = new Set<string>();
-  const reported = new Set<string>();
-  const fetchListed = async () => {
-    for (const ref of teamRefs(progress.draft)) {
+  const fetchListed = async (refs: SourceRef[]) => {
+    for (const ref of refs) {
       const loaded = catalog.sources.find((source) => source.ref.name === ref.name)?.ref;
-      const key = `${ref.name} ${ref.repo} ${ref.ref}`;
-      if ((loaded?.repo === ref.repo && loaded.ref === ref.ref) || unreachable.has(key)) continue;
+      if (loaded?.repo === ref.repo && loaded.ref === ref.ref) continue;
       catalog.drop(ref.name);
       const fetched = await fetchTeam(ref);
-      if ("error" in fetched) {
-        unreachable.add(key);
-        if (!reported.has(key)) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
-        reported.add(key);
-        continue;
-      }
+      if ("error" in fetched) throw new Error(`your profile lists the ${ref.name} source, ${ref.repo}@${ref.ref}, and it could not be fetched (${fetched.error}). Run hedge setup again once ${ref.repo} answers and this GitHub account can read it, or remove ${ref.name} from the sources in your profile's hedge.json.`);
       catalog.add(fetched);
-      if (fetched.stale) terminal.print(`  · The ${ref.name} pack uses its last good checkout (${fetched.stale}).`);
     }
   };
-  if (progress.done.includes("github")) {
-    catalog.teamsKnown = true;
-    await fetchListed();
-  }
   try {
     flags = parseSetupFlags(args);
+    if (machine.profileDir) keepSaved(flags.sources, progress.draft.sources ?? [], terminal.print);
+    if (progress.done.includes("github")) {
+      catalog.teamsKnown = true;
+      await fetchListed(teamRefs(progress.draft));
+    }
     const saved = progress.draft;
     const added = newSources(flags, saved);
     if (added.length) catalog.teamsKnown = false;
@@ -117,40 +109,40 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
-    unreachable.clear();
-    for (const ref of newSources(flags, progress.draft)) {
-      if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
+    const owners = flags.sources.map((ref) => ref.repo.split("/")[0]!);
+    const lookUp = async (byOwner?: string[]) => (machine.profileDir ? undefined : await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, byOwner));
+    const startFrom = (existing: Profile | undefined): Draft => {
+      if (!existing) return progress.draft;
+      keepSaved(flags.sources, existing.sources, terminal.print);
+      const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
+      return { ...profileDraft(existing), plan: flags.plan ?? progress.draft.plan ?? existing.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } };
+    };
+    let base = startFrom(await lookUp(owners));
+    let fresh: AvailableSource[] = [];
+    for (const ref of newSources(flags, base)) {
       const fetched = await fetchTeam(ref);
-      if ("error" in fetched) {
-        terminal.print(`  · The ${ref.name} source from ${ref.repo} could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
-        continue;
-      }
+      if ("error" in fetched) throw new Error(`the ${ref.name} source, ${ref.repo}@${ref.ref}, could not be fetched (${fetched.error}). Run hedge setup again once ${ref.repo} answers and this GitHub account can read it, or drop --source ${ref.name}.`);
+      const twin = fetched.packs.find((pack) => catalog.packs.some((known) => known.manifest.name === pack.manifest.name));
+      if (twin) throw new FlagError(`--source ${ref.name}: its ${twin.manifest.name} pack is already in another source. Drop --source ${ref.name}, or rename that pack in ${ref.repo}.`);
       catalog.add(fetched);
-      if (fetched.stale) terminal.print(`  · The ${ref.name} pack uses its last good checkout (${fetched.stale}).`);
-      const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
-      const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
-      await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
-      terminal.print(ticked.length ? `  ✓ The ${ref.name} source brings the ${packList(ticked, catalog)} pack, so it is ticked` : `  ✓ Added the ${ref.name} source`);
+      fresh.push(fetched);
     }
     catalog.teamsKnown = true;
-    if (!machine.profileDir) {
-      await fetchListed();
-      await startFromExisting();
+    if (base === progress.draft) {
+      base = startFrom(await lookUp());
+      for (const source of fresh.filter((item) => base.sources?.some((ref) => ref.name === item.ref.name))) catalog.drop(source.ref.name);
+      fresh = fresh.filter((item) => !base.sources?.some((ref) => ref.name === item.ref.name));
     }
-    await fetchListed();
-    const picks = picksFrom(flags, catalog, progress.draft);
-    if (progress.draft.packs && hasPicks(flags)) await context.answer(picks);
+    const ticked = fresh.flatMap((source) => source.packs.map((pack) => pack.manifest.name)).filter((name) => !flags.remove.includes(name));
+    const next: Draft = { ...base, ...(fresh.length ? { sources: [...(base.sources ?? defaultSources), ...fresh.map((source) => source.ref)] } : {}), ...(base.packs ? { packs: [...new Set([...base.packs, ...ticked])] } : {}) };
+    await fetchListed(teamRefs(next));
+    const picks = picksFrom(flags, catalog, next);
     const fromFlags = settingsFrom(flags, catalog);
-    if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
-  };
-  const startFromExisting = async () => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
-    if (!existing) return;
-    const passed = catalog.sources.filter((source) => (progress.draft.sources ?? []).some((ref) => ref.name === source.ref.name) && !existing.sources.some((listed) => listed.name === source.ref.name));
-    const passedPacks = passed.flatMap((source) => source.packs.map((pack) => pack.manifest.name)).filter((name) => !flags.remove.includes(name));
-    const saved = { ...profileDraft(existing), packs: [...new Set([...existing.packs, ...passedPacks])] };
-    const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
-    await context.answer({ ...saved, plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
+    await context.answer({ ...next, ...(next.packs && hasPicks(flags) ? picks : {}), ...(Object.keys(fromFlags).length ? answered(next, fromFlags) : {}) });
+    for (const source of fresh) {
+      const names = source.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
+      terminal.print(names.length ? `  ✓ The ${source.ref.name} source brings the ${packList(names, catalog)} pack, so it is ticked` : `  ✓ Added the ${source.ref.name} source`);
+    }
   };
   const profile = profileStep({
     terminal,
@@ -345,6 +337,15 @@ function profileDraft(profile: Profile): Draft {
 
 function newSources(flags: SetupFlags, draft: Draft) {
   return flags.sources.filter((ref) => !(draft.sources ?? []).some((listed) => listed.name === ref.name));
+}
+
+function keepSaved(passed: SourceRef[], listed: SourceRef[], print: (line: string) => void) {
+  for (const ref of passed) {
+    const saved = listed.find((item) => item.name === ref.name);
+    if (!saved || (saved.repo.toLowerCase() === ref.repo.toLowerCase() && saved.ref === ref.ref)) continue;
+    if (saved.repo.toLowerCase() !== ref.repo.toLowerCase()) throw new FlagError(`--source ${ref.name}: your profile takes ${ref.name} from ${saved.repo}, not ${ref.repo}, so setup loads nothing from ${ref.repo}. To change it on purpose, change the ${ref.name} entry under sources in your profile's hedge.json, then run hedge setup again.`);
+    print(`  · The profile pins ${ref.name} at ${saved.ref}; the prompt's ${ref.ref} is not used.`);
+  }
 }
 
 function teamRefs(draft: Draft) {

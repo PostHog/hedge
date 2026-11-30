@@ -17,7 +17,7 @@ export type Clock = { sleep(ms: number): Promise<void> };
 
 const realClock: Clock = { sleep: (ms) => Bun.sleep(ms) };
 
-type Good = { repo: string; ref: string; commit: string; asked?: string };
+type Good = { repo: string; ref: string; commit: string };
 
 export const withoutUserinfo = (text: string) => text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, "$1");
 
@@ -32,9 +32,8 @@ export async function fetchSources(refs: SourceRef[], cacheRoot: string): Promis
 
 /**
  * Fetches a source at its ref into <cacheRoot>/<name>. A fetch that fails, or
- * that brings packs which do not load, falls back to the last good checkout
- * of the same repository and reports it as stale. A checkout with edits to
- * its tracked files keeps them, and reports itself as stale instead.
+ * that brings packs which do not load, is an error. A checkout with edits to
+ * its tracked files keeps them, and reports itself as stale.
  */
 export async function fetchSource(ref: SourceRef, cacheRoot: string, loadLimitMs = fetchTimeoutMs, clock: Clock = realClock): Promise<FetchedSource> {
   const dir = cacheDir(ref, cacheRoot);
@@ -83,7 +82,7 @@ async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Pr
         await saveGood(dir, { repo, ref: ref.ref, commit: hit });
         return { ref, dir, packs: loaded.packs };
       }
-      return fallBack(ref, dir, repo, good, `${ref.ref} from ${ref.repo} does not load: ${loaded.error}`, loadLimitMs);
+      return { ref, error: `${ref.ref} from ${ref.repo} does not load: ${loaded.error}` };
     }
   }
   const fetchError = await checkout(dir, repo, ref.ref);
@@ -93,9 +92,9 @@ async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Pr
       await saveGood(dir, { repo, ref: ref.ref, commit: (await git(dir, "rev-parse", "HEAD")).stdout });
       return { ref, dir, packs: loaded.packs };
     }
-    return fallBack(ref, dir, repo, good, `${ref.ref} from ${ref.repo} does not load: ${loaded.error}`, loadLimitMs);
+    return { ref, error: `${ref.ref} from ${ref.repo} does not load: ${loaded.error}` };
   }
-  return fallBack(ref, dir, repo, good, `could not fetch ${ref.ref} from ${ref.repo}: ${fetchError}`, loadLimitMs);
+  return { ref, error: `could not fetch ${ref.ref} from ${ref.repo}: ${fetchError}` };
 }
 
 function cacheDir(ref: SourceRef, cacheRoot: string): string | { error: string } {
@@ -128,15 +127,6 @@ async function keepEdits(ref: SourceRef, dir: string, edits: string[], loadLimit
 
 export function repoUrl(repo: string) {
   return /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}.git` : repo;
-}
-
-async function fallBack(ref: SourceRef, dir: string, repo: string, good: Good | undefined, reason: string, loadLimitMs: number): Promise<FetchedSource> {
-  if (!good || good.repo !== repo) return { ref, error: reason };
-  if (!(await git(dir, "checkout", "-q", "--detach", good.commit)).ok) return { ref, error: reason };
-  const loaded = await load(dir, loadLimitMs);
-  if ("error" in loaded) return { ref, error: reason };
-  await saveGood(dir, { repo: good.repo, ref: good.ref, commit: good.commit, ...(good.ref === ref.ref ? {} : { asked: ref.ref }) });
-  return { ref, dir, packs: loaded.packs, stale: good.ref === ref.ref ? reason : `${reason}; using ${good.ref} instead` };
 }
 
 const loadedModules = createRequire(import.meta.url).cache;
@@ -292,8 +282,7 @@ export async function cachedSource(ref: SourceRef, cacheRoot: string, clock: Clo
   try {
     const good = await lastGood(dir);
     const head = (await git(dir, "rev-parse", "HEAD")).stdout;
-    const asked = good?.ref === ref.ref || good?.asked === ref.ref;
-    if (good?.repo !== repoUrl(ref.repo) || !asked || good.commit !== head) return { ref, error: `the cached checkout is not ${ref.ref}; run hedge apply` };
+    if (good?.repo !== repoUrl(ref.repo) || good.ref !== ref.ref || good.commit !== head) return { ref, error: `the cached checkout is not ${ref.ref}; run hedge apply` };
     return { ref, dir, packs: await loadPacks(dir) };
   } finally {
     lock.release();

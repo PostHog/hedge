@@ -138,7 +138,7 @@ function githubSlug(named: string, key: string) {
   return slug;
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owners?: string[]) {
   const { gh, exists, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
@@ -151,8 +151,9 @@ async function lookUp(machine: Machine, home: string, packs: PackManifest[], pic
   const inUse = own ?? (await clonedProfile(machine, dir, login));
   const legacyTeam = org && `${org}/${legacyProfileRepoName}-${login}`;
   let found: string | undefined;
-  for (const repo of [inUse, team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
-  found ??= await markedProfile(gh, login);
+  const byOwner = owners?.flatMap((owner) => [`${owner}/${name}`, `${owner}/${oldProfileRepoName}-${login}`]);
+  for (const repo of byOwner ? [inUse, ...byOwner] : [inUse, team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
+  if (!byOwner) found ??= await markedProfile(gh, login);
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
@@ -170,8 +171,8 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
-  const { found, dir } = await lookUp(machine, home, packs, picked);
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], owners?: string[]): Promise<Profile | undefined> {
+  const { found, dir } = await lookUp(machine, home, packs, picked, undefined, owners);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 

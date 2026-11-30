@@ -39,7 +39,13 @@
 - Setup no longer asks GitHub which orgs you are in, and the engine names no
   team's repository.
 - A profile that already lists a team source keeps it, and setup keeps
-  fetching it.
+  fetching it. The saved profile wins over `--source`: another repository
+  under the same name is refused, and another ref of the same repository
+  gives way to the profile's ref, with one line that says so.
+- Setup stops when a source it needs cannot be fetched, and says to run it
+  again once the source answers. It no longer goes on without the source,
+  and `hedge apply` no longer falls back to an earlier ref of a source's
+  checkout: it names the source unreachable.
 
 ### The thread you write in conducts a map
 

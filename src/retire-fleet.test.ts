@@ -820,18 +820,18 @@ describe("hedge apply while Fleet still runs", () => {
     expect(existsSync(hello)).toBe(false);
   });
 
-  test("after an apply falls back to the last good checkout because the new ref does not fetch, the new profile's pack commands run that checkout", async () => {
+  test("an apply whose new ref does not fetch names the source unreachable, and the new profile's pack commands do not run the earlier checkout", async () => {
     const linux = machine("linux");
     const source = sourceWithCommand();
     expect((await linux.hedge(["apply", "--profile", source.profile("main")])).code).toBe(0);
+    rmSync(join(linux.home, "hello.txt"), { force: true });
 
     const moved = await linux.hedge(["apply", "--profile", source.profile("gone")]);
     const ran = await linux.hedge(["hello"]);
 
-    expect(moved.code).toBe(0);
-    expect(moved.output).toContain("using main instead");
-    expect(ran.code).toBe(0);
-    expect(readFileSync(join(linux.home, "hello.txt"), "utf8")).toBe("saved");
+    expect([moved.code, moved.output]).toEqual([0, expect.stringContaining("unreachable sources: extra")]);
+    expect([ran.code === 0, ran.output]).toEqual([false, expect.stringContaining("The pack source extra at gone did not load: the cached checkout is not gone; run hedge apply.")]);
+    expect(existsSync(join(linux.home, "hello.txt"))).toBe(false);
   });
 
   test("a source URL with a token in it stays out of apply, refresh, and the unknown-command message", async () => {

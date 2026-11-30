@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "smol-toml";
 import { environmentToken, tokenScopes } from "../adapters/identity/github.ts";
-import type { ModelRow, SourceRef } from "../pack/types.ts";
+import type { ModelRow } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 import { SignInKept, type SignIn } from "./human.ts";
 

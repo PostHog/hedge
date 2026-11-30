@@ -512,7 +512,10 @@ Every command in this step runs on the hub over SSH. Wait until
    picked.
 
    When the prompt the person pasted names a pack source for their team, add
-   it as it stands: `--source <name>=<owner/repo>@<ref>`.
+   it as it stands: `--source <name>=<owner/repo>@<ref>`. The saved profile
+   wins: another repository under a name it lists is refused, and another ref
+   of the same repository gives way to the profile's ref. A source that
+   cannot be fetched stops setup; run it again once the source answers.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:

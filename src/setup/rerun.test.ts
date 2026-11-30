@@ -441,11 +441,12 @@ describe("a rerun that changes picks", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: [] });
   });
 
-  test("keeps a team workflow switch while the team's pack cannot be fetched", async () => {
+  test("stops, and leaves the team workflow switch and the packs as they are, while the team's source cannot be fetched", async () => {
     const home = await withTeamSwitch();
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
-    await hedgeSetup(home, ["--non-interactive", "--add", "communication"], [], fakeMachine(home), offline);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
+    const result = await hedgeSetup(home, ["--non-interactive", "--add", "communication"], [], fakeMachine(home), offline);
+    expect([result.code, result.output]).toEqual([1, expect.stringContaining("could not be fetched (offline). Run hedge setup again once")]);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog"], workflows: { "team-reviews": false } });
   });
 
   test("one by one keeps the profile's workflow switches", async () => {
@@ -505,10 +506,11 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards"], plan: "claude" });
   });
 
-  test("keeps a workflow switch of a team source that a new machine cannot fetch", async () => {
+  test("stops on a new machine that cannot fetch the profile's team source, and leaves the profile as it is", async () => {
     const home = forgetMachine(await withTeamSwitch());
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
-    expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication", "--devbox", "skip"], [], fakeMachine(home), offline)).code).toBe(0);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
+    const result = await hedgeSetup(home, ["--non-interactive", "--add", "communication", "--devbox", "skip"], [], fakeMachine(home), offline);
+    expect([result.code, result.output]).toEqual([1, expect.stringContaining("could not be fetched (offline). Run hedge setup again once")]);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog"], workflows: { "team-reviews": false } });
   });
 });
