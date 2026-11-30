@@ -73,8 +73,8 @@ function fileAnswer(key: string, home: string) {
   if (!file) return undefined;
   try {
     const line = readFileSync(join(home, file), "utf8").split("\n")[0]!.trim();
-    const url = /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\/?$/.test(line) ? URL.parse(line) : null;
-    return url ? { answer: url.origin, file } : undefined;
+    const bare = /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\/?$/.test(line) && URL.canParse(line);
+    return bare ? { answer: line.replace(/\/$/, ""), file } : undefined;
   } catch {
     return undefined;
   }

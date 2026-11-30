@@ -197,6 +197,7 @@ describe("the hub's Coder address", () => {
   test("takes a bare address, with a port and without a trailing slash", async () => {
     expect((await askCoderUrl(signedIn("http://coder.internal/\n"))).draft.settings).toEqual({ "hub.coderUrl": "http://coder.internal" });
     expect((await askCoderUrl(signedIn("https://coder.example.com:8443\n"))).draft.settings).toEqual({ "hub.coderUrl": "https://coder.example.com:8443" });
+    for (const line of ["http://0xabc", "https://1234", "https://Coder.Example.com:443"]) expect((await askCoderUrl(signedIn(`${line}\n`))).draft.settings).toEqual({ "hub.coderUrl": line });
   });
 
   test("is not asked in an unattended setup either", async () => {
