@@ -109,8 +109,31 @@
   and `hedge apply` saves it. An old machine file gets it at its next apply.
 - The plan follows the system, not the role. A Mac that the profile names as
   the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
-  again. Before, both got a Linux plan. The list of services the hub serves
-  still takes the hub to run Linux, on the hub as on every node.
+  again. Before, both got a Linux plan.
+- A hub that the profile also lists in `devboxes` gets the items of the hub
+  and the items of a member of its system. It plans nothing that reaches
+  itself: a pack item with `"notOnHub": true` stays off the hub, as the Mac's
+  `hub-tunnel` step does now.
+- A machine that stops being the hub becomes a devbox when the profile lists
+  it or it is a Coder workspace, a Mac on macOS, and a Linux machine
+  otherwise. Before, a listed Linux machine without Coder became a Linux
+  machine.
+- Commands that reach the hub, such as `hedge secret` and the decision
+  ledger, find the hub by the profile's `hub` and this machine's name. An
+  old hub reaches the new hub as soon as the profile names it, before its
+  next apply.
+- `hedge hub here` records the hub's system in the profile's `systems`,
+  beside its name. Every node builds the list of services the hub serves for
+  that system, and the hub for its own. A Mac hub serves no gateway, so its
+  `hedge-hub` client entries drop on every machine. A profile that records
+  no system for its hub still takes Linux. A hub that reuses a name the
+  profile records for another system must run this version of
+  `hedge hub here` before the nodes take the profile: an older engine writes
+  only `hub` and keeps the old record.
+- T3 Code's load balancing on a Mac treats a hub that the profile lists in
+  `devboxes` as a node: it starts at the normal weight, and a weight already
+  set stays. A Mac that is the hub balances too. A hub that is no member
+  starts at Manual only, and a weight a person gave it stays.
 
 ### Page you for an urgent Slack mention
 

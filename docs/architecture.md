@@ -100,6 +100,19 @@ flowchart LR
   conjunction, so no global translation keeps behavior: `["hub", "devbox"]`
   in `packs/hub/pack.json` has no single v2 scope. Pack code reads the role
   directly (`packs/hub/lib/machine.ts:71-85`).
+  *Change, a hub that is a member:* any machine can become the hub, and the
+  old hub stays a member, so a hub that the profile lists in `devboxes`
+  matches the `roles` of the hub and of a member of its system: `devbox` on
+  Linux, `mac` on macOS. A `pack.json` item that reaches the hub from
+  another machine, such as a tunnel or a pull over SSH, says
+  `"notOnHub": true`, and the hub leaves it out. An item that waits for a
+  human step or a check with `notOnHub` says it too. A pack source that
+  uses `notOnHub` needs an engine that knows it: an older engine ignores the
+  field and plans the item on the hub wherever its other scopes let it, such
+  as an item with no `roles`, `roles` that name `hub`, or an elected
+  `oncePerHedge` item. `notOnHub` leaves out only the machine that is the
+  hub. A solo machine, which has no hub, still plans the item when its
+  other scopes match.
 - **Node facts for a `pack.ts`.** `MachineRole` mixes three questions. A
   `pack.ts` asks them apart: `os`, `isHub`, and `name`.
 
@@ -236,10 +249,16 @@ and Hedge does not wrap it in a unit.
   it filters items for the local machine (`resolve.ts:64-73`), or a node's
   plan would miss the hub service that it needs. The catalog judges `plans`
   and `when` on the profile. It judges `os` on this machine when this
-  machine is the hub, and as `linux` on any other node, because v1's one
-  topology has a Linux hub (D13). It does not judge `after`, which only the
-  hub knows. Nobody sends the catalog, and no daemon discovers services.
-  Two packs that claim one port fail at resolve time.
+  machine is the hub. Any other node judges it by the system the profile
+  records for the hub in `systems`, which `hedge hub here` writes beside
+  `hub`, and as `linux` when the profile records none for the hub's name.
+  It does not judge `after`, which only the hub knows. Nobody sends the
+  catalog, and no daemon discovers services. Two services that claim one
+  port fail at resolve time on every system, so a hub that moves to another
+  system meets no new clash. A config entry that needs a served service
+  (`served` in a `pack.ts`, `whenServed` in a `pack.json`) drops on every
+  machine while the hub does not serve it, as the gateway's `hedge-hub`
+  client entries do on a Mac hub.
 - **Addressing: loopback, the same port everywhere (D12).** A served
   service answers at `http://127.0.0.1:<port>` on every node. On the hub
   that is the service itself. On another node it is a forward.
