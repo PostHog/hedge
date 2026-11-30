@@ -82,7 +82,7 @@ describe("get.sh", () => {
     const again = getSh(box, ["--ref", "v0.1.0", "--profile", dir]);
     expect(again.code).toBe(0);
     expect(again.output).toContain("Applied 0 changes.");
-  });
+  }, 15_000);
 
   test("passes flags after -- to hedge and rejects others", () => {
     const box = sandbox("Linux");

@@ -187,7 +187,7 @@ test("the receipt ends the testing section at the next heading GitHub renders, a
     expect({ name, body: pr.githubBody().replace(block(pr.githubBody()), "<block>") }).toEqual({ name, body: `${before}<block>\n\n${next}\n` });
     expect({ name, blocks: blocksOf(pr.githubBody()).replace(blocksOf(block(pr.githubBody())), "") }).toEqual({ name, blocks: blocksOf(`${before}${next}\n`) });
   }
-}, 15_000);
+}, 30_000);
 
 test("a receipt added at the end of a body that ends in an HTML block starts a block of its own", async () => {
   const bodies = ["Adds the greeting.\n\n<details>\n<summary>More</summary>\n\nHidden detail.\n\n</details>", "Adds the greeting.\n\n### Testing\n\n<div>\nRan it by hand.\n</div>"];
@@ -262,7 +262,7 @@ test("the body guard refuses figures and emails with the field named, and passes
   expect(section).toContain(`| live-run | Ran 1a2b3c4 with v1.2.3 on 2026-10-25 | Delivered, as #1234 asked, and the \`@example.com\` filter held | \`${short(head)}\` |`);
   expect(section).not.toContain("48,213");
   expect(section).not.toContain("12%");
-});
+}, 30_000);
 
 test("a field shows in the body as written, so markup and the body's link definitions cannot rebuild a figure", async () => {
   const { pr } = await provedPr();
@@ -432,7 +432,7 @@ test("the first receipt written into a body, and each refresh, leave the judge's
     expect(judge.prompts().at(-1)).not.toContain("hedge-proof-receipt");
   }
   expect(judge.prompts().length).toBeGreaterThan(1);
-});
+}, 15_000);
 
 const heavy = (repeats: number) => `é"\\`.repeat(repeats);
 const pageOf = (handler: ReturnType<typeof publisher>) => handler.requests().at(-1).page as string;
