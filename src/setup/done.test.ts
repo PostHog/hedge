@@ -64,9 +64,10 @@ describe("the done screen", () => {
     expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
   });
 
-  test("without Orchestration, which brings /build, gives the same work as a plain prompt", async () => {
+  test("without Orchestration, which brings /build, gives the same work as a plain prompt, also with a build skill installed", async () => {
     const home = temp.make("home-");
-    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"]);
+    const installBuild = () => (mkdirSync(join(home, ".claude/skills/build"), { recursive: true }), writeFileSync(join(home, ".claude/skills/build/SKILL.md"), "# build\n"));
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"], [], undefined, undefined, 0, "linux", installBuild);
     expect(result.code).toBe(0);
     expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
   });
