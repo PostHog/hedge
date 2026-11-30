@@ -20,7 +20,7 @@ describe("the done screen", () => {
       "✓ Hedge is set up.",
       "",
       "  This Mac        Pull requests, Memory. hedge doctor passes.",
-      "  Devbox          none. Add one with hedge devbox add <ssh host>.",
+      "  Devbox          none. Add one with hedge machine add <ssh host>.",
       "  Profile         nora/hedge-profile, private. Change it with hedge packs and hedge set.",
       "  Runs by itself  Nightly updates, every day at 03:17",
       "                  Shared memory, every 5 minutes",

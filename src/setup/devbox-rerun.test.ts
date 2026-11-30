@@ -43,7 +43,7 @@ async function anotherMachineAdds(home: string, host: string) {
   await spawnGit(profilePath(home), "push", "-q");
 }
 
-const unfinished = "node-2 is not added yet. Run hedge devbox add node-2 to finish adding it.";
+const unfinished = "node-2 is not added yet. Run hedge machine add node-2 to finish adding it.";
 
 describe("hedge devbox add is safe to run again", () => {
   test("a failed install registers the machine nowhere, lists it as not added yet, and running it again adds it", async () => {
@@ -51,7 +51,7 @@ describe("hedge devbox add is safe to run again", () => {
     const failing = fakeMachine(home, {}, { failRun: true });
 
     expect(await add(failing)).toBe(1);
-    expect(io.output()).toContain("hedge: Hedge did not install on the devbox. Fix what it says above, then run hedge devbox add node-2 again.");
+    expect(io.output()).toContain("hedge: Hedge did not install on the devbox. Fix what it says above, then run hedge machine add node-2 again.");
     await expectRegisteredNowhere(home, failing);
     expect(await list(failing)).toBe(0);
     expect(io.output()).toContain(unfinished);
@@ -115,7 +115,7 @@ describe("hedge devbox add is safe to run again", () => {
     expect(io.output()).toEndWith(`\n${unfinished}`);
     expect(io.output()).not.toContain("node-2 is your devbox now");
     expect(await list(box)).toBe(0);
-    expect(io.output()).toEndWith(`${unfinished}\nAdd one with hedge devbox add <ssh host>.`);
+    expect(io.output()).toEndWith(`${unfinished}\nAdd one with hedge machine add <ssh host>.`);
   });
 
   test("hedge devbox remove forgets an add that stopped before the machine was registered", async () => {

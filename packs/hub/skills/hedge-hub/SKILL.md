@@ -15,7 +15,7 @@ change in the profile, push it, and roll it out from the hub.
   and the hub that the profile names. `hub.alias` is the SSH name other
   machines use for it.
 - **Devboxes**: the `devboxes` list in the profile's `hedge.json`, plus the
-  ones `hedge devbox` lists on the hub, without duplicates. Reach each one by
+  ones `hedge machine` lists on the hub, without duplicates. Reach each one by
   its SSH name.
 - **The Mac**: a T3 environment link on the hub. `t3_environment_links`
   lists it.
@@ -73,8 +73,9 @@ steps.
 
 Put shared setup in the profile and roll it out. Keep a value for one machine
 in that machine's own local files, outside the profile. To add a devbox, run
-`hedge devbox add <ssh name>` on the hub: it sets the host up as a devbox and
-lists it.
+`hedge machine add <ssh name>` on the hub: it sets the host up as a devbox and
+lists it. The host is a Coder workspace or a plain Linux machine that the hub
+reaches over SSH. `hedge devbox add` is the same command on an older engine.
 
 ## Own-account balancing
 

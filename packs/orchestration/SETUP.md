@@ -12,7 +12,7 @@ Three workflows run by themselves on a schedule and start off:
 `quality-loop`, `signal-loop`, and `pr-digest`. Each runs on one machine only, on
 the first node the profile lists, or on the hub when there is no node.
 While that node is stopped, they do not run; take it out
-with `hedge devbox remove <host>` and they move to the next node. Each needs
+with `hedge machine remove <host>` and they move to the next node. Each needs
 answers:
 
 | Setting | What to ask | Used by |

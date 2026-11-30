@@ -25,7 +25,7 @@ Every machine keeps working when the hub is down.
    proxy holds `hub.proxyAccounts` of their subscriptions (2 by default),
    `hedge doctor` on the hub shows a `To do:` line with the login command.
    Relay that line; it does not fail setup.
-4. Each node joins when `hedge devbox add` adds it. The hub takes the new
+4. Each node joins when `hedge machine add` adds it. The hub takes the new
    node at its next `hedge update`, or at once when it answers.
 
 ## Provider recovery

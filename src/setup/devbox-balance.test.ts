@@ -31,7 +31,7 @@ async function macWithT3(hub = "coder.hedge-hub", platform: NodeJS.Platform = "d
 test("after a node joins, T3 Code on the Mac balances new threads across the nodes and keeps them off the Mac and the hub", async () => {
   const { home, io, add } = await macWithT3();
   expect(await add("coder.hedge-hub")).toBe(0);
-  expect(io.output()).toEndWith("· New threads stay on this Mac until a node runs. Add one with hedge devbox add <ssh host>.");
+  expect(io.output()).toEndWith("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
 
   writeFileSync(clientSettings(home), JSON.stringify({ chatWidth: "wide", loadBalancingWeights: { "env-elsewhere": 25 } }));
   expect(await add("coder.hedge-node-1")).toBe(0);

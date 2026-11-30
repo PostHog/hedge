@@ -34,7 +34,7 @@ export class ResolveError extends Error {}
 
 const hubAlias = "hub.alias";
 
-export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "hub", "run", "credential"];
+export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential"];
 
 /** Why a machine leaves out an item of the hub while a profile with devboxes names no hub. */
 export const hublessReason = "your profile names no hub. Run hedge hub here on the machine that should be the hub.";

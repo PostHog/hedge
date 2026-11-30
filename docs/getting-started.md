@@ -150,10 +150,10 @@ coder login <your Coder URL>
 coder config-ssh --yes
 hedge hub here
 hedge packs --add hub --workflows mcp-gateway=off
-hedge devbox add coder.hedge-node-1
+hedge machine add coder.hedge-node-1
 ```
 
-`hedge devbox add` runs these steps on the node, in this order. It shows each
+`hedge machine add` runs these steps on the node, in this order. It shows each
 one as it starts:
 
 | Step | What it asks |
@@ -168,11 +168,19 @@ one as it starts:
 | Link T3 Code | Nothing. It pairs T3 Code on the hub and the node. |
 
 When it ends, it prints that the host is your devbox now, and that the hub
-took it. If a step stops, run `hedge devbox add coder.hedge-node-1` again. It
+took it. If a step stops, run `hedge machine add coder.hedge-node-1` again. It
 picks up where it stopped.
 
-`hedge devbox` lists your nodes. When a new node replaces an old one,
-`hedge devbox remove <ssh host>` on the hub takes the old one out of your
+A plain Linux machine outside Coder can be a node too. Give it an SSH host in
+the hub's `~/.ssh/config` that logs in as your own user, and run
+`hedge machine add <ssh host>`. It skips the Coder sign-in, because the host
+does not start with `coder.`. Before it changes anything, it checks that the
+machine runs Linux on x86_64 or arm64, has `curl`, `git`, `tar`, `sha256sum`,
+and `python3`, and runs systemd with a user manager that answers over SSH. When
+a check fails, it says what to fix. `hedge devbox add` is the same command.
+
+`hedge machine` lists your nodes. When a new node replaces an old one,
+`hedge machine remove <ssh host>` on the hub takes the old one out of your
 profile and unlinks it in T3 Code.
 
 ## 5. Start threads on the nodes

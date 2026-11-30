@@ -396,7 +396,7 @@ describe("the agent setup guide", () => {
   async function boxAddress(box: (home: string) => ReturnType<typeof fakeMachine>) {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
-    const command = codeIn(step(10)).map((line) => line.match(/^ssh coder\.<name> '[^']*; hedge (devbox address)'\n$/)?.[1]).find(Boolean);
+    const command = codeIn(step(10)).map((line) => line.match(/^ssh coder\.<name> '[^']*; hedge (machine address)'\n$/)?.[1]).find(Boolean);
     const io = scripted([]);
     const code = await main(command!.split(" "), { home, engineRoot: root, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box(home).machine } });
     return { code, output: io.output() };
@@ -404,7 +404,7 @@ describe("the agent setup guide", () => {
 
   test("pairs a box that T3 Code does not list through the address its live T3 server gives, also when t3 connect status prints none, and never through the loopback pairing URL", async () => {
     const code = codeIn(step(10));
-    const address = code.indexOf(`ssh coder.<name> 'export PATH="${guidePath}"; hedge devbox address'\n`);
+    const address = code.indexOf(`ssh coder.<name> 'export PATH="${guidePath}"; hedge machine address'\n`);
     const token = code.indexOf(`ssh coder.<name> 'export PATH="${guidePath}"; t3 pair --ttl 10m --label t3-app'\n`);
     expect([address >= 0, address < token]).toEqual([true, true]);
     expect(await boxAddress((home) => fakeMachine(home, {}, { connectHere: true }))).toEqual({ code: 0, output: "https://here.relay.example" });
@@ -441,7 +441,7 @@ describe("the agent setup guide", () => {
       code.indexOf(`; hedge setup --chat `),
       code.indexOf(onHubLine("hedge hub here")),
       code.indexOf(onHubLine("hedge packs --add hub --workflows mcp-gateway=off")),
-      code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge devbox add coder.<node>'`),
+      code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add coder.<node>'`),
     ];
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -558,8 +558,8 @@ describe("the agent setup guide", () => {
     expect(savedAnswers(home).settings["orchestration.tracker"]).toBe("nora/maps");
   });
 
-  test("the guide's cleanup runs hedge devbox remove, and a host it takes out of the profile leaves the hub's list of machines", () => {
-    expect(codeIn(hubStep())).toContain(onHubLine("hedge devbox remove coder.<old name>") + "\n");
+  test("the guide's cleanup runs hedge machine remove, and a host it takes out of the profile leaves the hub's list of machines", () => {
+    expect(codeIn(hubStep())).toContain(onHubLine("hedge machine remove coder.<old name>") + "\n");
     expect(words(hubStep())).toContain("It takes the old host out of their profile");
     const home = temp.make("home-");
     const profile = profilePath(home);

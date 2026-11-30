@@ -11,7 +11,7 @@ import { Stopped, type Terminal } from "../setup/terminal.ts";
 
 export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan };
 
-const usage = "usage: hedge devbox, hedge devbox add <ssh host>, hedge devbox remove <ssh host>, or hedge devbox address";
+const usage = "usage: hedge machine, hedge machine add <ssh host>, hedge machine remove <ssh host>, or hedge machine address";
 
 /** Lists the devboxes, or makes an SSH host a devbox with the same steps setup runs. */
 export async function devboxCommand(args: string[], context: DevboxCommandContext): Promise<number> {
@@ -20,7 +20,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     const hosts = machineFile.devboxes ?? [];
     terminal.print(hosts.length ? `Your devboxes: ${hosts.join(", ")}` : "No devbox yet.");
     for (const host of unfinishedAdds(machineFile)) terminal.print(notAddedYet(host));
-    terminal.print("Add one with hedge devbox add <ssh host>.");
+    terminal.print("Add one with hedge machine add <ssh host>.");
     return 0;
   }
   const [action, host, ...rest] = args;
@@ -28,7 +28,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   if (action === "remove") return await removeDevbox(host, context), 0;
   refuseUnusableDevbox(host);
   const box = overSsh(context.machine, host);
-  await preflight(box, host, { rerun: `hedge devbox add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
+  await preflight(box, host, { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
   const remember = () => saveMachine(context.home, machineFile);
   const took = new Map<string, boolean>();
   const hub = hubSteps(host, { terminal, machine: context.machine, profileDir: machineFile.profileDir, took, ...(machineFile.name ? { self: machineFile.name } : {}) });
@@ -43,7 +43,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     },
   };
   let left: LeftStep[] = [];
-  const steps = () => [...devboxSteps(host, { terminal, machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge devbox add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) }), hub.link];
+  const steps = () => [...devboxSteps(host, { terminal, machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge machine add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) }), hub.link];
   const done = machineFile.setup?.done ?? [];
   const fresh = done.includes(linkId(host)) ? done.filter((id) => !isStepOf(host, id)) : done;
   if (!fresh.includes(startedId(host))) {
@@ -71,14 +71,14 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     terminal.print("");
-    terminal.print(`Stopped. Run hedge devbox add ${host} again to pick up where it stopped.`);
+    terminal.print(`Stopped. Run hedge machine add ${host} again to pick up where it stopped.`);
     return 130;
   } finally {
     printLeftForYou(terminal, host, left);
   }
 }
 
-const notAddedYet = (host: string) => `${host} is not added yet. Run hedge devbox add ${host} to finish adding it.`;
+const notAddedYet = (host: string) => `${host} is not added yet. Run hedge machine add ${host} to finish adding it.`;
 
 function unfinishedAdds(machineFile: MachineFile) {
   const done = machineFile.setup?.done ?? [];
@@ -89,7 +89,7 @@ function unfinishedAdds(machineFile: MachineFile) {
 export const asksAddress = (args: string[]) => args.length === 1 && args[0] === "address";
 
 export async function printAddress({ machine, terminal }: Pick<DevboxCommandContext, "machine" | "terminal">) {
-  const here = await addressHere(machine, "hedge devbox address");
+  const here = await addressHere(machine, "hedge machine address");
   if (!here.on) throw new Error("T3 Connect is off on this machine. Turn it on with t3 up --connect.");
   if (!here.address) throw new Error("T3 Connect is on here, but T3 Code gives no tunnel address for this machine yet.");
   terminal.print(here.address);

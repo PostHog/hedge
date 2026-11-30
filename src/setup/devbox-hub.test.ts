@@ -91,7 +91,7 @@ describe("hedge devbox add with a hub", () => {
     writeFileSync(join(named, "machine.json"), JSON.stringify({ schema: 1, role: "devbox", name: "old-node" }));
     const box = fakeMachine(home);
     expect(await add("node-3", box)).toBe(1);
-    expect(io.output()).toContain("hedge: node-3 already calls itself old-node in ~/.config/hedge/machine.json. Run hedge devbox add old-node to keep that name, or set its name there to node-3 and run hedge devbox add node-3 again.");
+    expect(io.output()).toContain("hedge: node-3 already calls itself old-node in ~/.config/hedge/machine.json. Run hedge machine add old-node to keep that name, or set its name there to node-3 and run hedge machine add node-3 again.");
     expect(boxMachineFile(home, "node-3").name).toBe("old-node");
     expect((await pushedAnswers(home)).devboxes).toEqual(["coder.hedge-node-1", "node-2"]);
     expect(box.hubUpdates).toEqual([]);

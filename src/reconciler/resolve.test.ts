@@ -444,6 +444,8 @@ describe("resolve", () => {
     expect(plan().commands).toEqual({});
     const reserved = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/doctor.ts": "export {};\n" });
     expect(() => plan({ packs: ["rival"] }, mac, [engine, reserved])).toThrow("rival: command doctor is reserved by the engine");
+    const machineCommand = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/machine.ts": "export {};\n" });
+    expect(() => plan({ packs: ["rival"] }, mac, [engine, machineCommand])).toThrow("rival: command machine is reserved by the engine");
     const clash = withPack({ schema: 1, name: "rival", summary: "Rival." }, { "commands/box.ts": "export {};\n" });
     expect(() => plan({ packs: ["hub", "rival"] }, mac, [engine, clash])).toThrow("command box is shipped by both hub and rival");
   });

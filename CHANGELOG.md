@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Add any Linux machine
+
+- `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder
+  workspace, or a plain Linux machine that the hub reaches over SSH.
+  `hedge machine remove <ssh host>` takes one out, and `hedge machine` lists
+  them. `hedge devbox add`, `hedge devbox remove`, and `hedge devbox` are the
+  same commands and keep working.
+- Hedge's advice to run an add or a removal again names `hedge machine`.
+- A pack command named `machine` is reserved by the engine.
+
 ### A machine knows its system
 
 - The machine file records the system Hedge runs on, `darwin` or `linux`,

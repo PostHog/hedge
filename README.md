@@ -23,8 +23,8 @@ https://github.com/user-attachments/assets/153cb394-af22-4096-8344-2c5487af3cfe
 ## Getting started
 
 You need a Coder deployment where you can create workspaces. The setup agent
-creates your boxes with the Coder CLI and reaches them over SSH. Plain Linux
-boxes without Coder are not supported yet.
+creates your boxes with the Coder CLI and reaches them over SSH. Once the hub
+runs, `hedge machine add` adds a plain Linux machine over SSH as a node.
 
 1. **Download [T3 Code](https://t3.codes)** on your Mac, and open it. Its
    Welcome page sets up one agent, Claude Code or Codex, and signs you in.
@@ -74,7 +74,10 @@ On the hub or a node:
 - `hedge doctor` checks the box against your profile and changes nothing.
 - `hedge update` moves the engine and your profile forward, then applies.
   Every box also runs it each night while Nightly updates is on.
-- `hedge devbox add <ssh host>`, on the hub, makes a box one of your nodes.
+- `hedge machine add <ssh host>`, on the hub, makes a Linux machine one of
+  your nodes: a Coder workspace or a plain Linux machine that it reaches over
+  SSH. `hedge machine remove <ssh host>` takes one out. `hedge devbox add`
+  and `hedge devbox remove` are the same commands.
 
 [Getting started](docs/getting-started.md) shows each setup step by hand. The
 [Slack](docs/slack.md), [incident.io](docs/incident-io.md), and
