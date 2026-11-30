@@ -916,17 +916,20 @@ user ID is not `0`. On another system, tell the person that this path is for
 a Mac, and follow steps 1 to 11.
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
-here already. Then leave out the Packs question in Mac 2, and in Mac 4 leave
-out `--preset`: setup starts from the packs in their profile, and `--add`
-and `--remove` name only what changes.
+here already, with a profile.
 
-A person can also have a profile from cloud boxes or another Mac. When
-`gh auth status` passes, look for it as item 3 of step 5 does. When it does
-not pass, add a **Profile** question to Mac 2: "Do you have a Hedge profile
-already, from cloud boxes or another Mac?", with No (recommended) and Yes.
-When they have one, this Mac joins it: leave out the Packs question and
-`--preset` in the same way, so setup keeps the packs their other machines
-use.
+A person can also have a profile from cloud boxes or another Mac, or in a
+team's GitHub org. When `gh auth status` passes, look for it as item 3 of
+step 5 does. When that finds none, or `gh auth status` does not pass, ask
+one **Profile** question on its own, before Mac 2: "Do you have a Hedge
+profile already, from cloud boxes or another Mac?", with No (recommended)
+and Yes.
+
+When this Mac has a profile or they have one, this Mac joins it: leave out
+the Packs and AI plan questions in Mac 2, and in Mac 4 leave out `--preset`
+and `--plan`. Setup then starts from the packs and the plan in their
+profile, which their other machines share, and `--add` and `--remove` name
+only what changes.
 
 ### Mac 2. Ask everything in one call
 
@@ -960,9 +963,9 @@ Tell the person in two lines what it adds when missing: Bun, the engine in
 line in their login file. It needs the GitHub CLI, `gh`. On a Mac, it also
 stops and turns off the launchd jobs of an earlier Fleet, and moves an
 earlier Fleet's setup into Hedge. Look for
-them first, with `launchctl list | grep -E '(dev|com)[.]fleet[.]'`. When
-there are any, or the script does more than this, tell them what, and ask
-before you start it.
+them first, with `{ ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '(dev|com)[.]fleet[.]'`.
+It lists each job file and each loaded job. When there are any, or the
+script does more than this, tell them what, and ask before you start it.
 
 Run `gh --version`, with the `PATH` line. When it fails, give the person the GitHub CLI's install
 page, `https://cli.github.com`, and go on once `gh --version` works.
