@@ -77,7 +77,7 @@ _Avoid_: Local config, state file
 ## Machines
 
 **Mac**:
-A macOS machine that Hedge sets up, such as a MacBook. It is a full machine: Hedge installs there, and agents and T3 threads run there, as on a cloud box. It sleeps when its lid closes, and its agents stop with it.
+A macOS machine that Hedge sets up, such as a MacBook. It is a full machine: Hedge installs there, and agents and T3 threads run there, as on a cloud box. It can sleep, such as when its lid closes, and its agents stop while it sleeps.
 _Avoid_: Client, laptop setup, local setup
 
 **Cloud box**:
