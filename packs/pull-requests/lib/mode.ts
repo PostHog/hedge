@@ -1,5 +1,5 @@
 import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
-import { matchThread, readSnapshots, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
+import { matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
 
@@ -61,7 +61,11 @@ export type ReadThreads = () => Promise<ShellThread[]>;
 const t3CallMs = 3_000;
 
 export const t3Threads = (home: string): ReadThreads => () =>
-  withT3Session(readSnapshots, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) }).then((snapshots) => snapshots.flatMap((snapshot) => snapshot.threads));
+  withT3Session(async (client) => {
+    const [active, archived] = await Promise.allSettled([client.getShell<{ threads: ShellThread[] }>(), client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {})]);
+    if (active.status === "rejected") throw active.reason;
+    return [...active.value.threads, ...archived.status === "fulfilled" && Array.isArray(archived.value?.threads) ? archived.value.threads : []];
+  }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
 
 export function lineage(threads: ShellThread[], thread: string): string[] {
   const chain: string[] = [];
@@ -71,7 +75,9 @@ export function lineage(threads: ShellThread[], thread: string): string[] {
   while (current) {
     if (chain.includes(current.id)) throw broken(`it loops at thread ${current.id}`);
     chain.push(current.id);
-    const parent: unknown = current.lineage?.parentThreadId;
+    const link: unknown = current.lineage;
+    if (link !== undefined && link !== null && (typeof link !== "object" || !("parentThreadId" in link))) throw broken(`T3 gives thread ${current.id} the lineage ${JSON.stringify(link)}`);
+    const parent: unknown = (link as { parentThreadId?: unknown } | null | undefined)?.parentThreadId;
     if (parent === undefined || parent === null) return chain;
     if (typeof parent !== "string" || !parent) throw broken(`T3 gives thread ${current.id} the parent ${JSON.stringify(parent)}`);
     current = matchThread(threads, parent, (item) => item.id);
@@ -97,6 +103,8 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
   }
   return undefined;
 }
+
+export const newestGrant = (events: LedgerEvent[]) => events.filter(isGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;

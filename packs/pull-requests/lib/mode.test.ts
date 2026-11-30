@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
+import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
-import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, threadMode } from "./mode.ts";
+import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
 const modeOf = async (env: Env, events: LedgerEvent[], threads: ShellThread[], at: string, repository?: string) => threadMode(env, await grantOf(events, at, async () => threads)).of(repository);
@@ -74,6 +75,19 @@ describe("where a mode comes from", () => {
     expect(() => lineage([thread("lane", "gone")], "lane")).toThrow(noLineage("T3 does not list thread gone, which started thread lane"));
     expect(() => lineage([], "lane")).toThrow(noLineage("T3 does not list thread lane"));
     expect(() => lineage([{ ...thread("lane"), lineage: { parentThreadId: false as never } }], "lane")).toThrow(noLineage("T3 gives thread lane the parent false"));
+    expect(() => lineage([{ ...thread("lane"), lineage: [] as never }], "lane")).toThrow(noLineage("T3 gives thread lane the lineage []"));
+  });
+
+  test("the lineage follows a parent that T3 archived, and needs the archive only when the active threads lack the parent", async () => {
+    for (const [archived, chain] of [[{ projects: [], threads: [thread("conductor")] }, ["lane", "conductor"]], [false, ["side-fix"]]] as const) {
+      const stub = await startT3Stub({ shell: { projects: [], threads: [thread("lane", "conductor"), thread("side-fix")] }, archived: archived as never });
+      try {
+        const home = temp.make("t3-home-");
+        mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+        copyFileSync(join(stub.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
+        expect(await chainOf(chain[0], t3Threads(home))).toEqual([...chain]);
+      } finally { await stub.stop(); }
+    }
   });
 
   test("an answer from T3 that is not a list of threads gives no mode", async () => {
@@ -206,6 +220,18 @@ describe("hedge mode", () => {
     await modeCommand(["show", "--thread", "lane"], run);
     expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted");
     await expect(set(run, "full", "mode full", "for-grill", "lane", "grill")).rejects.toThrow("No mode: the T3 lineage of thread grill could not be read");
+  });
+
+  test("without its lineage, an answer in the thread it names records only when it is newer than every grant in the ledger", async () => {
+    const run = context([
+      card("mode full", "Which mode should thread lane run in?", "stale", "2026-11-27T08:00:00.000Z", "lane"),
+      card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T09:00:00.000Z"),
+      card("mode supervised", "Which mode should thread lane run in?", "fresh", "2026-11-27T10:00:00.000Z", "lane"),
+    ], [thread("conductor"), thread("lane", "conductor")], []);
+    expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
+    const orphaned = { ...run, threads: async () => [thread("lane", "conductor")] };
+    await expect(set(orphaned, "full", "mode full", "stale", "lane")).rejects.toThrow("T3 gives no lineage for thread lane, and the ledger holds a grant for thread conductor newer than this answer");
+    expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
   });
 
   test("a card names its thread in either T3 id form", async () => {

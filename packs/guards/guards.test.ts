@@ -812,6 +812,7 @@ describe("the ledger guard", () => {
     "sed -i 1d /home/someone/.local/state/hedge/decisions.jsonl",
     `cp grants.jsonl ${ledger}`,
     "cd ~/.local/state/hedge && printf x >> decisions.jsonl",
+    "cd ~/.local/state/hedge && printf x >> ./decisions.jsonl",
     "hedge set guards.merge-gate-exempt=example/*",
     "hedge set --set guards.owners=anyone",
     "hedge packs --set guards.person=nobody",

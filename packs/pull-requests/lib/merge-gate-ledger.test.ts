@@ -181,20 +181,30 @@ test("a gate pass from while autonomy was end lets a merge through only while it
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
-test("a gate run that finds no mode records no failure, so the pass at the same head still counts once T3 answers", async () => {
+test("a gate run that finds no mode records no failure, so the merge hook still lets the pass at the same head through", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
-  expect((await pr.hedge("gate")).code).toBe(0);
+  const head = await pr.git("rev-parse", "HEAD");
+  const other = join(tmpdir(), `merge-gate-nomode-${process.pid}-${Date.now()}`);
+  mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const lane = pr.t3.threads;
-  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
   try {
+    expect((await pr.hedge("gate")).code).toBe(0);
+    pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
     const stopped = await pr.hedge("gate").then(({ output }) => output, (error: Error) => error.message);
     expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
-  } finally { pr.t3.threads = lane; }
-  expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true]);
-  expect((await pr.hedge("gate")).code).toBe(0);
+    pr.t3.threads = lane;
+    expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true]);
+    writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
+    expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github })).toBeUndefined();
+  } finally {
+    pr.t3.threads = lane;
+    rmSync(other, { recursive: true, force: true });
+  }
 });
 
 test("a gap recorded while the thread has no mode stores nothing", async () => {

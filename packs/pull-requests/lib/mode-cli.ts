@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { sameThread, thisMachine, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -76,7 +76,8 @@ async function set(parsed: Parsed, context: ModeContext) {
   if (!asked || !sameThread(asked, target)) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${modeQuestion(target)}"; ${ask}`);
   const granted = grantedBy(heard.text);
   if (granted !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
-  const chain = await chainOf(target, threadsOf(context)).catch((error) => { if (error instanceof NoMode && sameThread(target, thread)) return [target]; throw error; });
+  let lost = false;
+  const chain = await chainOf(target, threadsOf(context)).catch((error) => { if (!(error instanceof NoMode) || !sameThread(target, thread)) throw error; lost = true; return [target]; });
   if (!sameThread(target, thread) && !chain.some((link) => sameThread(link, thread))) {
     throw new Error(`Thread ${target} was not started by thread ${thread}, so the user's answer there does not reach it. Ask in thread ${target}`);
   }
@@ -84,8 +85,9 @@ async function set(parsed: Parsed, context: ModeContext) {
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await ledger.read();
   const same = events.find((event): event is ModeGrant => event.type === "mode" && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
-  const newer = grantFor(events, chain);
+  const newer = lost ? newestGrant(events) : grantFor(events, chain);
   if (!same && newer && Date.parse(newer.at) > Date.parse(grant.at)) {
+    if (lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} newer than this answer. Without the lineage only an answer newer than every grant switches it; ${ask}`);
     throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   }
   if (!same) await appendHeard(ledger, grant);

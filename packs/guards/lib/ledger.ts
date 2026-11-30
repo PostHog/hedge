@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, normalize } from "node:path";
 import { commandsIn, type Command } from "./shell-words.ts";
 
 export const ledgerReason = (person: string) => "Hedge blocked this command: only Hedge's own commands write the decision ledger, "
@@ -7,7 +7,7 @@ export const ledgerReason = (person: string) => "Hedge blocked this command: onl
 
 const readers = new Set(["cat", "head", "tail", "less", "more", "grep", "rg", "jq", "wc", "diff", "stat", "ls"]);
 
-const isLedger = (path: string) => path === "decisions.jsonl" || /(?:^|\/)\.?(?:hedge|fleet)\/decisions\.jsonl$/.test(path);
+const isLedger = (path: string) => normalize(path) === "decisions.jsonl" || /(?:^|\/)\.?(?:hedge|fleet)\/decisions\.jsonl$/.test(normalize(path));
 const setsGuard = (arg: string) => /^guards\.[^=\s]*=/.test(arg);
 
 const writesLedger = ({ name, args, writes }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && args.some(isLedger));
