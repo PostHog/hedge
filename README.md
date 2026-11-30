@@ -40,12 +40,13 @@ work, but nobody tests it.
 
 From here the agent leads. It installs Hedge on your Mac, makes your
 private profile repo, and applies your packs. It explains each part and runs
-the steps itself. You answer its questions and do your own sign-ins. Then
-type `/build` and say what you want.
+the steps itself. You answer its questions and do your own sign-ins. With
+the Orchestration pack, type `/build` and say what you want.
 
 To add more machines later, turn on **T3 Connect** in T3 Code, in
-**Settings → Sharing & access**. It shows every machine in T3 Code on your
-Mac and your phone.
+**Settings → Sharing & access**, and ask the agent to set one up. Each
+machine shows in T3 Code on your Mac and your phone once it is set up and
+linked.
 
 ## Packs
 
