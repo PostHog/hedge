@@ -820,6 +820,7 @@
       "install",
       "doctor",
       "accounts",
+      "usage",
       "catalog",
       "connect",
       "disconnect",

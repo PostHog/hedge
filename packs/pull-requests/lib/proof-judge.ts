@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
-import type { Arbiter, CiResult, Owed } from "./proof.ts";
+import type { CiResult, Owed } from "./proof.ts";
 import type { ModelAnswer, ModelRequest } from "./proof-models.ts";
 import { capped, diffCap } from "./proof-review.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
@@ -225,22 +225,11 @@ export function verdictLines(verdict: Verdict) {
   ];
 }
 
-const failureReasons = (verdict: Verdict) => [
-  ...answeredQuestions(verdict).filter((name) => verdict[name]!.verdict === "fail").map((name) => `${name}: ${reasonOf(verdict[name]!)}`),
-  ...highFindings(verdict).map((finding) => `quality: ${findingText(finding)}`),
-];
-
 export type JudgeRecord = { commit: string; model: string; verdict: Verdict; passed: boolean; escalation?: string; judgedAt: string };
-export type JudgeDeps = { ask: (request: ModelRequest) => Promise<ModelAnswer>; model: string; arbiter: Arbiter; directory: string; commit: string; now: Date; failLimit: number; decidesAll?: boolean; serialize: <T>(step: () => Promise<T>) => Promise<T> };
+export type JudgeDeps = { ask: (request: ModelRequest) => Promise<ModelAnswer>; model: string; directory: string; commit: string; now: Date; failLimit: number; serialize: <T>(step: () => Promise<T>) => Promise<T> };
 export type JudgeOutcome = { state: "pass" | "fail" | "unavailable"; lines: string[]; model: string; broken: string[]; held?: true; unchecked?: string[] };
 
-const freeJudgeFails = 2;
 const judgeBudgetSpent = (failed: number, unchecked: string[]) => `judge: budget spent: the judge failed ${failed} times on this PR, as often as pull-requests.reviewCeiling allows, so hedge runs it no more.${unchecked.length ? "" : " End it with a judge gap on HEAD: record hedge proof gap --kind judge --reason <why HEAD holds now>, and have a decision accept it as the judge gap line says"}`;
-const arbiterInstructions = `You decide if an agent may keep trying to pass a judge, or must ask the user. Below are the reasons a judge failed one pull request on each run, oldest first.
-
-Answer ESCALATE only when the same failure comes back after the author answered it, or a later verdict contradicts an earlier one. In all other cases answer CONTINUE.
-
-Your first line must be exactly CONTINUE, or ESCALATE: followed by one sentence that names the failure. Write nothing else.`;
 
 type Asked = JudgeRecord | { cause: string; held?: true } | { spent: number };
 const readRecord = (path: string) => readFile(path, "utf8").then((text) => JSON.parse(text) as JudgeRecord, () => undefined);
@@ -268,10 +257,7 @@ export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<JudgeOu
     return { state: "fail", lines: [judgeBudgetSpent(record.spent, unchecked)], model: deps.model, broken: [], unchecked };
   }
   if ("cause" in record) return { state: "unavailable", lines: [`judge: unavailable (${record.cause})`], model: deps.model, broken: [], ...record.held ? { held: true } : {} };
-  const escalation = !record.escalation ? []
-    : deps.decidesAll ? [`judge: the arbiter stops the retries: ${record.escalation}. First record hedge proof gap --kind judge --reason <why>, then do what it prints: decide the gap yourself with its hedge decision record --mark 🤖 command, or, on an ungraded PR or a gap the user keeps owed, ask the user its question`]
-    : [`judge: escalate to the user: ${record.escalation}. First record hedge proof gap --kind judge --reason <why>, then ask them the question it prints with the question tool. When they accept, record their answer with hedge decision record --mark 👤 --class proof-gap --kind judge --pr <owner/repo#n>`];
-  return { state: record.passed ? "pass" : "fail", lines: [...verdictLines(record.verdict), ...escalation], model: record.model, broken: brokenConditions(record.verdict, input.conditions) };
+  return { state: record.passed ? "pass" : "fail", lines: verdictLines(record.verdict), model: record.model, broken: brokenConditions(record.verdict, input.conditions) };
 }
 
 function brokenConditions(verdict: Verdict, conditions: JudgeInput["conditions"] = []) {
@@ -285,14 +271,7 @@ async function askJudge(prompt: string, images: string[], readable: string[], cw
   if (!answer.ok) return { cause: answer.cause, ...answer.held ? { held: true } : {} };
   const verdict = parseVerdict(answer.text, asked);
   if (!verdict) return { cause: `unparseable answer: ${answer.text.split("\n")[0]!.slice(0, 200)}` };
-  const record: JudgeRecord = { commit: deps.commit, model: answer.model, verdict, passed: passes(verdict), judgedAt: deps.now.toISOString() };
-  if (record.passed || !spendsBudget(record)) return record;
-  const earlier = await failedRecords(deps.directory);
-  if (earlier.length < freeJudgeFails) return record;
-  const history = [...earlier, record].map((failed, index) => `## Run ${index + 1}, ${failed.commit}\n\n${failureReasons({ ...failed.verdict, shape: undefined }).join("\n")}`);
-  const decision = await deps.arbiter([arbiterInstructions, ...history].join("\n\n"));
-  if (decision.verdict === "continue") return record;
-  return { ...record, escalation: decision.verdict === "escalate" ? decision.reason : `the arbiter gave no verdict (${decision.reason})` };
+  return { commit: deps.commit, model: answer.model, verdict, passed: passes(verdict), judgedAt: deps.now.toISOString() };
 }
 
 export async function storedVerdicts(directory: string) {
