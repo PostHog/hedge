@@ -19,6 +19,27 @@
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
 
+### Antigravity in T3 Code on a Linux machine
+
+- The new workflow `antigravity` of the Integrations pack turns on T3 Code's
+  `antigravity` provider instance on a Linux machine. It is off by default.
+  It sets no binary path, so T3 Code installs Google's Antigravity runtime,
+  checks it, and keeps it up to date. Hedge downloads nothing.
+- `hedge doctor` shows a To do until T3 Code shows Antigravity turned on,
+  installed and signed in: under Settings → Providers → Antigravity, turn
+  it on, install it, and sign in with a Google account that has
+  Antigravity access. The new command `hedge antigravity status` asks the
+  running T3 Code and prints why the To do shows. After T3 Code restarts,
+  it shows the sign-in as unchecked until you start an Antigravity
+  session, and the To do stays until then.
+- An `antigravity` instance you set up yourself, such as one with a binary
+  path, stays as it is. Remove it in T3 Code's settings, then run
+  `hedge apply`. `hedge apply --adopt .t3/userdata/settings.json` also
+  works, but it hands Hedge every key it manages in that file.
+- Antigravity cannot use the hub's model proxy. It uses the quota of the
+  Google account it signs in with.
+- A Mac is left alone: the T3 Code app offers Antigravity there already.
+
 ### The setup guide covers what a Coder setup needs
 
 - Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
