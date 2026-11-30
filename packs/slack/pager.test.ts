@@ -22,7 +22,7 @@ const bot = "U0NOISYBOT";
 const dash = "U0DASH";
 const tuesday = Date.UTC(2026, 10, 24, 10, 0);
 const saturday = Date.UTC(2026, 10, 28, 10, 0);
-const settings: PagerSettings = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [bot], ignoredChannels: ["github"], githubLogin: "", githubRepo: "" };
+const settings: PagerSettings = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [bot], ignoredChannels: ["github", "CX"], githubLogin: "", githubRepo: "" };
 
 type Posted = { channel: string; user: string; ts: string; text: string; thread_ts?: string; subtype?: string; bot_id?: string };
 
@@ -133,7 +133,7 @@ function fakeIncidentIo() {
   return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received, failing, hooks };
 }
 
-const defaultChannels = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CI: "inc-2026-11-24-checkout-down" };
+const defaultChannels = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CX: "team-quiet", CI: "inc-2026-11-24-checkout-down" };
 
 function fakeGh(rows: unknown[], login = "nora-example", org = "octo-org") {
   const dir = temp.make("gh-");
@@ -595,12 +595,12 @@ test("after the last checkpoint, an answer that the feed missed still withdraws 
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
-test("reads Slack once more before it pages, so an answer posted after the first read stops the page", async () => {
+test("reads Slack once more before it pages, so an answer posted while Haiku judged stops the page", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   let posted = false;
   run.slack.during((method, args) => {
-    if (method !== "users.info" || args.user !== ownerId || posted) return;
+    if (posted || run.haiku.calls() === 0) return;
     posted = true;
     run.slack.post("C1", ownerId, "looking", { thread_ts: message.ts });
   });
@@ -609,13 +609,32 @@ test("reads Slack once more before it pages, so an answer posted after the first
   expect([run.haiku.calls(), run.pages()]).toEqual([3, []]);
 });
 
-test("a page for a private conversation names who and where, without its text", async () => {
+test.each(["im", "mpim", "group"])("a page for a private conversation (%s) names who, without where or its text", async (channelType) => {
   const run = await pagerAt(tuesday);
-  const message = run.slack.post("D1", sam, `<@${ownerId}> the payroll export has the wrong totals`);
-  await run.pager.onEvent({ ...run.slack.event(message), channel_type: "im" });
+  const message = run.slack.post("C2", sam, `<@${ownerId}> the payroll export has the wrong totals`);
+  await run.pager.onEvent({ ...run.slack.event(message), channel_type: channelType });
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in a private conversation", description: `No reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}` }]);
+});
+
+test("ignores a channel named by its ID", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("CX");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect([run.kinds(), run.haiku.calls()]).toEqual([[], 0]);
+});
+
+test("pages what Haiku voted for when the last answer read fails", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  run.slack.during((method) => {
+    if (method === "conversations.replies" && run.haiku.calls() > 0) throw new Error("ratelimited");
+  });
+  await run.checkAt(message, 30);
+  expect(run.pages()).toHaveLength(1);
 });
 
 test("pages for an author whose name starts with a dash", async () => {

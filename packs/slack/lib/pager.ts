@@ -169,7 +169,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     mention.author ??= await names.of(mention.user);
     mention.permalink ??= String((await deps.slack("chat.getPermalink", { channel: mention.channel, message_ts: mention.ts })).permalink);
     change(mention, { author: mention.author, permalink: mention.permalink });
-    if (mention.channelName === mention.channel) {
+    if (mention.channelName === mention.channel && !mention.pageTried) {
       mention.channelName = await channelName(mention.channel);
       change(mention, { channelName: mention.channelName });
       if (ignored(mention.channel, mention.channelName)) return record({ kind: "ignored", ...about(mention) }), "finished";
@@ -191,7 +191,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       deps.log(`mention pager: too few checks answered at +${checkpoint} for ${mention.permalink}`);
       if (!isAlertChannel(mention.channelName)) return "next";
     }
-    const since = await ownerAnswer(mention);
+    const since = await ownerAnswer(mention).catch((error: Error) => void deps.log(`mention pager: no answer read before the page: ${error.message}`));
     if (since !== undefined) answered(mention, since);
     if (since !== undefined || readState().mentions[keyOf(mention)]?.answered !== undefined) return "finished";
     return paging
