@@ -462,11 +462,13 @@ const override = (commit: string, mark: Decision["mark"] = "👤", pr = 9): Ledg
   },
 });
 
-function gate({ ledger = [] as LedgerEvent[], hubDown = false, github = true } = {}): GateIO {
+const localAt = Date.parse("2026-11-16T08:30:00Z");
+function gate({ failed = [] as string[], ledger = [] as LedgerEvent[], hubDown = false, github = true } = {}): GateIO {
   return {
     pull: async (_repository, pr) => { if (!github) throw new Error("GitHub answered 502"); return pulls[pr]; },
     pullFor: async (_repository, branch) => branch === "layer-1" ? 6 : undefined,
     isIssue: async (_repository, number) => number === 404,
+    localFailures: async (_repository, pr, commit) => failed.includes(`${pr}@${commit}`) ? [{ passed: false, at: localAt }] : [],
     ledger: async () => { if (hubDown) throw new Error("hub unreachable over SSH"); return ledger; },
   };
 }
@@ -487,11 +489,13 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(9), gate({ ledger: [gatePass(8, head)] }))).toContain("has not passed");
   });
 
-  test("a failed gate run after a pass at the same head refuses", async () => {
+  test("a failed gate run after a pass at the same head refuses, wherever the failure was recorded", async () => {
     const later = "2026-11-16T09:00:00Z";
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head, false, later), gatePass(9, head)] }))).toContain("has not passed");
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head, false), gatePass(9, head, true, later)] }))).toBeUndefined();
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head, false), gatePass(9, head)] }))).toContain("has not passed");
+    expect(await risk(one(9), gate({ failed: [`9@${head}`], ledger: [gatePass(9, head)] }))).toContain("has not passed");
+    expect(await risk(one(9), gate({ failed: [`9@${head}`], ledger: [gatePass(9, head, true, later)] }))).toBeUndefined();
   });
 
   test("a pass from while the mode decided alone counts only while it still does", async () => {
@@ -530,8 +534,10 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(100), { ...deep, pullFor: async () => 100 })).toContain("loops back to #100");
   });
 
-  test("an unreadable ledger refuses a merge, since the ledger holds every gate pass and every gap an agent accepted", async () => {
-    expect(await risk(one(9), gate({ hubDown: true }))).toContain("the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
+  test("an unreadable ledger refuses a merge as missing its pass, since only the ledger holds gate passes", async () => {
+    const refusal = await risk(one(9), gate({ hubDown: true }));
+    expect(refusal).toContain("has not passed at the head of example/product#9");
+    expect(refusal).toContain("The decision ledger could not be read (hub unreachable over SSH), so no gate pass counted.");
   });
 
   test("GitHub not answering refuses the merge; a comment on an issue GitHub shows as no PR passes, and one it hides does not", async () => {
@@ -1095,22 +1101,19 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await machine({})("gh pr merge 9", dir)).toContain("without naming the PR");
   });
 
-  test("ordered by when each run started, a run that started later decides, however late the older one finishes", async () => {
-    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [
-      { ...pass("example/product", 9, head), passed: false, at: "2026-11-16T08:10:00Z" } as LedgerEvent,
-      pass("example/product", 9, head),
-    ]);
+  test("a failed or unfinished gate run on this machine refuses an earlier ledger pass at the head, and a later ledger pass lifts it", async () => {
+    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
     const identity = { repository: "example/product", pr: 9, commit: head };
-    const older = await startGateRun(hook.home, identity, new Date("2026-11-16T08:00:00Z"));
-    const newer = await startGateRun(hook.home, identity, new Date("2026-11-16T08:10:00Z"));
-    await newer({ code: 1, reason: "CI is red" });
-    await older({ code: 0, reason: "pass" });
-    expect(await hook("gh pr merge 9 --repo example/product")).toContain("has not passed");
+    const merge = () => hook("gh pr merge 9 --repo example/product");
+    expect(await merge()).toBeUndefined();
+    await (await startGateRun(hook.home, identity, new Date("2026-11-16T08:10:00Z")))({ code: 1, reason: "CI is red" });
+    expect(await merge()).toContain("has not passed");
     appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ ...pass("example/product", 9, head), at: "2026-11-16T08:15:00Z" }) + "\n");
-    expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
-    const later = await startGateRun(hook.home, identity, new Date("2026-11-16T08:20:00Z"));
-    await later({ code: 0, reason: "pass" });
-    expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
+    expect(await merge()).toBeUndefined();
+    const running = await startGateRun(hook.home, identity, new Date("2026-11-16T08:20:00Z"));
+    expect(await merge()).toContain("has not passed");
+    await running({ code: 0, reason: "pass" });
+    expect(await merge()).toBeUndefined();
   });
 
   const report = [

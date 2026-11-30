@@ -567,12 +567,11 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (!(error instanceof RoundBusy)) await shareGateResult(head, false, gatedAt, context);
         throw waited?.failedRead ? new Error(message) : error;
       }
-      if (unshared?.failed) {
-        const reason = `${gate.reason}. --wait did not wait: the decision ledger did not take the failure (${unshared.error})`;
-        gate = { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
-      }
+      if (unshared?.failed) gate = unsharedGate(gate, `--wait did not wait: the decision ledger did not take the failure (${unshared.error})`);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate));
+      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the decision ledger did not take the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       await record({ code: gate.code, reason: gate.reason, ...ranOnEnd(context, head.repository), ...heldGaps(gate) });
-      const shared = unshared?.failed ? unshared.line : (await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate)))?.line;
+      const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
@@ -1300,6 +1299,11 @@ async function untilCiFinishes(head: ProofIdentity, context: CommandContext, min
 
 type Shared = { line: string; failed: boolean; error?: string };
 
+function unsharedGate(gate: FinalGate, why: string): FinalGate {
+  const reason = `${gate.reason}. ${why}`;
+  return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
+}
+
 const ranOnEnd = ({ env }: ProofContext, repository: string): { onEnd?: true } => decidesAll(env, repository) ? { onEnd: true } : {};
 
 function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[]; seenGaps?: string[] } {
@@ -1313,7 +1317,7 @@ async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: 
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
-    const reach = passed ? "the merge gate counts only passes in the ledger, so run the gate again once the ledger answers" : "another machine may still count an earlier pass at this head";
+    const reach = passed ? "no merge counts it" : "a merge from another machine may still count an earlier pass at this head";
     return { line: `merge gate: ${result} recorded on this machine only (${error}); ${reach}`, failed: true, error };
   }
 }

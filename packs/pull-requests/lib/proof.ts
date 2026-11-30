@@ -72,6 +72,12 @@ export const isTextList = (value: unknown): value is string[] => Array.isArray(v
 
 export const latestGateResult = (results: GateResult[]) => results.toSorted((a, b) => a.at - b.at || Number(b.passed) - Number(a.passed)).at(-1);
 
+export async function gateFailures(home: string, identity: ProofIdentity): Promise<GateResult[]> {
+  const directory = gateRunDirectory(home, identity);
+  const records = await Promise.all((await gateRunNames(directory)).map((name) => readJson<{ code?: unknown; startedAt?: unknown } | null>(join(directory, name), null)));
+  return records.flatMap((record) => record?.code === 0 ? [] : [{ passed: false, at: Date.parse(String(record?.startedAt)) }]).filter(({ at }) => !Number.isNaN(at));
+}
+
 export async function lastGateRun(home: string, identity: ProofIdentity): Promise<GateRecord | undefined> {
   const directory = gateRunDirectory(home, identity);
   const last = await lastRunNumber(directory);
