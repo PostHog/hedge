@@ -17,8 +17,10 @@
 - An agent decision runs only in the thread it decides for: without
   `T3CODE_THREAD_ID`, or with a `--thread` that names another thread,
   `hedge decision record --mark 🤖` and `hedge proof review --agent` refuse.
-- The shell guards refuse an agent's write to the decision ledger file and an
-  agent's `hedge set` of a `guards.` setting.
+- The shell guards refuse an agent's shell command that names the decision
+  ledger file as a write target or argument, and an agent's `hedge set` of a
+  `guards.` setting. The rule stops mistakes, not a hostile agent: a file tool
+  or a program that writes the file is not checked.
 
 ### A machine knows its system
 

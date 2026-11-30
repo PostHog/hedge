@@ -181,6 +181,33 @@ test("a gate pass from while autonomy was end lets a merge through only while it
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
+test("a gate run that finds no mode records no failure, so the pass at the same head still counts once T3 answers", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    const stopped = await pr.hedge("gate").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+  } finally { pr.t3.threads = lane; }
+  expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+});
+
+test("a gap recorded while the thread has no mode stores nothing", async () => {
+  const pr = await checkout();
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    const stopped = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No read access").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read");
+  } finally { pr.t3.threads = lane; }
+  expect(existsSync(join(pr.home, ".local/state/hedge/proof/example/product/42/gaps/prod-shape.json"))).toBe(false);
+});
+
 test("a gate result in the ledger carries the time its run started, the order the gate runs on this machine keep", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");

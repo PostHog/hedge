@@ -1,5 +1,5 @@
-import { optionalStringSetting } from "../../base/lib/settings.ts";
-import { matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
+import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
+import { matchThread, readSnapshots, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
 
@@ -51,7 +51,8 @@ export class NoMode extends Error {}
 
 const noMode = (source: string, problem: string) => new NoMode(`No mode: ${source} could not be read (${problem}). Hedge gives no lower or higher mode in its place. Run the same command again once; when it fails again, stop and ask the user`);
 
-export async function readModeLedger(read: () => Promise<LedgerEvent[]>): Promise<LedgerEvent[]> {
+export async function readModeLedger(env: Env, read: () => Promise<LedgerEvent[]>): Promise<LedgerEvent[]> {
+  resolvedSettings(env);
   try { return await read(); } catch (error) { throw noMode("the decision ledger", (error as Error).message); }
 }
 
@@ -60,7 +61,7 @@ export type ReadThreads = () => Promise<ShellThread[]>;
 const t3CallMs = 3_000;
 
 export const t3Threads = (home: string): ReadThreads => () =>
-  withT3Session((client) => client.getShell<{ threads: ShellThread[] }>(), { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) }).then((shell) => shell.threads);
+  withT3Session(readSnapshots, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) }).then((snapshots) => snapshots.flatMap((snapshot) => snapshot.threads));
 
 export function lineage(threads: ShellThread[], thread: string): string[] {
   const chain: string[] = [];
@@ -70,8 +71,9 @@ export function lineage(threads: ShellThread[], thread: string): string[] {
   while (current) {
     if (chain.includes(current.id)) throw broken(`it loops at thread ${current.id}`);
     chain.push(current.id);
-    const parent: string | null | undefined = current.lineage?.parentThreadId;
-    if (!parent) return chain;
+    const parent: unknown = current.lineage?.parentThreadId;
+    if (parent === undefined || parent === null) return chain;
+    if (typeof parent !== "string" || !parent) throw broken(`T3 gives thread ${current.id} the parent ${JSON.stringify(parent)}`);
     current = matchThread(threads, parent, (item) => item.id);
     if (!current) throw broken(`T3 does not list thread ${parent}, which started thread ${chain.at(-1)}`);
   }
@@ -79,8 +81,9 @@ export function lineage(threads: ShellThread[], thread: string): string[] {
 }
 
 export async function chainOf(thread: string, threads: ReadThreads): Promise<string[]> {
-  let listed: ShellThread[];
+  let listed: unknown;
   try { listed = await threads(); } catch (error) { throw noMode(`the T3 lineage of thread ${thread}`, (error as Error).message); }
+  if (!Array.isArray(listed) || !listed.every((item) => typeof item?.id === "string")) throw noMode(`the T3 lineage of thread ${thread}`, "T3 gave no list of threads");
   return lineage(listed, thread);
 }
 
@@ -125,7 +128,7 @@ export type Modes = (repository?: string) => Promise<ResolvedMode>;
 export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads): Modes {
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
-  const ownMode = () => own ??= thread ? readModeLedger(ledger).then((events) => grantOf(events, thread, threads)) : Promise.resolve(undefined);
+  const ownMode = () => own ??= thread ? readModeLedger(env, ledger).then((events) => grantOf(events, thread, threads)) : Promise.resolve(undefined);
   return async (repository) => threadMode(env, await ownMode()).of(repository);
 }
 

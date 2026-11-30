@@ -815,16 +815,10 @@ describe("the ledger guard", () => {
     "hedge set guards.merge-gate-exempt=example/*",
     "hedge set --set guards.owners=anyone",
     "hedge packs --set guards.person=nobody",
+    "fleet set guards.merge-gate-exempt=example/*",
+    "ssh hub 'cat >> .local/state/hedge/decisions.jsonl' < grant.json",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
-  });
-
-  test.each([
-    { tool_name: "Write", tool_input: { file_path: "/home/someone/.local/state/hedge/decisions.jsonl", content: "{}" } },
-    { tool_name: "Edit", tool_input: { file_path: "/home/someone/.local/state/hedge/decisions.jsonl", old_string: "a", new_string: "b" } },
-    { tool_name: "apply_patch", tool_input: { input: "*** Begin Patch\n*** Update File: /home/someone/.local/state/hedge/decisions.jsonl\n@@\n-a\n+b\n*** End Patch" } },
-  ])("refuses an agent's file edit of the decision ledger: $tool_name", (call) => {
-    expect(refusal(call)).toContain("only Hedge's own commands write the decision ledger");
   });
 
   test.each([
@@ -834,12 +828,10 @@ describe("the ledger guard", () => {
     "hedge set pull-requests.reviewCeiling=4",
     "hedge settings",
     "echo guards.merge-gate-exempt",
+    "git diff test/fixtures/decisions.jsonl",
+    "cp seed.jsonl test/fixtures/decisions.jsonl",
   ])("allows a read of the ledger and any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
-  });
-
-  test("allows a file edit of any other file", () => {
-    expect(refusal({ tool_name: "Write", tool_input: { file_path: "/home/someone/notes/decisions.md", content: "{}" } })).toBeUndefined();
   });
 });
 

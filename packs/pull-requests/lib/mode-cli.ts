@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { sameThread, thisMachine, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -55,7 +55,7 @@ function checkoutRepository(context: ModeContext) {
 async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
-  const events = await readModeLedger(() => ledgerOf(context).read());
+  const events = await readModeLedger(context.env, () => ledgerOf(context).read());
   const own = await grantOf(events, thread, threadsOf(context));
   const resolved = threadMode(context.env, own).of(parsed.options.get("--repo") ?? checkoutRepository(context));
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nlabel: ${modeLabel(resolved.mode)}`);
@@ -76,7 +76,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   if (!asked || !sameThread(asked, target)) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${modeQuestion(target)}"; ${ask}`);
   const granted = grantedBy(heard.text);
   if (granted !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
-  const chain = await chainOf(target, threadsOf(context));
+  const chain = await chainOf(target, threadsOf(context)).catch((error) => { if (error instanceof NoMode && sameThread(target, thread)) return [target]; throw error; });
   if (!sameThread(target, thread) && !chain.some((link) => sameThread(link, thread))) {
     throw new Error(`Thread ${target} was not started by thread ${thread}, so the user's answer there does not reach it. Ask in thread ${target}`);
   }

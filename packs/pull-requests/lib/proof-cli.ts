@@ -6,7 +6,7 @@ import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningC
 import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Autonomy, type Grade } from "./proof-autonomy.ts";
-import type { Mode, Modes, ReadThreads } from "./mode.ts";
+import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, runIn } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
@@ -419,9 +419,10 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
       const kind = required(options, "--kind", "gap");
       if (options.has("--accept")) throw usageError("gap", `--accept is gone. Record the user's answer with ${recordGapCommand(identity(), kind)}`);
       const reason = required(options, "--reason", "gap");
+      const { mode } = await context.modes(identity().repository);
       const gap = await recordGap(context.home, identity(), kind, reason, context.now?.());
       context.print(JSON.stringify(gap));
-      const autonomy = autonomyOf((await context.modes(identity().repository)).mode, () => gradeAt(identity(), context));
+      const autonomy = autonomyOf(mode, () => gradeAt(identity(), context));
       const decisions = autonomy === "end" ? await readDecisions(ledgerOf(context)) : [];
       const afterGap = Array.isArray(decisions) ? decisions.filter((decision) => kind !== "judge" || decision.at >= gap.recordedAt) : undefined;
       const owed = afterGap && keptOwed(afterGap, identity(), kind) && !usersAcceptance(afterGap, identity(), kind);
@@ -564,9 +565,10 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (gate.code === 0) onEnd = await ranOnEnd(context, head.repository);
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        if (error instanceof RoundBusy && !waited) await record.discard();
+        const unjudged = error instanceof NoMode || (error instanceof RoundBusy && !waited);
+        if (unjudged) await record.discard();
         else await record({ code: 1, reason: message.replace(/\s*[\r\n]+\s*/g, " ") }).catch(() => {});
-        if (!(error instanceof RoundBusy)) await shareGateResult(head, false, gatedAt, context);
+        if (!(error instanceof RoundBusy) && !(error instanceof NoMode)) await shareGateResult(head, false, gatedAt, context);
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) {

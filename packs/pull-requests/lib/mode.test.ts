@@ -5,7 +5,7 @@ import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
-import { commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, threadMode } from "./mode.ts";
+import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
 const modeOf = async (env: Env, events: LedgerEvent[], threads: ShellThread[], at: string, repository?: string) => threadMode(env, await grantOf(events, at, async () => threads)).of(repository);
@@ -73,6 +73,12 @@ describe("where a mode comes from", () => {
     expect(() => lineage([thread("lane", "b"), thread("b", "lane")], "lane")).toThrow(noLineage("it loops at thread lane"));
     expect(() => lineage([thread("lane", "gone")], "lane")).toThrow(noLineage("T3 does not list thread gone, which started thread lane"));
     expect(() => lineage([], "lane")).toThrow(noLineage("T3 does not list thread lane"));
+    expect(() => lineage([{ ...thread("lane"), lineage: { parentThreadId: false as never } }], "lane")).toThrow(noLineage("T3 gives thread lane the parent false"));
+  });
+
+  test("an answer from T3 that is not a list of threads gives no mode", async () => {
+    const lane = "the T3 lineage of thread lane could not be read (T3 gave no list of threads)";
+    for (const answer of [{}, [undefined], [{ title: "lane" }]]) await expect(chainOf("lane", async () => answer as never)).rejects.toThrow(lane);
   });
 
   test("a thread's own grant needs no lineage; without one, a lineage T3 cannot give in full gives no mode, whatever the defaults say", async () => {
@@ -192,6 +198,17 @@ describe("hedge mode", () => {
     await expect(set(run, "full", "mode full", "lane-early", "conductor", "lane")).rejects.toThrow("newer than this one");
     await modeCommand(["show", "--thread", "lane-2"], run);
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: granted");
+  });
+
+  test("an answer in the thread it names records while T3 no longer lists the thread that started it, and gives that thread its mode again", async () => {
+    const printed: string[] = [];
+    const orphaned = [thread("lane", "gone"), thread("grill", "lane")];
+    const run = context([card("mode supervised", "Which mode should thread lane run in?", "own", undefined, "lane"), card("mode full", "Which mode should thread grill run in?", "for-grill", undefined, "lane")], orphaned, printed);
+    await expect(modeCommand(["show", "--thread", "lane"], run)).rejects.toThrow("No mode: the T3 lineage of thread lane could not be read");
+    expect(await set(run, "supervised", "mode supervised", "own", "lane")).toBe(0);
+    await modeCommand(["show", "--thread", "lane"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted");
+    await expect(set(run, "full", "mode full", "for-grill", "lane", "grill")).rejects.toThrow("No mode: the T3 lineage of thread grill could not be read");
   });
 
   test("a card names its thread in either T3 id form", async () => {
