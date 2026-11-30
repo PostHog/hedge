@@ -2,18 +2,15 @@
 
 ## Unreleased
 
-### Setup prints the Git name and email defaults
+### Setup no longer treats the Git name and email as secrets
 
-- `scripts/template-parameters.sh` prints the default of a free-text
-  parameter named exactly `git_name` or `git_email`. The word "author" in
-  its name, display name, or description no longer marks it as a secret.
-  It takes the default from Coder's dynamic-parameters evaluation for this
-  person, the value Coder's create form fills in, and not the placeholder
-  the template saved at import. It keeps the default hidden when Coder
-  masks the field, reports a diagnostic, does not answer within 20
-  seconds, or the default holds a control character. Every other
-  parameter, and every other secret word on those two, keeps the old
-  matching.
+- `scripts/template-parameters.sh` no longer marks a free-text parameter
+  named exactly `git_name` or `git_email` as a secret for the word
+  "author" in its name, display name, or description. Its default stays
+  hidden, and step 5 asks for the name and email. A template whose only
+  secret was one of these two no longer sends the person to the Coder web
+  app to create each workspace. Every other parameter, and every other
+  secret word on those two, keeps the old matching.
 
 ### Antigravity in T3 Code on a Linux machine
 

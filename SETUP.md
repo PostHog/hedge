@@ -304,10 +304,8 @@ says what to do with a template parameter that holds one.
    a credential, also when nothing names it one. It marks a parameter as a
    secret when its name or description names a token, a key, a password,
    or another credential. The one exception is a free-text parameter named
-   exactly `git_name` or `git_email` that Coder does not mask: the word
-   "author" in its text does not make it a secret, and the script prints
-   the default that Coder's create form fills in for this person, mostly
-   their own name and email. The email is a private value.
+   exactly `git_name` or `git_email`: the word "author" in its text does
+   not make it a secret. Its default stays hidden.
 
    When the script fails, open the template's page in the Coder web app,
    `<coder address>/templates/<template>`, and ask the person to read you
@@ -325,6 +323,7 @@ says what to do with a template parameter that holds one.
    | The disk size | Pass the size that item 4 gives. |
    | The dotfiles | Pass the profile repo of item 3, as `git@github.com:<profile repo>.git`. |
    | The dotfiles branch, such as `dotfiles_branch` | Pass its default, mostly empty, which is the profile's default branch. Setup saves the answers to the branch the box checks out, so a box on another branch never changes the default branch. |
+   | `git_name` and `git_email` | Ask for the name and email they commit with. The email is a private value. The default on the template's page is the placeholder that Coder saved when it imported the template, not their own. |
    | The region | Ask. |
    | Another parameter without a default | Ask. |
    | Another parameter with a `default hidden` | Ask for the value to pass. The person reads the default on the template's page in the Coder web app. When it holds a credential, it is a secret. |

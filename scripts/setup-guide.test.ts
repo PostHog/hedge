@@ -239,7 +239,7 @@ describe("the agent setup guide", () => {
     expect([printed.code, printed.output]).toEqual([1, "x instance_type is not the value you passed. In the Coder web app, set it under Settings, Parameters, and submit.\nok hedge-hub runs and stays on\n"]);
   });
 
-  test("reads the parameters of the template's active version with the engine's script, prints no free-text default, no default or option of a masked, password or secret-named field, hides every field with auth in its words, a Git author name included, and keeps the session token off every command line", async () => {
+  test("reads the parameters of the template's active version with the engine's script, prints no free-text default, no default or option of a masked, password or secret-named field, hides every field with auth in its words except the word author on git_name and git_email, and keeps the session token off every command line", async () => {
     const fixtures = temp.make("coder-");
     writeFileSync(join(fixtures, "templates.json"), JSON.stringify([{ Template: { name: "other", active_version_id: "v-other" } }, { Template: { name: "dev", active_version_id: "v-active" } }]));
     const credential = ["ghp", "fixture", "default", "credential"].join("-");
@@ -292,45 +292,33 @@ describe("the agent setup guide", () => {
     const fromEnvironment = await runShell(command, { ...env, CODER_SESSION_TOKEN: "environment-session", CODER_ACCEPTS: "environment-session" });
 
     expect([stored.code, stored.stderr]).toEqual([0, ""]);
-    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", "git_name (Git author name): string, mutable, secret, no default", "git_email (Git author email): string, secret, no default", "authorization: string, secret, default hidden", "authority: string, secret, default hidden", "commit_author_name: string, secret, no default", "gitAuthorName (Git authorship): string, secret, no default", "authOrgPin: number, secret, default hidden", "AUTHORIZATION: string, secret, default hidden", "AuthorIsationCode: number, secret, default hidden", "author_pin: number, secret, default hidden", "author_role (Author role): string, secret, default hidden", "aUTH_PIN: number, secret, default hidden", "author_name_pin (Author name PIN): string, secret, default hidden", "pin_code (Git author name): string, secret, default hidden", "author: string, secret, default hidden", "git_author_name: string, secret, default hidden", ""].join("\n"));
+    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", "git_name (Git author name): string, mutable, no default", "git_email (Git author email): string, no default", "authorization: string, secret, default hidden", "authority: string, secret, default hidden", "commit_author_name: string, secret, no default", "gitAuthorName (Git authorship): string, secret, no default", "authOrgPin: number, secret, default hidden", "AUTHORIZATION: string, secret, default hidden", "AuthorIsationCode: number, secret, default hidden", "author_pin: number, secret, default hidden", "author_role (Author role): string, secret, default hidden", "aUTH_PIN: number, secret, default hidden", "author_name_pin (Author name PIN): string, secret, default hidden", "pin_code (Git author name): string, secret, default hidden", "author: string, secret, default hidden", "git_author_name: string, secret, default hidden", ""].join("\n"));
     for (const value of [credential, key, masked, maskedOption, password, namedOption, authorized, authorRole, otherAuthorRole]) expect(stored.stdout).not.toContain(value);
     expect([fromEnvironment.code, fromEnvironment.stdout]).toEqual([0, stored.stdout]);
     expect(readFileSync(join(fixtures, "curl-args"), "utf8")).not.toContain("session");
     expect(blocksIn(guide()).join("\n")).not.toContain("coder templates pull");
   });
 
-  type Evaluated = Record<string, unknown>[] | "fails";
-  type TemplateCase = { parameters: Record<string, unknown>[]; evaluated?: Evaluated; diagnostics?: object[] };
-
-  const evaluatedAs = (parameter: Record<string, unknown>, changes: Record<string, unknown> = {}) => ({ name: parameter.name, form_type: parameter.form_type ?? "input", styling: {}, diagnostics: [], default_value: { value: parameter.default_value, valid: true }, ...changes });
-
-  async function templateParameters(cases: TemplateCase[]) {
+  async function templateParameters(cases: Record<string, unknown>[][]) {
     const token = ["fixture", "session", "token"].join("-");
-    const owner = "5f0c8a52-3f7e-4f3a-9a51-0c6f1d2b7e44";
+    const versions = cases.map((_, index) => `5f0c8a52-3f7e-4f3a-9a51-${String(index).padStart(12, "0")}`);
     const server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
-      fetch: async (request) => {
+      fetch: (request) => {
         if (request.headers.get("coder-session-token") !== token) return new Response("", { status: 401 });
-        const route = new URL(request.url).pathname.match(/^\/api\/v2\/templateversions\/v-(\d+)\/(rich-parameters|dynamic-parameters\/evaluate)$/);
-        const found = route ? cases[Number(route[1])] : undefined;
-        if (!route || !found) return new Response("", { status: 404 });
-        if (route[2] === "rich-parameters") return request.method === "GET" ? Response.json(found.parameters) : new Response("", { status: 405 });
-        const body = request.method === "POST" ? await request.json() as { id?: unknown; owner_id?: unknown; inputs?: unknown } : {};
-        const inputs = body.inputs;
-        const stringMap = typeof inputs === "object" && inputs !== null && !Array.isArray(inputs) && Object.values(inputs).every((value) => typeof value === "string");
-        if (body.owner_id !== owner || !Number.isInteger(body.id) || !stringMap) return new Response("", { status: 400 });
-        if (found.evaluated === "fails") return new Response("", { status: 500 });
-        const parameters = found.evaluated ?? found.parameters.map((parameter) => evaluatedAs(parameter));
-        return Response.json({ id: body.id, diagnostics: found.diagnostics ?? [], parameters });
+        const route = new URL(request.url).pathname.match(/^\/api\/v2\/templateversions\/([0-9a-f-]{36})\/rich-parameters$/);
+        const found = route ? cases[versions.indexOf(route[1]!)] : undefined;
+        if (!found) return new Response("", { status: 404 });
+        return request.method === "GET" ? Response.json(found) : new Response("", { status: 405 });
       },
     });
     try {
       const fixtures = temp.make("coder-");
-      const bin = fakeTools({ coder: `case "$*" in\n  "templates list -o json") printf '[{"Template":{"name":"dev","active_version_id":"v-%s"}}]' "$CASE" ;;\n  "whoami -o json") printf '[{"url":"http://127.0.0.1:${server.port}","user_id":"${owner}"}]' ;;\n  *) exit 1 ;;\nesac` });
+      const bin = fakeTools({ coder: `case "$*" in\n  "templates list -o json") printf '[{"Template":{"name":"dev","active_version_id":"%s"}}]' "$VERSION" ;;\n  "whoami -o json") printf '[{"url":"http://127.0.0.1:${server.port}"}]' ;;\n  *) exit 1 ;;\nesac` });
       const script = join(root, "scripts/template-parameters.sh");
-      return await Promise.all(cases.map(async (_, index) => {
-        const printed = await runShell(`sh ${script} dev`, { PATH: `${bin}:${process.env.PATH}`, HOME: fixtures, CODER_SESSION_TOKEN: token, CASE: String(index) });
+      return await Promise.all(versions.map(async (version) => {
+        const printed = await runShell(`sh ${script} dev`, { PATH: `${bin}:${process.env.PATH}`, HOME: fixtures, CODER_SESSION_TOKEN: token, VERSION: version });
         expect([printed.code, printed.stderr]).toEqual([0, ""]);
         return printed.stdout.split("\n").filter(Boolean);
       }));
@@ -339,10 +327,7 @@ describe("the agent setup guide", () => {
     }
   }
 
-  test("prints the person's own defaults of the parameters named exactly git_name and git_email, whose text says author, from Coder's evaluation only when it shows them unmasked, and keeps every near name, masked field, and other secret word hidden", async () => {
-    const placeholder = "default";
-    const name = ["Hedge", "Fixture"].join(" ");
-    const email = ["hedge.fixture", "example.com"].join("@");
+  test("does not mark the parameters named exactly git_name and git_email as secret for the word author in their text, keeps their free-text default hidden, and keeps every near name, masked field, and other secret word secret", async () => {
     const hidden = ["hidden", "fixture", "default"].join("-");
     const option = ["hidden", "fixture", "option"].join("-");
     const pin = String(Date.now() % 9000 + 1000);
@@ -350,7 +335,7 @@ describe("the agent setup guide", () => {
     const identity = (field: "name" | "email", changes: Record<string, unknown> = {}) => ({ name: `git_${field}`, display_name: `Git ${field}`, description: authorText(field), type: "string", form_type: "input", mutable: true, default_value: hidden, ...changes });
     const asSecret = (parameter: Record<string, unknown>) => `${parameter.display_name ? `${parameter.name} (${parameter.display_name})` : parameter.name}: ${parameter.type}${parameter.mutable ? ", mutable" : ""}, secret, default hidden`;
 
-    const allowed = [identity("name", { default_value: placeholder }), identity("email", { display_name: "Git author email", description_plaintext: "Co-authors' AUTHOR email.", default_value: [placeholder, "example.com"].join("@") })];
+    const allowed = [identity("name"), identity("email", { display_name: "Git author email", description_plaintext: "Co-authors' AUTHOR email." })];
     const nearNames = [
       { name: "author_pin", type: "number", default_value: pin },
       { name: "author_role", type: "string", default_value: hidden, options: [{ value: hidden }, { value: option }] },
@@ -359,33 +344,22 @@ describe("the agent setup guide", () => {
       { name: "Git_Name", description: authorText("name"), type: "string", default_value: hidden },
       { name: "git_name ", description: authorText("name"), type: "string", default_value: hidden },
     ];
-    const exactNameBypasses: TemplateCase[] = [
-      { parameters: [identity("name", { description: "Git author name. It also holds the signing token." })] },
-      { parameters: [identity("email", { description: "Git author-key email." })] },
-      { parameters: [identity("email", { description: "Git email for authorization." })] },
-      { parameters: [identity("email", { display_name: "Git auth email" })] },
-      { parameters: [identity("name", { type: "number", default_value: pin })] },
-      { parameters: [identity("name", { options: [{ value: hidden }, { value: option }] })] },
-      { parameters: [identity("name", { form_type: "password" })] },
-      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { styling: { mask_input: true } })] },
-      { parameters: [identity("email")], evaluated: [evaluatedAs(identity("email"), { form_type: "password" })] },
-      { parameters: [identity("email")], evaluated: [evaluatedAs(identity("email"), { styling: undefined })] },
-      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { default_value: { value: `${name}\r${hidden}`, valid: true } })] },
-      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { default_value: { value: hidden, valid: false } })] },
-      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { diagnostics: [{ severity: "warning", summary: "Classic parameters" }] })] },
-      { parameters: [identity("name")], diagnostics: [{ severity: "warning", summary: "Dynamic parameters are unavailable" }] },
-      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name")), evaluatedAs(identity("name"), { styling: { mask_input: true } })] },
-      { parameters: [identity("name")], evaluated: [] },
-      { parameters: [identity("name")], evaluated: "fails" },
-      { parameters: [identity("name", { default_value: `${name}\r${hidden}` })] },
-      { parameters: [identity("email", { default_value: `${email}\u001b[2K${hidden}` })] },
+    const exactNameBypasses = [
+      identity("name", { description: "Git author name. It also holds the signing token." }),
+      identity("email", { description: "Git author-key email." }),
+      identity("email", { description: "Git email for authorization." }),
+      identity("email", { display_name: "Git auth email" }),
+      identity("name", { type: "number", default_value: pin }),
+      identity("name", { options: [{ value: hidden }, { value: option }] }),
+      identity("name", { form_type: "password" }),
+      identity("email", { styling: { mask_input: true } }),
     ];
 
-    const [shown, near, ...bypassed] = await templateParameters([{ parameters: allowed, evaluated: [evaluatedAs(allowed[0]!, { default_value: { value: name, valid: true } }), evaluatedAs(allowed[1]!, { default_value: { value: email, valid: true } })] }, { parameters: nearNames }, ...exactNameBypasses]);
-    expect(shown).toEqual([`git_name (Git name): string, mutable, default ${name}`, `git_email (Git author email): string, mutable, default ${email}`]);
+    const [shown, near, ...bypassed] = await templateParameters([allowed, nearNames, ...exactNameBypasses.map((bypass) => [bypass])]);
+    expect(shown).toEqual(["git_name (Git name): string, mutable, default hidden", "git_email (Git author email): string, mutable, default hidden"]);
     expect(near).toEqual(nearNames.map(asSecret));
-    expect(bypassed).toEqual(exactNameBypasses.map((bypass) => [asSecret(bypass.parameters[0]!)]));
-    for (const value of [hidden, option, pin]) expect([near, ...bypassed].flat().join("\n")).not.toContain(value);
+    expect(bypassed).toEqual(exactNameBypasses.map((bypass) => [asSecret(bypass)]));
+    for (const value of [hidden, option, pin]) expect([shown, near, ...bypassed].flat().join("\n")).not.toContain(value);
   });
 
   test("gives the dotfiles the private profile's SSH address, names the dotfiles branch, and says a fresh node's start script fails until hedge devbox add", () => {
