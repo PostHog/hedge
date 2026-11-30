@@ -35,11 +35,11 @@ export class Names {
   }
 
   async owner(): Promise<Recipient> {
-    if (!this.recipient) {
-      const profile = await this.slack("users.info", { user: this.ownerId }).then((result) => result.user, () => undefined);
-      this.recipient = { id: this.ownerId, name: profile?.real_name || profile?.profile?.display_name || this.ownerId, title: profile?.profile?.title ?? "" };
-    }
-    return this.recipient;
+    if (this.recipient) return this.recipient;
+    const profile = await this.slack("users.info", { user: this.ownerId }).then((result) => result.user, () => undefined);
+    const recipient = { id: this.ownerId, name: profile?.real_name || profile?.profile?.display_name || this.ownerId, title: profile?.profile?.title ?? "" };
+    if (profile) this.recipient = recipient;
+    return recipient;
   }
 }
 
