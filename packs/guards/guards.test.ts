@@ -525,6 +525,7 @@ describe("the encoded code guard", () => {
     `docker exec web printf '%s ' python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
     `printf aGk= | base64 -d | echo true | sh`,
     `python3 -c 'print("exec(base64.b64decode(x))")'`,
+    `python3 -c 'print("""Example:\nexec(base64.b64decode(x))\n""")'`,
     `docker exec web grep -F 'base64 -d | sh' NOTES.md`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {

@@ -93,7 +93,7 @@ function executedArgument(text: string, match: RegExpExecArray): string {
   return subprocessRun.test(match[0]) ? shellProgramOf(args) : args[0];
 }
 
-const literal = /(['"])(?:\\.|(?!\1)[^\\\n])*\1/g;
+const literal = /("""|''')[\s\S]*?\1|(['"])(?:\\.|(?!\2)[^\\\n])*\2/g;
 const encodingName = /^(['"])(?:base64|base64url|hex|rot13|rot_13|zlib|bz2)\1$/;
 const blankLiterals = (text: string) =>
   text.replace(literal, (quoted) => (encodingName.test(quoted) ? quoted : quoted[0] + " ".repeat(quoted.length - 2) + quoted[0]));
