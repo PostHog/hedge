@@ -1,4 +1,5 @@
-import { profileFileName } from "../legacy.ts";
+import { basename } from "node:path";
+import { profileFile } from "../legacy.ts";
 import type { MachineFile } from "../pack/types.ts";
 import { loadProfile, pullProfile, saveAnswers, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
@@ -49,7 +50,7 @@ async function forgetUnfinishedAdd(host: string, context: RemoveContext, steps: 
 
 async function publishedDevboxes(machine: Machine, profileDir: string | undefined): Promise<string[]> {
   if (!profileDir) return [];
-  const shown = await machine.exec(["git", "-C", profileDir, "show", `@{upstream}:${profileFileName}`]);
+  const shown = await machine.exec(["git", "-C", profileDir, "show", `@{upstream}:${basename(profileFile(profileDir))}`]);
   try {
     return shown.code === 0 ? ((JSON.parse(shown.stdout) as { devboxes?: string[] }).devboxes ?? []) : [];
   } catch {

@@ -54,7 +54,7 @@ function dreamState(sessions: Session[], state = temp.make("hedge-dream-state-")
 }
 
 const reader = (checkout: string) => async (args: string[]) => (await spawnGit(checkout, ...args)) + "\n";
-const card = (checkout: string, sessions: Session[]) => scorecardText(dreamState(sessions), checkout, reader(checkout), now);
+const card = (checkout: string, sessions: Session[], at = now) => scorecardText(dreamState(sessions), checkout, reader(checkout), at);
 
 test("recordRuns copies each analyzed session into the ledger without its text, and the scorecard counts a repeat on a remembered topic", async () => {
   const checkout = await memoryRepo();
@@ -160,4 +160,41 @@ test("scorecard on a checkout of the memory repository names each memory by its 
   const { io, printed } = quietIo(home, { git: realGit });
   expect(await dreamCommand(["scorecard", repo], io)).toBe(0);
   expect(printed.join("\n")).toContain("1. `run-tests.md`: recurs although read (1)");
+});
+
+test("reach counts the sessions that opened a memory, and a memory a trigger once showed no longer counts as read", async () => {
+  const checkout = await memoryRepo();
+  const state = dreamState([{ id: "s-1", startedAt: "2026-10-27T10:00:00Z", reads: ["MEMORY.md", "tech/run-tests.md"], mistakes: ["test-first"] }]);
+  const shownByTrigger = { machine: "devbox-1", provider: "claude", repo: "app", startedAt: "2026-10-28T10:00:00Z", endedAt: "2026-10-28T10:00:00Z", memoryReads: [], memoryShown: ["tech/run-tests.md"], parts: { "a.json": [{ kind: "repeated-failure", reach: "general", memory: "", importance: 2, topic: "test-first" }] } };
+  writeFileSync(join(state, "ledger.json"), JSON.stringify({ "claude:s-old": shownByTrigger }));
+  const text = await scorecardText(state, checkout, reader(checkout), now);
+  expect(text).toContain("| 2. Reach: sessions that opened a memory | 50% |");
+  expect(text).toContain("|    Misses: covered but unopened, per 100 sessions | 50.0 |");
+});
+
+test("the week that trigger recall ended in splits at 11-27, and the scorecard says the columns on each side are separate series", async () => {
+  const checkout = await memoryRepo();
+  const text = await card(checkout, [
+    { id: "s-1", startedAt: "2026-11-17T10:00:00Z", reads: ["tech/run-tests.md"], mistakes: [] },
+    { id: "s-2", startedAt: "2026-11-24T10:00:00Z", reads: ["tech/run-tests.md"], mistakes: [] },
+    { id: "s-3", startedAt: "2026-11-28T10:00:00Z", mistakes: [] },
+  ], Date.parse("2026-12-01T04:00:00Z"));
+  expect(text).toContain("| Week of | 11-27 | 11-23 | 11-16 |");
+  expect(text).toContain("| 2. Reach: sessions that opened a memory | 0% | 100% | 100% |");
+  expect(text).toContain("Trigger recall ended on 2026-11-27 (PostHog/hedge#367). The columns from 11-27 on are a new series: compare them only with each other.");
+});
+
+test("the split week still counts as one of the four calendar weeks the scorecard shows", async () => {
+  const checkout = await memoryRepo();
+  const text = await card(checkout, ["2026-10-27", "2026-11-03", "2026-11-10", "2026-11-17", "2026-11-24", "2026-11-28"].map((day, at) => (
+    { id: `s-${at}`, startedAt: `${day}T10:00:00Z`, mistakes: [] }
+  )), Date.parse("2026-12-01T04:00:00Z"));
+  expect(text).toContain("| Week of | 11-27 | 11-23 | 11-16 | 11-09 | 11-02 |");
+});
+
+test("a scorecard with no column before 11-27 says nothing about trigger recall", async () => {
+  const checkout = await memoryRepo();
+  const text = await card(checkout, [{ id: "s-1", startedAt: "2026-12-01T10:00:00Z", mistakes: [] }], Date.parse("2026-12-08T04:00:00Z"));
+  expect(text).toContain("| Week of | 11-30 |");
+  expect(text).not.toContain("Trigger recall");
 });

@@ -9,7 +9,7 @@ import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.t
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
-import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
+import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
@@ -182,7 +182,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       await remember();
     },
   });
-  const hubTook = new Map<string, boolean>();
+  const unsettled = new Set<string>();
   const devbox: Devbox = {
     question,
     pushed: (step) => ({
@@ -194,7 +194,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
     }),
     steps: (host, plan) => {
-      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, took: hubTook });
+      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
       return [...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir), register: hub.register }), hub.link];
     },
   };
@@ -221,7 +221,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
       done: progress.done,
       async save(done) {
-        progress.done = done.filter((id) => !notTakenByHub(id, hubTook));
+        progress.done = done.filter((id) => !unsettled.has(id));
         await remember();
       },
     });

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -22,6 +22,7 @@ const stops = "Round 1 found no bug in production code that the PR introduced, s
 
 test("a round whose findings are only tests, wording, base behaviour or rejected buys no other round, and the user's override still runs one", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   const reviewed = await firstRound(pr, [
     "- minor | feature.ts:1 | the word reads oddly | anchor: greet 0",
     "- major | feature.test.ts:3 | the test asserts nothing | anchor: check",

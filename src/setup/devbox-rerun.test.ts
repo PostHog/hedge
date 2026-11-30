@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { profileFile } from "../legacy.ts";
 import { profilePath } from "./profile.ts";
 import { boxHome, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted } from "./testing.ts";
 
@@ -37,8 +38,9 @@ function devboxIn(home: string, io: ReturnType<typeof scripted>) {
 }
 
 async function anotherMachineAdds(home: string, host: string) {
-  const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
-  writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, devboxes: [host] }, null, 2) + "\n");
+  const file = profileFile(profilePath(home));
+  const answers = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...answers, devboxes: [host] }, null, 2) + "\n");
   await spawnGit(profilePath(home), "commit", "-q", "-am", `Another machine adds ${host}`);
   await spawnGit(profilePath(home), "push", "-q");
 }
@@ -219,6 +221,29 @@ describe("hedge devbox add is safe to run again", () => {
     expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
   });
 
+  test("on a profile still named fleet.json, a removal whose push was rejected stays pending through a failed fetch, and the next remove publishes it", async () => {
+    const { home, io } = await withHub();
+    await spawnGit(profilePath(home), "mv", "hedge.json", "fleet.json");
+    await spawnGit(profilePath(home), "commit", "-q", "-m", "Keep the profile under its Fleet name");
+    await spawnGit(profilePath(home), "push", "-q");
+    const devbox = devboxIn(home, io);
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await devbox(["add", "node-2"], failing)).toBe(1);
+    await anotherMachineAdds(home, "node-2");
+    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
+    const gone = join(home, "gone.git");
+
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", gone);
+    expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+    await spawnGit(profilePath(home), "remote", "set-url", "origin", gone);
+    expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+    expect(io.output()).not.toContain("✓ Forgot the unfinished add of node-2.");
+    await spawnGit(profilePath(home), "remote", "set-url", "origin", remote);
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
+    expect(await devbox(["remove", "node-2"], failing)).toBe(0);
+    expect((await pushedAnswers(home, undefined, "fleet.json")).devboxes ?? []).not.toContain("node-2");
+  });
+
   test("hedge devbox remove run again publishes the removal of a machine only the profile listed", async () => {
     const { home, io } = await withHub();
     const devbox = devboxIn(home, io);
@@ -302,6 +327,18 @@ describe("hedge devbox add and hedge setup share what is done", () => {
 
     expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
     expect(again.output).toContain("▶ Apply your profile on node-2");
+  });
+
+  test("hedge setup after an add whose hub took the machine but could not link it links it from the hub", async () => {
+    const { home, add } = await withHub();
+    const hubAnswers = { hubLinkFails: true };
+    const box = fakeMachine(home, {}, hubAnswers);
+    expect(await add(box)).toBe(0);
+    hubAnswers.hubLinkFails = false;
+
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box);
+
+    expect(again.output).toContain(`✓ The hub, ${hub}, linked node-2 in T3 Code.`);
   });
 
   test("hedge setup after a finished add does not set the machine up again", async () => {

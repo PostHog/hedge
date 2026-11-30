@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { answeredFindings, reviewedFindings } from "./proof.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -14,6 +14,17 @@ async function panelReview(pr: Checkout, findings = "(none)") {
   await pr.hedge("review", "--lens", "correctness");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   return pr.git("rev-parse", "HEAD");
+}
+
+async function reachedArbiter(started: string, command: Promise<unknown>) {
+  const arrived = readFile(started, "utf8");
+  try {
+    await Promise.race([arrived, command.then(() => { throw new Error("The review ended before it reached the arbiter"); })]);
+  } catch (error) {
+    await writeFile(started, "");
+    await arrived;
+    throw error;
+  }
 }
 
 const continueArbiter = (record = "/dev/null") => `cat > "${record}"; echo CONTINUE`;
@@ -632,7 +643,7 @@ test("a review that another one overtakes while it weighs the budget backs out",
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fixes);
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   await pr.hedge("review-start", "--scope", "final", "--base", fixes);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
@@ -663,7 +674,7 @@ test("a final read backs out when a panel round captured elsewhere turns into th
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; echo > "${started}"; read line < "${go}"; echo CONTINUE`;
 
   const slow = pr.hedge("review-start", "--scope", "final", "--base", panel);
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   captured("hedge");
   await writeFile(go, "go\n");
 
@@ -692,9 +703,9 @@ test("of two final reads that weigh the same budget and leave the arbiter togeth
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then n=1; else n=2; fi; echo > "${pr.home}/started$n"; read line < "${pr.home}/go$n"; echo CONTINUE`;
 
   const first = pr.hedge("review-start", "--scope", "final", "--base", base);
-  await readFile(started1, "utf8");
+  await reachedArbiter(started1, first);
   const second = pr.hedge("review-start", "--scope", "final", "--base", base);
-  await readFile(started2, "utf8");
+  await reachedArbiter(started2, second);
   await Promise.all([writeFile(go1, "go\n"), writeFile(go2, "go\n")]);
   const results = await Promise.allSettled([first, second]);
 
@@ -756,7 +767,7 @@ test("a review that leaves the arbiter while another command holds the budget lo
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const waiting = pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  await readFile(started, "utf8");
+  await reachedArbiter(started, waiting);
   const holder = await lockHolder(reviews);
   try {
     await writeFile(go, "go\n");
@@ -785,7 +796,7 @@ test("a fixes round backs out when a dropped unfinished final read is started ag
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fix);
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   try {
     rmSync(babysit.directory, { recursive: true, force: true });
     expect((await pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", fix)).output).toContain(`"id":"final-1"`);
@@ -818,7 +829,7 @@ test("a fixes round backs out when a dropped final read's name is reused in the 
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fix);
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   try {
     rmSync(babysit.directory, { recursive: true, force: true });
     expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-1"`);
@@ -853,7 +864,7 @@ test("a review that cannot read an earlier reservation while it weighs the budge
   const saved = readFileSync(earlier, "utf8");
 
   const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fixes);
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   rmSync(earlier);
   mkdirSync(earlier);
   await writeFile(go, "go\n");
@@ -1136,7 +1147,9 @@ test("at the ceiling a final read of a production fix after the last read stops 
   expect(stopped).toStartWith(`The review budget of 2 reviews is spent, and no read checks the production changes since ${fix.slice(0, 7)}. Revert each commit of the PR since ${fix.slice(0, 7)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit. When a merge of the base holds them, such as a conflict resolution, only the user's --override reads them. hedge proof asks nothing more.`);
   expect(stopped).toContain("Only the user's --override runs another review or final read");
   expect(stopped).not.toContain("question tool");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 2 reviews is spent");
+  const alone = await refusal(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix."));
+  expect(alone).toContain("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
+  expect(alone).not.toContain("question tool");
 
   await pr.git("revert", "--no-edit", after);
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${fix.slice(0, 7)}: revert of a PR commit`);
@@ -1177,12 +1190,13 @@ test("a test-only commit after a clean final read at the ceiling needs no final 
 
   await pr.commit("feature.test.ts", "test(\"greets every member\", () => {});\n");
   expect((await pr.hedge("gate")).output).toContain("test-only delta");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "One more read checks the test.")).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "One more read checks the test.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
 });
 
 test("a HEAD that the gate carries across a revert of the latest reviewed fix has nothing to read, with or without --agent, and offers no retry, while a --base that is not the latest reviewed commit is refused first", async () => {
   const pr = await checkout();
   const { panel, fix } = await atCeiling(pr);
+  inMode(pr, "auto");
   await pr.git("revert", "--no-edit", fix);
 
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${panel.slice(0, 7)}: revert of a PR commit`);
