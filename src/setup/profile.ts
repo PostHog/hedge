@@ -183,11 +183,13 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const legacyTeam = org && `${org}/${legacyProfileRepoName}-${login}`;
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const now = inUse && (await named(inUse));
-  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, `${owner(now)}/${name}`, !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
+  const kept = (repo: string) => same(owner(repo), login) || (owned !== "own" && same(owner(repo), org));
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   let found = now || undefined;
-  const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login) && !same(repo, personal)) : [];
+  const privatePersonal = owned === "own" && isPrivate(await visibility(personal));
+  const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login) && (privatePersonal || !same(repo, personal))) : [];
   for (const repo of [...ownFirst, ...candidates]) if (!found && (await exists(repo))) found = repo;
-  if (found && !now && owned === "own" && same(owner(found), org)) found = (await markedProfile(gh, login)) ?? stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${org} org is a Hedge profile of yours, so Hedge writes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${org} owner to move or delete ${found}, then run hedge setup again.`);
+  if (found && owned === "own" && same(owner(found), org)) found = (!now && (await markedProfile(gh, login))) || stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${org} org is a Hedge profile of yours, so Hedge writes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${org} owner to move or delete ${found}, then run hedge setup again.`);
   found ??= await markedProfile(gh, login);
   return { gh, login, exists, named, name, org, team, dir, found, personal };
 }
@@ -196,9 +198,9 @@ const stop = (message: string): never => {
   throw new Error(message);
 };
 
-function movedClone(dir: string, was: string, now: string, profileName: string, privateProfile: boolean) {
+function movedClone(dir: string, was: string, now: string, profileName: string, keptOwner: boolean, privateProfile: boolean) {
   const url = `https://github.com/${now}.git`;
-  const rename = same(owner(now), owner(was)) ? `rename ${now} back to ${was} on GitHub` : same(profileName, now) ? `move ${now} back to ${was} on GitHub` : `rename ${now} to ${profileName} on GitHub`;
+  const rename = same(owner(now), owner(was)) ? `rename ${now} back to ${was} on GitHub` : same(profileName, now) || !keptOwner ? `move ${now} back to ${was} on GitHub` : `rename ${now} to ${profileName} on GitHub`;
   const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
   return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge writes nothing to it. ${point} Then run hedge setup again.`;
 }
