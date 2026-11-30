@@ -294,6 +294,7 @@ describe("loadPacks", () => {
       [{ steps: [{ id: "cli", run: ["true"], plans: ["gemini"] }] }, "steps cli: plans must list claude, codex, or both"],
       [{ jobs: [{ ...base.jobs[0], oncePerHedge: "yes" }] }, "oncePerHedge must be true or false"],
       [{ steps: [{ id: "cli", run: ["true"], notOnHub: "yes" }] }, "notOnHub must be true or false"],
+      [{ config: [{ provider: "codex", key: "mcp_servers.x", value: {}, whenServed: "no-slash" }] }, "whenServed must name a served service as pack/id"],
       [{ served: [{ id: "api", port: 4600, health: "/health", roles: ["hub"], notOnHub: true }] }, "a served service runs on the hub, so it takes no notOnHub"],
       [{ files: [{ path: "hook.ts" }] }, "files [0]: needs a path and a target"],
       [{ files: [{ path: "hook.ts", target: ".hook.ts", workflow: "nope" }] }, "files .hook.ts names unknown workflow nope"],

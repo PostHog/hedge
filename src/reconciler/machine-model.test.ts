@@ -103,9 +103,10 @@ function record(all: Map<string, string[]>): Golden {
 const goldenPlan = (golden: Golden, name: string) => [...golden.common, ...golden.plans[golden.cases[name]!]!].sort();
 
 const notOnDarwin = ": not on darwin";
+const unserved = /: the hub does not serve (\S+)$/;
 
 function keptLines(dropped: string): string[] {
-  const [, pack, kind, item] = dropped.match(/^dropped (\S+) (file|step|job|check|human|config|handler) (.+): not on darwin$/) ?? [];
+  const [, pack, kind, item] = dropped.match(/^dropped (\S+) (file|step|job|check|human|config|handler) (.+): (?:not on darwin|the hub does not serve \S+)$/) ?? [];
   if (!pack || !kind || !item) throw new Error(`the seam check cannot place ${dropped}`);
   if (kind === "file") return [`files ${item}`];
   if (kind === "handler") return [`handlers ${item}`];
@@ -116,9 +117,11 @@ function keptLines(dropped: string): string[] {
 const macMemberLines = { lost: ["dropped hub human hub-https-trust: not on a hub", "dropped hub step hub-tunnel: not on a hub"], gained: ["dropped hub human hub-https-trust: it reaches the hub from another machine", "dropped hub step hub-tunnel: it reaches the hub from another machine"] };
 
 function onAMac(linuxPlan: string[], macPlan: string[], member: boolean): string[] {
-  const offDarwin = macPlan.filter((line) => line.endsWith(notOnDarwin));
-  const gone = new Set([...offDarwin.flatMap(keptLines), ...(member ? macMemberLines.lost : [])]);
-  const droppedBefore = offDarwin.map((line) => `${line.slice(0, -notOnDarwin.length)}: `);
+  const offDarwin = macPlan.filter((line) => line.endsWith(notOnDarwin) || unserved.test(line));
+  const notServed = new Set(offDarwin.flatMap((line) => line.match(unserved)?.[1] ?? []));
+  const servedOnLinux = linuxPlan.filter((line) => line.startsWith("catalog ") && notServed.has(((entry) => `${entry.pack}/${entry.id}`)(JSON.parse(line.slice("catalog ".length)) as { pack: string; id: string })));
+  const gone = new Set([...offDarwin.flatMap(keptLines), ...servedOnLinux, ...(member ? macMemberLines.lost : [])]);
+  const droppedBefore = offDarwin.map((line) => `${line.slice(0, line.lastIndexOf(": "))}: `);
   const kept = linuxPlan.filter((line) => !gone.has(line) && !droppedBefore.some((prefix) => line.startsWith(prefix)) && !line.startsWith("os "));
   return [...kept, ...offDarwin, ...(member ? macMemberLines.gained : []), 'os "darwin"'].sort();
 }
@@ -142,13 +145,47 @@ test.each(macsSavedAsLinuxRoles.filter((item) => !(item.role === "hub" && item.p
 test.each(grid.filter((item) => item.role === "hub" && item.placement !== "another hub").map((item) => [caseName({ ...item, platform: "darwin" }), item] as const))("%s gets the plan of the same hub on Linux, with each item that is not for macOS dropped, and the Mac's member items when it is listed", (_, item) => {
   const macPlan = planLines(planOf({ ...item, platform: "darwin" }));
   expect(macPlan).toEqual(onAMac(planLines(planOf(item)), macPlan, item.listed));
+  expect(macPlan.filter((line) => /mcpServers\.hedge-hub|mcp_servers\.hedge-hub|mcp-gateway-client|^catalog \{"pack":"mcp-gateway"/.test(line))).toEqual([
+    "dropped mcp-gateway config claude:mcpServers.hedge-hub: the hub does not serve mcp-gateway/mcp-gateway",
+    "dropped mcp-gateway config codex:mcp_servers.hedge-hub: the hub does not serve mcp-gateway/mcp-gateway",
+    "dropped mcp-gateway human mcp-gateway-client: the hub does not serve mcp-gateway/mcp-gateway",
+  ]);
 });
 
-test("a Mac that is the hub and the nodes that forward to it plan the same service list", () => {
-  const hub = planOf({ role: "mac", coder: false, placement: "the hub", listed: true, platform: "darwin" });
-  const node = resolve(profileFor({ role: "devbox", coder: true, placement: "the hub", listed: true, platform: "linux" }), thisMachine({ schema: 1, role: "devbox", name: "beta", coder: true }, "linux", {}, "beta"), sources);
+const served = (plan: Plan) => (plan.catalog ?? []).map((entry) => `${entry.pack}/${entry.id}`);
+const gateway = "mcp-gateway/mcp-gateway";
+const unservedGateway = (plan: Plan) => plan.dropped.filter((item) => item.reason === `the hub does not serve ${gateway}`).map((item) => item.item).sort();
+
+test("a Mac that is the hub and the nodes that forward to it plan the same service list once the profile records the hub's system", () => {
+  const listedHub: Case = { role: "mac", coder: false, placement: "the hub", listed: true, platform: "darwin" };
+  const recorded = { ...profileFor(listedHub), systems: { alpha: "darwin" as const } };
+  const hub = resolve(recorded, thisMachine({ schema: 1, role: "mac", name: "alpha" }, "darwin", {}, "alpha"), sources);
+  const node = resolve(recorded, thisMachine({ schema: 1, role: "devbox", name: "beta", coder: true }, "linux", {}, "beta"), sources);
   expect(node.reachesHub).toBe(true);
   expect(hub.catalog).toEqual(node.catalog);
+  expect(served(node)).not.toContain(gateway);
+  expect(unservedGateway(node)).toEqual(["config claude:mcpServers.hedge-hub", "config codex:mcp_servers.hedge-hub", "human mcp-gateway-client"]);
+  expect(unservedGateway(hub)).toEqual(["config claude:mcpServers.hedge-hub", "config codex:mcp_servers.hedge-hub", "human mcp-gateway-client"]);
+});
+
+test.each([
+  ["records no system", undefined, true],
+  ["records Linux for the hub", { alpha: "linux" as const }, true],
+  ["records macOS for a machine that is no longer the hub", { omega: "darwin" as const }, true],
+  ["records macOS for the hub", { alpha: "darwin" as const }, false],
+])("a node serves itself the gateway's client entries only while the profile's hub runs Linux: when the profile %s", (_, systems, servesGateway) => {
+  const profile = { ...profileFor({ role: "devbox", coder: true, placement: "the hub", listed: true, platform: "linux" }), ...(systems ? { systems } : {}) };
+  const node = resolve(profile, thisMachine({ schema: 1, role: "devbox", name: "beta", coder: true }, "linux", {}, "beta"), sources);
+  expect(served(node).includes(gateway)).toBe(servesGateway);
+  expect(node.config.some((entry) => entry.key === "mcpServers.hedge-hub")).toBe(servesGateway);
+});
+
+test("a hub plans the services of its own system, whatever the profile records for it", () => {
+  const hubCase: Case = { role: "hub", coder: true, placement: "the hub", listed: false, platform: "linux" };
+  const staleRecord = { ...profileFor(hubCase), systems: { alpha: "darwin" as const } };
+  expect(served(resolve(staleRecord, thisMachine({ schema: 1, role: "hub", name: "alpha", coder: true }, "linux", {}, "alpha"), sources))).toContain(gateway);
+  expect(served(resolve(profileFor(hubCase), thisMachine({ schema: 1, role: "hub", name: "alpha" }, "darwin", {}, "alpha"), sources))).not.toContain(gateway);
+  expect(served(resolve(profileFor({ ...hubCase, placement: "no hub" }), thisMachine({ schema: 1, role: "hub", name: "alpha" }, "darwin", {}, "alpha"), sources))).not.toContain(gateway);
 });
 
 test.each(["mac", "hub", "linux"] as const)("a Mac that the profile names as the hub gets a macOS plan when its saved role says %s", (role) => {
