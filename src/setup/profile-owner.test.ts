@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { isolateGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, githubRepo, hedgeSetup, pushedAnswers } from "./testing.ts";
 
@@ -21,10 +21,6 @@ function teamSource(pack: { profileOrg?: string; settings?: PackSetting[] }): (r
 }
 
 const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
-async function bareRepo(home: string, repo: string) {
-  mkdirSync(githubRepo(home, repo), { recursive: true });
-  await spawnGit(githubRepo(home, repo), "init", "-q", "--bare", "-b", "main");
-}
 
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
@@ -103,6 +99,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.code).toBe(0);
     expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("posthog");
   });
 });
 
