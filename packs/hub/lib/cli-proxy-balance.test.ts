@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { balance, balanceCommand, priorities, quotaStatus, type Credential } from "./cli-proxy-balance.ts";
+import { cliProxy } from "./cli-proxy.ts";
+import { proxyMachine } from "./cli-proxy-testing.ts";
 import { roleHome } from "./run-testing.ts";
 
 const temp = tempDirs();
@@ -428,3 +430,79 @@ test("a pause stays owned by the balancer when a later status update fails", asy
   expect(await api.subscriptions()).toEqual({ files: files.map((file) => ({ ...file, disabled: true })) });
   expect(JSON.parse(readFileSync(pausedPath, "utf8"))).toEqual(["at-quota.json", "previously-paused.json"]);
 });
+
+test("hedge cli-proxy usage prints each subscription's windows, resets, and priority, changes nothing on the proxy, and writes no file of its own", async () => {
+  const { fetch, calls } = managementApi();
+  const home = roleHome(temp.make("hedge-usage-"), "hub");
+  mkdirSync(join(home, ".local/share/hedge-cli-proxy"), { recursive: true });
+  writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${managementKey}\n`);
+  const before = snapshot(home);
+  const printed: string[] = [];
+  const { machine } = proxyMachine(temp.make, { home, fetch, now: () => now, env: {}, print: (line) => printed.push(line) });
+  expect(await cliProxy("usage", machine)).toBe(0);
+  expect(printed).toEqual([
+    "Your subscriptions on the own-account proxy. An arrow shows the change the next balance run makes; this command changes nothing on the proxy.",
+    "routing strategy round-robin -> fill-first",
+    "Claude subscription 1: priority 2 -> 1, 7d 20% resets in 5d 0h, 5h 5% resets in 2h",
+    "Claude subscription 2: priority 1 -> 2, 7d 70% resets in 1d 0h, 5h unknown",
+    "Claude subscription 3: priority 0, 7d 100% resets in 2d 0h, 5h unknown",
+    "Codex subscription 5: priority 7, 7d 10% resets in 3d 0h, 5h 30% resets in 2h",
+  ]);
+  expect(calls.filter((call) => call.method !== "GET" && call.path !== "api-call")).toEqual([]);
+  expect(calls.filter((call) => call.path === "api-call").every((call) => (call.body as { method: string }).method === "GET")).toBe(true);
+  expect(snapshot(home)).toEqual(before);
+});
+
+test("hedge cli-proxy usage shows the windows of a subscription that the next balance run pauses", async () => {
+  const files = [{ name: "full.json", provider: "claude", auth_index: "1", priority: 1 }];
+  const usage = { "1": { seven_day: { utilization: 100, resets_at: new Date(now + day).toISOString() }, extra_usage: { is_enabled: true } } };
+  const { fetch, calls } = managementApi({ strategy: "fill-first", files, usage });
+  const home = roleHome(temp.make("hedge-usage-"), "hub");
+  mkdirSync(join(home, ".local/share/hedge-cli-proxy"), { recursive: true });
+  writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${managementKey}\n`);
+  const before = snapshot(home);
+  const printed: string[] = [];
+  const { machine } = proxyMachine(temp.make, { home, fetch, now: () => now, env: {}, print: (line) => printed.push(line) });
+  expect(await cliProxy("usage", machine)).toBe(0);
+  expect(printed).toContain("Claude subscription 1: priority 1 -> paused, 7d 100% resets in 1d 0h, 5h unknown");
+  expect(printed).not.toContain("The proxy holds no enabled Claude or Codex subscription.");
+  expect(calls.filter((call) => call.method !== "GET" && call.path !== "api-call")).toEqual([]);
+  expect(snapshot(home)).toEqual(before);
+});
+
+test("a live run that pauses the last enabled subscription says the pool holds none, and a paused one keeps showing its priority", async () => {
+  const pausedPath = join(temp.make(), "paused.json");
+  const files = [{ name: "full.json", provider: "claude", auth_index: "1", priority: 1 }];
+  const usage = { "1": { seven_day: { utilization: 100, resets_at: new Date(now + day).toISOString() }, extra_usage: { is_enabled: true } } };
+  const live = managementApi({ strategy: "fill-first", files, usage });
+  const lines: string[] = [];
+  await balance({ fetch: live.fetch, managementKey, now, dryRun: false, pausedPath, log: (line) => lines.push(line) });
+  expect(lines).toContain("The proxy holds no enabled Claude or Codex subscription.");
+  expect(lines).toContain("Claude subscription 1: priority 1 -> paused, 7d 100% resets in 1d 0h, 5h unknown");
+  const read: string[] = [];
+  await balance({ fetch: live.fetch, managementKey, now, dryRun: true, pausedPath, log: (line) => read.push(line) });
+  expect(read).toContain("Claude subscription 1: priority 1, paused, 7d 100% resets in 1d 0h, 5h unknown");
+});
+
+test("a dry run marks a paused subscription that the next run resumes with an arrow", async () => {
+  const pausedPath = join(temp.make(), "paused.json");
+  writeFileSync(pausedPath, JSON.stringify(["back.json"]));
+  const files = [{ name: "back.json", provider: "claude", auth_index: "1", priority: 7, disabled: true }];
+  const usage = { "1": { seven_day: { utilization: 20, resets_at: new Date(now + day).toISOString() }, extra_usage: { is_enabled: true } } };
+  const { fetch } = managementApi({ strategy: "fill-first", files, usage });
+  const lines: string[] = [];
+  await balance({ fetch, managementKey, now, dryRun: true, pausedPath, log: (line) => lines.push(line) });
+  expect(lines).toContain("Claude subscription 1: priority 7, paused -> priority 1, 7d 20% resets in 1d 0h, 5h unknown");
+});
+
+test("hedge cli-proxy usage runs only on the hub", async () => {
+  const { machine } = proxyMachine(temp.make, { env: {} }, {}, { role: "devbox" });
+  await expect(cliProxy("usage", machine)).rejects.toThrow("hedge cli-proxy usage runs only on the hub");
+});
+
+function snapshot(dir: string): Record<string, string> {
+  return Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
+    const path = join(entry.parentPath, entry.name);
+    return [path, `${statSync(path).mtimeMs} ${readFileSync(path, "utf8")}`];
+  }));
+}

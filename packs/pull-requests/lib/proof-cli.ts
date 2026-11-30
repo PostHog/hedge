@@ -438,8 +438,7 @@ ready and from ready to now; --json carries it as mergeCard. A pass records the 
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
 names the PR, its full head sha, and each held decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, recorded with
 hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full head sha>: merge card'. The answer lifts the hold only in
-the T3 thread that asked it, so that thread merges or enqueues the PR. A live standing order of the user's, their card answer recorded with
---kind standing-order, lifts that hold for every PR merged from the T3 thread they answered in, outside mode supervised. Own tooling
+the T3 thread that asked it, so that thread merges or enqueues the PR. Own tooling
 and repositories that skip the gate are held too. --wait
 <minutes>, at most 120, waits up to that long for running CI to finish, reading CI every 30 seconds, and stops early
 when a read of GitHub fails, with a "ci: --wait stopped early" line that names the error. Then it runs the gate
@@ -838,6 +837,10 @@ async function takeOverride(directory: string, options: Map<string, string>, hea
 async function recordRound(directory: string, context: CommandContext) {
   const reservation = await readReservation(directory);
   if (!reservation?.decision || reservation.recorded) return;
+  if (reservation.decision.mark === "🤖" && !decidesAll(context.env, reservation.repository)) {
+    if (await ledgerHolds(ledgerOf(context), reservation.decision.id)) return markRecorded(directory);
+    throw new Error(`${refText(reservation)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${directory} is not recorded. If the mode is right, remove ${directory} and reserve a new round without --agent. If Hedge could not read the mode, run the same command again`);
+  }
   try { await appendOnce(ledgerOf(context), reservation.decision); }
   catch (error) { if (error instanceof AnswerTaken) await rm(directory, { recursive: true, force: true }); throw error; }
   await markRecorded(directory);
