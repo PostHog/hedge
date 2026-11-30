@@ -184,11 +184,12 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const now = inUse && (await named(inUse));
   const kept = (repo: string) => same(owner(repo), login) || (owned !== "own" && same(owner(repo), org));
-  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) && !same(now, `${login}/${name}`) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   let found = now || undefined;
-  const privatePersonal = !found && owned === "own" && isPrivate(await visibility(personal));
-  const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login) && (privatePersonal || !same(repo, personal))) : [];
-  for (const repo of [...ownFirst, ...candidates]) if (!found && (await exists(repo))) found = repo;
+  const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login) && !same(repo, personal)) : [];
+  for (const repo of ownFirst) if (!found && (await exists(repo))) found = repo;
+  if (!found && owned === "own" && (await exists(personal)) && isPrivate(await visibility(personal))) found = personal;
+  for (const repo of candidates) if (!found && (await exists(repo))) found = repo;
   if (found && owned === "own" && same(owner(found), org)) found = (!now && (await markedProfile(gh, login))) || stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${org} org is a Hedge profile of yours, so Hedge writes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${org} owner to move or delete ${found}, then run hedge setup again.`);
   found ??= await markedProfile(gh, login);
   return { gh, login, exists, named, name, org, team, dir, found, personal };
