@@ -110,7 +110,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   let passed: SourceRef[] = [];
   const addTeamSources = async () => {
-    const found = machine.profileDir || (await startFromExisting(flags.sources.map((ref) => ref.repo.split("/")[0]!)));
+    const found = machine.profileDir || (await startFromExisting());
     if (found && !machine.profileDir) ignoreSources();
     if (found) await loadTeams();
     if (!found) passed = flags.sources;
@@ -133,8 +133,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     const fromFlags = settingsFrom(flags, catalog);
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
-  const startFromExisting = async (orgs: string[]) => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, orgs);
+  const startFromExisting = async () => {
+    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return false;
     const saved = profileDraft(existing);
     const pending = flags.sources.length ? [] : (progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name));

@@ -140,7 +140,7 @@ function githubSlug(named: string, key: string) {
   return slug;
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, orgs: string[] = []) {
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
   const { gh, exists, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
@@ -155,7 +155,6 @@ async function lookUp(machine: Machine, home: string, packs: PackManifest[], pic
   let found: string | undefined;
   for (const repo of [inUse, team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
-  for (const repo of orgs.flatMap((other) => [`${other}/${name}`, `${other}/${oldProfileRepoName}-${login}`, `${other}/${legacyProfileRepoName}-${login}`])) if (!found && (await exists(repo))) found = repo;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
@@ -173,8 +172,8 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], orgs: string[] = []): Promise<Profile | undefined> {
-  const { found, dir } = await lookUp(machine, home, packs, picked, undefined, orgs);
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
+  const { found, dir } = await lookUp(machine, home, packs, picked);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 

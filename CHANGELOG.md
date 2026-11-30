@@ -9,10 +9,10 @@
   its packs, and saves the source in the profile. A team puts this flag in
   its own start prompt.
 - The flag counts only when setup makes a new profile. When you have a
-  profile, on this machine, in your account, or in the org that owns the
-  source, setup uses its sources and prints one line that it ignored the
-  flag. When setup finds the profile only later, it stops before it writes,
-  and the next run uses that profile.
+  profile, on this machine or in your account, setup uses its sources and
+  prints one line that it ignored the flag. When setup finds the profile
+  only later, such as one in a team's org, it stops before it writes, and
+  the next run uses that profile.
 - A source that cannot be fetched stops setup before it saves or pushes
   anything, and names the step that works.
 - Setup no longer asks GitHub which orgs you are in, and the engine names no

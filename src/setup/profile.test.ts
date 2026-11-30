@@ -70,9 +70,13 @@ describe("hedge setup profile", () => {
 
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
+    const head = await spawnGit(githubRepo(home, "acme/nora-hedge"), "rev-parse", "main");
     const second = await teamSetup(home, starter, [""]);
-    expect(second.code).toBe(0);
-    expect(second.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
+    expect([second.code, second.output]).toEqual([1, expect.stringContaining("hedge: acme/nora-hedge is your profile, but setup found it only after it fetched --source.")]);
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "rev-parse", "main")).toBe(head);
+    const third = await teamSetup(home, starter, [""]);
+    expect(third.code).toBe(0);
+    expect(third.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
   });
 
   test("reuses a profile repo with the name from before the rename", async () => {
@@ -572,7 +576,7 @@ describe("hedge setup finds the profile before it makes one", () => {
     { name: "an old personal profile with a team pack", repos: ["nora/hedge-profile"], team: true, uses: "nora/hedge-profile" },
     { name: "the new and an old name: the new name", repos: ["nora/hedge-profile", "nora/nora-hedge"], uses: "nora/nora-hedge" },
     { name: "the new and an old name, the old one in use here: the one in use", repos: ["nora/hedge-profile", "nora/nora-hedge"], inUse: "nora/hedge-profile", uses: "nora/hedge-profile" },
-    { name: "the new name in the account before the org profile of the --source owner", repos: ["nora/nora-hedge", "acme/hedge-profile-nora"], team: true, uses: "nora/nora-hedge" },
+    { name: "the new name in the account before an org profile the lookup does not try", repos: ["nora/nora-hedge", "acme/hedge-profile-nora"], team: true, uses: "nora/nora-hedge" },
     { name: "the new name in the account with a team pack", repos: ["nora/nora-hedge"], team: true, uses: "nora/nora-hedge" },
     { name: "a typed name in the account with a team pack", repos: ["nora/my-setup"], marked: { "nora/my-setup": "nora" }, team: true, uses: "nora/my-setup" },
     { name: "a typed name in the account", repos: ["nora/my-setup"], marked: { "nora/my-setup": "nora" }, uses: "nora/my-setup" },

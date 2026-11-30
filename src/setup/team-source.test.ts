@@ -141,19 +141,6 @@ describe("hedge setup --source with a profile", () => {
     expect(fetched).toEqual([]);
     expect((await pushedAnswers(home)).sources).toEqual(before);
   });
-
-  test("only in the org of the --source owner ignores the flag with one line on a new machine, and fetches nothing", async () => {
-    const home = temp.make("home-");
-    expect((await hedgeSetup(home, [...quiet, ...passed], [], fakeMachine(home), teamSource([], { name: "acme", profileOrg: "acme-corp" }))).code).toBe(0);
-    forgetMachine(home);
-    const before = (await pushedAnswers(home, "acme-corp/nora-hedge")).sources;
-    const fetched: SourceRef[] = [];
-    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", "--source", "acme=acme-corp/hedge-pack@v2"], [], fakeMachine(home), teamSource(fetched, { name: "acme", profileOrg: "acme-corp" }));
-    expect([result.code, result.output.split("\n").filter((line) => line.includes("--source"))]).toEqual([0, [ignored]]);
-    expect(fetched.filter((ref) => ref.ref === "v2")).toEqual([]);
-    expect((await pushedAnswers(home, "acme-corp/nora-hedge")).sources).toEqual(before);
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-  });
 });
 
 describe("hedge setup --source parse", () => {
@@ -227,17 +214,17 @@ describe("hedge setup --source when the profile step finds a profile the lookup 
     await stopsThenUses(home, "nora/nora-hedge", racing, await spawnGit(aside, "rev-parse", "main"));
   });
 
-  test("a legacy profile name in the source owner's org is found before any fetch", async () => {
+  test.each([
+    ["the new name", "acme-corp/nora-hedge"],
+    ["the legacy name", "acme-corp/fleet-profile-nora"],
+  ])("in the source owner's org under %s, which the lookup does not try", async (_, repo) => {
     const home = temp.make("home-");
     const manifest = { name: "acme", profileOrg: "acme-corp" };
     expect((await hedgeSetup(home, [...quiet, ...passed], [], fakeMachine(home), teamSource([], manifest))).code).toBe(0);
     forgetMachine(home);
-    renameSync(githubRepo(home, "acme-corp/nora-hedge"), githubRepo(home, "acme-corp/fleet-profile-nora"));
-    const fetched: SourceRef[] = [];
-    const result = await hedgeSetup(home, [...quiet, "--source", "acme=acme-corp/hedge-pack@v2"], [], fakeMachine(home), teamSource(fetched, manifest));
-    expect([result.code, result.output.split("\n").filter((line) => line.includes("--source"))]).toEqual([0, [ignored]]);
-    expect(fetched.filter((ref) => ref.ref === "v2")).toEqual([]);
-    expect(result.output).toContain("  ✓ Reusing your repo acme-corp/fleet-profile-nora");
+    if (repo !== "acme-corp/nora-hedge") renameSync(githubRepo(home, "acme-corp/nora-hedge"), githubRepo(home, repo));
+    await stopsThenUses(home, repo, teamSource([], manifest), await spawnGit(githubRepo(home, repo), "rev-parse", "main"));
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
   test("your own account's profile wins over a profile name in the source owner's org", async () => {
