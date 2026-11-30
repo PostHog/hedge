@@ -12,7 +12,7 @@ const decodeCall = new RegExp([
   String.raw`\bdecode(?:bytes|string)\b`,
   String.raw`\ba2b_(?:base64|hex|uu|qp)\b`,
   String.raw`\b(?:unhexlify|fromhex)\b`,
-  String.raw`\bcodecs\s*\.\s*(?:decode|getdecoder|lookup|iterdecode)\b|\bfrom\s+codecs\s+import\s+[^\n;]*(?:decode|getdecoder|lookup|\*)`,
+  String.raw`\bcodecs\s*\.\s*(?:decode|getdecoder|lookup|iterdecode)\b|\bfrom\s+codecs\s+import\b[^\n;]*(?:decode|getdecoder|lookup|\*)`,
   String.raw`\bdecode\(\s*['"](?:base64|hex|rot13|rot_13|zlib|bz2)`,
   String.raw`\bdecompress\b`,
 ].join("|"));
@@ -42,7 +42,7 @@ const asPython = (command: Command): Command => djangoCommand.test(command.name)
 const parse = (program: string) => pipelinesIn(program).map((pipeline) => pipeline.map(asPython));
 
 type Inline = { index: number; text: string };
-type InterpreterArgs = { inline: Inline[]; operands: number; module: boolean; interactive: boolean };
+type InterpreterArgs = { inline: Inline[]; operands: number; module: boolean; interactive: boolean; moduleArgs?: string[] };
 
 const djangoEntry = /(?:^|\/)manage\.py$|^(?:-m)?django$/;
 
@@ -75,7 +75,7 @@ function interpreterArgs({ args }: Command): InterpreterArgs {
     if (arg[letter] === "m") {
       const module = attached ? index : index + 1;
       if (args[module] === "django" || attached === "django") return { inline: djangoShellCommand([...args.slice(0, module), "django", ...args.slice(module + 1)], module), operands: module, module: false, interactive };
-      return { inline: [], operands: args.length, module: true, interactive };
+      return { inline: [], operands: args.length, module: true, interactive, moduleArgs: [attached || args[module] || "", ...args.slice(module + 1)] };
     }
     if (!attached) index++;
   }
@@ -118,7 +118,8 @@ function decodes(pipeline: Command[], index: number): boolean {
   if (name === "xxd") return optionsOf(args).some((arg) => decodeFlag(arg, "r"));
   if (name === "openssl") return args.includes("-d") && args.some((arg) => ["base64", "-base64", "-a", "-A"].includes(arg));
   if (!interpreter.test(name)) return false;
-  return (args.includes("-m") && args.includes("base64") && args.some((arg) => decodeFlag(arg, "du"))) || decodeCall.test(programOf(pipeline, index));
+  const [module, ...moduleOptions] = interpreterArgs(pipeline[index]).moduleArgs ?? [];
+  return (module === "base64" && optionsOf(moduleOptions).some((arg) => decodeFlag(arg, "du"))) || decodeCall.test(programOf(pipeline, index));
 }
 
 const pipelineDecodes = (program: string) => parse(program).some((pipeline) => pipeline.some((_, index) => decodes(pipeline, index)));
@@ -136,13 +137,15 @@ function pipesDecodedIntoInterpreter(pipeline: Command[]): boolean {
 
 const isRunner = (name: string) => shells.has(name) || interpreter.test(name) || djangoCommand.test(name) || ["eval", "source", "."].includes(name);
 
-function dispatchedPrograms(command: Command): string[] {
+function wrappedPrograms(command: Command): string[] {
   if (isRunner(command.name) || dataTools.has(command.name) || command.name === "") return [];
-  return command.args.flatMap((arg, index) => isRunner(basename(arg)) ? [index] : []).slice(0, dispatchTries).map((index) => command.rawArgs.slice(index).join(" "));
+  const dispatched = command.args.flatMap((arg, index) => isRunner(basename(arg)) ? [index] : []).slice(0, dispatchTries).map((index) => command.rawArgs.slice(index).join(" "));
+  if (dispatched.length > 0) return dispatched;
+  return command.args.some((arg) => dataTools.has(basename(arg))) ? [] : command.args.filter((arg) => /\s/.test(arg));
 }
 
 function dispatchedReadsStdin(command: Command): boolean {
-  return dispatchedPrograms(command).some((program) => {
+  return wrappedPrograms(command).some((program) => {
     try {
       return parse(program).some(([inner]) => inner !== undefined && !inner.stdin && !stdinFromFile(inner) && readsProgramFromStdin(inner));
     } catch {
@@ -161,17 +164,24 @@ function programSubstitutions(command: Command): string[] {
   const named = /[$`]/.test(command.name) ? command.leadingSubstitutions : [];
   if (!isRunner(command.name)) return named;
   const fromArgs = programArgumentIndexes(command).flatMap((index) => command.argSubstitutions[index] ?? []);
-  const fromStdin = command.stdin && readsProgramFromStdin(command) ? command.stdin.substitutions : [];
+  const stdinProcess = command.redirects.some((raw) => /^0?<\s*<\(/.test(raw)) ? command.processSubstitutions : [];
+  const fromStdin = readsProgramFromStdin(command) ? [...command.stdin?.substitutions ?? [], ...stdinProcess] : [];
   return [...named, ...fromArgs, ...fromStdin];
 }
 
-function opaqueRuns(command: Command, depth: number): boolean {
-  const dispatched = dispatchedPrograms(command);
-  if (dispatched.length === 0 && command.args.some((arg) => dataTools.has(basename(arg)))) return false;
-  const programs = dispatched.length > 0 ? dispatched : command.args.filter((arg) => /\s/.test(arg));
-  return programs.some((program) => {
+function withStdin(program: string, text: string | undefined): string {
+  if (text === undefined) return program;
+  let marker = "HEDGE_STDIN";
+  while (text.includes(marker)) marker += "_";
+  return `${program} <<'${marker}'\n${text}\n${marker}`;
+}
+
+function opaqueRuns(pipeline: Command[], index: number, depth: number): boolean {
+  const command = pipeline[index];
+  const stdin = command.stdin?.body ?? (stdinFromFile(command) ? undefined : output(pipeline, index - 1));
+  return wrappedPrograms(command).some((program) => {
     try {
-      return runsEncodedCode(program, depth + 1);
+      return runsEncodedCode(withStdin(program, stdin), depth + 1);
     } catch {
       return false;
     }
@@ -186,7 +196,7 @@ function runsEncodedCode(program: string, depth: number): boolean {
     if (programSubstitutions(command).some(pipelineDecodes)) return true;
     if (interpreter.test(command.name)) return decodesAndRuns(programOf(pipeline, index));
     if (isRunner(command.name) || dataTools.has(command.name) || command.name === "") return false;
-    return opaqueRuns(command, depth);
+    return opaqueRuns(pipeline, index, depth);
   }));
 }
 

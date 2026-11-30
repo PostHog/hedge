@@ -487,6 +487,12 @@ describe("the encoded code guard", () => {
     `django-admin shell --command="import base64; exec(base64.b64decode('${python}'))"`,
     `echo ${python} | base64 -d | ./manage.py shell`,
     `flox activate -- bash -c "./manage.py shell -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
+    `echo ${shell} | base64 -d | ssh box 'bash -s'`,
+    `docker exec -i worker python3 - <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | docker exec -i worker python3 -`,
+    `python3 - < <(echo ${python} | base64 -d)`,
+    `bash < <(echo ${shell} | base64 -d)`,
+    `echo ${shell} | python3 -mbase64 -d | sh`,
     `uv run python -c "$(echo ${python} | base64 -d)"`,
     `python -m django shell -c "import base64; exec(base64.b64decode('${python}'))"`,
     `python3 -mdjango shell --command="import base64; exec(base64.b64decode('${python}'))"`,
@@ -553,6 +559,9 @@ describe("the encoded code guard", () => {
     `echo ${python} | base64 -d | python manage.py shell --command ' '`,
     `echo ${shell} | base64 -- -d | sh`,
     `./manage.py shell < ~/scratch/check.py`,
+    `python3 -c 'import sys; print(sys.argv)' -m base64 -d | sh`,
+    `docker exec -i worker python3 - <<'EOF'\nprint(1)\nEOF`,
+    `echo ${python} | base64 -d | ssh box 'cat > /tmp/check.txt'`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
