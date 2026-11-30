@@ -482,6 +482,11 @@ describe("the encoded code guard", () => {
     `docker exec git python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
     `python manage.py shell --command "" <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `echo ${shell} | base64 -d | docker exec -i web sh -s "$(date)"`,
+    `uv run --python python3 python -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `./manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `django-admin shell --command="import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | ./manage.py shell`,
+    `flox activate -- bash -c "./manage.py shell -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
     `uv run python -c "$(echo ${python} | base64 -d)"`,
     `python -m django shell -c "import base64; exec(base64.b64decode('${python}'))"`,
     `python3 -mdjango shell --command="import base64; exec(base64.b64decode('${python}'))"`,
@@ -545,6 +550,9 @@ describe("the encoded code guard", () => {
     `python3 -c "import base64, platform; print(platform.system(), base64.b64decode('${python}'))"`,
     `python3 -c "import codecs, subprocess; print(codecs.encode('x', 'rot13')); subprocess.run(['ls'])"`,
     `python3 -c "from codecs import encode; import subprocess; print(encode('x', 'rot13')); subprocess.run(['ls'])"`,
+    `echo ${python} | base64 -d | python manage.py shell --command ' '`,
+    `echo ${shell} | base64 -- -d | sh`,
+    `./manage.py shell < ~/scratch/check.py`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();

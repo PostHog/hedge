@@ -23,6 +23,7 @@ const runCall = new RegExp([
   String.raw`\b(?:subprocess|pty)\b`,
 ].join("|"));
 const maxDepth = 4;
+const dispatchTries = 4;
 
 const encodedCodeReason = (person: string) => "Hedge blocked this command: it decodes encoded text and runs it as code. "
   + "Security scanners report that as an attack, and nobody can read what ran. "
@@ -33,6 +34,12 @@ const encodedCodeReason = (person: string) => "Hedge blocked this command: it de
   + `If you are not sure, stop and ask ${person}.`;
 
 const decodesAndRuns = (program: string) => decodeCall.test(program) && runCall.test(program);
+
+const djangoCommand = /(?:^|\/)(?:manage\.py|django-admin)$/;
+const asPython = (command: Command): Command => djangoCommand.test(command.name)
+  ? { ...command, name: "python", args: ["manage.py", ...command.args], rawArgs: ["manage.py", ...command.rawArgs], argSubstitutions: [[], ...command.argSubstitutions], argExpands: [false, ...command.argExpands] }
+  : command;
+const parse = (program: string) => pipelinesIn(program).map((pipeline) => pipeline.map(asPython));
 
 type Inline = { index: number; text: string };
 type InterpreterArgs = { inline: Inline[]; operands: number; module: boolean; interactive: boolean };
@@ -49,7 +56,7 @@ function djangoShellCommand(args: string[], from: number): Inline[] {
     if (command) return [{ index, text: value.join("=") }];
     const attached = arg.match(/^-c(.+)$/s);
     return attached ? [{ index, text: attached[1] }] : [];
-  }).slice(-1).filter(({ text }) => text.trim() !== "");
+  }).slice(-1).filter(({ text }) => text !== "");
 }
 
 function interpreterArgs({ args }: Command): InterpreterArgs {
@@ -102,18 +109,19 @@ function programOf(pipeline: Command[], index: number): string {
   return `${inline}\n${command.stdin?.body ?? (stdinFromFile(command) ? "" : output(pipeline, index - 1) ?? "")}`;
 }
 
+const optionsOf = (args: string[]) => args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
 const decodeFlag = (arg: string, letters: string) => arg === "--decode" || new RegExp(`^-[A-Za-z]*[${letters}][A-Za-z]*$`).test(arg);
 
 function decodes(pipeline: Command[], index: number): boolean {
   const { name, args } = pipeline[index];
-  if (["base64", "base32", "basenc", "gbase64"].includes(name)) return args.some((arg) => decodeFlag(arg, "dD"));
-  if (name === "xxd") return args.some((arg) => decodeFlag(arg, "r"));
+  if (["base64", "base32", "basenc", "gbase64"].includes(name)) return optionsOf(args).some((arg) => decodeFlag(arg, "dD"));
+  if (name === "xxd") return optionsOf(args).some((arg) => decodeFlag(arg, "r"));
   if (name === "openssl") return args.includes("-d") && args.some((arg) => ["base64", "-base64", "-a", "-A"].includes(arg));
   if (!interpreter.test(name)) return false;
   return (args.includes("-m") && args.includes("base64") && args.some((arg) => decodeFlag(arg, "du"))) || decodeCall.test(programOf(pipeline, index));
 }
 
-const pipelineDecodes = (program: string) => pipelinesIn(program).some((pipeline) => pipeline.some((_, index) => decodes(pipeline, index)));
+const pipelineDecodes = (program: string) => parse(program).some((pipeline) => pipeline.some((_, index) => decodes(pipeline, index)));
 
 function pipesDecodedIntoInterpreter(pipeline: Command[]): boolean {
   let reachesProgram = false;
@@ -126,22 +134,21 @@ function pipesDecodedIntoInterpreter(pipeline: Command[]): boolean {
   return false;
 }
 
-const isRunner = (name: string) => shells.has(name) || interpreter.test(name) || ["eval", "source", "."].includes(name);
+const isRunner = (name: string) => shells.has(name) || interpreter.test(name) || djangoCommand.test(name) || ["eval", "source", "."].includes(name);
 
-function dispatchedProgram(command: Command): string | undefined {
-  if (isRunner(command.name) || dataTools.has(command.name) || command.name === "") return undefined;
-  const first = command.args.findIndex((arg) => isRunner(basename(arg)));
-  return first >= 0 ? command.rawArgs.slice(first).join(" ") : undefined;
+function dispatchedPrograms(command: Command): string[] {
+  if (isRunner(command.name) || dataTools.has(command.name) || command.name === "") return [];
+  return command.args.flatMap((arg, index) => isRunner(basename(arg)) ? [index] : []).slice(0, dispatchTries).map((index) => command.rawArgs.slice(index).join(" "));
 }
 
 function dispatchedReadsStdin(command: Command): boolean {
-  const program = dispatchedProgram(command);
-  if (program === undefined) return false;
-  try {
-    return pipelinesIn(program).some(([inner]) => inner !== undefined && !inner.stdin && !stdinFromFile(inner) && readsProgramFromStdin(inner));
-  } catch {
-    return false;
-  }
+  return dispatchedPrograms(command).some((program) => {
+    try {
+      return parse(program).some(([inner]) => inner !== undefined && !inner.stdin && !stdinFromFile(inner) && readsProgramFromStdin(inner));
+    } catch {
+      return false;
+    }
+  });
 }
 
 function programArgumentIndexes(command: Command): number[] {
@@ -159,9 +166,9 @@ function programSubstitutions(command: Command): string[] {
 }
 
 function opaqueRuns(command: Command, depth: number): boolean {
-  const dispatched = dispatchedProgram(command);
-  if (dispatched === undefined && command.args.some((arg) => dataTools.has(basename(arg)))) return false;
-  const programs = dispatched !== undefined ? [dispatched] : command.args.filter((arg) => /\s/.test(arg));
+  const dispatched = dispatchedPrograms(command);
+  if (dispatched.length === 0 && command.args.some((arg) => dataTools.has(basename(arg)))) return false;
+  const programs = dispatched.length > 0 ? dispatched : command.args.filter((arg) => /\s/.test(arg));
   return programs.some((program) => {
     try {
       return runsEncodedCode(program, depth + 1);
@@ -173,7 +180,7 @@ function opaqueRuns(command: Command, depth: number): boolean {
 
 function runsEncodedCode(program: string, depth: number): boolean {
   if (depth > maxDepth) return false;
-  const pipelines = pipelinesIn(program);
+  const pipelines = parse(program);
   if (pipelines.some(pipesDecodedIntoInterpreter)) return true;
   return pipelines.some((pipeline) => pipeline.some((command, index) => {
     if (programSubstitutions(command).some(pipelineDecodes)) return true;
