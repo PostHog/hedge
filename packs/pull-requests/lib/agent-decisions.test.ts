@@ -43,7 +43,6 @@ test("mode supervised refuses the agent's own review round with --agent, and rec
     await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
     await finishRound(pr, round);
   }
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 2 undoes the rename round 1 asked for.'";
 
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head, "--agent", "Round 1 asked for the rename as a nit")).rejects.toThrow(supervisedRoundRefusal);
   expect(ledgerDecisions(pr)).toEqual([]);
