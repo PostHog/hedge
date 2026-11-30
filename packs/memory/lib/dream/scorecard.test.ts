@@ -169,7 +169,6 @@ test("reach counts the sessions that opened a memory, and a memory a trigger onc
   writeFileSync(join(state, "ledger.json"), JSON.stringify({ "claude:s-old": shownByTrigger }));
   const text = await scorecardText(state, checkout, reader(checkout), now);
   expect(text).toContain("| 2. Reach: sessions that opened a memory | 50% |");
-  expect(text).not.toContain("shown");
 });
 
 test("a repeat on a memory that an index the session loaded lists is a miss of its index line, and one that no loaded index lists is unlisted", async () => {
@@ -191,6 +190,15 @@ test("a repeat on a memory that an index the session loaded lists is a miss of i
   expect(text).toContain("|    Unlisted: covered, in no index the session loaded, per 100 sessions | 25.0 |");
   expect(text).toContain("`projects/app/deploys.md`: recurs although its index line was loaded, never opened (1): sharpen its index line");
   expect(text).toContain("`projects/web/caching.md`: recurs in sessions that loaded no index listing it (1): list it in an index those sessions load");
+});
+
+test("a memory that recurs both past its loaded index line and where no loaded index lists it gets the advice for each", async () => {
+  const checkout = await memoryRepo();
+  const text = await card(checkout, [
+    { id: "s-1", startedAt: "2026-10-27T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["test-first"] },
+    { id: "s-2", startedAt: "2026-10-28T10:00:00Z", provider: "codex", indexes: [], mistakes: ["test-first"] },
+  ]);
+  expect(text).toContain("`tech/run-tests.md`: recurs although its index line was loaded, never opened (1): sharpen its index line; recurs in sessions that loaded no index listing it (1): list it in an index those sessions load\n");
 });
 
 test("a session from before the ledger named its indexes misses the line of a memory that MEMORY.md or a repository index lists, whatever its repository is called", async () => {

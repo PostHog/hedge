@@ -250,11 +250,13 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   const payoff = (item: typeof perMemory[number]) => item.helped
     + Math.max(0, rate(item.hitsBefore, item.sessionsBefore) - rate(item.hitsAfter, item.sessionsAfter)) * item.sessionsAfter;
   const best = perMemory.filter((item) => payoff(item) > 0).sort((a, b) => payoff(b) - payoff(a)).slice(0, 3);
+  const unopenedAdvice = (item: typeof perMemory[number]) => [
+    ...(item.recurringPastItsLine ? [`recurs although its index line was loaded, never opened (${item.recurringPastItsLine}): sharpen its index line`] : []),
+    ...(item.recurringUnlisted ? [`recurs in sessions that loaded no index listing it (${item.recurringUnlisted}): list it in an index those sessions load`] : []),
+  ].join("; ");
   const verdict = (item: typeof perMemory[number]) =>
     item.recurringWhileRead ? `recurs although read (${item.recurringWhileRead}): rewrite it or turn it into a check`
-      : item.recurringPastItsLine ? `recurs although its index line was loaded, never opened (${item.recurringPastItsLine}): sharpen its index line`
-        : item.recurringUnlisted ? `recurs in sessions that loaded no index listing it (${item.recurringUnlisted}): list it in an index those sessions load`
-        : !item.opened && !item.helped && item.ageDays >= 14 ? `not read in ${item.ageDays} days: prune it` : undefined;
+      : unopenedAdvice(item) || (!item.opened && !item.helped && item.ageDays >= 14 ? `not read in ${item.ageDays} days: prune it` : undefined);
   const worst = perMemory.filter((item) => item.ageDays >= 7 && verdict(item) && !best.includes(item))
     .sort((a, b) => b.recurringWhileRead - a.recurringWhileRead || b.hitsAfter - a.hitsAfter || b.ageDays - a.ageDays).slice(0, 3);
   const compared = perMemory.filter((item) => item.sessionsBefore && item.sessionsAfter);

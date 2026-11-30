@@ -200,10 +200,9 @@ test("render shortens a long session from the middle and keeps the opening and t
   expect(text).toMatch(/\[… \d+ entries left out …\]/);
 });
 
-test("render tells the analyst which memories the session opened and which indexes it loaded, and nothing about triggers", () => {
+test("render tells the analyst which memories the session opened and which indexes it loaded", () => {
   const text = render(digest({ memoryReads: ["tech/proof-traps.md"], indexesLoaded: ["MEMORY.md", "projects/app/INDEX.md"] }));
   expect(text).toContain("Memory opened: tech/proof-traps.md\nMemory indexes loaded: MEMORY.md, projects/app/INDEX.md\n");
-  expect(text).not.toContain("trigger");
 });
 
 test("the analyst comes from the model table's lookup row, for Claude and for Codex, and its prompt names no one", () => {

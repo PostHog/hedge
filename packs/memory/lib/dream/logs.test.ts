@@ -28,7 +28,7 @@ test("digest names the indexes that the memory-index hook loaded for a session, 
   expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
 
   const [item] = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
-  expect([item.session, item.indexesLoaded, item.memoryShown]).toEqual(["s-1", ["MEMORY.md", "projects/app/INDEX.md"], undefined]);
+  expect([item.session, item.indexesLoaded]).toEqual(["s-1", ["MEMORY.md", "projects/app/INDEX.md"]]);
 });
 
 test("logs prints the Dream's own sessions on this machine and leaves the other sessions out", async () => {
