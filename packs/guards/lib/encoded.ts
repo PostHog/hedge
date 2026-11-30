@@ -70,9 +70,10 @@ function callArguments(text: string, start: number): string[] {
 }
 
 function shellProgramOf(args: string[]): string {
-  if (!args.some((arg) => /\bshell\s*=\s*True\b/.test(arg))) return "";
-  const first = args[0].trimStart();
-  return /^[[(]/.test(first) ? callArguments(first, 1)[0] : first;
+  if (!args.some((arg) => /^\s*shell\s*=\s*True\b/.test(arg))) return "";
+  const keyword = args.find((arg) => /^\s*args\s*=/.test(arg))?.replace(/^\s*args\s*=/, "");
+  const program = (keyword ?? args.find((arg) => !/^\s*\w+\s*=(?!=)/.test(arg)) ?? "").trimStart();
+  return /^[[(]/.test(program) ? callArguments(program, 1)[0] : program;
 }
 
 function executedArgument(text: string, match: RegExpExecArray): string {
@@ -105,7 +106,8 @@ function djangoShellCommand(args: string[], from: number): Inline[] {
   return args.flatMap((arg, index) => {
     if (index <= from + 1) return [];
     if (arg === "-c" || arg === "--command") return [{ index: index + 1, text: args[index + 1] ?? "" }];
-    return /^--command=/.test(arg) ? [{ index, text: arg.slice("--command=".length) }] : [];
+    const attached = arg.match(/^(?:--command=|-c)(.+)$/s);
+    return attached ? [{ index, text: attached[1] }] : [];
   });
 }
 
@@ -118,7 +120,8 @@ function interpreterArgs({ name, args }: Command): InterpreterArgs {
     if (inline.length > 0 && options.stopsAtInline) break;
     if (arg === "--") return { inline, operands: index + 1, module: false };
     if (arg === "-" || !arg.startsWith("-")) return { inline: [...inline, ...djangoShellCommand(args, index)], operands: index, module: false };
-    if (/^--command=/.test(arg)) inline.push({ index, text: arg.slice("--command=".length) });
+    const assigned = arg.match(/^(--\w+)=(.*)$/s);
+    if (assigned && inlineFlags.has(assigned[1])) inline.push({ index, text: assigned[2] });
     else if (inlineFlags.has(arg)) takeNext(index++);
     else if (options.valuedLong.includes(arg)) index++;
     if (arg.startsWith("--") || inlineFlags.has(arg)) continue;
@@ -161,6 +164,10 @@ function programOf(pipeline: Command[], index: number): string {
   return command.stdin?.body ?? output(pipeline, index - 1) ?? "";
 }
 
+const literal = /(['"])(?:\\.|(?!\1)[^\\])*\1/g;
+const encodingName = /^(['"])(?:base64|base64url|hex|rot13|rot_13|zlib|bz2)\1$/;
+const withoutLiterals = (text: string) => text.replace(literal, (quoted) => (encodingName.test(quoted) ? quoted : '""'));
+
 const decodeFlag = (arg: string, letters: string) => arg === "--decode" || new RegExp(`^-[A-Za-z]*[${letters}][A-Za-z]*$`).test(arg);
 
 function decodes(command: Command): boolean {
@@ -169,23 +176,22 @@ function decodes(command: Command): boolean {
   if (name === "xxd") return args.some((arg) => decodeFlag(arg, "r"));
   if (name === "openssl") return args.includes("-d") && args.some((arg) => ["base64", "-base64", "-a", "-A"].includes(arg));
   if (!interpreter.test(name)) return false;
-  return (args.includes("-m") && args.includes("base64") && args.some((arg) => decodeFlag(arg, "du"))) || decodeCall.test(inlineProgram(command) ?? "");
+  return (args.includes("-m") && args.includes("base64") && args.some((arg) => decodeFlag(arg, "du"))) || decodeCall.test(withoutLiterals(inlineProgram(command) ?? ""));
 }
 
 const pipelineDecodes = (program: string) => pipelinesIn(program).flat().some(decodes);
 
-function carriesDecodedOutput(pipeline: Command[]): Command[] {
-  const decoder = pipeline.findIndex(decodes);
-  if (decoder < 0) return [];
-  const carried = [pipeline[decoder]];
+function carriedFrom(pipeline: Command[], decoder: number): Command[] {
+  const carried: Command[] = [];
   for (const command of pipeline.slice(decoder + 1)) {
-    if ((carried.at(-1)?.outputs.length ?? 0) > 0 || command.stdin || stdinFromFile(command)) break;
+    if ((pipeline[decoder + carried.length].outputs.length > 0) || command.stdin || stdinFromFile(command)) break;
     carried.push(command);
   }
   return carried;
 }
 
-const pipesDecodedIntoInterpreter = (pipeline: Command[]) => carriesDecodedOutput(pipeline).slice(1).some(readsProgramFromStdin);
+const pipesDecodedIntoInterpreter = (pipeline: Command[]) =>
+  pipeline.some((command, index) => decodes(command) && carriedFrom(pipeline, index).some(readsProgramFromStdin));
 
 const isRunner = (name: string) => shells.has(name) || interpreter.test(name) || ["eval", "source", "."].includes(name);
 
@@ -206,7 +212,8 @@ function programSubstitutions(command: Command): string[] {
 const quoted = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 
 function opaqueRuns(command: Command, depth: number): boolean {
-  const dispatched = command.args.findIndex((arg) => isRunner(basename(arg)));
+  const first = command.args.findIndex((arg) => isRunner(basename(arg)) || dataTools.has(basename(arg)));
+  const dispatched = first >= 0 && isRunner(basename(command.args[first])) ? first : -1;
   const programs = [
     ...command.args.filter((arg) => /\s/.test(arg)),
     ...(dispatched >= 0 ? [command.args.slice(dispatched).map(quoted).join(" ")] : []),

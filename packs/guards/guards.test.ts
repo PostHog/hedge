@@ -468,6 +468,10 @@ describe("the encoded code guard", () => {
     `node --require ./x.js -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `python3 -c"$(echo ${python} | base64 -d)"`,
     `python manage.py shell --command="$(echo ${python} | base64 -d)"`,
+    `python manage.py shell -c"import base64; exec(base64.b64decode('${python}'))"`,
+    `node --eval="eval(Buffer.from('${javascript}', 'base64').toString())"`,
+    `echo ${python} | base64 -d > image.png | echo ${shell} | base64 -d | sh`,
+    `python3 -c "import base64, subprocess; subprocess.run(shell=True, args=base64.b64decode('${shell}'))"`,
   ])("refuses code decoded and run: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -511,6 +515,9 @@ describe("the encoded code guard", () => {
     `python3 -c "import sys; print(sys.argv)" -c "exec(base64.b64decode('x'))"`,
     `python3 -c "import base64, subprocess; subprocess.run(['echo ok', base64.b64decode('aGk=')], shell=True)"`,
     `printf aGk= | base64 -d | cat > /dev/null | sh`,
+    `python3 -c "import base64, subprocess; subprocess.run(args=['echo ok', base64.b64decode('aGk=')], shell=True)"`,
+    `python3 -c 'print("# b64decode")' | python3`,
+    `docker exec web printf '%s ' python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
