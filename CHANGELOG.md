@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Antigravity in T3 Code on a Linux machine
+
+- The new workflow `antigravity` of the Integrations pack turns on T3 Code's
+  `antigravity` provider instance on a Linux machine. It is off by default.
+  It sets no binary path, so T3 Code installs Google's Antigravity runtime,
+  checks it, and keeps it up to date. Hedge downloads nothing.
+- `hedge doctor` shows a To do until Antigravity is signed in for T3 Code:
+  install it and sign in under Settings → Providers → Antigravity, with a
+  Google account that has Antigravity access.
+- Antigravity cannot use the hub's model proxy. It uses the quota of the
+  Google account it signs in with.
+- A Mac is left alone: the T3 Code app offers Antigravity there already.
+
 ### Page you for an urgent Slack mention
 
 - The new workflow `mention-pager` of the Slack pack pages you through

@@ -6,7 +6,7 @@ import { providerConfigAdapter, type CommandRunner } from "../../src/adapters/pr
 import type { AiPlan, AvailableSource, Plan } from "../../src/pack/types.ts";
 import { apply, check, type Runner } from "../../src/reconciler/apply.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
+import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -137,6 +137,49 @@ describe("the Integrations pack", () => {
   test("doctor leaves each missing sign-in to the person, and fails a check only when its provider does not run", async () => {
     expect(waits(await doctorFindings("both", { convex: true }, {}))).toEqual([["check:context7-claude", true], ["check:context7-codex", true], ["check:convex-login", true], ["check:github-token", true]]);
     expect(waits(await doctorFindings("both", { convex: true }, { env: { PATH: withoutProviders() } }))).toEqual([["check:context7-claude", "apply"], ["check:context7-codex", "apply"], ["check:convex-login", true], ["check:github-token", "apply"]]);
+  });
+
+  describe("the antigravity workflow", () => {
+    const instance = (plan: Plan) => plan.config.filter((entry) => entry.provider === "t3" && entry.key === "providerInstances.antigravity").map(({ value }) => value);
+    const signIn = (plan: Plan) => plan.checks.filter((item) => item.id === "antigravity-sign-in");
+    const linux = (workflows: Record<string, boolean>) => resolve("both", workflows);
+    const signInPath = (home: string) => join(home, ".t3/userdata/providers/antigravity", new Bun.CryptoHasher("sha256").update("antigravity").digest("hex"), "antigravity-acp/antigravity-oauth-token");
+
+    test("is off by default: no T3 instance and no sign-in To do", () => {
+      const plan = linux({});
+      expect(plan.workflows.find((workflow) => workflow.id === "antigravity")?.active).toBe(false);
+      expect(instance(plan)).toEqual([]);
+      expect(signIn(plan)).toEqual([]);
+    });
+
+    test("on Linux, turns on T3's antigravity instance with no binary path, so T3 Code installs and updates the runtime itself", () => {
+      const plan = linux({ antigravity: true });
+      expect(instance(plan)).toEqual([{ driver: "antigravity", enabled: true }]);
+      expect(plan.steps.filter((step) => step.pack === "integrations")).toEqual([]);
+    });
+
+    test("leaves a Mac alone, where the T3 Code app offers Antigravity already", () => {
+      const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan: "both", workflows: { antigravity: true } }, mac);
+      expect(instance(plan)).toEqual([]);
+      expect(signIn(plan)).toEqual([]);
+    });
+
+    test("doctor shows the install and sign-in To do until T3's antigravity instance holds a Google sign-in", async () => {
+      const plan = linux({ antigravity: true });
+      const home = temp.make("home-");
+      const doctor = async () => (await check(plan, { home, adapters: [], run: async (command) => (signIn(plan).some((item) => JSON.stringify(item.run) === JSON.stringify(command)) ? Bun.spawn(command, { env: { ...Bun.env, HOME: home } }).exited : 0) })).findings.filter((finding) => finding.id === "check:antigravity-sign-in");
+
+      const [waiting] = await doctor();
+      expect(waiting?.todo).toBe(true);
+      expect(waiting?.say).toContain("Settings → Providers → Antigravity");
+
+      mkdirSync(join(signInPath(home), ".."), { recursive: true });
+      writeFileSync(signInPath(home), "");
+      expect(await doctor()).toHaveLength(1);
+
+      writeFileSync(signInPath(home), "signed in");
+      expect(await doctor()).toEqual([]);
+    });
   });
 
   test("doctor accepts a Context7 API key in place of Codex's OAuth sign-in", async () => {

@@ -31,6 +31,13 @@
       "name": "Codex from Claude",
       "default": true,
       "sentence": "Claude Code hands a task, a diagnosis, or a review to Codex through OpenAI's Codex plugin."
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "default": false,
+      "sentence": "T3 Code on a Linux machine runs Google's Antigravity agent, which T3 Code installs and keeps up to date.",
+      "risk": "Antigravity signs in with your Google account, which needs Antigravity access. It cannot use the hub's model proxy, so it uses that account's own quota."
     }
   ],
   "config": [
@@ -121,6 +128,18 @@
       "plans": [
         "both"
       ]
+    },
+    {
+      "provider": "t3",
+      "key": "providerInstances.antigravity",
+      "value": {
+        "driver": "antigravity",
+        "enabled": true
+      },
+      "workflow": "antigravity",
+      "on": [
+        "linux"
+      ]
     }
   ],
   "checks": [
@@ -179,6 +198,20 @@
       "say": "Hedge cannot check whether Convex is signed in on this machine.",
       "todo": "Convex is not signed in on this machine. In a Convex project, run npx convex login. Each project then picks its own deployment, and agents should never point at a production deployment by default.",
       "workflow": "convex"
+    },
+    {
+      "id": "antigravity-sign-in",
+      "run": [
+        "sh",
+        "-c",
+        "instance=$(printf %s antigravity | sha256sum | cut -d' ' -f1) || exit 1; test -s \"$HOME/.t3/userdata/providers/antigravity/$instance/antigravity-acp/antigravity-oauth-token\" || exit 4"
+      ],
+      "say": "Hedge cannot check whether Antigravity is signed in for T3 Code on this machine.",
+      "todo": "Antigravity is not installed or not signed in for T3 Code on this machine. In T3 Code, open Settings → Providers → Antigravity, install it, and sign in with a Google account that has Antigravity access. T3 Code downloads Google's runtime, checks it, and keeps it up to date.",
+      "workflow": "antigravity",
+      "on": [
+        "linux"
+      ]
     }
   ]
 }
