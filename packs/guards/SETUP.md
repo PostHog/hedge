@@ -63,4 +63,4 @@ Leave them off on a first setup.
 Guards are hooks. They check each shell command an agent runs. A risky one
 gets a refusal, such as code piped from the network into a shell, or a push
 to `main`. The refusal names you, so the agent stops and asks you. A
-command that a prompt injection slips in gets the same refusal.
+risky command gets it also when a prompt injection slips it in.
