@@ -265,6 +265,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   if (!isRecord(file.workflows) || !Object.values(file.workflows).every((value) => typeof value === "boolean")) fail("workflows must map ids to true or false");
   if (file.migrations !== undefined && !(Array.isArray(file.migrations) && file.migrations.every((item) => typeof item === "string"))) fail("migrations must list names");
   if (file.hub !== undefined && !(typeof file.hub === "string" && validHost(file.hub))) fail("hub must be the SSH name of a machine");
+  if (file.hubOs !== undefined && file.hubOs !== "darwin" && file.hubOs !== "linux") fail("hubOs must be darwin or linux");
   if (file.overrides !== undefined && !isRecord(file.overrides)) fail("overrides must be an object");
   const config = isRecord(file.overrides) ? file.overrides.config : undefined;
   if (config !== undefined && !Array.isArray(config)) fail("overrides.config must list config entries");

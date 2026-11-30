@@ -5,7 +5,7 @@ import type { AvailableSource, MachineFile, MachineRole, Plan, Profile } from ".
 import { asDevbox, thisMachine } from "../profile/profile.ts";
 import { tempDirs } from "../testing/git.ts";
 import { engineSource, skillSources } from "../testing/packs.ts";
-import { resolve } from "./resolve.ts";
+import { hubSystemReason, resolve } from "./resolve.ts";
 
 const goldenPath = join(import.meta.dir, "fixtures", "machine-plans.json");
 const temp = tempDirs();
@@ -109,12 +109,12 @@ function keptLines(dropped: string): string[] {
   return [`${kind === "human" ? kind : `${kind}s`} ${pack} ${item}`];
 }
 
-function onAMac(linuxPlan: string[], macPlan: string[]): string[] {
+function onAMac(linuxPlan: string[], macPlan: string[], named: boolean): string[] {
   const offDarwin = macPlan.filter((line) => line.endsWith(notOnDarwin));
   const gone = new Set(offDarwin.flatMap(keptLines));
   const droppedBefore = offDarwin.map((line) => `${line.slice(0, -notOnDarwin.length)}: `);
   const kept = linuxPlan.filter((line) => !gone.has(line) && !droppedBefore.some((prefix) => line.startsWith(prefix)) && !line.startsWith("os "));
-  return [...kept, ...offDarwin, 'os "darwin"'].sort();
+  return [...kept, ...offDarwin, 'os "darwin"', ...(named ? [`dropped engine service list: ${hubSystemReason("linux", "darwin")}`] : [])].sort();
 }
 
 const regenerate = `After a change to a pack, run UPDATE_GOLDEN=1 bun test ${import.meta.file}, and read the diff of the golden file before you commit it.`;
@@ -135,14 +135,28 @@ test.each(macsSavedAsLinuxRoles.filter((item) => !(item.role === "hub" && item.p
 
 test.each(grid.filter((item) => item.role === "hub" && item.placement !== "another hub").map((item) => [caseName({ ...item, platform: "darwin" }), item] as const))("%s gets the plan of the same hub on Linux, with each item that is not for macOS dropped", (_, item) => {
   const macPlan = planLines(planOf({ ...item, platform: "darwin" }));
-  expect(macPlan).toEqual(onAMac(planLines(planOf(item)), macPlan));
+  expect(macPlan).toEqual(onAMac(planLines(planOf(item)), macPlan, item.placement === "the hub"));
 });
 
-test("a Mac that is the hub and the nodes that forward to it plan the same service list", () => {
-  const hub = planOf({ role: "mac", coder: false, placement: "the hub", listed: true, platform: "darwin" });
-  const node = resolve(profileFor({ role: "devbox", coder: true, placement: "the hub", listed: true, platform: "linux" }), thisMachine({ schema: 1, role: "devbox", name: "beta", coder: true }, "linux", {}, "beta"), sources);
+const theHub = { role: "mac", coder: false, placement: "the hub", listed: true, platform: "darwin" } as const;
+const nodeOf = (profile: Profile) => resolve(profile, thisMachine({ schema: 1, role: "devbox", name: "beta", coder: true }, "linux", {}, "beta"), sources);
+
+test("a Mac hub that the profile records as running macOS and the nodes that forward to it plan the same service list, without the Linux-only gateway", () => {
+  const profile = { ...profileFor(theHub), hubOs: "darwin" as const };
+  const hub = resolve(profile, thisMachine({ schema: 1, role: "mac", name: "alpha" }, "darwin", {}, "alpha"), sources);
+  const node = nodeOf(profile);
+  expect(hub.catalog).toEqual(node.catalog);
+  expect(node.catalog!.map((entry) => entry.id)).not.toContain("mcp-gateway");
+  expect(node.jobs.map((job) => job.id)).not.toContain("hub-forward");
+  expect(hub.dropped.filter((item) => item.pack === "engine")).toEqual([]);
+});
+
+test("a Mac hub that the profile does not record as running macOS plans the nodes' service list and says to run hedge hub here", () => {
+  const hub = planOf(theHub);
+  const node = nodeOf(profileFor(theHub));
   expect(node.reachesHub).toBe(true);
   expect(hub.catalog).toEqual(node.catalog);
+  expect(hub.dropped.filter((item) => item.pack === "engine")).toEqual([{ pack: "engine", item: "service list", reason: hubSystemReason("linux", "darwin") }]);
 });
 
 test.each(["mac", "hub", "linux"] as const)("a Mac that the profile names as the hub gets a macOS plan when its saved role says %s", (role) => {

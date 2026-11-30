@@ -42,9 +42,9 @@ async function hedgeMachine(profileFields: Record<string, unknown> = {}, machine
   const profile = join(home, "profile");
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile, ...machineFields }));
-  const hedge = async (args: string[], host = "hub-1") => {
+  const hedge = async (args: string[], host = "hub-1", platform: NodeJS.Platform = "linux") => {
     const lines: string[] = [];
-    const code = await main(args, { home, engineRoot: engine, platform: "linux", env, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter], hostname: () => host });
+    const code = await main(args, { home, engineRoot: engine, platform, env, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter], hostname: () => host });
     return { code, output: lines.join("\n") };
   };
   return {
@@ -84,7 +84,7 @@ describe("hedge hub here", () => {
     expect(named.code).toBe(0);
     expect(named.output).toStartWith("✓ Saved the hub, hub-1, in your profile and pushed it.");
     expect(named.output).toContain("This machine has it now. Your other machines pick it up at their next hedge update.");
-    expect(await pushed()).toMatchObject({ hub: "hub-1", devboxes: ["node-2"] });
+    expect(await pushed()).toMatchObject({ hub: "hub-1", hubOs: "linux", devboxes: ["node-2"] });
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
 
     expect(await hedge(["run", "placed/placed-worker"])).toEqual({ code: 0, output: "placed-worker ran" });
@@ -154,6 +154,22 @@ describe("the profile names the hub", () => {
     const { hedge } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } }, {}, ["hub"]);
     expect((await hedge(["hub", "here", "new-hub"])).code).toBe(0);
     expect((await hedge(["settings"])).output).toMatch(/hub\.alias\s.*new-hub/);
+  });
+
+  test("a Mac named as the hub by hand is told to run hedge hub here, which records that the hub runs macOS", async () => {
+    const { hedge, pushed } = await hedgeMachine({ hub: "hub-1", devboxes: ["node-2"] }, { role: "mac", name: "hub-1" });
+    const todo = "To do: Your profile takes the hub to run linux, but this hub runs darwin, so your other machines plan its services for linux. Run hedge hub here on this machine.";
+    expect((await hedge(["doctor"], "hub-1", "darwin")).output).toContain(todo);
+    expect((await hedge(["hub", "here"], "hub-1", "darwin")).code).toBe(0);
+    expect(await pushed()).toMatchObject({ hub: "hub-1", hubOs: "darwin" });
+    expect((await hedge(["doctor"], "hub-1", "darwin")).output).not.toContain("this hub runs");
+  });
+
+  test("a hub system that is neither darwin nor linux fails to load the profile", async () => {
+    const { hedge } = await hedgeMachine({ hub: "hub-1", hubOs: "windows" });
+    const result = await hedge(["doctor"]);
+    expect(result.code).toBe(1);
+    expect(result.output).toEndWith("hedge.json: hubOs must be darwin or linux");
   });
 
   test("a hub that is not an SSH host name fails to load the profile", async () => {
