@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AvailableSource } from "../../src/pack/types.ts";
 import { gitEnv, spawnGit, tempDirs } from "../../src/testing/git.ts";
@@ -1024,8 +1024,46 @@ describe("where the trigger runs", () => {
     expect(unset.unanswered).toEqual([]);
   });
 
+  test("keeps the mention pager off, and the trigger running, until its time zone is set", () => {
+    const pagerOn = (settings: Record<string, string>) => resolve({ packs: ["slack", "incident-io"], workflows: { "slack-thread": true, "page-owner": true, "mention-pager": true }, settings: { "slack.userId": ownerId, ...settings } });
+    const unset = pagerOn({});
+    expect([unset.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(unset), unset.settings["slack.pagerFrom"]]).toEqual([false, true, undefined]);
+    const set = pagerOn({ "slack.pagerTimeZone": "Europe/Berlin" });
+    expect([set.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(set), set.settings["slack.pagerFrom"]]).toEqual([true, true, 5]);
+  });
+
   test("is on with the pack, and off once turned off", () => {
     expect(runsHere(resolve({ packs: ["slack"], workflows: {} }))).toBe(true);
     expect(runsHere(resolve({ packs: ["slack"], workflows: { "slack-thread": false } }))).toBe(false);
+  });
+});
+
+describe("the mention pager in the Slack trigger", () => {
+  const pager = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [], ignoredChannels: ["github"] };
+  const pagerLog = (home: string) => join(home, ".local/state/hedge/slack/mention-pager.jsonl");
+
+  async function mentionOverSocket(extra: Partial<SlackCommandDeps>) {
+    const slack = slackStub([{ user: "U0OTHER", ts: "400.1", text: `<@${ownerId}> checkout is down` }]);
+    const home = await homeWithTokens();
+    const stop = new AbortController();
+    const deps = commandDeps(home, { slackBase: slack.base, stop: stop.signal, run: processes().run, ...extra });
+    const running = listen(deps);
+    await slack.connected();
+    slack.send({ type: "message", user: "U0OTHER", channel: "C1", channel_type: "channel", ts: "400.1", text: `<@${ownerId}> checkout is down` });
+    await slack.until(() => slack.acked.length === 1);
+    stop.abort();
+    await running;
+    return { home, printed: deps.printed };
+  }
+
+  test("while its workflow is on, a person's mention reaches the pager's log", async () => {
+    const { home, printed } = await mentionOverSocket({ pager });
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
+    expect(printed.some((line) => line.endsWith("mention pager on"))).toBe(true);
+  });
+
+  test("while its workflow is off, the trigger runs without it", async () => {
+    const { home, printed } = await mentionOverSocket({});
+    expect([existsSync(pagerLog(home)), printed.some((line) => line.includes("mention pager"))]).toEqual([false, false]);
   });
 });
