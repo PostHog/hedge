@@ -204,7 +204,7 @@
       "run": [
         "sh",
         "-c",
-        "instance=$(printf %s antigravity | sha256sum | cut -d' ' -f1) || exit 1; test -s \"$HOME/.t3/userdata/providers/antigravity/$instance/antigravity-acp/antigravity-oauth-token\" || exit 4"
+        "instance=$(printf %s antigravity | sha256sum | cut -d' ' -f1) || exit 1; acp=\"$HOME/.t3/userdata/providers/antigravity/$instance/antigravity-acp\"; test -s \"$acp/antigravity-oauth-token\" || test -s \"$acp/acp_token.json\" || exit 4"
       ],
       "say": "Hedge cannot check whether Antigravity is signed in for T3 Code on this machine.",
       "todo": "Antigravity is not installed or not signed in for T3 Code on this machine. In T3 Code, open Settings → Providers → Antigravity, install it, and sign in with a Google account that has Antigravity access. T3 Code downloads Google's runtime, checks it, and keeps it up to date.",
