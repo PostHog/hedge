@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -17,6 +17,14 @@ async function panelReview(pr: Checkout, findings = "(none)") {
 }
 
 const awaitedLater = <T>(command: Promise<T>) => (command.catch(() => undefined), command);
+
+async function reachedArbiter(started: string, command: Promise<unknown>) {
+  try {
+    await Promise.race([readFile(started, "utf8"), command.then(() => { throw new Error("The review ended before it reached the arbiter"); })]);
+  } finally {
+    closeSync(openSync(started, constants.O_RDWR | constants.O_NONBLOCK));
+  }
+}
 const continueArbiter = (record = "/dev/null") => `cat > "${record}"; echo CONTINUE`;
 
 async function savedPanel(pr: Checkout, findings: string) {
@@ -633,7 +641,7 @@ test("a review that another one overtakes while it weighs the budget backs out",
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const slow = awaitedLater(pr.hedge("review-start", "--scope", "fixes", "--base", fixes));
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   await pr.hedge("review-start", "--scope", "final", "--base", fixes);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
@@ -664,7 +672,7 @@ test("a final read backs out when a panel round captured elsewhere turns into th
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; echo > "${started}"; read line < "${go}"; echo CONTINUE`;
 
   const slow = awaitedLater(pr.hedge("review-start", "--scope", "final", "--base", panel));
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   captured("hedge");
   await writeFile(go, "go\n");
 
@@ -693,9 +701,9 @@ test("of two final reads that weigh the same budget and leave the arbiter togeth
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then n=1; else n=2; fi; echo > "${pr.home}/started$n"; read line < "${pr.home}/go$n"; echo CONTINUE`;
 
   const first = awaitedLater(pr.hedge("review-start", "--scope", "final", "--base", base));
-  await readFile(started1, "utf8");
+  await reachedArbiter(started1, first);
   const second = awaitedLater(pr.hedge("review-start", "--scope", "final", "--base", base));
-  await readFile(started2, "utf8");
+  await reachedArbiter(started2, second);
   await Promise.all([writeFile(go1, "go\n"), writeFile(go2, "go\n")]);
   const results = await Promise.allSettled([first, second]);
 
@@ -757,7 +765,7 @@ test("a review that leaves the arbiter while another command holds the budget lo
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const waiting = awaitedLater(pr.hedge("review-start", "--scope", "fixes", "--base", panel));
-  await readFile(started, "utf8");
+  await reachedArbiter(started, waiting);
   const holder = await lockHolder(reviews);
   try {
     await writeFile(go, "go\n");
@@ -786,7 +794,7 @@ test("a fixes round backs out when a dropped unfinished final read is started ag
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const slow = awaitedLater(pr.hedge("review-start", "--scope", "fixes", "--base", fix));
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   try {
     rmSync(babysit.directory, { recursive: true, force: true });
     expect((await pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", fix)).output).toContain(`"id":"final-1"`);
@@ -819,7 +827,7 @@ test("a fixes round backs out when a dropped final read's name is reused in the 
   pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
 
   const slow = awaitedLater(pr.hedge("review-start", "--scope", "fixes", "--base", fix));
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   try {
     rmSync(babysit.directory, { recursive: true, force: true });
     expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-1"`);
@@ -854,7 +862,7 @@ test("a review that cannot read an earlier reservation while it weighs the budge
   const saved = readFileSync(earlier, "utf8");
 
   const slow = awaitedLater(pr.hedge("review-start", "--scope", "fixes", "--base", fixes));
-  await readFile(started, "utf8");
+  await reachedArbiter(started, slow);
   rmSync(earlier);
   mkdirSync(earlier);
   await writeFile(go, "go\n");
