@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import type { Context } from "../../src/sdk/index.ts";
 import { page } from "../incident-io/lib/page.ts";
-import { isAlertChannel, mentionPager, type PagerSettings } from "./lib/pager.ts";
+import { mentionPager, type PagerSettings } from "./lib/pager.ts";
 import type { SlackApi } from "./lib/slack.ts";
 
 const temp = tempDirs();
@@ -54,8 +54,11 @@ function fakeSlack(clock: { now: number }, channels: Record<string, string>) {
       return { ok: true, messages: [parent, ...replies].slice(0, Number(args.limit ?? 1000)) };
     }
     if (method === "conversations.history") {
-      const found = here.filter(topLevel).filter(inRange(args)).sort(byTs).reverse().slice(0, Number(args.limit ?? 100));
-      return { ok: true, messages: found.map((message) => ({ ...message, ...(latestReply(message) ? { latest_reply: latestReply(message) } : {}) })) };
+      const all = here.filter(topLevel).filter(inRange(args)).sort(byTs).reverse();
+      const from = Number(args.cursor ?? 0);
+      const to = from + Number(args.limit ?? 100);
+      const found = all.slice(from, to);
+      return { ok: true, messages: found.map((message) => ({ ...message, ...(latestReply(message) ? { latest_reply: latestReply(message) } : {}) })), response_metadata: { next_cursor: to < all.length ? String(to) : "" } };
     }
     if (method === "chat.getPermalink") return { ok: true, permalink: `https://example.slack.com/archives/${channel}/p${String(args.message_ts).replace(".", "")}` };
     if (method === "users.info") return { ok: true, user: { real_name: people[String(args.user)] ?? "", profile: { title: "" } } };
@@ -84,6 +87,7 @@ i=1
 while ! mkdir "$dir/claim.$i" 2>/dev/null; do i=$((i+1)); done
 cat > "$dir/prompt.$i"
 if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
+if [ -f "$dir/garbled.$i" ]; then cat "$dir/garbled.$i" >&2; echo "not json"; exit 0; fi
 if [ -f "$dir/answer.$i" ]; then cat "$dir/answer.$i"; exit 0; fi
 echo "no answer for call $i" >&2
 exit 1
@@ -102,6 +106,9 @@ exit 1
     },
     failsWith(stderr: string) {
       writeFileSync(join(dir, `fail.${++next}`), stderr);
+    },
+    garbles(stderr: string) {
+      writeFileSync(join(dir, `garbled.${++next}`), stderr);
     },
     calls: () => readdirSync(dir).filter((name) => name.startsWith("prompt.")).length,
     prompt: (call: number) => readFileSync(join(dir, `prompt.${call}`), "utf8"),
@@ -126,12 +133,17 @@ function fakeIncidentIo() {
 
 const defaultChannels = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CI: "inc-2026-11-24-checkout-down" };
 
-function fakeGh(rows: unknown[][]) {
+function fakeGh(rows: unknown[][], login = "nora-example", org = "octo-org") {
   const dir = temp.make("gh-");
   const bin = join(dir, "gh");
-  writeFileSync(bin, `#!/bin/sh\ncat <<'ROWS'\n${rows.map((row) => JSON.stringify(JSON.stringify(row)).slice(1, -1).replaceAll('\\"', '"')).join("\n")}\nROWS\n`);
+  writeFileSync(join(dir, "rows"), rows.map((row) => JSON.stringify(row)).join("\n"));
+  writeFileSync(bin, `#!/bin/sh
+echo call >> '${dir}/calls'
+case " $* " in *" api -X GET search/issues -f q=author:${login} is:pr is:merged org:${org} merged:>="*" --paginate --jq "*) ;; *) echo "unexpected argv: $*" >&2; exit 2;; esac
+cat '${dir}/rows'
+`);
   chmodSync(bin, 0o755);
-  return bin;
+  return { bin, calls: () => (existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").trim().split("\n").length : 0) };
 }
 
 async function pagerAt(start: number, { channels = defaultChannels, github }: { channels?: Record<string, string>; github?: { login: string; repo: string; gh: string } } = {}) {
@@ -155,6 +167,7 @@ async function pagerAt(start: number, { channels = defaultChannels, github }: { 
   const logPath = join(stateDir, "mention-pager.jsonl");
   return {
     get pager() { return pager; },
+    stateDir,
     restart: () => void (pager = launch()),
     slack, haiku, clock,
     failPages: (count: number) => void (incident.failing.next = count),
@@ -271,7 +284,9 @@ test("retries a failed call once and judges with the retries", async () => {
   run.haiku.answers("fail", "fail", "fail", "page", "page", "wait");
   await run.checkAt(message, 5);
   expect(run.pages()).toMatchObject([{ status: "firing", title: "Sam Example needs you in #team-checkout" }]);
-  expect(run.log().filter((entry) => entry.kind === "failure")).toMatchObject(Array(3).fill({ attempt: 1, error: "claude-haiku-5-5 exited with 1", stderr: "API Error: 529 overloaded" }));
+  const failures = run.log().filter((entry) => entry.kind === "failure");
+  expect(failures).toHaveLength(3);
+  expect(failures).toMatchObject(Array(3).fill({ ts: message.ts, checkpoint: 5, error: "claude-haiku-5-5 exited with 1", stderr: "API Error: 529 overloaded" }));
 });
 
 test("when every call fails in an alert channel, it pages that it could not judge", async () => {
@@ -284,9 +299,9 @@ test("when every call fails in an alert channel, it pages that it could not judg
     status: "firing",
     deduplication_key: `mention:CW:${message.ts}`,
     source_url: permalinkOf(message),
-    description: expect.stringContaining('"@Nora Example is this your devbox?"'),
+    description: `Sam Example mentioned you, and too few checks of it answered at +5 min, so read it yourself.\nOpen in Slack: ${permalinkOf(message)}`,
   }]);
-  expect(run.log().filter((entry) => entry.kind === "failure").map((entry) => [entry.attempt, entry.stderr])).toEqual([...Array(3).fill([1, "API Error: 529 overloaded"]), ...Array(3).fill([2, "API Error: 529 overloaded"])]);
+  expect(run.log().filter((entry) => entry.kind === "failure").map((entry) => `${entry.attempt} ${entry.stderr}`).sort()).toEqual([...Array(3).fill("1 API Error: 529 overloaded"), ...Array(3).fill("2 API Error: 529 overloaded")]);
 });
 
 test("when every call fails in another channel, it only logs and tries again at the next checkpoint", async () => {
@@ -408,9 +423,34 @@ test("finds the mention in a thread longer than one page of replies", async () =
   expect(run.pages()).toMatchObject([{ description: expect.stringContaining('"@Nora Example need your call on the rollback"') }]);
 });
 
-test("security, alert, and incident channels count as alert channels", () => {
-  const names = ["wiz-alerts", "alerts-payments", "inc-2026-01-05-checkout-down", "team-security", "prod_alert", "team-checkout", "incidentally", "general"];
-  expect(names.filter(isAlertChannel)).toEqual(["wiz-alerts", "alerts-payments", "inc-2026-01-05-checkout-down", "team-security", "prod_alert"]);
+test("security, alert, and incident channels get the could-not-judge page, and others do not", async () => {
+  const names = ["alerts-payments", "inc-2026-01-05-checkout-down", "team-security", "prod_alert", "incidentally", "general"];
+  const run = await pagerAt(tuesday, { channels: Object.fromEntries(names.map((name, at) => [`CA${at}`, name])) });
+  for (const [at] of names.entries()) {
+    const message = await run.mention(`CA${at}`, `<@${ownerId}> please look`);
+    run.haiku.answers(...Array<"fail">(6).fill("fail"));
+    await run.checkAt(message, 5);
+  }
+  expect(run.pages().map((event) => event.title)).toEqual(names.slice(0, 4).map((name) => `Pager could not judge a mention in #${name}`));
+});
+
+test("in an alert channel, a check where too few calls answered also pages that it could not judge", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("CW");
+  run.haiku.answers("page", "fail", "fail", "fail", "fail");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ title: "Pager could not judge a mention in #wiz-alerts" }]);
+});
+
+test("a call that answers without a verdict logs its standard error", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.garbles("warning: schema rejected\n");
+  run.haiku.garbles("warning: schema rejected\n");
+  run.haiku.garbles("warning: schema rejected\n");
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.log().filter((entry) => entry.kind === "failure").map((entry) => [entry.error, entry.stderr])).toEqual(Array(3).fill(["claude-haiku-5-5 gave no verdict", "warning: schema rejected"]));
 });
 
 test("in an incident channel, Haiku also sees how the channel started", async () => {
@@ -429,7 +469,7 @@ test("in an incident channel, Haiku also sees how the channel started", async ()
 
 test("tells Haiku which PRs in view the owner wrote and merged", async () => {
   const merged = new Date(tuesday - 2 * 86_400_000).toISOString();
-  const gh = fakeGh([["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged], ["https://api.github.com/repos/octo-org/octo-docs", 77, "Fix a typo", null]]);
+  const gh = fakeGh([["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged], ["https://api.github.com/repos/octo-org/octo-docs", 77, "Fix a typo", null]]).bin;
   const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
   const message = await run.mention("C1", `<@${ownerId}> did https://github.com/octo-org/octo-repo/pull/12345 break checkout? or #23456?`);
   run.haiku.answers("wait", "wait", "wait");
@@ -445,7 +485,7 @@ test("Haiku reads a message's rich text as Slack shows it", async () => {
   const run = await pagerAt(tuesday);
   const blocks = [{ type: "rich_text", elements: [
     { type: "rich_text_section", elements: [{ type: "user", user_id: ownerId }, { type: "text", text: " the " }, { type: "text", text: "deploy", style: { bold: true } }, { type: "text", text: " failed: " }, { type: "link", url: "https://ci.example.com/run/9", text: "run 9" }] },
-    { type: "rich_text_list", style_type: "ordered", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "roll back" }] }, { type: "rich_text_section", elements: [{ type: "text", text: "tell support" }] }] },
+    { type: "rich_text_list", style: "ordered", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "roll back" }] }, { type: "rich_text_section", elements: [{ type: "text", text: "tell support" }] }] },
   ] }];
   const message = await run.mention("C1", `<@${ownerId}> the deploy failed`, { blocks } as Partial<Posted>);
   run.haiku.answers("wait", "wait", "wait");
@@ -526,4 +566,55 @@ test("redacts a token that stands alone on its line before Slack text reaches Ha
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(message, 5);
   expect([run.haiku.prompt(1).includes(token), run.haiku.prompt(1).includes("[redacted Coder session token]")]).toEqual([false, true]);
+});
+
+test("judges without PR facts when gh is missing, and claims nothing about the PRs", async () => {
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: join(temp.make("no-gh-"), "gh") } });
+  const message = await run.mention("C1", `<@${ownerId}> did #23456 break checkout?`);
+  run.haiku.answers("page", "page", "wait");
+  await run.checkAt(message, 5);
+  expect([run.haiku.calls(), run.pages().length, run.haiku.prompt(1).includes("Fact: PR"), run.haiku.prompt(1).includes("none of the PRs")]).toEqual([3, 1, false, false]);
+});
+
+test("reads the PRs again for another GitHub login, and does not trust a link's label", async () => {
+  const merged = new Date(tuesday - 86_400_000).toISOString();
+  const gh = fakeGh([["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged]]);
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: gh.bin } });
+  mkdirSync(run.stateDir, { recursive: true });
+  writeFileSync(join(run.stateDir, "mention-pager-prs.json"), JSON.stringify({ login: "someone-else", org: "octo-org", fetchedAt: tuesday, prs: { "octo-repo#23456": { title: "Not Nora's", mergedAt: merged } } }));
+  const message = await run.mention("C1", `<@${ownerId}> did <https://github.com/octo-org/octo-docs/pull/12345|#12345> or #23456 break checkout?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(gh.calls()).toBe(1);
+  expect(run.haiku.prompt(1)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
+});
+
+test("leaves out the incident channel's start when it lies past the pages it reads", async () => {
+  const run = await pagerAt(tuesday - 3 * 3_600_000);
+  for (let post = 0; post < 2001; post++) run.slack.post("CI", sam, `update ${post}`);
+  run.clock.now = tuesday;
+  const message = await run.mention("CI", `<@${ownerId}> can you check the flag?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.haiku.prompt(1)).not.toContain("--- Start of this incident channel ---");
+});
+
+test("Haiku reads a card's header, fields, and text fallback", async () => {
+  const run = await pagerAt(tuesday);
+  const blocks = [{ type: "header", text: { type: "plain_text", text: "Checkout errors" } }, { type: "section", fields: [{ type: "mrkdwn", text: "*Severity:* high" }, { type: "mrkdwn", text: "*Owner:* payments" }] }];
+  const message = await run.mention("C1", `<@${ownerId}> alert fired for checkout`, { blocks } as Partial<Posted>);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.haiku.prompt(1)).toContain(">>> [2026-11-24 10:00 UTC] Sam Example: @Nora Example alert fired for checkout\nCheckout errors\n*Severity:* high\n*Owner:* payments");
+});
+
+test("judges an incident channel's mention when reading the channel's start fails", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("CI", `<@${ownerId}> can you check the flag?`);
+  run.slack.during((method, args) => {
+    if (method === "conversations.history" && args.latest === message.ts && args.limit === "200") throw new Error("conversations.history: ratelimited");
+  });
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.haiku.calls()).toBe(3);
 });

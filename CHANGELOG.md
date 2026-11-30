@@ -10,8 +10,8 @@
   2 of its 3 answers must say page. It pages each channel at most once in
   3 hours, only on weekdays within your paging hours, and withdraws the page
   when you answer in Slack. It is off by default.
-- The pager tries a failed Haiku call once more. When every call fails in an
-  alert channel, it pages that it could not judge the mention.
+- The pager tries a failed Haiku call once more. When too few calls answer in
+  an alert channel, it pages that it could not judge the mention.
 - In an `inc-` channel, Haiku also sees how the channel started. With
   `slack.pagerGithubLogin` and `slack.pagerGithubRepo` set, it learns which
   named pull requests you wrote and merged.

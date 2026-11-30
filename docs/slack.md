@@ -150,14 +150,17 @@ its log.
 Haiku sees more in two cases:
 
 - In a channel whose name starts with `inc-`, it also sees the first 8
-  messages of the channel.
+  messages of the channel, when it can read back to them.
 - With `slack.pagerGithubLogin` and `slack.pagerGithubRepo` set, such as
   `PostHog/posthog`, it learns which pull requests named in the conversation
   you wrote and merged in the last 180 days. The pager reads them with
-  `gh api search/issues` and keeps them for 6 hours.
+  `gh api search/issues` and keeps them for 10 minutes. When the search
+  fails, it judges without the facts it cannot confirm.
 
-When every call of a check fails in an alert channel, it pages
-"Pager could not judge a mention in #<channel>", with the same limits. An
+When fewer than 2 calls of a check answer in an alert channel, and fewer than
+2 say page, it pages "Pager could not judge a mention in #<channel>", with the
+same limits. That page names the author and links the message, without its
+text. An
 alert channel has a name that starts with `inc-`, or that has one of the words
 `alert`, `alerts`, `security`, `incident`, or `incidents`. In other channels it
 only logs the failure and judges again at the next checkpoint.
@@ -167,8 +170,8 @@ runs without the pager and logs `mention pager off:` with the reason.
 
 Each mention, check, answer, and page is one JSON line in
 `~/.local/state/hedge/slack/mention-pager.jsonl`. A check line holds all
-three answers. Each failed call is a `failure` line with its error and its
-standard error.
+three answers. Each failed call is a `failure` line with its mention, its
+checkpoint, its error, and its standard error.
 
 The pager names each channel with `conversations.info`, which needs the user
 scopes `channels:read` and `groups:read`. An app made from an older manifest

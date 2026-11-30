@@ -1066,6 +1066,6 @@ describe("the mention pager in the Slack trigger", () => {
     const off = await mentionOverSocket({});
     const wrong = await mentionOverSocket({ pager: { ...pager, timeZone: "Mars/Olympus" } });
     expect([existsSync(pagerLog(off.home)), existsSync(pagerLog(wrong.home)), off.printed.some((line) => line.includes("mention pager"))]).toEqual([false, false, false]);
-    expect(wrong.printed.some((line) => line.endsWith('mention pager off: slack.pagerTimeZone is "Mars/Olympus", not a time zone such as Europe/Berlin. Set it with hedge set slack.pagerTimeZone=<zone>.'))).toBe(true);
+    expect(wrong.printed.some((line) => line.endsWith("mention pager off: slack.pagerTimeZone is not a time zone such as Europe/Berlin. Set it with hedge set slack.pagerTimeZone=<zone>.") && !line.includes("Mars"))).toBe(true);
   });
 });

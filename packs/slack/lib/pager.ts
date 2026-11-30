@@ -32,17 +32,17 @@ export function pagerSettingsProblem({ timeZone, from, until, ignoredUsers, gith
   try {
     new Intl.DateTimeFormat("en-GB", { timeZone });
   } catch {
-    return `slack.pagerTimeZone is ${JSON.stringify(timeZone)}, not a time zone such as Europe/Berlin. Set it with hedge set slack.pagerTimeZone=<zone>.`;
+    return "slack.pagerTimeZone is not a time zone such as Europe/Berlin. Set it with hedge set slack.pagerTimeZone=<zone>.";
   }
   if (![from, until].every((hour) => Number.isInteger(hour) && hour >= 0 && hour <= 24) || from >= until) return `the paging hours run from slack.pagerFrom ${from} to slack.pagerUntil ${until}, not whole hours from 0 to 24 with the start first.`;
   const bad = ignoredUsers.filter((user) => !memberIdPattern.test(user));
-  if (bad.length) return `slack.pagerIgnoredUsers names ${bad.join(", ")}, not Slack member IDs such as U012ABCDEF.`;
-  if (githubLogin && !/^[A-Za-z0-9-]+$/.test(githubLogin)) return `slack.pagerGithubLogin is ${JSON.stringify(githubLogin)}, not a GitHub login.`;
-  if (githubRepo && !/^[A-Za-z0-9-]+\/[\w.-]+$/.test(githubRepo)) return `slack.pagerGithubRepo is ${JSON.stringify(githubRepo)}, not an owner/repo such as octo-org/octo-repo.`;
+  if (bad.length) return "slack.pagerIgnoredUsers holds a value that is not a Slack member ID such as U012ABCDEF.";
+  if (githubLogin && !/^[A-Za-z0-9-]+$/.test(githubLogin)) return "slack.pagerGithubLogin is not a GitHub login.";
+  if (githubRepo && !/^[A-Za-z0-9-]+\/[\w.-]+$/.test(githubRepo)) return "slack.pagerGithubRepo is not an owner/repo such as octo-org/octo-repo.";
   return undefined;
 }
 
-export const isAlertChannel = (name: string) => name.startsWith("inc-") || name.split(/[-_]/).some((word) => alertWords.has(word));
+const isAlertChannel = (name: string) => name.startsWith("inc-") || name.split(/[-_]/).some((word) => alertWords.has(word));
 
 export function inPagingHours(now: number, { timeZone, from, until }: Pick<PagerSettings, "timeZone" | "from" | "until">): boolean {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now));
@@ -68,19 +68,16 @@ function needsYou(mention: Tracked, excerpt: string, reason: string, minutes: nu
   return ["--key", pageKey(mention), `--title=${redactSecrets(`${mention.author} needs you in #${mention.channelName}`)}`, "--description", redactSecrets(description), "--source-url", mention.permalink!];
 }
 
-function couldNotJudge(mention: Tracked, excerpt: string, minutes: number): string[] {
-  const description = [`"${shortened(excerpt)}"`, "", `Every check of this mention failed at +${minutes} min, so read it yourself.`, `Open in Slack: ${mention.permalink}`].join("\n");
-  return ["--key", pageKey(mention), "--title", `Pager could not judge a mention in #${mention.channelName}`, "--description", description, "--source-url", mention.permalink!];
+function couldNotJudge(mention: Tracked, minutes: number): string[] {
+  const description = [`${mention.author} mentioned you, and too few checks of it answered at +${minutes} min, so read it yourself.`, `Open in Slack: ${mention.permalink}`].join("\n");
+  return ["--key", pageKey(mention), `--title=${redactSecrets(`Pager could not judge a mention in #${mention.channelName}`)}`, "--description", redactSecrets(description), "--source-url", mention.permalink!];
 }
 
 export function mentionPager(deps: PagerDeps): Pager {
   const statePath = join(deps.stateDir, "mention-pager.json");
   const logPath = join(deps.stateDir, "mention-pager.jsonl");
   const names = new Names(deps.slack, deps.ownerId);
-  const judge: Judge = haikuJudge({
-    claude: deps.claude, home: deps.home, dir: join(deps.stateDir, "mention-pager-judge"),
-    failed: (failure, attempt) => record({ kind: "failure", attempt, ...failure }),
-  });
+  const judge: Judge = haikuJudge({ claude: deps.claude, home: deps.home, dir: join(deps.stateDir, "mention-pager-judge") });
   const busy = new Set<string>();
 
   function readState(): State {
@@ -182,18 +179,18 @@ export function mentionPager(deps: PagerDeps): Pager {
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const facts = login && repo ? await mergedPrs({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }) : undefined;
     const { prompt, excerpt } = await renderMention(deps.slack, mention, checkpoint, names, facts);
-    const calls: Call[] = await judge(redactSecrets(prompt));
+    const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }));
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
-    const unjudged = calls.every(isFailure);
+    const unjudged = pages.length < votesToPage && calls.filter((call) => !isFailure(call)).length < votesToPage;
     if (pages.length < votesToPage && !unjudged) return "next";
     const since = await ownerAnswer(mention);
     if (since !== undefined) answered(mention, since);
     if (since !== undefined || readState().mentions[keyOf(mention)]?.answered !== undefined) return "finished";
     if (pages.length >= votesToPage) return sendPage(mention, checkpoint, "needs-you", needsYou(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason, checkpoint));
     record({ kind: "unjudged", ...about(mention), checkpoint });
-    deps.log(`mention pager: every check failed at +${checkpoint} for ${mention.permalink}`);
-    return isAlertChannel(mention.channelName) ? sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(mention, redactSecrets(excerpt), checkpoint)) : "next";
+    deps.log(`mention pager: too few checks answered at +${checkpoint} for ${mention.permalink}`);
+    return isAlertChannel(mention.channelName) ? sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(mention, checkpoint)) : "next";
   }
 
   async function watchAnswer(mention: Tracked): Promise<void> {

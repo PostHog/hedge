@@ -10,10 +10,10 @@ export type SlackMessage = {
   files?: Array<{ id?: string; name?: string; title?: string; mimetype?: string; size?: number }>;
   blocks?: Block[];
 };
-type Block = { type: string; text?: { text?: string }; elements?: Inline[] };
+type Block = { type: string; text?: { text?: string }; fields?: Array<{ text?: string }>; elements?: Inline[] };
 type Inline = {
   type: string; text?: string | { text?: string }; url?: string; user_id?: string; usergroup_id?: string; channel_id?: string; name?: string; range?: string;
-  style?: { bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean }; elements?: Inline[]; style_type?: string;
+  style?: { bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean } | string; elements?: Inline[]; offset?: number;
 };
 export type Mentioned = { channel: string; ts: string; threadTs?: string; channelName: string };
 export type Recipient = { id: string; name: string; title: string };
@@ -83,6 +83,7 @@ async function incidentHead(slack: SlackApi, mention: Mentioned): Promise<SlackM
     cursor = result.response_metadata?.next_cursor || undefined;
     if (!cursor) break;
   }
+  if (cursor) return [];
   return shown(messages).sort(byTs).slice(0, 8).filter((message) => Number(message.ts) < Number(mention.ts));
 }
 
@@ -95,14 +96,14 @@ function inline(element: Inline): string {
   if (element.type === "broadcast") return `<!${element.range}>`;
   const text = typeof element.text === "string" ? element.text : "";
   if (!text.trim()) return text;
-  const style = element.style ?? {};
+  const style = typeof element.style === "object" ? element.style : {};
   const mark = (style.code ? "`" : "") + (style.bold ? "*" : "") + (style.italic ? "_" : "") + (style.strike ? "~" : "");
   return `${mark}${text}${[...mark].reverse().join("")}`;
 }
 
 function richText(element: Inline): string {
   const inner = (element.elements ?? []).map((child) => (child.type.startsWith("rich_text") ? richText(child) : inline(child))).join("");
-  if (element.type === "rich_text_list") return (element.elements ?? []).map((item, at) => `${element.style_type === "ordered" ? `${at + 1}.` : "•"} ${richText(item)}`).join("\n");
+  if (element.type === "rich_text_list") return (element.elements ?? []).map((item, at) => `${element.style === "ordered" ? `${(element.offset ?? 0) + at + 1}.` : "•"} ${richText(item)}`).join("\n");
   if (element.type === "rich_text_preformatted") return `\`\`\`\n${inner}\n\`\`\``;
   if (element.type === "rich_text_quote") return `> ${inner}`;
   return inner;
@@ -111,12 +112,14 @@ function richText(element: Inline): string {
 function shownText(message: SlackMessage): string {
   const parts = (message.blocks ?? []).map((block) => {
     if (block.type === "rich_text") return (block.elements ?? []).map(richText).join("\n");
-    if (block.type === "section") return block.text?.text ?? "";
+    if (block.type === "section") return [block.text?.text, ...(block.fields ?? []).map((field) => field.text)].filter(Boolean).join("\n");
+    if (block.type === "header") return block.text?.text ?? "";
     if (block.type === "context") return (block.elements ?? []).map((element) => (typeof element.text === "string" ? element.text : "")).join(" ");
     if (block.type === "actions") return (block.elements ?? []).filter((element) => element.type === "button").map((element) => `${typeof element.text === "object" ? element.text.text : ""} button`).join(" ");
     return "";
   }).filter(Boolean);
-  return parts.length ? parts.join("\n") : message.text ?? "";
+  const fallback = message.blocks?.some((block) => block.type === "rich_text") ? [] : [message.text ?? ""];
+  return [...new Set([...fallback, ...parts])].filter(Boolean).join("\n");
 }
 
 function body(message: SlackMessage): string {
@@ -139,7 +142,7 @@ async function conversation(slack: SlackApi, mention: Mentioned, checkpoint: num
   const until = Number(mention.ts) + checkpoint * 60;
   const { before, after } = await around(slack, mention, until);
   const later = after.filter((message) => Number(message.ts) <= until).slice(0, 40);
-  const head = await incidentHead(slack, mention);
+  const head = await incidentHead(slack, mention).catch((): SlackMessage[] => []);
   const users = new Set([...head, ...before, ...later].flatMap((message) => [message.user, ...mentionedUsers(message.text ?? "")]).filter((user): user is string => !!user));
   await Promise.all([...users].map((user) => names.of(user)));
   const line = (message: SlackMessage): Line => ({ author: message.user ? names.shown(message.user)! : message.bot_profile?.name ?? message.username ?? "bot", authorId: message.user, ts: message.ts, text: redactSecrets(body(message)) });
