@@ -11,7 +11,9 @@ import type { Terminal } from "./terminal.ts";
 
 const firstWork = "Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.";
 
-export const firstPrompt = (packs: string[]) => (packs.includes("orchestration") ? `/build ${firstWork}` : firstWork);
+const buildSkillIn = (home: string) => [".claude", ".agents"].some((dir) => existsSync(join(home, dir, "skills/build/SKILL.md")));
+
+export const firstPrompt = (packs: string[], home: string) => (packs.includes("orchestration") && buildSkillIn(home) ? `/build ${firstWork}` : firstWork);
 
 const signingCheck = 'd=$(mktemp -d) && cd "$d" && git init -q && git commit -q -S --allow-empty -m "Hedge signing check" && git verify-commit HEAD >/dev/null 2>&1; s=$?; cd / && rm -rf "$d"; exit $s';
 
