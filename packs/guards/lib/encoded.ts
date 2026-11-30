@@ -12,13 +12,14 @@ const decodeCall = new RegExp([
   String.raw`\bdecode(?:bytes|string)\b`,
   String.raw`\ba2b_(?:base64|hex|uu|qp)\b`,
   String.raw`\b(?:unhexlify|fromhex)\b`,
-  String.raw`\bcodecs\b`,
+  String.raw`\bcodecs\s*\.\s*(?:decode|getdecoder|lookup|iterdecode)\b|\bfrom\s+codecs\s+import\b`,
   String.raw`\bdecode\(\s*['"](?:base64|hex|rot13|rot_13|zlib|bz2)`,
   String.raw`\bdecompress\b`,
 ].join("|"));
 const runCall = new RegExp([
   String.raw`(?<![.\w])(?:exec|eval|execfile|compile)\s*\(`,
-  String.raw`\b(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?|getoutput|getstatusoutput)\s*\(`,
+  String.raw`(?<![.\w])(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?|getoutput|getstatusoutput)\s*\(`,
+  String.raw`\bos\s*\.\s*(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\s*\(`,
   String.raw`\b(?:subprocess|pty)\b`,
 ].join("|"));
 const maxDepth = 4;
@@ -42,8 +43,11 @@ function djangoShellCommand(args: string[], from: number): Inline[] {
   if (!djangoEntry.test(args[from] ?? "") || args[from + 1] !== "shell") return [];
   return args.flatMap((arg, index) => {
     if (index <= from + 1) return [];
-    if (arg === "-c" || arg === "--command") return [{ index: index + 1, text: args[index + 1] ?? "" }];
-    const attached = arg.match(/^(?:--command=|-c)(.+)$/s);
+    const [option, ...value] = arg.split("=");
+    const command = option === "-c" || (option.length >= 3 && "--command".startsWith(option));
+    if (command && value.length === 0) return [{ index: index + 1, text: args[index + 1] ?? "" }];
+    if (command) return [{ index, text: value.join("=") }];
+    const attached = arg.match(/^-c(.+)$/s);
     return attached ? [{ index, text: attached[1] }] : [];
   }).slice(-1);
 }
@@ -85,7 +89,8 @@ function readsProgramFromStdin(command: Command): boolean {
   }
   if (!interpreter.test(command.name)) return dispatchedReadsStdin(command);
   const { inline, operands, module, interactive } = interpreterArgs(command);
-  if (inline.length > 0 || module) return interactive;
+  if (interactive) return true;
+  if (inline.length > 0 || module) return false;
   const [first, second] = command.args.slice(operands);
   return first === undefined || first === "-" || (djangoEntry.test(first) && second === "shell");
 }
@@ -93,8 +98,8 @@ function readsProgramFromStdin(command: Command): boolean {
 function programOf(pipeline: Command[], index: number): string {
   const command = pipeline[index];
   const inline = interpreterArgs(command).inline[0]?.text ?? "";
-  if (!readsProgramFromStdin(command) || stdinFromFile(command)) return inline;
-  return `${inline}\n${command.stdin?.body ?? output(pipeline, index - 1) ?? ""}`;
+  if (!readsProgramFromStdin(command)) return inline;
+  return `${inline}\n${command.stdin?.body ?? (stdinFromFile(command) ? "" : output(pipeline, index - 1) ?? "")}`;
 }
 
 const decodeFlag = (arg: string, letters: string) => arg === "--decode" || new RegExp(`^-[A-Za-z]*[${letters}][A-Za-z]*$`).test(arg);
@@ -125,8 +130,8 @@ const isRunner = (name: string) => shells.has(name) || interpreter.test(name) ||
 
 function dispatchedProgram(command: Command): string | undefined {
   if (isRunner(command.name) || dataTools.has(command.name) || command.name === "") return undefined;
-  const first = command.args.findIndex((arg) => isRunner(basename(arg)) || dataTools.has(basename(arg)));
-  return first >= 0 && isRunner(basename(command.args[first])) ? command.rawArgs.slice(first).join(" ") : undefined;
+  const first = command.args.findIndex((arg) => isRunner(basename(arg)));
+  return first >= 0 ? command.rawArgs.slice(first).join(" ") : undefined;
 }
 
 function dispatchedReadsStdin(command: Command): boolean {
@@ -155,9 +160,9 @@ function programSubstitutions(command: Command): string[] {
 }
 
 function opaqueRuns(command: Command, depth: number): boolean {
-  const first = command.args.findIndex((arg) => isRunner(basename(arg)) || dataTools.has(basename(arg)));
-  if (first >= 0 && !isRunner(basename(command.args[first]))) return false;
-  const programs = first >= 0 ? [command.rawArgs.slice(first).join(" ")] : command.args.filter((arg) => /\s/.test(arg));
+  const dispatched = dispatchedProgram(command);
+  if (dispatched === undefined && command.args.some((arg) => dataTools.has(basename(arg)))) return false;
+  const programs = dispatched !== undefined ? [dispatched] : command.args.filter((arg) => /\s/.test(arg));
   return programs.some((program) => {
     try {
       return runsEncodedCode(program, depth + 1);
