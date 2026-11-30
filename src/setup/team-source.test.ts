@@ -62,6 +62,13 @@ describe("hedge setup --source", () => {
     expect(savedAnswers(home).sources.map((source: SourceRef) => source.name)).toEqual(["agent-skills", "mattpocock-skills"]);
   });
 
+  test("a run without a person that stops before the GitHub sign-in says to keep --source in the command", async () => {
+    const home = temp.make("home-");
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", ...passed], [], fakeMachine(home, { github: 1 }), teamSource());
+    expect(result.code).toBe(2);
+    expect(result.output).toContain("  Keep --source acme=acme-corp/hedge-pack@main in the command: setup fetches it after the GitHub sign-in.");
+  });
+
   test("a source that cannot be fetched is named, and setup goes on without it", async () => {
     const home = temp.make("home-");
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "could not fetch main from acme-corp/hedge-pack: not found" });
@@ -170,6 +177,15 @@ describe("hedge setup --source", () => {
 });
 
 describe("a profile that already lists a team source", () => {
+  test("--remove takes its pack while the source cannot be fetched", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
+    const result = await hedgeSetup(home, ["--non-interactive", "--remove", "acme"], [], fakeMachine(home), offline);
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests"]);
+  });
+
   test("is fetched on a new machine that finds the profile, so setup asks the questions of its pack", async () => {
     const home = temp.make("home-");
     const manifest = { name: "acme", settings: [{ key: "acme.region", question: "Which region?", type: "string", default: "us", ask: "setup" }] };

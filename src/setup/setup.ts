@@ -231,7 +231,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         await remember();
       },
     });
-    if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered), 2;
+    if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered, catalog.teamsKnown ? [] : newSources(flags, progress.draft)), 2;
     const { plan } = planFor(context, machine);
     const summary = {
       role: machine.role,
@@ -388,11 +388,12 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
   return catalog;
 }
 
-function printNeeds(terminal: Terminal, steps: Step[], open: string[]) {
+function printNeeds(terminal: Terminal, steps: Step[], open: string[], unfetched: SourceRef[]) {
   terminal.print("");
   terminal.print("hedge setup --non-interactive needs these answers and sign-ins. Add the answers to the command and run it again:");
   for (const step of steps.filter((item) => open.includes(item.id))) {
     if (step.kind === "question") terminal.print(`  --set ${step.id.replace(/^setting:/, "")}=<value>   ${step.title}`);
     else terminal.print(`  ${step.title}: do it once in a terminal, then run hedge setup again`);
   }
+  for (const ref of unfetched) terminal.print(`  Keep --source ${ref.name}=${ref.repo}@${ref.ref} in the command: setup fetches it after the GitHub sign-in.`);
 }
