@@ -184,7 +184,7 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const now = inUse && (await named(inUse));
   const kept = (repo: string) => same(owner(repo), login) || (owned !== "own" && same(owner(repo), org));
-  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now) && !(await exists(`${owner(now)}/${name}`)), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && !same(owner(inUse), login) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now) && !(await exists(`${owner(now)}/${name}`)), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   let found = now || undefined;
   const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login)) : [];
   for (const repo of ownFirst) if (!found && (await exists(repo)) && (!same(repo, personal) || isPrivate(await visibility(repo)))) found = repo;
@@ -204,7 +204,7 @@ function movedClone(dir: string, was: string, now: string, back: string, profile
   const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : undefined;
   const rename = arrived ?? (toProfileName ? `rename ${now} to ${profileName} on GitHub` : `${same(owner(now), owner(back)) ? "rename" : "move"} ${now} ${same(back, was) ? "back " : ""}to ${back} on GitHub`);
   const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
-  return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge writes nothing to it. ${point} Then run hedge setup again.`;
+  return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge pushes nothing to it. ${point} Then run hedge setup again.`;
 }
 
 async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
@@ -254,22 +254,23 @@ async function makeProfile(context: ProfileContext) {
     const now = await named(repo);
     return now && !same(now, repo) ? `  · ${repo} was renamed to ${now}. Hedge makes a new profile under the old name, which ends that redirect: clones of the old name no longer reach ${now}.` : undefined;
   };
-  const planned = found ? undefined : (inOrg ?? own);
-  const warned = planned && (await renamedFrom(planned));
-  if (warned) terminal.print(warned);
-  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
+  const noted: string[] = [];
+  const warn = async (repo: string) => {
+    const note = noted.some((seen) => same(seen, repo)) ? undefined : await renamedFrom(repo);
+    noted.push(repo);
+    if (note) terminal.print(note);
+    return note !== undefined;
+  };
+  if (!found) await warn(inOrg ?? own);
+  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, warn, shareOrg);
   let profileRepo = found ?? inOrg ?? typed ?? own;
   if (!found) {
-    const warn = async (repo: string) => {
-      const note = same(repo, planned) ? undefined : await renamedFrom(repo);
-      if (note) terminal.print(note);
-    };
     await warn(profileRepo);
     const made = await create(profileRepo);
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
       terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
       profileRepo = own;
-      await warn(own);
+      if ((await warn(own)) && !context.nonInteractive) await goAhead(terminal);
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
     } else if (made.code !== 0 && !same(profileRepo, team)) throw new Error(`gh repo create failed: ${lastLine(made.output)}`);
     if (same(profileRepo, team)) await requirePrivate(machine, profileRepo);
@@ -420,7 +421,18 @@ function profileOrg(packs: PackManifest[], picked: string[]) {
   return packs.find((pack) => pack.profileOrg && picked.includes(pack.name))?.profileOrg;
 }
 
-async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, exists: (repo: string) => Promise<boolean>, sharesMemory: boolean, shareOrg?: string) {
+async function goAhead(terminal: ProfileContext["terminal"]) {
+  for (;;) {
+    const reply = (await terminal.ask("  Go ahead? (Y/n) ")).trim().toLowerCase();
+    if (["", "y", "yes"].includes(reply)) return;
+    if (["n", "no"].includes(reply)) {
+      terminal.print("  Nothing was created.");
+      throw new Stopped();
+    }
+  }
+}
+
+async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, exists: (repo: string) => Promise<boolean>, sharesMemory: boolean, warn: (repo: string) => Promise<boolean>, shareOrg?: string) {
   if ((!proposed && !others.length && !shareOrg) || nonInteractive) return proposed;
   let profile = proposed;
   const where = org ? `in the ${org} GitHub org, private to the org,` : "in your GitHub account";
@@ -447,7 +459,11 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
     if (!/^[\w.-]+$/.test(reply) || /^\.+$/.test(reply)) terminal.print("  A repo name has only letters, digits, -, _ and dots.");
     else if (clash) terminal.print(`  ${clash} is the memory repo. Type another name, or press ↵ for ${profile}.`);
     else if (await exists(typed)) terminal.print(`  ${typed} exists already. Type another name, or press ↵ for ${profile}.`);
-    else (profile = typed), show();
+    else {
+      profile = typed;
+      await warn(typed);
+      show();
+    }
   }
 }
 
