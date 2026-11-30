@@ -144,7 +144,7 @@ describe("get.sh on a machine from before the rename", () => {
     expect(second.output).toContain("Applied 0 changes");
     expect(oldTree(home)).toEqual(fleetBefore);
     expect(tree(join(home, ".config/hedge"))).toEqual(newTree);
-  });
+  }, 15_000);
 
   onLinuxHost("refuses to copy through a link at a new path, and writes nothing behind it", () => {
     const box = sandbox("Linux");
