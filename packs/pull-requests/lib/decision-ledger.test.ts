@@ -885,3 +885,24 @@ test("report --lane reads the lane's revoke lines and late puts from the hub's s
   expect((await pr.decide("report", "--pr", "example/product#43", "--lane", "example/tickets#403")).output).toContain("### Late secret puts\nNone.");
   expect((await pr.decide("report", "--pr", "example/product#43")).output).not.toContain("### Late secret puts");
 });
+
+test("a review round an agent decided in mode auto while the hub dropped it is not recorded once the thread runs in mode supervised", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
+  await pr.commit("feature.txt", "newer\n");
+  const hub = hubAt(pr, "drops appends");
+  const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
+  await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
+  const round = join(pr.pullRequest, "reviews/final-1");
+  expect(JSON.parse(readFileSync(join(round, "round.json"), "utf8")).decision.mark).toBe("🤖");
+
+  hub.state.hub = "up";
+  inMode(pr, "supervised");
+  await expect(pr.hedge(...agentRead)).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone");
+  expect(existsSync(round)).toBe(false);
+  expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toEqual([]);
+});

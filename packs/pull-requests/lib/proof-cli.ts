@@ -869,6 +869,10 @@ async function takeOverride(directory: string, options: Map<string, string>, hea
 async function recordRound(directory: string, context: CommandContext) {
   const reservation = await readReservation(directory);
   if (!reservation?.decision || reservation.recorded) return;
+  if (reservation.decision.mark === "🤖" && !decidesAll(context.env, reservation.repository)) {
+    await rm(directory, { recursive: true, force: true });
+    throw new Error(`${refText(reservation)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. The round the agent reserved is dropped. Run this command again without --agent, and do what it prints`);
+  }
   try { await appendOnce(ledgerOf(context), reservation.decision); }
   catch (error) { if (error instanceof AnswerTaken) await rm(directory, { recursive: true, force: true }); throw error; }
   await markRecorded(directory);
