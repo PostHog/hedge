@@ -217,6 +217,15 @@ check_marker() {
   else
     fail "launchd job $when" "launchd did not run $label within 120 seconds (runs ${before:-0} to ${after:-0}, marker $([ -e "$marker" ] && echo present || echo absent))"
   fi
+  [ ! -s "$marker" ] || { note "what the job wrote under launchd, with the runner's own home folder:"; tail -n 5 "$marker" | sed 's/^/     /'; }
+  launcher="$home/.local/state/hedge/jobs/${label#dev.hedge.}.sh"
+  rm -f "$marker"
+  set +e
+  in_home "$home" /bin/sh "$launcher"
+  code=$?
+  set -e
+  [ ! -s "$marker" ] || { note "what the same launcher wrote with the proof's home:"; tail -n 5 "$marker" | sed 's/^/     /'; }
+  if [ "$code" = 0 ]; then pass "job in its home $when" "the launcher of $label exits 0 with the proof's home"; else fail "job in its home $when" "the launcher of $label exits $code with the proof's home"; fi
 }
 
 check_commit() {
