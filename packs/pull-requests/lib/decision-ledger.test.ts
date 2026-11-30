@@ -915,22 +915,20 @@ test("in mode supervised, an agent's round whose decision the hub already holds 
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
-  const hub = hubAt(pr, "drops appends");
+  const hub = hubAt(pr, "stalls after it lands an append");
   const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
-  await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
-  const round = join(pr.pullRequest, "reviews/final-1");
-  const { decision } = JSON.parse(readFileSync(join(round, "round.json"), "utf8"));
+  void pr.hedgeAs(await exitedPid(), ...agentRead);
+  await hub.appendStalled;
 
   inMode(pr, "supervised");
   hub.state.hub = "down";
   await expect(pr.hedge(...agentRead)).rejects.toThrow("unreachable");
-  expect(existsSync(round)).toBe(true);
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
 
   hub.state.hub = "up";
-  mkdirSync(join(hub.remote, ".local/state/hedge"), { recursive: true });
-  appendFileSync(join(hub.remote, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision })}\n`);
   expect((await pr.hedge(...agentRead)).code).toBe(0);
-  expect((await listedDecisions(pr)).filter((line) => line.includes(`[${decision.id}]`))).toHaveLength(1);
+  hub.state.hub = "down";
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  expect(hubLines(hub.remote)).toHaveLength(1);
 });
