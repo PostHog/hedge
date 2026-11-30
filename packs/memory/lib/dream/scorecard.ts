@@ -1,32 +1,23 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 import type { Finding, Findings } from "./analyze.ts";
-import { indexLimit } from "../notes.ts";
-import { indexLinks, isIndex, markdownFiles, notMemory } from "./budget.ts";
+import { isIndex, notMemory } from "./budget.ts";
 import type { Digest, Effort } from "./digest.ts";
 
 type Hit = Pick<Finding, "kind" | "reach" | "memory" | "importance"> & { topic: string };
 export type SessionRecord = {
   machine: string; provider: string; repo: string; startedAt: string; endedAt: string;
-  taskType?: string; tokens?: number; effort?: Effort; memoryReads: string[]; indexesLoaded?: string[];
+  taskType?: string; tokens?: number; effort?: Effort; memoryReads: string[];
   parts: Record<string, Hit[]>;
 };
 type Ledger = Record<string, SessionRecord>;
 export type Memory = { path: string; name: string; aliases: Set<string>; addedAt?: string; firstCommitAt: string; topics: Set<string> };
 export type Git = (args: string[]) => Promise<string>;
-type Line = { end: number; lineEnd: number; line: number };
-type Exposure = "line" | "no line" | "unknown";
-type Listings = Map<string, Map<string, Line>>;
 
 const mistakes = new Set(["repeated-failure", "correction", "missing-knowledge"]);
 const keepWeeks = 26;
 const day = 86_400_000;
 const triggerRecallEnded = "2026-11-27";
-const claudeMemoryLines = 200;
-const claudeMemoryChars = 25_000;
-const hookLoads = (index: string) => index === "MEMORY.md" || /^projects\/[^/]+\/INDEX\.md$/.test(index);
-const shownByHook = ({ end }: Line) => end <= indexLimit;
-const shownToClaude = ({ line, lineEnd }: Line) => line <= claudeMemoryLines && lineEnd <= claudeMemoryChars;
 const slug = (value: string) => basename(value.trim(), ".md").toLowerCase();
 const isMemory = (path: string) => path.endsWith(".md") && !isIndex(path) && path !== "README.md" && !notMemory.has(path.split("/")[0]!);
 
@@ -58,7 +49,6 @@ export function recordRuns(state: string, now = Date.now()): number {
         } : {}),
         taskType: known?.taskType ?? answer.taskType,
         memoryReads: [...new Set([...(known?.memoryReads ?? []), ...item.memoryReads])],
-        ...(item.indexesLoaded ? { indexesLoaded: [...new Set([...(known?.indexesLoaded ?? []), ...item.indexesLoaded])] } : {}),
         parts: {
           ...known?.parts,
           [file]: answer.findings.map((finding) => ({
@@ -161,20 +151,6 @@ const columnOf = (at: string) => {
   return week === weekOf(triggerRecallEnded) && utc(at) >= triggerRecallEnded ? triggerRecallEnded : week;
 };
 
-function readListings(checkout: string): Listings {
-  const listings: Listings = new Map();
-  for (const index of markdownFiles(checkout).map((path) => relative(checkout, path)).filter(isIndex)) {
-    const text = readFileSync(join(checkout, index), "utf8").trim();
-    for (const { target, end } of indexLinks(checkout, index, text)) {
-      const lines = listings.get(target) ?? new Map<string, Line>();
-      const lineEnd = text.indexOf("\n", end) === -1 ? text.length : text.indexOf("\n", end);
-      if (!lines.has(index)) lines.set(index, { end, lineEnd, line: text.slice(0, end).split("\n").length });
-      listings.set(target, lines);
-    }
-  }
-  return listings;
-}
-
 const median = (values: number[]) => {
   if (!values.length) return undefined;
   const sorted = [...values].sort((a, b) => a - b);
@@ -188,7 +164,7 @@ const rate100 = (hits: number, total: number) => total ? hits / total * 100 : un
 
 export type Card = ReturnType<typeof scorecard>;
 
-export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings, usage: Record<string, string>, now: number) {
+export function scorecard(ledger: Ledger, memories: Memory[], usage: Record<string, string>, now: number) {
   const byTopic = new Map<string, Memory[]>();
   for (const memory of memories) for (const topic of memory.topics) byTopic.set(topic, [...(byTopic.get(topic) ?? []), memory]);
   const covering = (hit: Hit) => [...new Set([...(byTopic.get(hit.topic) ?? []), ...(hit.memory ? byTopic.get(slug(hit.memory)) ?? [] : [])])];
@@ -197,18 +173,9 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   }));
   const reads = (session: Session) => new Set(session.memoryReads.filter((path) => !isIndex(path)));
   const readIt = (session: Session, memory: Memory) => pathsOf(memory).some((path) => reads(session).has(path));
-  const got = (session: Session, index: string, line: Line) => session.memoryReads.includes(index)
-    || (session.provider === "claude" && index === "MEMORY.md" ? shownToClaude(line) : !!session.indexesLoaded?.includes(index) && shownByHook(line));
-  const exposure = (session: Session, memory: Memory): Exposure => {
-    const lines = [...listings.get(memory.path) ?? []];
-    if (lines.some(([index, line]) => got(session, index, line))) return "line";
-    return !session.indexesLoaded && lines.some(([index, line]) => hookLoads(index) && shownByHook(line)) ? "unknown" : "no line";
-  };
   const repeats = (session: Session) => new Set(session.hits.filter((hit) => mistakes.has(hit.kind))
     .flatMap(covering).filter((memory) => existedAt(memory, session.startedAt)));
   const misses = (session: Session) => [...repeats(session)].filter((memory) => !readIt(session, memory));
-  const missedLines = (session: Session) => misses(session).filter((memory) => exposure(session, memory) === "line");
-  const unlisted = (session: Session) => misses(session).filter((memory) => exposure(session, memory) === "no line");
 
   const strata = new Map<string, Session[]>();
   for (const session of sessions.filter((item) => item.effort && item.taskType)) {
@@ -224,8 +191,7 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
     sessions: group.length,
     repeatsPer100: (share(group.filter((session) => repeats(session).size > 0).length, group.length) ?? NaN) * 100,
     reach: share(group.filter((session) => reads(session).size > 0).length, group.length),
-    missesPer100: (share(group.filter((session) => missedLines(session).length > 0).length, group.length) ?? NaN) * 100,
-    unlistedPer100: (share(group.filter((session) => unlisted(session).length > 0).length, group.length) ?? NaN) * 100,
+    missesPer100: (share(group.filter((session) => misses(session).length > 0).length, group.length) ?? NaN) * 100,
     correctionsPerSession: share(group.flatMap((session) => session.hits.filter((hit) => hit.kind === "correction")).length, group.length),
     tokensIndex: effortIndex(group, "tokens"),
     toolCallsIndex: effortIndex(group, "toolCalls"),
@@ -242,15 +208,11 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
     const hitBy = (session: Session) => session.hits.some((hit) => mistakes.has(hit.kind) && covering(hit).includes(memory));
     const recurring = after.filter(hitBy);
     const opened = after.filter((session) => readIt(session, memory));
-    const unopened = recurring.filter((session) => !readIt(session, memory));
     return {
       memory,
       hitsBefore: before.filter(hitBy).length, sessionsBefore: before.length,
       hitsAfter: recurring.length, sessionsAfter: after.length,
       recurringWhileRead: recurring.filter((session) => readIt(session, memory)).length,
-      recurringPastItsLine: unopened.filter((session) => exposure(session, memory) === "line").length,
-      recurringUnlisted: unopened.filter((session) => exposure(session, memory) === "no line").length,
-      recurringUnrecorded: unopened.filter((session) => exposure(session, memory) === "unknown").length,
       opened: opened.length || (pathsOf(memory).some((path) => (usage[path] ?? "") > (memory.addedAt ?? "")) ? 1 : 0),
       helped: sessions.flatMap((session) => session.hits).filter((hit) => hit.kind === "memory-helped" && covering(hit).includes(memory)).length,
       ageDays: Math.floor((now - Date.parse(memory.addedAt ?? memory.firstCommitAt)) / day),
@@ -259,14 +221,10 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   const payoff = (item: typeof perMemory[number]) => item.helped
     + Math.max(0, rate(item.hitsBefore, item.sessionsBefore) - rate(item.hitsAfter, item.sessionsAfter)) * item.sessionsAfter;
   const best = perMemory.filter((item) => payoff(item) > 0).sort((a, b) => payoff(b) - payoff(a)).slice(0, 3);
-  const unopenedAdvice = (item: typeof perMemory[number]) => [
-    ...(item.recurringPastItsLine ? [`recurs although its index line was loaded, never opened (${item.recurringPastItsLine}): sharpen its index line`] : []),
-    ...(item.recurringUnlisted ? [`recurs in sessions that got no index line for it (${item.recurringUnlisted}): list it, or move its line up, in an index those sessions load`] : []),
-    ...(item.recurringUnrecorded ? [`recurs and was never opened, in sessions with no record of their indexes (${item.recurringUnrecorded}): check its index line`] : []),
-  ].join("; ");
   const verdict = (item: typeof perMemory[number]) =>
     item.recurringWhileRead ? `recurs although read (${item.recurringWhileRead}): rewrite it or turn it into a check`
-      : unopenedAdvice(item) || (!item.opened && !item.helped && item.ageDays >= 14 ? `not read in ${item.ageDays} days: prune it` : undefined);
+      : item.hitsAfter ? `recurs and was never opened (${item.hitsAfter}): sharpen its index line`
+        : !item.opened && !item.helped && item.ageDays >= 14 ? `not read in ${item.ageDays} days: prune it` : undefined;
   const worst = perMemory.filter((item) => item.ageDays >= 7 && verdict(item) && !best.includes(item))
     .sort((a, b) => b.recurringWhileRead - a.recurringWhileRead || b.hitsAfter - a.hitsAfter || b.ageDays - a.ageDays).slice(0, 3);
   const compared = perMemory.filter((item) => item.sessionsBefore && item.sessionsAfter);
@@ -293,8 +251,7 @@ export function renderScorecard(card: Card): string {
       `| --- |${weekly.map(() => " --- |").join("")}`,
       row("1. Repeat mistakes on remembered topics, per 100 sessions", (week) => show(week.repeatsPer100)),
       row("2. Reach: sessions that opened a memory", (week) => percent(week.reach)),
-      row("   Misses: covered, its index line loaded, unopened, per 100 sessions", (week) => show(week.missesPer100)),
-      row("   Unlisted: covered, no line for it in what the session loaded, per 100 sessions", (week) => show(week.unlistedPer100)),
+      row("   Misses: covered but unopened, per 100 sessions", (week) => show(week.missesPer100)),
       row("3. Corrections per session", (week) => show(week.correctionsPerSession, 2)),
       row("4. Tokens before first edit (1.00 = typical for repo and task)", (week) => show(week.tokensIndex, 2)),
       row("   Tool calls before first edit (same scale)", (week) => show(week.toolCallsIndex, 2)),
@@ -316,5 +273,5 @@ export async function scorecardText(state: string, checkout: string, git: Git, n
   if (!existsSync(state)) return "No dream state on this machine. Run the scorecard on the hub.\n";
   recordRuns(state, now);
   const usagePath = join(state, "usage.json");
-  return renderScorecard(scorecard(readLedger(state), await readMemories(checkout, git), readListings(checkout), existsSync(usagePath) ? JSON.parse(readFileSync(usagePath, "utf8")) : {}, now));
+  return renderScorecard(scorecard(readLedger(state), await readMemories(checkout, git), existsSync(usagePath) ? JSON.parse(readFileSync(usagePath, "utf8")) : {}, now));
 }
