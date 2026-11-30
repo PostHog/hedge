@@ -303,7 +303,9 @@ says what to do with a template parameter that holds one.
    prints only `default hidden` or `no default`, because free text can be
    a credential, also when nothing names it one. It marks a parameter as a
    secret when its name or description names a token, a key, a password,
-   or another credential.
+   or another credential. The one exception is a free-text parameter named
+   exactly `git_name` or `git_email`: the script prints its default, and
+   the word "author" in its description does not make it a secret.
 
    When the script fails, open the template's page in the Coder web app,
    `<coder address>/templates/<template>`, and ask the person to read you

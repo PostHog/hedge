@@ -29,10 +29,13 @@ parameters=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS -H @- "$u
 
 printf '%s' "$parameters" | json '
   my $secret = qr/token|secret|passw|credential|api[_ -]?key|private[_ -]?key|\bkey\b|auth|cookie|session|\bpat\b/i;
+  my %git_identity = map { $_ => 1 } qw(git_name git_email);
   for my $parameter (@{ decode_json(join "", <STDIN>) }) {
     my $words = join " ", map { $_ // "" } @{$parameter}{qw(name display_name description description_plaintext)};
     my $type = $parameter->{type} // "string";
     my @options = map { $_->{value} } @{ $parameter->{options} // [] };
+    my $identity = $git_identity{$parameter->{name} // ""} && $type eq "string" && !@options;
+    $words =~ s/\bauthors?\b//gi if $identity;
     my @facts = ($type);
     push @facts, "mutable" if $parameter->{mutable};
     push @facts, "ephemeral" if $parameter->{ephemeral};
@@ -40,7 +43,7 @@ printf '%s' "$parameters" | json '
     push @facts, "secret" if $hidden;
     my $default = $parameter->{default_value} // "";
     if ($parameter->{required} || $default eq "") { push @facts, "no default" }
-    elsif (!$hidden && (@options || $type eq "number" || $type eq "bool")) { $default =~ s/\n/\\n/g; push @facts, "default $default" }
+    elsif (!$hidden && ($identity || @options || $type eq "number" || $type eq "bool")) { $default =~ s/\n/\\n/g; push @facts, "default $default" }
     else { push @facts, "default hidden" }
     push @facts, "options " . join(" | ", @options) if @options && !$hidden;
     my $shown = $parameter->{display_name} && $parameter->{display_name} ne $parameter->{name} ? " ($parameter->{display_name})" : "";

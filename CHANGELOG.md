@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Setup prints the Git name and email defaults
+
+- `scripts/template-parameters.sh` prints the default of a free-text
+  parameter named exactly `git_name` or `git_email`. The word "author" in
+  its description no longer marks it as a secret. Every other parameter,
+  and every other secret word on those two, keeps the old matching.
+
 ### Antigravity in T3 Code on a Linux machine
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's
