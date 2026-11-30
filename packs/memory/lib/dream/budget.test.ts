@@ -32,11 +32,12 @@ test("budget checks the one memory root of the subtree layout: repo indexes, sta
     "odd.md": note("odd", { ...fresh, status: "maybe" }),
     "old.md": note("old", { modified: "2026-10-01", status: "unconfirmed" }),
     "projects/app/INDEX.md": `# app\n- [Paths](paths.md) — paths\n${repoIndexLines}\n`,
-    "projects/app/paths.md": note("paths", fresh, "Edit `src/main.ts` and `src/gone.ts`, not `vendor/lib.ts`, `removed/../src/old.ts` or `src/../../outside.ts`."),
+    "projects/app/paths.md": note("paths", fresh, "Edit `src/main.ts` and `src/gone.ts`, not `vendor/lib.ts`, `removed/../src/old.ts`, `src/../../outside.ts` or `broken/x.ts`."),
     ".conflicts/paths.md.abc.20261104.devbox-1.lost": "the other side\n",
   });
   writeHome(home, { "dev/app/src/main.ts": "export {};\n" });
   mkdirSync(join(home, "dev/app/.git"), { recursive: true });
+  symlinkSync(join(home, "dev/app/src/main.ts/x"), join(home, "dev/app/broken"));
 
   const { code, lines } = await run(home, []);
 

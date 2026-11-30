@@ -76,11 +76,19 @@ function indexProblems(index: string, text: string): Problem[] {
   ];
 }
 
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function checkPaths(paths: string[], checkout: string, anchorDepth: number, owner: string): string[] {
   return paths.flatMap((path) => {
     const plain = posix.normalize(path);
     const anchor = plain.split("/").filter(Boolean).slice(0, anchorDepth);
-    if (plain.startsWith("../") || anchor.length < anchorDepth || !statSync(join(checkout, ...anchor), { throwIfNoEntry: false })?.isDirectory()) return [];
+    if (plain.startsWith("../") || anchor.length < anchorDepth || !isFolder(join(checkout, ...anchor))) return [];
     if (plain !== path) return [`names \`${path}\`; write it as \`${plain}\`, then run the budget again`];
     return existsSync(join(checkout, plain)) ? [] : [`names \`${path}\`, which ${owner} lacks; check it, then fix or delete the memory`];
   });
