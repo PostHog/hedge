@@ -1151,6 +1151,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;
   if (reason !== undefined && !reason.trim()) throw new Error("--agent needs your reason for this review");
+  if (reason !== undefined && !decidesAll(context.env, head.repository)) throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
   const ledger = ledgerOf(context);
   const decision = words !== undefined
     ? await hearUser({ ...ask, mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, lead, [runOption, stopOption], "Stop the review loop") }, context, ledger)

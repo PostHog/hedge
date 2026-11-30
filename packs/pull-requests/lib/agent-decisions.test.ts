@@ -6,6 +6,7 @@ import type { Mode } from "./mode.ts";
 afterEach(cleanFixtures);
 
 const supervisedRefusal = "example/product#42: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool";
+const supervisedRoundRefusal = "example/product#42: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints";
 const ungradedRefusal = "example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user";
 
 async function startedIn(mode: Mode, body?: string) {
@@ -44,7 +45,7 @@ test("mode supervised refuses the agent's own review round with --agent, and rec
   }
   pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 2 undoes the rename round 1 asked for.'";
 
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head, "--agent", "Round 1 asked for the rename as a nit")).rejects.toThrow(supervisedRefusal);
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head, "--agent", "Round 1 asked for the rename as a nit")).rejects.toThrow(supervisedRoundRefusal);
   expect(ledgerDecisions(pr)).toEqual([]);
 });
 

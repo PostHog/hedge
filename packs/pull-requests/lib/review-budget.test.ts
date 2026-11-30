@@ -1136,7 +1136,9 @@ test("at the ceiling a final read of a production fix after the last read stops 
   expect(stopped).toStartWith(`The review budget of 2 reviews is spent, and no read checks the production changes since ${fix.slice(0, 7)}. Revert each commit of the PR since ${fix.slice(0, 7)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit. When a merge of the base holds them, such as a conflict resolution, only the user's --override reads them. hedge proof asks nothing more.`);
   expect(stopped).toContain("Only the user's --override runs another review or final read");
   expect(stopped).not.toContain("question tool");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone");
+  const alone = await refusal(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix."));
+  expect(alone).toContain("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
+  expect(alone).not.toContain("question tool");
 
   await pr.git("revert", "--no-edit", after);
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${fix.slice(0, 7)}: revert of a PR commit`);
@@ -1177,7 +1179,7 @@ test("a test-only commit after a clean final read at the ceiling needs no final 
 
   await pr.commit("feature.test.ts", "test(\"greets every member\", () => {});\n");
   expect((await pr.hedge("gate")).output).toContain("test-only delta");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "One more read checks the test.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "One more read checks the test.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
 });
 
 test("a HEAD that the gate carries across a revert of the latest reviewed fix has nothing to read, with or without --agent, and offers no retry, while a --base that is not the latest reviewed commit is refused first", async () => {
