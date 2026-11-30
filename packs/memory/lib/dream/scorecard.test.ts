@@ -82,8 +82,8 @@ test("a commit's topics count only for the memory they name, and its other topic
     { id: "s-1", startedAt: "2026-10-27T10:00:00Z", mistakes: ["flaky-ci"] },
     { id: "s-2", startedAt: "2026-10-28T10:00:00Z", mistakes: ["alpha"] },
   ]);
-  expect(text).toContain("`alpha.md`: recurs in sessions that loaded no index listing it (1)");
-  expect(text).toContain("`beta.md`: recurs in sessions that loaded no index listing it (1)");
+  expect(text).toContain("`alpha.md`: recurs in sessions that got no index line for it (1)");
+  expect(text).toContain("`beta.md`: recurs in sessions that got no index line for it (1)");
 });
 
 test("a commit that deletes the memory its subject names gives its topics to no other memory", async () => {
@@ -112,7 +112,7 @@ test("a read under an old path counts for the memory that holds that path now", 
   await commit("Move: moved", "2026-10-10T00:00:00Z", {}, { rename: { "old.md": "moved.md" } });
   await commit("Add: old", "2026-10-12T00:00:00Z", { "old.md": "Another lesson\nwith its own words\n" });
   const text = await card(checkout, [{ id: "s-1", startedAt: "2026-10-27T10:00:00Z", reads: ["old.md"], mistakes: ["moved"] }]);
-  expect(text).toContain("`moved.md`: recurs in sessions that loaded no index listing it (1)");
+  expect(text).toContain("`moved.md`: recurs in sessions that got no index line for it (1)");
 });
 
 test("a session that started before a memory's commit, written in another time zone, is no repeat on it", async () => {
@@ -187,9 +187,9 @@ test("a repeat on a memory that an index the session loaded lists is a miss of i
     { id: "s-4", startedAt: "2026-10-30T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: [] },
   ]);
   expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 25.0 |");
-  expect(text).toContain("|    Unlisted: covered, in no index the session loaded, per 100 sessions | 25.0 |");
+  expect(text).toContain("|    Unlisted: covered, no line for it in what the session loaded, per 100 sessions | 25.0 |");
   expect(text).toContain("`projects/app/deploys.md`: recurs although its index line was loaded, never opened (1): sharpen its index line");
-  expect(text).toContain("`projects/web/caching.md`: recurs in sessions that loaded no index listing it (1): list it in an index those sessions load");
+  expect(text).toContain("`projects/web/caching.md`: recurs in sessions that got no index line for it (1): list it, or move its line up, in an index those sessions load");
 });
 
 test("a memory that recurs both past its loaded index line and where no loaded index lists it gets the advice for each", async () => {
@@ -198,37 +198,48 @@ test("a memory that recurs both past its loaded index line and where no loaded i
     { id: "s-1", startedAt: "2026-10-27T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["test-first"] },
     { id: "s-2", startedAt: "2026-10-28T10:00:00Z", provider: "codex", indexes: [], mistakes: ["test-first"] },
   ]);
-  expect(text).toContain("`tech/run-tests.md`: recurs although its index line was loaded, never opened (1): sharpen its index line; recurs in sessions that loaded no index listing it (1): list it in an index those sessions load\n");
+  expect(text).toContain("`tech/run-tests.md`: recurs although its index line was loaded, never opened (1): sharpen its index line; recurs in sessions that got no index line for it (1): list it, or move its line up, in an index those sessions load\n");
 });
 
-test("a session from before the ledger named its indexes misses the line of a memory that MEMORY.md or a repository index lists, whatever its repository is called", async () => {
+test("a session from before the ledger named its indexes misses a line of the MEMORY.md that Claude loads, has unknown exposure to the indexes the hook loads, and no line in another index", async () => {
   const { checkout, commit } = await gitRepo();
   await commit("Import the memory", "2026-10-01T00:00:00Z", index);
-  await commit("Add: two memories", "2026-10-05T00:00:00Z", { "projects/app/INDEX.md": "# app\n- [Deploys](deploys.md)\n", "projects/app/deploys.md": "Deploy on Tuesdays.\n", "tech/INDEX.md": "# tech\n- [Caching](caching.md)\n", "tech/caching.md": "Clear the cache.\n" });
+  await commit("Add: three memories", "2026-10-05T00:00:00Z", {
+    "MEMORY.md": "# Memory\n- [Rule](rule.md)\n",
+    "rule.md": "A rule.\n",
+    "projects/web/INDEX.md": "# web\n- [Caching](caching.md)\n",
+    "projects/web/caching.md": "Clear the cache.\n",
+    "tech/INDEX.md": "# tech\n- [Ports](ports.md)\n",
+    "tech/ports.md": "Free the port.\n",
+  });
   const state = temp.make("hedge-dream-state-");
   const repeats = (topic: string) => ({ "a.json": [{ kind: "repeated-failure", reach: "general", memory: "", importance: 2, topic }] });
-  const before = { machine: "devbox-1", provider: "codex", repo: "local-name", startedAt: "2026-10-27T10:00:00Z", endedAt: "2026-10-27T10:00:00Z", memoryReads: [] };
-  writeFileSync(join(state, "ledger.json"), JSON.stringify({ "codex:s-1": { ...before, parts: repeats("deploys") }, "codex:s-2": { ...before, parts: repeats("caching") } }));
+  const before = { machine: "devbox-1", provider: "codex", repo: "app", startedAt: "2026-10-27T10:00:00Z", endedAt: "2026-10-27T10:00:00Z", memoryReads: [] };
+  writeFileSync(join(state, "ledger.json"), JSON.stringify({ "claude:s-1": { ...before, provider: "claude", parts: repeats("rule") }, "codex:s-2": { ...before, parts: repeats("caching") }, "codex:s-3": { ...before, parts: repeats("ports") } }));
   const text = await scorecardText(state, checkout, reader(checkout), now);
-  expect(text).toContain("`projects/app/deploys.md`: recurs although its index line was loaded, never opened (1)");
-  expect(text).toContain("`tech/caching.md`: recurs in sessions that loaded no index listing it (1)");
+  expect(text).toContain("`rule.md`: recurs although its index line was loaded, never opened (1)");
+  expect(text).toContain("`projects/web/caching.md`: recurs and was never opened, in sessions with no record of their indexes (1): check its index line");
+  expect(text).toContain("`tech/ports.md`: recurs in sessions that got no index line for it (1)");
+  expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 33.3 |");
+  expect(text).toContain("|    Unlisted: covered, no line for it in what the session loaded, per 100 sessions | 33.3 |");
 });
 
-test("a link counts as a loaded line only within what the session got: the hook's clip of an index, and the first 200 lines of MEMORY.md for Claude", async () => {
+test("a link counts as a loaded line only within what the session got: the hook's clip of an index, and the first 200 lines and 25,000 bytes of MEMORY.md for Claude", async () => {
   const { checkout, commit } = await gitRepo();
   const lines = (count: number, text: string) => `- ${text}\n`.repeat(count);
-  const memoryIndex = `# Memory\n- [Early](early.md)\n${lines(100, "x".repeat(200))}- [Late](late.md)\n${lines(150, "a short line")}- [Later](later.md)\n- [Early again](early.md)\n`;
+  const memoryIndex = `# Memory\n- [Early](early.md)\n${lines(100, "x".repeat(200))}- [Late](late.md)\n${lines(30, "y".repeat(200))}- [Heavy](heavy.md)\n${lines(100, "a short line")}- [Later](later.md)\n- [Early again](early.md)\n`;
   await commit("Import the memory", "2026-10-01T00:00:00Z", index);
-  await commit("Add: three memories", "2026-10-05T00:00:00Z", { "MEMORY.md": memoryIndex, "early.md": "Early.\n", "late.md": "Late.\n", "later.md": "Later.\n" });
+  await commit("Add: four memories", "2026-10-05T00:00:00Z", { "MEMORY.md": memoryIndex, "early.md": "Early.\n", "late.md": "Late.\n", "heavy.md": "Heavy.\n", "later.md": "Later.\n" });
   const text = await card(checkout, [
     { id: "s-1", startedAt: "2026-10-27T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["late"] },
     { id: "s-2", startedAt: "2026-10-28T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["late"] },
     { id: "s-3", startedAt: "2026-10-29T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["later"] },
     { id: "s-4", startedAt: "2026-10-30T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["early"] },
+    { id: "s-5", startedAt: "2026-10-31T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["heavy"] },
   ]);
-  expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 50.0 |");
-  expect(text).toContain("|    Unlisted: covered, in no index the session loaded, per 100 sessions | 50.0 |");
-  expect(text).toContain("`later.md`: recurs in sessions that loaded no index listing it (1)");
+  expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 40.0 |");
+  expect(text).toContain("|    Unlisted: covered, no line for it in what the session loaded, per 100 sessions | 60.0 |");
+  expect(text).toContain("`heavy.md`: recurs in sessions that got no index line for it (1)");
   expect(text).toContain("`early.md`: recurs although its index line was loaded, never opened (1)");
 });
 

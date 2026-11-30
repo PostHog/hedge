@@ -31,16 +31,21 @@ test("digest names the indexes that the memory-index hook loaded for a session, 
   expect([item.session, item.indexesLoaded]).toEqual(["s-1", ["MEMORY.md", "projects/app/INDEX.md"]]);
 });
 
-test("digest leaves the loaded indexes unknown when the session has no log of them, such as one whose log expired", async () => {
+test("without a hook log, digest names only MEMORY.md for a Claude session, which Claude loads itself, and leaves a Codex session's indexes unknown", async () => {
   const home = temp.make("hedge-dream-logs-");
   hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });
   claudeSession(home, "s-1", `${home}/dev/app`, "Prove the PR.", "Proved.");
+  const codex = [
+    { type: "session_meta", payload: { id: "c-1", cwd: `${home}/dev/app` } },
+    { type: "response_item", timestamp: "2026-11-04T10:00:00Z", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Ship it." }] } },
+  ];
+  writeHome(home, { ".codex/sessions/2026/11/04/rollout-c-1.jsonl": codex.map((line) => JSON.stringify(line)).join("\n") });
   const { io, printed } = quietIo(home);
 
   expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
 
-  const [item] = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
-  expect([item.session, "indexesLoaded" in item]).toEqual(["s-1", false]);
+  const items = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
+  expect(items.map((item) => [item.session, item.indexesLoaded ?? "unknown"])).toEqual([["s-1", ["MEMORY.md"]], ["c-1", "unknown"]]);
 });
 
 test("logs prints the Dream's own sessions on this machine and leaves the other sessions out", async () => {

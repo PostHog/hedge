@@ -14,7 +14,8 @@ export type SessionRecord = {
 type Ledger = Record<string, SessionRecord>;
 export type Memory = { path: string; name: string; aliases: Set<string>; addedAt?: string; firstCommitAt: string; topics: Set<string> };
 export type Git = (args: string[]) => Promise<string>;
-type Line = { end: number; line: number };
+type Line = { end: number; bytes: number; line: number };
+type Exposure = "line" | "no line" | "unknown";
 type Listings = Map<string, Map<string, Line>>;
 
 const mistakes = new Set(["repeated-failure", "correction", "missing-knowledge"]);
@@ -22,7 +23,10 @@ const keepWeeks = 26;
 const day = 86_400_000;
 const triggerRecallEnded = "2026-11-27";
 const claudeMemoryLines = 200;
+const claudeMemoryBytes = 25_000;
 const hookLoads = (index: string) => index === "MEMORY.md" || /^projects\/[^/]+\/INDEX\.md$/.test(index);
+const shownByHook = ({ end }: Line) => end <= indexLimit;
+const shownToClaude = ({ line, bytes }: Line) => line <= claudeMemoryLines && bytes <= claudeMemoryBytes;
 const slug = (value: string) => basename(value.trim(), ".md").toLowerCase();
 const isMemory = (path: string) => path.endsWith(".md") && !isIndex(path) && path !== "README.md" && !notMemory.has(path.split("/")[0]!);
 
@@ -163,7 +167,8 @@ function readListings(checkout: string): Listings {
     const text = readFileSync(join(checkout, index), "utf8").trim();
     for (const { target, end } of indexLinks(checkout, index, text)) {
       const lines = listings.get(target) ?? new Map<string, Line>();
-      if (!lines.has(index)) lines.set(index, { end, line: text.slice(0, end).split("\n").length });
+      const before = text.slice(0, end);
+      if (!lines.has(index)) lines.set(index, { end, bytes: Buffer.byteLength(before), line: before.split("\n").length });
       listings.set(target, lines);
     }
   }
@@ -192,15 +197,18 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   }));
   const reads = (session: Session) => new Set(session.memoryReads.filter((path) => !isIndex(path)));
   const readIt = (session: Session, memory: Memory) => pathsOf(memory).some((path) => reads(session).has(path));
-  const loadedIt = (session: Session, index: string) => session.indexesLoaded ? session.indexesLoaded.includes(index) : hookLoads(index);
-  const got = (session: Session, index: string, { end, line }: Line) => session.memoryReads.includes(index)
-    || (session.provider === "claude" && index === "MEMORY.md" ? line <= claudeMemoryLines : loadedIt(session, index) && end <= indexLimit);
-  const listed = (session: Session, memory: Memory) => [...listings.get(memory.path) ?? []].some(([index, line]) => got(session, index, line));
+  const got = (session: Session, index: string, line: Line) => session.memoryReads.includes(index)
+    || (session.provider === "claude" && index === "MEMORY.md" ? shownToClaude(line) : !!session.indexesLoaded?.includes(index) && shownByHook(line));
+  const exposure = (session: Session, memory: Memory): Exposure => {
+    const lines = [...listings.get(memory.path) ?? []];
+    if (lines.some(([index, line]) => got(session, index, line))) return "line";
+    return !session.indexesLoaded && lines.some(([index, line]) => hookLoads(index) && shownByHook(line)) ? "unknown" : "no line";
+  };
   const repeats = (session: Session) => new Set(session.hits.filter((hit) => mistakes.has(hit.kind))
     .flatMap(covering).filter((memory) => existedAt(memory, session.startedAt)));
   const misses = (session: Session) => [...repeats(session)].filter((memory) => !readIt(session, memory));
-  const missedLines = (session: Session) => misses(session).filter((memory) => listed(session, memory));
-  const unlisted = (session: Session) => misses(session).filter((memory) => !listed(session, memory));
+  const missedLines = (session: Session) => misses(session).filter((memory) => exposure(session, memory) === "line");
+  const unlisted = (session: Session) => misses(session).filter((memory) => exposure(session, memory) === "no line");
 
   const strata = new Map<string, Session[]>();
   for (const session of sessions.filter((item) => item.effort && item.taskType)) {
@@ -240,8 +248,9 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
       hitsBefore: before.filter(hitBy).length, sessionsBefore: before.length,
       hitsAfter: recurring.length, sessionsAfter: after.length,
       recurringWhileRead: recurring.filter((session) => readIt(session, memory)).length,
-      recurringPastItsLine: unopened.filter((session) => listed(session, memory)).length,
-      recurringUnlisted: unopened.filter((session) => !listed(session, memory)).length,
+      recurringPastItsLine: unopened.filter((session) => exposure(session, memory) === "line").length,
+      recurringUnlisted: unopened.filter((session) => exposure(session, memory) === "no line").length,
+      recurringUnrecorded: unopened.filter((session) => exposure(session, memory) === "unknown").length,
       opened: opened.length || (pathsOf(memory).some((path) => (usage[path] ?? "") > (memory.addedAt ?? "")) ? 1 : 0),
       helped: sessions.flatMap((session) => session.hits).filter((hit) => hit.kind === "memory-helped" && covering(hit).includes(memory)).length,
       ageDays: Math.floor((now - Date.parse(memory.addedAt ?? memory.firstCommitAt)) / day),
@@ -252,7 +261,8 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   const best = perMemory.filter((item) => payoff(item) > 0).sort((a, b) => payoff(b) - payoff(a)).slice(0, 3);
   const unopenedAdvice = (item: typeof perMemory[number]) => [
     ...(item.recurringPastItsLine ? [`recurs although its index line was loaded, never opened (${item.recurringPastItsLine}): sharpen its index line`] : []),
-    ...(item.recurringUnlisted ? [`recurs in sessions that loaded no index listing it (${item.recurringUnlisted}): list it in an index those sessions load`] : []),
+    ...(item.recurringUnlisted ? [`recurs in sessions that got no index line for it (${item.recurringUnlisted}): list it, or move its line up, in an index those sessions load`] : []),
+    ...(item.recurringUnrecorded ? [`recurs and was never opened, in sessions with no record of their indexes (${item.recurringUnrecorded}): check its index line`] : []),
   ].join("; ");
   const verdict = (item: typeof perMemory[number]) =>
     item.recurringWhileRead ? `recurs although read (${item.recurringWhileRead}): rewrite it or turn it into a check`
@@ -284,7 +294,7 @@ export function renderScorecard(card: Card): string {
       row("1. Repeat mistakes on remembered topics, per 100 sessions", (week) => show(week.repeatsPer100)),
       row("2. Reach: sessions that opened a memory", (week) => percent(week.reach)),
       row("   Misses: covered, its index line loaded, unopened, per 100 sessions", (week) => show(week.missesPer100)),
-      row("   Unlisted: covered, in no index the session loaded, per 100 sessions", (week) => show(week.unlistedPer100)),
+      row("   Unlisted: covered, no line for it in what the session loaded, per 100 sessions", (week) => show(week.unlistedPer100)),
       row("3. Corrections per session", (week) => show(week.correctionsPerSession, 2)),
       row("4. Tokens before first edit (1.00 = typical for repo and task)", (week) => show(week.tokensIndex, 2)),
       row("   Tool calls before first edit (same scale)", (week) => show(week.toolCallsIndex, 2)),
