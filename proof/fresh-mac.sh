@@ -287,7 +287,11 @@ check_first_run() {
   chatgpt="no ChatGPT sign-in"
   ! grep -q 'Sign in to ChatGPT' "$work/first-run" || chatgpt="a ChatGPT sign-in"
   if [ "$plan" = claude ] && [ "$chatgpt" = "no ChatGPT sign-in" ]; then pass "plan default" "without codex, the pushed profile says plan claude, and setup asked no ChatGPT sign-in"; else fail "plan default" "expected plan claude and no ChatGPT sign-in, got plan ${plan:-none} and $chatgpt"; fi
-  if grep -q -F -x '  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.' "$work/first-run"; then pass "first prompt" "the done screen gives the /build prompt"; else fail "first prompt" "the done screen gives no /build prompt"; fi
+  prompt="a /build prompt"
+  grep -q -F -x '  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.' "$work/first-run" || prompt="no /build prompt"
+  skill="the build skill"
+  [ -r "$home/.claude/skills/build/SKILL.md" ] || skill="no readable ~/.claude/skills/build/SKILL.md"
+  if [ "$prompt" = "a /build prompt" ] && [ "$skill" = "the build skill" ]; then pass "first prompt" "the done screen gives the /build prompt, and Claude Code has the build skill"; else fail "first prompt" "expected a /build prompt and the build skill, got $prompt and $skill"; fi
 }
 
 say "Hedge fresh-Mac proof"

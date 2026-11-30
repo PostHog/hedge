@@ -623,15 +623,32 @@ describe("the Mac path of the agent setup guide", () => {
     }
   });
 
-  test("a Mac that joins a profile from another machine runs its hedge setup command without --preset and keeps the profile's packs", async () => {
+  test("a Mac that joins a profile from another machine leaves out what Mac 1 names, and keeps the profile's packs and AI plan", async () => {
     const home = temp.make("home-");
-    const args = (preset?: string) => (preset ? macSetupArgs().replace("<id>", preset) : macSetupArgs().replace(" --preset <id>", "")).replace("<claude|codex|both>", "claude").split(" ");
-    expect(args().includes("--preset")).toBe(false);
-    expect((await hedgeSetup(home, args("starter"), [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    const firstMachine = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+    expect((await hedgeSetup(home, firstMachine, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
-    const joined = await hedgeSetup(home, args(), [], fakeMachine(home), undefined, 0, "darwin");
-    expect({ code: joined.code, prompts: joined.prompts, reused: joined.output.includes("Reusing your repo"), packs: savedAnswers(home).packs }).toEqual({ code: 0, prompts: [], reused: true, packs: ["pull-requests"] });
+    const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const joining = asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!));
+    const joined = await hedgeSetup(home, joining, [], fakeMachine(home), undefined, 0, "darwin");
+    expect({ code: joined.code, prompts: joined.prompts, reused: joined.output.includes("Reusing your repo"), packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], reused: true, packs: ["pull-requests"], plan: "codex" });
+  });
+
+  test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
+    const [, when = "", how = ""] = words(macStep("Mac 1. Check this Mac")).match(/When ([^.]+), ask one \*\*Profile\*\* question ([^:]+):/) ?? [];
+    expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
+  });
+
+  test("its check for an earlier Fleet's launchd jobs finds a job file that is not loaded, and a loaded job, as get.sh's retire step does", async () => {
+    const check = words(macStep("Mac 3. Install Hedge on this Mac")).match(/Look for them first, with `([^`]+)`/)![1]!;
+    const home = temp.make("home-");
+    mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(join(home, "Library/LaunchAgents/dev.fleet.update.plist"), "");
+    const launchctl = fakeTools({ launchctl: 'printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.fleet.watch\\n"' });
+    const { stdout } = await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
+    expect({ notLoaded: stdout.includes("dev.fleet.update"), loaded: stdout.includes("com.fleet.watch") }).toEqual({ notLoaded: true, loaded: true });
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
