@@ -290,7 +290,9 @@ check_first_run() {
   mv "$accounts/hedge-proof" "$accounts/hedge-proof.first-run"
   mv "$accounts/hedge-proof.main" "$accounts/hedge-proof"
   if [ "$code" = 0 ]; then pass "first run" "setup without --plan ran to its done screen"; else fail "first run" "expected setup without --plan to end with exit 0, got exit $code: $(open_needs "$work/first-run" | tr '\n' '|')"; fi
-  if [ "$plan" = claude ] && ! grep -q 'Sign in to ChatGPT' "$work/first-run"; then pass "plan default" "without codex, the pushed profile says plan claude, and setup asked no ChatGPT sign-in"; else fail "plan default" "expected plan claude and no ChatGPT sign-in, got plan ${plan:-none}"; fi
+  chatgpt="no ChatGPT sign-in"
+  ! grep -q 'Sign in to ChatGPT' "$work/first-run" || chatgpt="a ChatGPT sign-in"
+  if [ "$plan" = claude ] && [ "$chatgpt" = "no ChatGPT sign-in" ]; then pass "plan default" "without codex, the pushed profile says plan claude, and setup asked no ChatGPT sign-in"; else fail "plan default" "expected plan claude and no ChatGPT sign-in, got plan ${plan:-none} and $chatgpt"; fi
   if grep -q -F -x '  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.' "$work/first-run"; then pass "first prompt" "the done screen gives the /build prompt"; else fail "first prompt" "the done screen gives no /build prompt"; fi
 }
 
