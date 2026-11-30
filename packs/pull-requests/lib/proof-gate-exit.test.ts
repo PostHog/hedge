@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { lastGateRun } from "./proof.ts";
-import { checkout, cleanFixtures, reviewHead, verdict } from "./proof-testing.ts";
+import { gateRunDirectory, lastGateRun } from "./proof.ts";
+import { checkout, cleanFixtures, hubAt, reviewHead, verdict } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -289,6 +289,18 @@ test("a pass the ledger does not take exits 1 with no merge card, since the merg
   expect(gate.output).not.toContain("merge card:");
   expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
   expect((await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head }))?.code).toBe(1);
+});
+
+test("the gate run stays unfinished on this machine until the ledger holds its pass, so it refuses an older pass at the head meanwhile", async () => {
+  const { pr, head } = await reviewed();
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const hub = hubAt(pr);
+  const records = gateRunDirectory(pr.home, { repository: "example/product", pr: 42, commit: head });
+  const whileAppending: unknown[] = [];
+  hub.state.afterAppend = () => { whileAppending.push(...readdirSync(records).map((name) => JSON.parse(readFileSync(join(records, name), "utf8")).code)); };
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(whileAppending).toEqual([1]);
+  expect((await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head }))?.code).toBe(0);
 });
 
 test("while --wait waits, the gate record says CI is still running", async () => {
