@@ -74,7 +74,7 @@ export const latestGateResult = (results: GateResult[]) => results.toSorted((a, 
 
 export async function gateFailures(home: string, identity: ProofIdentity): Promise<GateResult[]> {
   const directory = gateRunDirectory(home, identity);
-  const records = await Promise.all((await gateRunNames(directory)).map((name) => readJson<{ code?: unknown; startedAt?: unknown } | null>(join(directory, name), null)));
+  const records = await Promise.all((await gateRunNames(directory)).map((name) => readJson<{ code?: unknown; startedAt?: unknown } | null>(join(directory, name), null).catch(() => null)));
   return records.flatMap((record) => record?.code === 0 ? [] : [{ passed: false, at: typeof record?.startedAt === "string" ? Date.parse(record.startedAt) : Number.NaN }]).filter(({ at }) => !Number.isNaN(at));
 }
 

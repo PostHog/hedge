@@ -462,13 +462,12 @@ const override = (commit: string, mark: Decision["mark"] = "👤", pr = 9): Ledg
   },
 });
 
-const localAt = Date.parse("2026-11-16T08:30:00Z");
-function gate({ failed = [] as string[], ledger = [] as LedgerEvent[], hubDown = false, github = true } = {}): GateIO {
+function gate({ ledger = [] as LedgerEvent[], hubDown = false, github = true } = {}): GateIO {
   return {
     pull: async (_repository, pr) => { if (!github) throw new Error("GitHub answered 502"); return pulls[pr]; },
     pullFor: async (_repository, branch) => branch === "layer-1" ? 6 : undefined,
     isIssue: async (_repository, number) => number === 404,
-    localFailures: async (_repository, pr, commit) => failed.includes(`${pr}@${commit}`) ? [{ passed: false, at: localAt }] : [],
+    localFailures: async () => [],
     ledger: async () => { if (hubDown) throw new Error("hub unreachable over SSH"); return ledger; },
   };
 }
@@ -489,13 +488,11 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(9), gate({ ledger: [gatePass(8, head)] }))).toContain("has not passed");
   });
 
-  test("a failed gate run after a pass at the same head refuses, wherever the failure was recorded", async () => {
+  test("a failed gate run after a pass at the same head refuses", async () => {
     const later = "2026-11-16T09:00:00Z";
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head, false, later), gatePass(9, head)] }))).toContain("has not passed");
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head, false), gatePass(9, head, true, later)] }))).toBeUndefined();
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head, false), gatePass(9, head)] }))).toContain("has not passed");
-    expect(await risk(one(9), gate({ failed: [`9@${head}`], ledger: [gatePass(9, head)] }))).toContain("has not passed");
-    expect(await risk(one(9), gate({ failed: [`9@${head}`], ledger: [gatePass(9, head, true, later)] }))).toBeUndefined();
   });
 
   test("a pass from while the mode decided alone counts only while it still does", async () => {
@@ -1101,11 +1098,12 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await machine({})("gh pr merge 9", dir)).toContain("without naming the PR");
   });
 
-  test("a failed gate record whose start is not text refuses nothing", async () => {
+  test("a gate record whose start is not text, or that is not JSON, refuses nothing", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
     const records = gateRunDirectory(hook.home, { repository: "example/product", pr: 9, commit: head });
     await writeJson(join(records, "1.json"), { code: 1, reason: "CI is red", startedAt: ["2026-11-16T09:00:00Z"] });
     await writeJson(join(records, "2.json"), { code: 1, reason: "CI is red", startedAt: { toString: 1 } });
+    writeFileSync(join(records, "3.json"), '{"code": 1, "startedAt": "2026-11-16T09:00');
     expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
   });
 

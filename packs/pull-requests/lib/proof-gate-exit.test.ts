@@ -285,7 +285,7 @@ test("a pass the ledger does not take exits 1 with no merge card, since the merg
   mkdirSync(ledger, { recursive: true });
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(1);
-  expect(gate.output).toContain("merge gate: pass recorded on this machine only (");
+  expect(gate.output).toContain("merge gate: the decision ledger may not have taken the pass (");
   expect(gate.output).not.toContain("merge card:");
   expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
   expect((await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head }))?.code).toBe(1);
