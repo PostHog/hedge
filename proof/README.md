@@ -160,13 +160,15 @@ manages that home as the account's own.
    checks the LaunchAgents and the marker again. Last, it runs the one-liner
    without the switch. It must exit 1 with the cloud-boxes stop and change
    no file, LaunchAgent, or launchd switch of Hedge.
-8. It calls `check_update_track` in the same home. It runs
-   `hedge agent-update`, the nightly job's command, which must say that the
-   T3 Code app updates itself and run no `t3`. Then it makes the home look
-   like a Mac from before Hedge left the app's update track alone: the app
-   on the `latest` track, and Hedge's record still owning the track.
-   `hedge apply` must leave `desktop-settings.json` as it was and drop the
-   track from the record. `hedge apply --adopt` of that file must fail
+8. It calls `check_update_track` in the same home. It adds a stand-in for
+   the app's launcher at `~/.t3/bin/t3`, which also writes each call to
+   `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's
+   command. The command must say that the T3 Code app updates itself and
+   call neither `t3`. Then it makes the home look like a Mac from before
+   Hedge left the app's update track alone: the app on the `latest` track,
+   and Hedge's record still owning the track. `hedge apply` must exit 0,
+   leave `desktop-settings.json` as it was, and keep the record as a JSON
+   object without the track. `hedge apply --adopt` of that file must exit 1
    with "nothing to adopt" and leave the file as it was.
 9. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the

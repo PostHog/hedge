@@ -134,7 +134,7 @@ fresh_home() {
   [ -z "$runner_gh" ] || ln -s "$runner_gh" "$home/.proof/bin/gh"
   cat >"$home/.proof/bin/t3" <<'EOF'
 #!/bin/sh
-echo "$*" >>"$HOME/.proof/t3-calls"
+echo "on PATH: t3 $*" >>"$HOME/.proof/t3-calls"
 case "${1:-}" in
   --version) echo "t3 0.0.0 (hedge-proof stand-in)" ;;
   *) echo "hedge-proof stand-in t3: $* is not part of the proof" >&2; exit 1 ;;
@@ -254,6 +254,7 @@ app_launcher() {
   mkdir -p "$1/.t3/bin"
   cat >"$1/.t3/bin/t3" <<'EOF'
 #!/bin/sh
+echo "app launcher: ~/.t3/bin/t3 $*" >>"$HOME/.proof/t3-calls"
 case "${1:-}" in
   --version) echo "t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" ;;
   *) echo "hedge-proof stand-in launcher: $* is not part of the proof" >&2; exit 1 ;;
@@ -299,14 +300,16 @@ check_t3_app() {
 check_update_track() {
   home="$work/home-main"
   path="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path"
+  app_launcher "$home"
   : >"$home/.proof/t3-calls"
+  note "a stand-in t3 on PATH and one for the app's launcher at ~/.t3/bin/t3, both writing each call to ~/.proof/t3-calls"
   note "\$ hedge agent-update, the command of the nightly agent-update job"
   code=$(logged "$work/agent-update" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" agent-update)
   note "exit $code"
   if grep -q 'T3 Code: on a Mac the T3 Code app updates itself, so Hedge skips it.' "$work/agent-update" && [ ! -s "$home/.proof/t3-calls" ]; then
-    pass "nightly job" "hedge agent-update said the T3 Code app updates itself and ran no t3"
+    pass "nightly job" "hedge agent-update said the T3 Code app updates itself and ran neither t3"
   else
-    sed 's/^/   t3 call: t3 /' "$home/.proof/t3-calls"
+    sed 's/^/   called /' "$home/.proof/t3-calls"
     fail "nightly job" "expected hedge agent-update to say the T3 Code app updates itself and to run no t3"
   fi
   desktop="$home/.t3/userdata/desktop-settings.json"
@@ -320,19 +323,20 @@ check_update_track() {
   note "\$ hedge apply"
   code=$(logged "$work/apply-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply)
   note "exit $code"
-  if [ "$(shasum -a 256 <"$desktop")" = "$before" ] && ! grep -q 'desktop-settings' "$work/apply-track" && ! grep -q 'desktop-settings' "$record"; then
-    pass "app update track" "hedge apply left the app's latest track as it was and dropped the track from Hedge's record"
+  if [ -f "$record" ]; then note "Hedge's record now: $(tr -d ' \n' <"$record")"; else note "Hedge's record is gone"; fi
+  if [ "$code" = 0 ] && [ "$(shasum -a 256 <"$desktop")" = "$before" ] && ! grep -q 'desktop-settings' "$work/apply-track" && [ -f "$record" ] && in_home "$home" env PATH="$path" bun -e 'const record = JSON.parse(await Bun.file(process.argv[1]).text()); process.exit(record !== null && typeof record === "object" && !Array.isArray(record) && !(".t3/userdata/desktop-settings.json" in record) ? 0 : 1);' "$record"; then
+    pass "app update track" "hedge apply exited 0, left the app's latest track as it was, and kept its record without the track"
   else
     note "desktop-settings.json now: $(cat "$desktop")"
-    fail "app update track" "expected hedge apply to leave desktop-settings.json as it was and drop it from Hedge's record"
+    fail "app update track" "expected hedge apply to exit 0, leave desktop-settings.json as it was, and keep its record without the track, got exit $code"
   fi
   note "\$ hedge apply --adopt .t3/userdata/desktop-settings.json"
   code=$(logged "$work/adopt-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply --adopt .t3/userdata/desktop-settings.json)
   note "exit $code"
-  if [ "$code" != 0 ] && grep -q 'nothing to adopt at .t3/userdata/desktop-settings.json: no part of your profile writes it' "$work/adopt-track" && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
+  if [ "$code" = 1 ] && grep -q 'nothing to adopt at .t3/userdata/desktop-settings.json: no part of your profile writes it' "$work/adopt-track" && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
     pass "adopt app track" "hedge apply refused to adopt desktop-settings.json (exit $code) and left it as it was"
   else
-    fail "adopt app track" "expected hedge apply --adopt to refuse desktop-settings.json and leave it as it was, got exit $code"
+    fail "adopt app track" "expected hedge apply --adopt to refuse desktop-settings.json with exit 1 and leave it as it was, got exit $code"
   fi
 }
 
