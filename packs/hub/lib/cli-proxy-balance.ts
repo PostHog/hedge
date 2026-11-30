@@ -255,7 +255,7 @@ function usageWindow(raw: RawWindow): UsageWindow | undefined {
 }
 
 function describe(credential: Credential, priority: number | undefined, now: number): string {
-  const change = priority === undefined ? (credential.paused ? `priority ${credential.priority}, paused` : `priority ${credential.priority} -> paused`) : credential.priority === priority ? `priority ${priority}` : `priority ${credential.priority} -> ${priority}`;
+  const change = priority === undefined ? (credential.paused ? `priority ${credential.priority}, paused` : `priority ${credential.priority} -> paused`) : credential.paused ? `paused -> priority ${priority}` : credential.priority === priority ? `priority ${priority}` : `priority ${credential.priority} -> ${priority}`;
   if (!credential.usage) return `${label(credential)}: ${change}, usage unreadable${credential.loginExpired ? ": its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command" : ""}`;
   const window = (span: string, value?: UsageWindow) => (value ? `${span} ${value.utilization}% resets in ${value.resetsAt === undefined ? "unknown" : duration(value.resetsAt - now)}` : `${span} unknown`);
   return `${label(credential)}: ${change}, ${window("7d", credential.usage.sevenDay)}, ${window("5h", credential.usage.fiveHour)}`;

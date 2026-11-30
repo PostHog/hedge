@@ -480,7 +480,7 @@ async function plan(machine: ProxyMachine, paths: Layout): Promise<void> {
 }
 
 function usage(machine: ProxyMachine): Promise<number> {
-  machine.print("Your subscriptions on the own-account proxy. An arrow shows the change the next balance run makes; this command changes nothing.");
+  machine.print("Your subscriptions on the own-account proxy. An arrow shows the change the next balance run makes; this command changes nothing on the proxy.");
   return balanceCommand(["--dry-run"], { home: machine.home, env: machine.env, fetch: machine.fetch, now: machine.now, ledger: false, log: machine.print });
 }
 
