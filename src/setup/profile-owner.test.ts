@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { profilePath, profileTopic } from "./profile.ts";
-import { fakeMachine, githubRepo, hedgeSetup, markRepo, pushedAnswers } from "./testing.ts";
+import { profilePath } from "./profile.ts";
+import { fakeMachine, githubRepo, hedgeSetup, pushedAnswers } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -20,7 +20,7 @@ function teamSource(pack: { profileOrg?: string; settings?: PackSetting[] }): (r
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[] = [], options: { renamed?: Record<string, string>; createFails?: string } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
+const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
 async function bareRepo(home: string, repo: string) {
   mkdirSync(githubRepo(home, repo), { recursive: true });
   await spawnGit(githubRepo(home, repo), "init", "-q", "--bare", "-b", "main");

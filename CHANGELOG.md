@@ -9,15 +9,11 @@
   your own account. `hedge setup --chat` and `--non-interactive` list it as
   `--set base.profileOwner=<org|own>` and create nothing until it is
   answered. A name you type for a profile in your account now wins.
-- Setup no longer reuses a profile name that GitHub redirects to a renamed
-  repo. It makes a new profile under the old name, and names the redirect
-  that ends before it asks you to go ahead. A profile clone whose repo
-  GitHub now redirects stops setup before any push, and names the
-  redirect.
-- With `base.profileOwner=own`, setup reuses a profile in your own account
-  first, a private legacy one included. When it finds only a profile repo of
-  yours in the team org, or the machine's clone is of one, it stops before
-  any write and says how to go on.
+- On a new machine that finds a profile of yours in the team org and one
+  in your own account, setup names both and asks which one to use, before
+  it reads either. `--chat` and `--non-interactive` list the question and
+  write to neither. With `base.profileOwner=own`, setup reuses the one in
+  your account.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a

@@ -56,15 +56,14 @@ export const ownedRepos = (home: string, owner: string) => {
 };
 
 /** Git with github.com rewritten to the bare repos; a clone keeps the rewrite, so later pushes from any code reach them too. */
-async function realGit(home: string, args: string[], cwd?: string, renamed: Record<string, string> = {}): Promise<ExecResult> {
+async function realGit(home: string, args: string[], cwd?: string): Promise<ExecResult> {
   const run = async (command: string[]) => {
     const child = Bun.spawn(command, { cwd, env: gitEnv, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { code, output: `${stdout}${stderr}`, stdout };
   };
   const rewrite = githubRewrite(home);
-  const redirects = Object.entries(renamed).filter(([old]) => !existsSync(githubRepo(home, old))).flatMap(([old, now]) => ["-c", `url.${githubRepo(home, now)}.insteadOf=https://github.com/${old}.git`]);
-  return run(["git", "-c", rewrite, ...redirects, ...(args[0] === "clone" ? ["clone", "--config", rewrite, ...args.slice(1)] : args)]);
+  return run(["git", "-c", rewrite, ...(args[0] === "clone" ? ["clone", "--config", rewrite, ...args.slice(1)] : args)]);
 }
 
 type T3Session = { sessionId: string; token: string; revoked: boolean };
@@ -102,7 +101,7 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * of 2 s polls: 0 means already signed in, and a sign-in that is never
  * started never passes. Its gh makes repos as bare repos under the home,
  * except in the org named by createFails (createFailsAfterMaking makes the
- * repo, then reports a 502; lookupFails, an owner or one repo, answers a lookup of a repo that
+ * repo, then reports a 502; lookupFails answers a lookup of a repo that
  * exists there with a 502; topicFails refuses every topic edit; gh repo list
  * answers the topics that markRepo or a topic edit set), and
  * git runs for real with github.com rewritten to them. Its ssh reaches a fake
@@ -125,9 +124,8 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * T3 here lists hereLinks as its linked environments, and unlink forgets one, or fails with unlinkFails. T3 on the hub lists hubLinks. ssh never reaches the hosts named unreachable.
  * This machine is signed in to Coder at coderAt, https://coder.example.com unless set. A box answers Coder's build info, and serves the Coder CLI, only at boxReachesCoderAt, this machine's address unless set; coderRedirects makes the build info or the CLI answer with a redirect instead, which its curl follows when told to on the command line or in ~/.curlrc, unless -q comes first or --max-redirs is 0. Its curl refuses any other protocol than HTTPS when told --proto =https. coderCli makes the CLI download answer with another status than 200, with no body, or with a CLI whose version fails. Every shell command on the box runs with boxEnv, and one that dies of a signal exits 255, as ssh does when the remote command dies of one, since it ignores exit-signal. Its Coder sign-in runs in bash -c, as sshd runs it in a bash login shell, which runs the last command in place of itself. Its Coder CLI signs in with CODER_SESSION_TOKEN and CODER_URL from boxEnv, or else the session and url files in ~/.config/coderv2, when they hold a token this machine made and has not removed, and an address it reaches, or personCoderToken at any address, as another Coder user unless boxCoderSameUser. Without them a box is signed in as this machine's user while its box:coder sign-in passes. It waits for ever on a url or session FIFO, so it fails there. The Coder CLI it downloads runs coder login as the real one does: it takes CODER_SESSION_TOKEN as the session only with --use-token-as-session, else it makes a new one, and without the variable the person pastes one; it signs in only at an address the box reaches, with a token the server knows, and writes session, then url, for only their owner to read; like the real one, it keeps the mode of a session file that is there and logs the mode each session file has as it writes the token, which sessionModes returns. With coderLoginKilled, its coder login is killed with SIGKILL as it starts. Its coder config-ssh needs a known token too, fails with coderConfigSshFails, and writes ~/.ssh/config for CODER_URL, or else for the address in the url file, as the coder config-ssh of a signed-in box does. Here, coder tokens create and remove keep the list coderTokens returns; coderTokenRemoveFails makes a removal fail, and coderTokenRemoveHangs makes it write each TERM it gets to removalTerms and stay alive until it is killed. One fake timeout runs here and on the box: it takes only -s KILL, -k and a limit, arms its deadline on this machine's fake clock, and at the deadline signals the command's process group as GNU timeout does. With signInTimesOut, coder login on the box ignores TERM and stays alive with a child that holds the output. stuckSignIn and stuckRemoval wait for the pids of what hangs. With signInConnectionStalls, SSH setup takes 5 seconds of the fake clock, coder login on the box prints a line as it starts, signInAnnounced resolves with the time the SSH call started once that line comes through, and the connection stays open after the sign-in. passTime moves the clock on, fires the deadlines that have passed, waits until each signal is sent and each group it kills has ended, and ends a connection by its process group when the exec's timeoutMs has passed. openConnections counts the connections still open, and stopFakeProcesses kills what is left. hedge peers link on the hub renews the node's link in the list T3 on the hub returns.
  * With node set, every other command on a box runs on a Node.
- * Its gh repo view and git follow renamed, old name to new, as GitHub's rename redirect does, until a repo takes the old name.
  */
-export function fakeMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: { org?: boolean; renamed?: Record<string, string>; createFails?: string; createFailsAfterMaking?: string; topicFails?: boolean; lookupFails?: string; publicRepos?: string[]; scopes?: string; failRun?: boolean; exits?: Partial<Record<SignInName, number>>; connectHere?: boolean; boxFiles?: Record<string, string>; hubDown?: boolean; hubUpdateFails?: string; boxCoderSameUser?: boolean; boxEnv?: Record<string, string>; coderRedirects?: Array<"probe" | "binary">; coderCli?: "non-200" | "empty" | "broken"; claude?: Partial<Record<"claude" | "box:claude", ClaudeSignedIn>>; startedAt?: number; cliPrintsTunnel?: boolean; serverWithoutLinkState?: Array<"box" | "here">; runtimeOrigin?: string; runtimePid?: unknown; serverGone?: boolean; boxConnect?: { authenticated: unknown; linked: unknown }; hereConnect?: { desired?: unknown; authenticated?: unknown; linked?: unknown }; t3Home?: string; devServerUrl?: string; tunnelStartsAfter?: number; hereTunnelStartsAfter?: number; withoutT3?: string[]; hereLinks?: HereLink[]; unreachable?: string[]; unlinkFails?: string; hereStatusFailures?: number; installers?: Record<string, string>; installerEnv?: Record<string, string>; hubLinks?: HereLink[]; boxReachesCoderAt?: string; coderAt?: string; coderTokenRemoveFails?: boolean; coderConfigSshFails?: boolean; coderLoginKilled?: boolean; signInTimesOut?: boolean; signInConnectionStalls?: boolean; coderTokenRemoveHangs?: boolean; node?: Node; codexProbe?: { output: string; loggedIn: boolean; statusError?: string; afterSignIn?: string }; codexConfig?: string; boxCodexAfterSignIn?: string; target?: Target } = {}) {
+export function fakeMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: { org?: boolean; createFails?: string; createFailsAfterMaking?: string; topicFails?: boolean; lookupFails?: string; publicRepos?: string[]; scopes?: string; failRun?: boolean; exits?: Partial<Record<SignInName, number>>; connectHere?: boolean; boxFiles?: Record<string, string>; hubDown?: boolean; hubUpdateFails?: string; boxCoderSameUser?: boolean; boxEnv?: Record<string, string>; coderRedirects?: Array<"probe" | "binary">; coderCli?: "non-200" | "empty" | "broken"; claude?: Partial<Record<"claude" | "box:claude", ClaudeSignedIn>>; startedAt?: number; cliPrintsTunnel?: boolean; serverWithoutLinkState?: Array<"box" | "here">; runtimeOrigin?: string; runtimePid?: unknown; serverGone?: boolean; boxConnect?: { authenticated: unknown; linked: unknown }; hereConnect?: { desired?: unknown; authenticated?: unknown; linked?: unknown }; t3Home?: string; devServerUrl?: string; tunnelStartsAfter?: number; hereTunnelStartsAfter?: number; withoutT3?: string[]; hereLinks?: HereLink[]; unreachable?: string[]; unlinkFails?: string; hereStatusFailures?: number; installers?: Record<string, string>; installerEnv?: Record<string, string>; hubLinks?: HereLink[]; boxReachesCoderAt?: string; coderAt?: string; coderTokenRemoveFails?: boolean; coderConfigSshFails?: boolean; coderLoginKilled?: boolean; signInTimesOut?: boolean; signInConnectionStalls?: boolean; coderTokenRemoveHangs?: boolean; node?: Node; codexProbe?: { output: string; loggedIn: boolean; statusError?: string; afterSignIn?: string }; codexConfig?: string; boxCodexAfterSignIn?: string; target?: Target } = {}) {
   const left: Record<SignInName, number> = { github: 0, claude: 0, chatgpt: 0, coder: 0, "box:github": 0, "box:claude": 0, "box:chatgpt": 0, "box:t3": 0, "box:coder": 0, ...polls };
   const started = new Set<SignInName>();
   const calls: Array<{ command: string[]; cwd?: string; timeoutMs?: number; input?: string }> = [];
@@ -143,17 +141,6 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
   const deadlines = join(home, "deadlines");
   const timeoutBin = fakeTimeout(home, deadlines);
   const tokenNames = new Map<string, string>();
-  const repoView = (command: string[]) => {
-    const named = command[3]!;
-    const actual = existsSync(githubRepo(home, named)) ? named : options.renamed?.[named];
-    if (!actual || !existsSync(githubRepo(home, actual))) return result(false, `GraphQL: Could not resolve to a Repository with the name '${named}'. (repository)`);
-    const repo = { nameWithOwner: actual, visibility: options.publicRepos?.includes(actual) ? "PUBLIC" : "PRIVATE" };
-    const fields = command[command.indexOf("--json") + 1]?.split(",") ?? [];
-    const jq = command.includes("--jq") ? command[command.indexOf("--jq") + 1] : undefined;
-    if (!command.includes("--json")) return result(true, `name:\t${actual}\n`);
-    if (jq) return result(true, `${repo[jq.slice(1) as keyof typeof repo]}\n`);
-    return result(true, `${JSON.stringify(Object.fromEntries(fields.map((field) => [field, repo[field as keyof typeof repo]])))}\n`);
-  };
   const keepTokens = () => (writeFileSync(serverTokens, [...coderTokens].map((token) => `${token}\n`).join("")), writeFileSync(tokenNameList, [...tokenNames.keys()].map((name) => `${name}\n`).join("")));
   keepTokens();
   const hereCoder = hereCoderBin(home, tokenNameList, removedTokens, options.coderTokenRemoveFails ? "fails" : options.coderTokenRemoveHangs ? "hangs" : "removes", { stuck: stuckRemoval, terms: removalTerms });
@@ -444,11 +431,11 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "gh api user --jq .login") return result(true, "nora\n");
       if (line === "gh api --hostname github.com meta --jq .ssh_keys[]") return result(true, `${fakeGitHubHostKeys.join("\n")}\n`);
       if (line === "gh api meta --jq .ssh_keys[]") return result(true, `${enterpriseHostKeys.join("\n")}\n`);
-      if (line.startsWith("gh repo view ") && existsSync(githubRepo(home, command[3]!)) && (command[3]!.split("/")[0] === options.lookupFails || command[3] === options.lookupFails)) return result(false, "HTTP 502: Bad Gateway");
-      if (line.startsWith("gh repo view ")) return repoView(command);
+      if (line.startsWith("gh repo view ") && existsSync(githubRepo(home, command[3]!)) && command[3]!.split("/")[0] === options.lookupFails) return result(false, "HTTP 502: Bad Gateway");
+      if (line.startsWith("gh repo view ")) return existsSync(githubRepo(home, command[3]!)) ? result(true, line.endsWith("--json visibility --jq .visibility") ? `${options.publicRepos?.includes(command[3]!) ? "PUBLIC" : "PRIVATE"}\n` : "") : result(false, "Could not resolve to a Repository");
       if (line.startsWith("gh repo edit ") && options.topicFails) return result(false, "HTTP 403: Resource not accessible by integration");
       if (line.startsWith("gh repo edit ") && command[4] === "--add-topic") return existsSync(githubRepo(home, command[3]!)) ? (markRepo(home, command[3]!, command[5]!), result(true)) : result(false, "Could not resolve to a Repository");
-      if (line.startsWith("gh repo list ")) return result(true, JSON.stringify(ownedRepos(home, command[3]!).map((repo) => ({ nameWithOwner: repo, visibility: options.publicRepos?.includes(repo) ? "PUBLIC" : "PRIVATE", repositoryTopics: repoTopics(home, repo).length ? repoTopics(home, repo).map((name) => ({ name })) : null }))));
+      if (line.startsWith("gh repo list ")) return result(true, JSON.stringify(ownedRepos(home, command[3]!).map((repo) => ({ nameWithOwner: repo, repositoryTopics: repoTopics(home, repo).length ? repoTopics(home, repo).map((name) => ({ name })) : null }))));
       if (line.startsWith("gh repo create ")) {
         const owner = command[3]!.split("/")[0]!;
         if (owner === options.createFails) return result(false, `GraphQL: you cannot create repos in ${owner}`);
@@ -457,7 +444,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
         const made = await realGit(home, ["init", "-q", "--bare", "-b", "main", bare]);
         return owner === options.createFailsAfterMaking ? result(false, "HTTP 502: Bad Gateway") : made;
       }
-      if (command[0] === "git") return realGit(home, command.slice(1), run.cwd, options.renamed);
+      if (command[0] === "git") return realGit(home, command.slice(1), run.cwd);
       return t3(command.map(quote).join(" "), pairingCodes.here, run.input, { name: "here", home, linked: Boolean(options.connectHere), tunnel: tunnels.here, sessions: hereSessions }) ?? result(false, `unexpected ${line}`);
     },
     start(command) {
@@ -762,7 +749,7 @@ export async function hedgeSetup(home: string, args: string[], replies: string[]
   const doctored: string[] = [];
   const apply = async (dir: string, skip: string[] = []) => (applied.push(dir), skipped.push(skip), await onApply(dir), 0);
   const doctor = async (dir: string) => (doctored.push(dir), doctorCode);
-  const code = await main(["setup", ...args], { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, apply, adapters: () => [], setup: { machine: box.machine, clock: box.clock, doctor, env: {}, timeZone: "UTC", ...(fetchSource ? { fetchSource } : {}) } });
+  const code = await main(["setup", ...args], { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, apply, setup: { machine: box.machine, clock: box.clock, doctor, env: {}, timeZone: "UTC", ...(fetchSource ? { fetchSource } : {}) } });
   return { code, prompts: io.prompts, output: io.output(), applied, skipped, doctored };
 }
 
