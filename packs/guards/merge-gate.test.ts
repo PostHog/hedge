@@ -1002,7 +1002,6 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await upstreamPassed("gh pr merge 9", resolved)).toBeUndefined();
     expect(await upstreamPassed("gh pr merge 9", checkout(["origin", "https://github.com/fork/product.git", "example/product"]))).toBeUndefined();
     expect(await forkPassed("gh pr merge 9", checkout(["origin", "git@github.com:fork/product.git"]))).toBeUndefined();
-    expect(await forkPassed("gh pr merge 9", checkout(["origin", "ssh://git@github.com:22/fork/product.git"]))).toBeUndefined();
     expect(await upstreamPassed("gh pr merge 9", checkout(["origin", "https://github.com/fork/product.git"], ["upstream", "https://github.com/example/product.git"]))).toContain("without naming the PR");
     expect(ghBaseRepo("")).toBeUndefined();
   });

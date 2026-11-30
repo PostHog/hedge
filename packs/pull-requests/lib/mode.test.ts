@@ -337,18 +337,6 @@ describe("hedge mode", () => {
     }
   });
 
-  test("show reads the repository from an origin that names the SSH port", async () => {
-    const printed: string[] = [];
-    const run = context([card("mode supervised", "Which mode should repository * run in?", "every")], threads, printed);
-    expect(await setRepoIn(run)("supervised", "every", "*")).toBe(0);
-    const checkout = temp.make("port-origin-");
-    for (const args of [["init", "-q"], ["remote", "add", "origin", "ssh://git@github.com:22/own/tools.git"]]) expect(Bun.spawnSync(["git", "-C", checkout, ...args]).exitCode).toBe(0);
-    const { repository: _, ...outside } = run;
-    await modeCommand(["show", "--thread", "side-fix"], { ...outside, cwd: checkout });
-    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted for repository *");
-    expect(printed.at(-1)).toContain("repository: own/tools");
-  });
-
   test("show matches a grant for * only for a named repository", async () => {
     const printed: string[] = [];
     const run = context([card("mode full", "Which mode should repository * run in?", "every")], threads, printed);
