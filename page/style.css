@@ -71,7 +71,7 @@ mark { color: inherit; background: linear-gradient(transparent 56%, var(--yellow
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: 12px; top: -60px; z-index: 10; background: var(--surface); padding: 8px 12px; border-radius: 8px; border: 2px solid var(--edge); }
 .skip:focus { top: 12px; }
-main:focus { outline: none; }
+main:focus-visible { outline-offset: -3px; }
 .wrap { max-width: 1160px; margin-inline: auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
 .eyebrow { font: 600 0.74rem/1.2 var(--f-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 .lead { font-size: clamp(1.1rem, 1.7vw, 1.3rem); line-height: 1.45; max-width: 34ch; text-wrap: pretty; }

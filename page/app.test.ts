@@ -301,6 +301,52 @@ describe("the start route in a browser", () => {
     expect(seen).toEqual(ways.flatMap(([way]) => addresses.map(([hash, open]) => [way, hash, hash, openOnly(open)])));
   });
 
+  test("the skip link scrolls the start of the content into view and shows the focus cue there", () => {
+    const window = route();
+    const main = window.document.getElementById("main")!;
+    const scrolled: unknown[] = [];
+    main.scrollIntoView = (options?: unknown) => void scrolled.push(options ?? "default");
+    skip(window);
+    const cue = window.getComputedStyle(main);
+    expect([window.document.activeElement?.id, scrolled.length, cue.outlineStyle, cue.outlineWidth]).toEqual(["main", 1, "solid", "3px"]);
+  });
+
+  test("a click with Ctrl, Cmd, Shift or Alt, or the middle button, keeps the browser's own behavior on every step link the page handles", () => {
+    const links: [string, string, string][] = [["", "download", "I already have it"], ["", "download", "Download"], ["#prompt", "download", "Back to this step"], ["#prompt", "prompt", "Watch how Hedge works"]];
+    const modified = [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }];
+    const seen = links.flatMap(([hash, step, label]) =>
+      modified.map((how) => {
+        const window = route(hash);
+        window.addEventListener("click", (event) => event.preventDefault());
+        const control = [...window.document.querySelectorAll(`#${step} a`)].find((item) => item.textContent!.trim() === label)!;
+        control.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, ...how }));
+        arrive(window);
+        return [label, JSON.stringify(how), window.location.hash];
+      }),
+    );
+    expect(seen).toEqual(links.flatMap(([hash, , label]) => modified.map((how) => [label, JSON.stringify(how), hash])));
+  });
+
+  test("a step that opens from a person's action in the page takes focus on its title, and one that opens from the address alone moves no focus", async () => {
+    const focused = (window: Window) => (window.document.activeElement?.matches(".step-title") ? window.document.activeElement.closest("li.step")!.id : "no title");
+    const window = route();
+    expect(focused(window)).toBe("no title");
+    press(window, "download", "I already have it");
+    expect(focused(window)).toBe("prompt");
+    press(window, "prompt", "Copy prompt");
+    await settled(window);
+    expect(focused(window)).toBe("how-it-works");
+    press(window, "prompt", "Back to this step");
+    expect(focused(window)).toBe("prompt");
+    (window.document.activeElement as unknown as HTMLElement).blur();
+    window.history.back();
+    arrive(window);
+    window.history.forward();
+    arrive(window);
+    expect([window.location.hash, focused(window)]).toEqual(["#prompt", "no title"]);
+    expect(focused(route("#how-it-works"))).toBe("no title");
+  });
+
   test("a step title keeps its own size inside the band", () => {
     const window = route();
     const style = window.getComputedStyle(window.document.querySelector("#download .step-title")!);

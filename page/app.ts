@@ -4,6 +4,7 @@ import { promptHtml, t3Link } from "./prompt.ts";
 
 const selectionKey = "hedge-packs";
 let stepVisits = 0;
+let movedByPage: string | undefined;
 const dataNode = document.getElementById("hedge-data");
 const data: PromptData | undefined = dataNode ? JSON.parse(dataNode.textContent!) : undefined;
 
@@ -60,6 +61,11 @@ function picker(form: HTMLFormElement, data: PromptData) {
   show();
 }
 
+function moveToStep(id: string) {
+  movedByPage = `#${id}`;
+  location.hash = id;
+}
+
 const addressedStep = () => [...document.querySelectorAll<HTMLElement>("li.step")].find((step) => `#${step.id}` === location.hash) ?? document.querySelector<HTMLElement>("li.step");
 
 function copyButtons() {
@@ -71,7 +77,7 @@ function copyButtons() {
     try {
       await navigator.clipboard.writeText(document.getElementById(button.dataset.copy!)!.textContent!);
       button.textContent = "Copied";
-      if (button.dataset.next && visit === stepVisits && addressedStep() === button.closest("li.step")) location.hash = button.dataset.next;
+      if (button.dataset.next && visit === stepVisits && addressedStep() === button.closest("li.step")) moveToStep(button.dataset.next);
     } catch {
       button.textContent = "Select the text and copy it";
     }
@@ -105,13 +111,21 @@ function startSteps(list: HTMLElement) {
   };
   list.addEventListener("click", (event) => {
     const control = (event.target as Element).closest<HTMLElement>('[data-next]:not([data-copy]), a[href^="#"]');
-    if (control) location.hash = control.dataset.next ?? control.getAttribute("href")!.slice(1);
+    const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
+    if (control && plain) moveToStep(control.dataset.next ?? control.getAttribute("href")!.slice(1));
   });
   document.querySelector(".skip")?.addEventListener("click", (event) => {
     event.preventDefault();
-    document.getElementById("main")!.focus();
+    const main = document.getElementById("main")!;
+    main.scrollIntoView({ block: "start" });
+    main.focus({ preventScroll: true });
   });
-  window.addEventListener("hashchange", () => show().scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
+  window.addEventListener("hashchange", () => {
+    const step = show();
+    step.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (location.hash === movedByPage) step.querySelector<HTMLElement>(".step-title")!.focus({ preventScroll: true });
+    movedByPage = undefined;
+  });
   list.classList.add("stepped");
   show();
 }
