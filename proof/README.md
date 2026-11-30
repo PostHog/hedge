@@ -140,10 +140,16 @@ manages that home as the account's own.
 6. It checks that each LaunchAgent Hedge wrote is loaded in `gui/<uid>`,
    that a fresh `/bin/zsh -lc` without the installer's `PATH` runs
    `~/.local/bin/hedge`, and that launchd runs one Hedge job on
-   `launchctl kickstart` and the job writes its log, the marker. Each
-   `launchctl print` of the job must succeed, the run count must grow, the
-   state must be `not running`, and the run must end with exit 0, or with exit 1 and the job's "no profile
-   on this machine" line in the marker. A signal or any other exit fails.
+   `launchctl kickstart` and the job writes its log, the marker. The exit
+   code and the "no profile on this machine" line must come from one run,
+   the run that started after the read before the kickstart. So that read
+   must succeed and show a run count and the state `not running`; the
+   check waits for that state. The proof empties the marker before the
+   kickstart and fails when it cannot. A failed read after the kickstart is
+   tried again, and the read that ends the wait must succeed, show the state
+   `not running`, and show a larger run count. The run passes with exit 0,
+   or with exit 1 when the count grew by exactly one and the marker holds
+   the "no profile on this machine" line. A signal or any other exit fails.
    `proof/launchd-run.sh` holds this check, and
    `src/proof-launchd-run.test.ts` tests it with a stubbed `launchctl`.
    Then it runs that job's launcher with the proof's home, which must exit
