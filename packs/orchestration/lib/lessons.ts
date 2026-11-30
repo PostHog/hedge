@@ -9,7 +9,7 @@ import {
 
 export type LessonsIo = MapIo & { home: string; host: string; rolloutLog(): string; warn(line: string): void };
 export type PullRequest = { repo: string; pr: number };
-export type PrReview = { pr: string; rounds: number; escalations: string[]; misses: string[] };
+export type PrReview = { pr: string; rounds: number; misses: string[] };
 export type Signals = { review(pr: PullRequest): PrReview; rollouts(pr: PullRequest): string[]; sources: string[] };
 
 export const rolloutLogSetting = "orchestration.rolloutLog";
@@ -100,10 +100,9 @@ function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
   if (!pullRequests.length) return ["No stack PRs in the lane records of the map's tickets or on its Stacks board."];
   const unreviewed = pullRequests.filter((pr) => !signals.review(pr).rounds);
   const lines = pullRequests.flatMap((pr) => {
-    const { rounds, escalations, misses } = signals.review(pr);
+    const { rounds, misses } = signals.review(pr);
     const parts = [
       ...rounds > 2 ? [`${rounds} review rounds`] : [],
-      ...escalations.map((reason) => `arbiter escalated: ${reason}`),
       ...misses.map((finding) => `missed by review: ${finding}`),
       ...signals.rollouts(pr),
     ];
@@ -111,7 +110,7 @@ function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
   });
   return [
     `PR signals from ${signals.sources.join(" and ")}:`,
-    ...lines.length || unreviewed.length === pullRequests.length ? lines : ["- none: no stack PR took more than two review rounds or had an escalation, a miss, a hold, or a rollback."],
+    ...lines.length || unreviewed.length === pullRequests.length ? lines : ["- none: no stack PR took more than two review rounds or had a miss, a hold, or a rollback."],
     ...unreviewed.length ? [`- No proof ledger on this machine has ${unreviewed.map(key).join(", ")}.`] : [],
   ];
 }
@@ -122,12 +121,8 @@ export function localReview(home: string, pullRequests: PullRequest[], warn: War
   return pullRequests.map(({ repo, pr }) => {
     const reviews = join(ledgerRoot(home), repo, String(pr), "reviews");
     const finished = existsSync(reviews) ? readdirSync(reviews).filter((name) => existsSync(join(reviews, name, "findings.md"))) : [];
-    const escalations = finished.flatMap((name) => {
-      const round = jsonFile<{ arbiter?: { verdict: string; reason: string } }>(join(reviews, name, "round.json"));
-      return round?.arbiter?.verdict === "escalate" ? [`review ${name}: ${round.arbiter.reason}`] : [];
-    });
     return {
-      pr: key({ repo, pr }), rounds: finished.filter((name) => /^\d+$/.test(name)).length, escalations,
+      pr: key({ repo, pr }), rounds: finished.filter((name) => /^\d+$/.test(name)).length,
       misses: misses.filter((miss) => miss.repo === repo && miss.pr === pr).map((miss) => `${miss.finding} (${miss.source})`),
     };
   });
@@ -171,10 +166,6 @@ function matches<T>(value: unknown, shape: Shape<T>): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return Object.entries<(field: unknown) => boolean>(shape).every(([field, check]) => check(record[field]));
-}
-
-function jsonFile<T>(path: string): T | undefined {
-  try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return undefined; }
 }
 
 export function expandHome(path: string, home: string): string {

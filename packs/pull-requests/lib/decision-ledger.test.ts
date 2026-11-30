@@ -536,7 +536,6 @@ test("while the hub is down, a round at an older commit whose decision is not re
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "drops appends");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   pr.choose("Run one more round");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).rejects.toThrow("Not recorded");
   const stranded = readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8");
@@ -804,11 +803,11 @@ test("the end-of-run report prints its six sections in order: still yours, narro
     "| example/product#43 | none owed (docs only) | none | none | none yet |",
   ]);
   expect(section("### Review and skipped proofs")).toEqual([
-    "| PR | Review rounds | Production lines | Sanity pass | Skipped proofs |",
-    "| --- | --- | --- | --- | --- |",
-    `| example/product#41 | 1 round | 1 → 1 (×1.0) | not run | prod-shape: No production read access (👤 the user ${users}); shadow-diff: No old output to diff (not accepted) |`,
-    "| example/product#42 | 1 round | 1 → 1 (×1.0) | not run | prod-shape: No sandbox (not accepted); cross-version: No older client to run (not accepted) |",
-    "| example/product#43 | 1 round | 1 → 1 (×1.0) | not run | none |",
+    "| PR | Review rounds | Production lines | Skipped proofs |",
+    "| --- | --- | --- | --- |",
+    `| example/product#41 | 1 round | 1 → 1 (×1.0) | prod-shape: No production read access (👤 the user ${users}); shadow-diff: No old output to diff (not accepted) |`,
+    "| example/product#42 | 1 round | 1 → 1 (×1.0) | prod-shape: No sandbox (not accepted); cross-version: No older client to run (not accepted) |",
+    "| example/product#43 | 1 round | 1 → 1 (×1.0) | none |",
   ]);
   expect(section("### Side fixes started")).toEqual([`- Fix the flaky clock test on the side? Yes, in its own thread: t3-thread://side-fix [${side}]`]);
 
