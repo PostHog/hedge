@@ -299,8 +299,10 @@ describe("the agent setup guide", () => {
     expect(blocksIn(guide()).join("\n")).not.toContain("coder templates pull");
   });
 
-  type Evaluated = { name: string; form_type?: string; styling?: object }[] | "fails";
-  type TemplateCase = { parameters: Record<string, unknown>[]; evaluated?: Evaluated };
+  type Evaluated = Record<string, unknown>[] | "fails";
+  type TemplateCase = { parameters: Record<string, unknown>[]; evaluated?: Evaluated; diagnostics?: object[] };
+
+  const evaluatedAs = (parameter: Record<string, unknown>, changes: Record<string, unknown> = {}) => ({ name: parameter.name, form_type: parameter.form_type ?? "input", styling: {}, diagnostics: [], default_value: { value: parameter.default_value, valid: true }, ...changes });
 
   async function templateParameters(cases: TemplateCase[]) {
     const token = ["fixture", "session", "token"].join("-");
@@ -315,10 +317,12 @@ describe("the agent setup guide", () => {
         if (!route || !found) return new Response("", { status: 404 });
         if (route[2] === "rich-parameters") return request.method === "GET" ? Response.json(found.parameters) : new Response("", { status: 405 });
         const body = request.method === "POST" ? await request.json() as { id?: unknown; owner_id?: unknown; inputs?: unknown } : {};
-        if (body.owner_id !== owner || typeof body.id !== "number" || typeof body.inputs !== "object") return new Response("", { status: 400 });
+        const inputs = body.inputs;
+        const stringMap = typeof inputs === "object" && inputs !== null && !Array.isArray(inputs) && Object.values(inputs).every((value) => typeof value === "string");
+        if (body.owner_id !== owner || !Number.isInteger(body.id) || !stringMap) return new Response("", { status: 400 });
         if (found.evaluated === "fails") return new Response("", { status: 500 });
-        const parameters = found.evaluated ?? found.parameters.map((parameter) => ({ name: parameter.name, form_type: parameter.form_type ?? "input", styling: {} }));
-        return Response.json({ id: body.id, diagnostics: [], parameters });
+        const parameters = found.evaluated ?? found.parameters.map((parameter) => evaluatedAs(parameter));
+        return Response.json({ id: body.id, diagnostics: found.diagnostics ?? [], parameters });
       },
     });
     try {
@@ -335,9 +339,10 @@ describe("the agent setup guide", () => {
     }
   }
 
-  test("prints the free-text defaults of the parameters named exactly git_name and git_email, whose text says author, only when Coder shows them unmasked, and keeps every near name, masked field, and other secret word hidden", async () => {
-    const name = "default";
-    const email = ["default", "example.com"].join("@");
+  test("prints the person's own defaults of the parameters named exactly git_name and git_email, whose text says author, from Coder's evaluation only when it shows them unmasked, and keeps every near name, masked field, and other secret word hidden", async () => {
+    const placeholder = "default";
+    const name = ["Hedge", "Fixture"].join(" ");
+    const email = ["hedge.fixture", "example.com"].join("@");
     const hidden = ["hidden", "fixture", "default"].join("-");
     const option = ["hidden", "fixture", "option"].join("-");
     const pin = String(Date.now() % 9000 + 1000);
@@ -345,7 +350,7 @@ describe("the agent setup guide", () => {
     const identity = (field: "name" | "email", changes: Record<string, unknown> = {}) => ({ name: `git_${field}`, display_name: `Git ${field}`, description: authorText(field), type: "string", form_type: "input", mutable: true, default_value: hidden, ...changes });
     const asSecret = (parameter: Record<string, unknown>) => `${parameter.display_name ? `${parameter.name} (${parameter.display_name})` : parameter.name}: ${parameter.type}${parameter.mutable ? ", mutable" : ""}, secret, default hidden`;
 
-    const allowed = [identity("name", { default_value: name }), identity("email", { display_name: "Git author email", description_plaintext: "Co-authors' AUTHOR email.", default_value: email })];
+    const allowed = [identity("name", { default_value: placeholder }), identity("email", { display_name: "Git author email", description_plaintext: "Co-authors' AUTHOR email.", default_value: [placeholder, "example.com"].join("@") })];
     const nearNames = [
       { name: "author_pin", type: "number", default_value: pin },
       { name: "author_role", type: "string", default_value: hidden, options: [{ value: hidden }, { value: option }] },
@@ -362,16 +367,21 @@ describe("the agent setup guide", () => {
       { parameters: [identity("name", { type: "number", default_value: pin })] },
       { parameters: [identity("name", { options: [{ value: hidden }, { value: option }] })] },
       { parameters: [identity("name", { form_type: "password" })] },
-      { parameters: [identity("name")], evaluated: [{ name: "git_name", form_type: "input", styling: { mask_input: true } }] },
-      { parameters: [identity("email")], evaluated: [{ name: "git_email", form_type: "password", styling: {} }] },
-      { parameters: [identity("email")], evaluated: [{ name: "git_email", form_type: "input" }] },
+      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { styling: { mask_input: true } })] },
+      { parameters: [identity("email")], evaluated: [evaluatedAs(identity("email"), { form_type: "password" })] },
+      { parameters: [identity("email")], evaluated: [evaluatedAs(identity("email"), { styling: undefined })] },
+      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { default_value: { value: `${name}\r${hidden}`, valid: true } })] },
+      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { default_value: { value: hidden, valid: false } })] },
+      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name"), { diagnostics: [{ severity: "warning", summary: "Classic parameters" }] })] },
+      { parameters: [identity("name")], diagnostics: [{ severity: "warning", summary: "Dynamic parameters are unavailable" }] },
+      { parameters: [identity("name")], evaluated: [evaluatedAs(identity("name")), evaluatedAs(identity("name"), { styling: { mask_input: true } })] },
       { parameters: [identity("name")], evaluated: [] },
       { parameters: [identity("name")], evaluated: "fails" },
       { parameters: [identity("name", { default_value: `${name}\r${hidden}` })] },
       { parameters: [identity("email", { default_value: `${email}\u001b[2K${hidden}` })] },
     ];
 
-    const [shown, near, ...bypassed] = await templateParameters([{ parameters: allowed }, { parameters: nearNames }, ...exactNameBypasses]);
+    const [shown, near, ...bypassed] = await templateParameters([{ parameters: allowed, evaluated: [evaluatedAs(allowed[0]!, { default_value: { value: name, valid: true } }), evaluatedAs(allowed[1]!, { default_value: { value: email, valid: true } })] }, { parameters: nearNames }, ...exactNameBypasses]);
     expect(shown).toEqual([`git_name (Git name): string, mutable, default ${name}`, `git_email (Git author email): string, mutable, default ${email}`]);
     expect(near).toEqual(nearNames.map(asSecret));
     expect(bypassed).toEqual(exactNameBypasses.map((bypass) => [asSecret(bypass.parameters[0]!)]));

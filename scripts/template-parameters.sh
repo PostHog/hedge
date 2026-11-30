@@ -28,7 +28,7 @@ evaluation=$(printf '%s' "$me" | json 'my $me = decode_json(join "", <STDIN>); $
 
 token() { if [ -n "${CODER_SESSION_TOKEN:-}" ]; then printf '%s\n' "$CODER_SESSION_TOKEN"; else coder login token; fi; }
 parameters=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS -H @- "$url/api/v2/templateversions/$version/rich-parameters") || { echo "Coder did not return the parameters of $template." >&2; exit 1; }
-evaluated=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS -H @- -H 'Content-Type: application/json' --data-binary "$evaluation" "$url/api/v2/templateversions/$version/dynamic-parameters/evaluate" 2>/dev/null) || evaluated=""
+evaluated=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS --max-time 20 -H @- -H 'Content-Type: application/json' --data-binary "$evaluation" "$url/api/v2/templateversions/$version/dynamic-parameters/evaluate" 2>/dev/null) || evaluated=""
 
 printf '%s\n%s' "$parameters" "$evaluated" | json '
   my $secret = qr/token|secret|passw|credential|api[_ -]?key|private[_ -]?key|\bkey\b|auth|cookie|session|\bpat\b/i;
@@ -37,12 +37,14 @@ printf '%s\n%s' "$parameters" "$evaluated" | json '
   $reader->incr_parse(join "", <STDIN>);
   my $parameters = $reader->incr_parse // die "Coder returned no parameters.\n";
   my $evaluated = eval { decode_json($reader->incr_text) };
-  my (%listed, %masked);
-  for my $shown (ref $evaluated eq "HASH" && ref $evaluated->{parameters} eq "ARRAY" ? @{ $evaluated->{parameters} } : ()) {
+  my $clean = sub { ref $_[0] eq "ARRAY" && !@{ $_[0] } };
+  my (%plain_default, %masked);
+  for my $shown (ref $evaluated eq "HASH" && $clean->($evaluated->{diagnostics}) && ref $evaluated->{parameters} eq "ARRAY" ? @{ $evaluated->{parameters} } : ()) {
     next unless ref $shown eq "HASH";
     my $name = $shown->{name} // "";
-    $listed{$name} = 1;
-    $masked{$name} = 1 if ref $shown->{styling} ne "HASH" || $shown->{styling}{mask_input} || ($shown->{form_type} // "") eq "password";
+    my $shown_default = $shown->{default_value};
+    $masked{$name} = 1 if exists $plain_default{$name} || ref $shown->{styling} ne "HASH" || $shown->{styling}{mask_input} || ($shown->{form_type} // "") eq "password" || !$clean->($shown->{diagnostics}) || ref $shown_default ne "HASH" || !$shown_default->{valid};
+    $plain_default{$name} = ref $shown_default eq "HASH" ? $shown_default->{value} // "" : "";
   }
   for my $parameter (@$parameters) {
     my $words = join " ", map { $_ // "" } @{$parameter}{qw(name display_name description description_plaintext)};
@@ -50,7 +52,8 @@ printf '%s\n%s' "$parameters" "$evaluated" | json '
     my @options = map { $_->{value} } @{ $parameter->{options} // [] };
     my $name = $parameter->{name} // "";
     my $default = $parameter->{default_value} // "";
-    my $identity = $git_identity{$name} && $listed{$name} && !$masked{$name} && $type eq "string" && !@options && $default !~ /\p{C}/;
+    my $identity = $git_identity{$name} && exists $plain_default{$name} && !$masked{$name} && $type eq "string" && !@options && $plain_default{$name} !~ /\p{C}/;
+    $default = $plain_default{$name} if $identity;
     $words =~ s/\bauthors?\b//gi if $identity;
     my @facts = ($type);
     push @facts, "mutable" if $parameter->{mutable};

@@ -306,7 +306,8 @@ says what to do with a template parameter that holds one.
    or another credential. The one exception is a free-text parameter named
    exactly `git_name` or `git_email` that Coder does not mask: the word
    "author" in its text does not make it a secret, and the script prints
-   its default.
+   the default that Coder's create form fills in for this person, mostly
+   their own name and email. The email is a private value.
 
    When the script fails, open the template's page in the Coder web app,
    `<coder address>/templates/<template>`, and ask the person to read you
