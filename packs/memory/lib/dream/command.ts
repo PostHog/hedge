@@ -196,7 +196,8 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
   }
   const root = positional(rest) ? memoryRootIn(checkout, settingsOf(io.env)["memory.subtree"]) : checkout;
   const usagePath = join(state, "usage.json");
-  const problems = budget(root, existsSync(usagePath) ? JSON.parse(readFileSync(usagePath, "utf8")) : {}, io.now(), homeCheckouts(io.home));
+  const reads = existsSync(usagePath) ? JSON.parse(readFileSync(usagePath, "utf8")) : {};
+  const problems = budget(root, { usage: reads, now: io.now(), checkouts: homeCheckouts(io.home), engine: io.env.HEDGE_ENGINE_DIR });
   if (rest.includes("--json")) io.print(JSON.stringify(problems, null, 2));
   else io.print(problems.length ? problems.map((item) => `${item.file}: ${item.problem}`).join("\n") : "Memory is within budget.");
   return problems.length ? 1 : 0;

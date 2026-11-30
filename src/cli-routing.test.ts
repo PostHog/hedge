@@ -218,6 +218,15 @@ describe("hedge routing", () => {
     expect(lines).not.toContain("To do: Greet with the chosen profile.");
   });
 
+  test("leaves hedge explain with a topic other than packs to an enabled pack's explain command", async () => {
+    const home = temp.make("home-");
+    const engine = engineWithCommands();
+    writeFileSync(join(engine, "packs/tools/commands/explain.ts"), `await Bun.write(Bun.env.HOME + "/explain.txt", Bun.argv.slice(2).join(" "));\n`);
+    expect((await hedge(["apply", "--profile", profileDir(["tools"])], home, engine)).code).toBe(0);
+    expect((await hedge(["explain", "status", "x"], home, engine)).code).toBe(0);
+    expect(readFileSync(join(home, "explain.txt"), "utf8")).toBe("status x");
+  });
+
   test("reports a command that two enabled packs ship", async () => {
     const home = temp.make("home-");
     const result = await hedge(["apply", "--profile", profileDir(["tools", "rival"])], home, engineWithCommands());

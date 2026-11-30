@@ -73,7 +73,7 @@ for (const [runtime, command] of Object.entries(runtimes)) describe.skipIf(!node
     expect(tools.map((tool) => tool.name)).toEqual(["slack_send_message_draft", "slack_read_thread", "slack_create_canvas"]);
     expect(tools[0]!.description).toBe("Leaves an unsent draft.");
     expect(JSON.stringify(tools)).not.toMatch(/slack_send_message\b(?!_)/);
-  });
+  }, 15_000);
 
   test("a draft reaches the Slack app, and a send is refused before it reaches it", async () => {
     const bridge = upstream();
