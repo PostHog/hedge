@@ -65,8 +65,9 @@ const usage = { seven_day: { utilization: 20, resets_at: "2099-01-01T00:00:00Z" 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input));
   if (url.origin !== "http://127.0.0.1:8317") return real(input, init);
-  appendFileSync(${JSON.stringify(log)}, \`\${init?.method ?? "GET"} \${url.pathname}\\n\`);
   const path = url.pathname.replace("/v0/management/", "");
+  const forwarded = path === "api-call" ? \` \${JSON.parse(String(init?.body)).method}\` : "";
+  appendFileSync(${JSON.stringify(log)}, \`\${init?.method ?? "GET"} \${url.pathname}\${forwarded}\\n\`);
   if (path === "routing/strategy") return Response.json({ strategy: "fill-first" });
   if (path === "auth-files") return Response.json({ files: [{ name: "a.json", provider: "claude", auth_index: "1", priority: 1 }] });
   if (path === "api-call") return Response.json({ status_code: 200, body: JSON.stringify(usage) });
@@ -107,7 +108,8 @@ test("through hedge, cli-proxy usage on the hub prints each subscription and onl
   expect([run.code, run.stderr]).toEqual([0, ""]);
   expect(run.stdout).toContain("this command changes nothing on the proxy.\n");
   expect(run.stdout).toMatch(/Claude subscription 1: priority 1, 7d 20% resets in \d+d \d+h, 5h unknown\n/);
-  expect(proxy.calls().split("\n").filter(Boolean).every((line) => line.startsWith("GET ") || line === "POST /v0/management/api-call")).toBe(true);
+  expect(proxy.calls().split("\n").filter(Boolean).every((line) => line.startsWith("GET ") || line === "POST /v0/management/api-call GET")).toBe(true);
+  expect(proxy.calls()).toContain("POST /v0/management/api-call GET\n");
   expect(listing(join(home, ".local/share/hedge-cli-proxy"))).toEqual(before);
 });
 
