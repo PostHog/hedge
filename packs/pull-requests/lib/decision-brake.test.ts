@@ -34,7 +34,7 @@ test("lift hears only a lift or a yes to a question that asks to lift that class
 
   pr.choose("No, keep the brake", liftQuestion("design"));
   await expect(lift(pr, "design", "2026-10-21", "No, keep the brake")).rejects.toThrow(`The user chose "No, keep the brake", which does not lift the design brake. It stays on`);
-  pr.choose("Yes, go on", "Run one more review round? example/product#42: the arbiter escalates.");
+  pr.choose("Yes, go on", "Run one more review round? example/product#42: the review budget is spent.");
   await expect(lift(pr, "design", "2026-10-21", "Yes, go on")).rejects.toThrow("The question the user answered does not ask to lift the design brake. The question: Run one more review round?");
   pr.choose("Yes, lift it", liftQuestion("status"));
   await expect(lift(pr, "design", "2026-10-21", "Yes, lift it")).rejects.toThrow("does not ask to lift the design brake");

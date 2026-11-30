@@ -140,9 +140,9 @@ describe("hedge packs", () => {
     const dir = join(home, "profile");
     writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...JSON.parse(await spawnGit(dir, "show", "HEAD:hedge.json")), workflows: { "team-dangerous": false } }, null, 2) + "\n");
     await spawnGit(dir, "commit", "-q", "-am", "Turn off a team workflow");
-    const result = await hedge(home, ["packs", "--add", "communication", "--set", "pull-requests.freeReviews=3"]);
+    const result = await hedge(home, ["packs", "--add", "communication", "--set", "pull-requests.reviewCeiling=3"]);
     expect(result.code).toBe(0);
-    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "communication"], workflows: { "team-dangerous": false }, settings: { "pull-requests.freeReviews": 3 } });
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "communication"], workflows: { "team-dangerous": false }, settings: { "pull-requests.reviewCeiling": 3 } });
   });
 
   test("refuses to leave a pack without a pack it needs", async () => {
@@ -361,7 +361,7 @@ describe("hedge settings and hedge set", () => {
     const { home } = await machineWithProfile({ "pull-requests.panelSlots": 4 });
     const result = await hedge(home, ["settings"]);
     expect(result.code).toBe(0);
-    expect(result.output).toContain("  pull-requests.freeReviews = 2 (default)");
+    expect(result.output).toContain("  pull-requests.reviewCeiling = 3 (default)");
     expect(result.output).toContain("  pull-requests.panelSlots = 4");
     expect(result.output).toContain("  pull-requests.mergeCommand = not set");
     expect(result.output).not.toContain("memory.repo");
@@ -395,21 +395,21 @@ describe("hedge settings and hedge set", () => {
 
   test("checks each value against its type, then pushes and applies it", async () => {
     const { home, pushed } = await machineWithProfile();
-    const result = await hedge(home, ["set", "pull-requests.freeReviews=4", "--set", "memory.repo=me/notes"]);
+    const result = await hedge(home, ["set", "pull-requests.reviewCeiling=4", "--set", "memory.repo=me/notes"]);
     expect(result.code).toBe(0);
-    expect((await pushed()).settings).toEqual({ "pull-requests.freeReviews": 4, "memory.repo": "me/notes" });
-    expect(result.output).toContain("✓ Saved pull-requests.freeReviews, memory.repo in your profile and pushed it.");
+    expect((await pushed()).settings).toEqual({ "pull-requests.reviewCeiling": 4, "memory.repo": "me/notes" });
+    expect(result.output).toContain("✓ Saved pull-requests.reviewCeiling, memory.repo in your profile and pushed it.");
     expect(result.output).toContain("The memory pack is off, so its setting waits until you turn it on with hedge packs --add memory.");
 
     for (const [arg, message] of [
-      ["pull-requests.freeReviews=many", "hedge set: pull-requests.freeReviews takes a number"],
+      ["pull-requests.reviewCeiling=many", "hedge set: pull-requests.reviewCeiling takes a number"],
       ["nope.key=1", "hedge set: nope.key: no pack has this setting."],
-      ["freeReviews", "hedge set: freeReviews: write it as pack.key=value"],
+      ["reviewCeiling", "hedge set: reviewCeiling: write it as pack.key=value"],
     ]) {
       const refused = await hedge(home, ["set", arg!]);
       expect(refused.code).toBe(2);
       expect(refused.output).toStartWith(message!);
     }
-    expect((await pushed()).settings).toEqual({ "pull-requests.freeReviews": 4, "memory.repo": "me/notes" });
+    expect((await pushed()).settings).toEqual({ "pull-requests.reviewCeiling": 4, "memory.repo": "me/notes" });
   });
 });
