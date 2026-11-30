@@ -95,10 +95,14 @@ describe("hedge explain packs", () => {
     expect(output.split("\n").filter((line) => line.length > 50).map((line) => line.trim())).toEqual([`${profile},`, profile]);
   });
 
-  test("each picked pack shows once under its own name, and base shows only as the line every Hedge gets", async () => {
-    const { code, output } = await explain(["base", "memory", "memory", "context-library", "recovery", "--profile", "ada/ada-hedge"]);
-    expect(code).toBe(0);
-    expect(output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""))).toEqual(["Memory", "Hub"]);
+  test("each picked pack shows once under its own name, and base or an old name alone shows no pack", async () => {
+    const shown = async (...picks: string[]) => {
+      const { code, output } = await explain([...picks, "--profile", "ada/ada-hedge"]);
+      expect(code).toBe(0);
+      return output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""));
+    };
+    expect(await shown("base", "memory", "memory", "context-library", "recovery", "hub")).toEqual(["Memory", "Hub"]);
+    expect(await shown("recovery", "context-library")).toEqual([]);
   });
 
   test("a setup with only base still explains the profile", async () => {
@@ -124,5 +128,6 @@ describe("hedge explain packs", () => {
     expect(unknown.output).not.toMatch(/\bbase\b/);
     expect(await explain(["orchestration"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
     expect(await explain(["orchestration", "--profile", "--card", "--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
+    expect(await explain(["orchestration", "--profile", "ada/.."])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
   });
 });

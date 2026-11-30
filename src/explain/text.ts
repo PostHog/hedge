@@ -2,17 +2,21 @@ import { eyebrow, headline, phraseParts, type Explainer } from "./explainer.ts";
 
 const textWidth = 50;
 
-const keepTogether = "\uE000";
-
 const plain = (text: string) => text.split(/\s+/).filter(Boolean);
 
-const phrase = (text: string) =>
-  phraseParts(text)
-    .map((part) => (part.code ? part.text.replaceAll(" ", keepTogether) : part.text))
-    .join("")
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => word.replaceAll(keepTogether, " "));
+function phrase(text: string) {
+  const words: string[] = [];
+  let joined = false;
+  for (const part of phraseParts(text)) {
+    const pieces = part.code ? [part.text] : part.text.split(/\s+/);
+    pieces.forEach((piece, index) => {
+      if (joined && index === 0 && words.length) words[words.length - 1] += piece;
+      else words.push(piece);
+    });
+    joined = part.code || !/\s$/.test(part.text);
+  }
+  return words.filter(Boolean);
+}
 
 function wrap(words: string[], first = "", rest = first) {
   const lines: string[] = [];
