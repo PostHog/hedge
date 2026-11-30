@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { basename, join, posix, relative, resolve } from "node:path";
 
 export const memoryLimits = {
@@ -76,23 +76,31 @@ function indexProblems(index: string, text: string): Problem[] {
   ];
 }
 
-function entryInside(root: string, path: string) {
+type Lookup = (root: string, path: string) => Stats | undefined;
+
+const entryAt: Lookup = (root, path) => statSync(join(root, path), { throwIfNoEntry: false });
+
+const entryInside: Lookup = (root, path) => {
+  const top = realpathSync(root);
+  const real = realpathSync(join(root, path));
+  return real === top || real.startsWith(`${top}/`) ? statSync(real) : undefined;
+};
+
+function lookup(find: Lookup, root: string, path: string) {
   try {
-    const top = realpathSync(root);
-    const real = realpathSync(join(root, path));
-    return real === top || real.startsWith(`${top}/`) ? statSync(real) : undefined;
+    return find(root, path);
   } catch {
     return undefined;
   }
 }
 
-function checkPaths(paths: string[], checkout: string, anchorDepth: number, owner: string, under = ""): string[] {
+function checkPaths(paths: string[], checkout: string, anchorDepth: number, owner: string, find: Lookup, under = ""): string[] {
   return paths.flatMap((path) => {
     const plain = posix.normalize(path);
     const anchor = plain.split("/").filter(Boolean).slice(0, anchorDepth);
-    if (!plain.startsWith(under) || plain.startsWith("../") || anchor.length < anchorDepth || !entryInside(checkout, anchor.join("/"))?.isDirectory()) return [];
+    if (!plain.startsWith(under) || plain.startsWith("../") || anchor.length < anchorDepth || !lookup(find, checkout, anchor.join("/"))?.isDirectory()) return [];
     if (path !== plain && path !== `./${plain}`) return [`names \`${path}\`, which is not a plain path; write the path it means without \`.\`, \`..\` or \`//\`, then run the budget again`];
-    const found = entryInside(checkout, plain);
+    const found = lookup(find, checkout, plain);
     return found && (found.isDirectory() || !plain.endsWith("/")) ? [] : [`names \`${path}\`, which ${owner} lacks; check it, then fix or delete the memory`];
   });
 }
@@ -100,9 +108,9 @@ function checkPaths(paths: string[], checkout: string, anchorDepth: number, owne
 function pathProblems(file: string, text: string, { checkouts, engine }: BudgetContext): string[] {
   const repo = /^projects\/([^/]+)\//.exec(file)?.[1];
   const checkout = repo ? checkouts(repo) : undefined;
-  if (checkout) return checkPaths(namedPaths(text), checkout, 1, `the hub's ${repo} checkout`);
+  if (checkout) return checkPaths(namedPaths(text), checkout, 1, `the hub's ${repo} checkout`, entryAt);
   if (repo || !engine) return [];
-  return checkPaths(packPaths(text), engine, 2, "the installed engine", "packs/");
+  return checkPaths(packPaths(text), engine, 2, "the installed engine", entryInside, "packs/");
 }
 
 function noteProblems(file: string, text: string, names: Set<string>, context: BudgetContext): string[] {
