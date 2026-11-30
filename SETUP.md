@@ -1048,11 +1048,10 @@ Hedge on cloud boxes, where agents keep working while the Mac sleeps. Say so
 in one line when you show it, as "While something runs" says.
 
 When they picked Packs, the pack explainers come next in the same queue,
-after the explainers above: for each pack the person picked, or on a Mac
-where Hedge is set up, each pack of its profile that `hedge packs` lists as
-on, in the order of the step 6 table, the section "What this pack does for
-you" at the end of its setup note, as it is written, under the pack's name.
-Give the ones left when the waits end before Mac 5, like the rest.
+after the explainers above: for each pack the person picked, in the order of
+the step 6 table, the section "What this pack does for you" at the end of
+its setup note, as it is written, under the pack's name. Give the ones left
+when the waits end before Mac 5, like the rest.
 
 #### Hedge: the setup around your agents
 

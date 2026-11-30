@@ -60,8 +60,7 @@ Leave them off on a first setup.
 
 ## What this pack does for you
 
-Guards are hooks. With the shell guards on, as the pack starts, they check
-each shell command an agent runs. A risky one gets a refusal, such as code
-piped from the network into a shell, or a push to `main`. The refusal names
-you, so the agent stops and asks you. A risky command gets it also when a
-prompt injection slips it in.
+Guards are hooks. They check each shell command an agent runs. A risky one
+gets a refusal, such as code piped from the network into a shell, or a push
+to `main`. The refusal names you, so the agent stops and asks you. A
+risky command gets it also when a prompt injection slips it in.
