@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { secretStore } from "../../src/runner/context.ts";
@@ -51,7 +51,10 @@ function fakeSlack(clock: { now: number }, channels: Record<string, string>) {
       const parent = here.find((message) => message.ts === args.ts);
       if (!parent) throw new Error("conversations.replies: thread_not_found");
       const replies = here.filter((message) => message.thread_ts === args.ts && message.ts !== args.ts).filter(inRange(args)).sort(byTs);
-      return { ok: true, messages: [parent, ...replies].slice(0, Number(args.limit ?? 1000)) };
+      const start = Number(args.cursor ?? 0);
+      const end = start + Number(args.limit ?? 1000);
+      const thread = [parent, ...replies];
+      return { ok: true, messages: thread.slice(start, end), ...(end < thread.length ? { has_more: true, response_metadata: { next_cursor: String(end) } } : {}) };
     }
     if (method === "conversations.history") {
       const all = here.filter(topLevel).filter(inRange(args)).sort(byTs).reverse();
@@ -469,10 +472,10 @@ test("pages under the owner's ID while Slack cannot read the owner's profile, an
   expect(run.haiku.prompt(4)).toContain("Recipient: Nora Example\n");
 });
 
-test("finds the mention in a thread longer than one page of replies", async () => {
+test("finds the mention in a thread longer than the 1,000 replies it pages through", async () => {
   const run = await pagerAt(tuesday);
   const parent = run.slack.post("C1", sam, "incident thread");
-  for (let reply = 0; reply < 250; reply++) run.slack.post("C1", sam, `update ${reply}`, { thread_ts: parent.ts });
+  for (let reply = 0; reply < 1250; reply++) run.slack.post("C1", sam, `update ${reply}`, { thread_ts: parent.ts });
   const message = await run.mention("C1", `<@${ownerId}> need your call on the rollback`, { thread_ts: parent.ts });
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
