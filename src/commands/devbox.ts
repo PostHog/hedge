@@ -38,6 +38,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     minutes: 1,
     kind: "auto",
     async run() {
+      terminal.print(`▶ List ${host} in your profile`);
       if (!machineFile.devboxes?.includes(host)) {
         machineFile.devboxes = [...(machineFile.devboxes ?? []), host];
         await remember();
@@ -45,6 +46,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
       const listedHub = await listInProfile(machineFile.profileDir, host);
       hub = listedHub && listedHub !== host ? listedHub : undefined;
       hubTook = hub !== undefined && (await tellHub(context, hub, host));
+      terminal.print(`  ✓ List ${host} in your profile: done`);
     },
   };
   let left: LeftStep[] = [];

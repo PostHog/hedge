@@ -537,8 +537,10 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     minutes: 1,
     kind: "auto",
     async run() {
+      context.terminal.print(`▶ ${register.title}`);
       const listedHub = await listInProfile(context.profileDir, host);
       if (listedHub && listedHub !== host) context.took.set(host, await tellHub(context, listedHub, host));
+      context.terminal.print(`  ✓ ${register.title}: done`);
     },
   };
   const link: Step = {

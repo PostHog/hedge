@@ -45,6 +45,8 @@ describe("hedge devbox add is safe to run again", () => {
 
     const box = fakeMachine(home);
     expect(await add(box)).toBe(0);
+    expect(io.output()).toContain("▶ List node-2 in your profile\n");
+    expect(io.output()).toContain("  ✓ List node-2 in your profile: done");
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
     expect((await pushedAnswers(home)).devboxes).toContain("node-2");
     expect(box.hubUpdates).toEqual([hub]);
