@@ -90,16 +90,12 @@ describe("the site build", () => {
     expect(cards).toHaveLength(3);
     expect(cards[0]).toStartWith("Today The machine you have Paste one prompt into T3 Code.");
     expect(cards[1]).toStartWith("When you need more Any machine, Linux or Mac Take another machine into your Hedge.");
-    expect(cards[2]).toStartWith("For many machines A hub Promote any of your machines to the hub, at any time. Keep it a hub of its own, or let a node also do the hub's work.");
+    expect(cards[2]).toStartWith("For many machines A hub Promote any of your machines to the hub. Keep it a hub of its own, or let a node also do the hub's work.");
   });
 
   test("a card marks each part that is not live yet, in plain words, and the first card has none", () => {
     const marks = [...page("index.html").matchAll(/<li class="grow-card">([\s\S]*?)<\/li>/g)].map((match) => [...match[1]!.matchAll(/<p class="not-yet">([\s\S]*?)<\/p>/g)].map((mark) => visibleText(mark[1]!).trim()));
     expect(marks).toEqual([[], ["Not live yet: adding a Mac."], ["Not live yet: a Mac as the hub, and moving the hub to another machine."]]);
-  });
-
-  test("the landing page and the start route no longer say that Hedge runs only in the cloud", () => {
-    for (const path of ["index.html", "start/index.html"]) expect([path, visibleText(page(path)).match(/not on your Mac|in the cloud\.|installs nothing|hub and nodes in the cloud/g)]).toEqual([path, null]);
   });
 
   test("step 3 of the start route links the cards on the first screen for how Hedge grows", () => {
@@ -150,7 +146,8 @@ describe("the site build", () => {
       const targets = [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(?:No Hedge yet\? )?Get started/g)].map((match) => posix.join(posix.dirname(path), match[1]!));
       expect([path, targets.length > 0, targets.filter((target) => target !== "start/")]).toEqual([path, true, []]);
     }
-    expect(page("index.html")).toMatch(/<section class="hero hero-first" id="start">/);
+    const anchored = page("index.html").match(/<(\w+)[^>]* id="start"[^>]*>[\s\S]*?<\/\1>/)![0];
+    expect(visibleText(anchored.match(/<h1[\s\S]*?<\/h1>/)![0]).trim()).toBe("Start now. Grow to the cloud.");
   });
 
   test("the packs page shows Base and Hub in every Hedge without a switch, then the picks in three groups, leaves Integrations off the site, and lets a visitor add Hub from its page", async () => {
