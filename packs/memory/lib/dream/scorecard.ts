@@ -14,12 +14,14 @@ export type SessionRecord = {
 type Ledger = Record<string, SessionRecord>;
 export type Memory = { path: string; name: string; aliases: Set<string>; addedAt?: string; firstCommitAt: string; topics: Set<string> };
 export type Git = (args: string[]) => Promise<string>;
-type Listings = Map<string, Map<string, number>>;
+type Line = { end: number; line: number };
+type Listings = Map<string, Map<string, Line>>;
 
 const mistakes = new Set(["repeated-failure", "correction", "missing-knowledge"]);
 const keepWeeks = 26;
 const day = 86_400_000;
 const triggerRecallEnded = "2026-11-27";
+const claudeMemoryLines = 200;
 const slug = (value: string) => basename(value.trim(), ".md").toLowerCase();
 const isMemory = (path: string) => path.endsWith(".md") && !isIndex(path) && path !== "README.md" && !notMemory.has(path.split("/")[0]!);
 
@@ -157,7 +159,12 @@ const columnOf = (at: string) => {
 function readListings(checkout: string): Listings {
   const listings: Listings = new Map();
   for (const index of markdownFiles(checkout).map((path) => relative(checkout, path)).filter(isIndex)) {
-    for (const { target, end } of indexLinks(checkout, index, readFileSync(join(checkout, index), "utf8").trim())) listings.set(target, new Map([...listings.get(target) ?? [], [index, end]]));
+    const text = readFileSync(join(checkout, index), "utf8").trim();
+    for (const { target, end } of indexLinks(checkout, index, text)) {
+      const lines = listings.get(target) ?? new Map<string, Line>();
+      if (!lines.has(index)) lines.set(index, { end, line: text.slice(0, end).split("\n").length });
+      listings.set(target, lines);
+    }
   }
   return listings;
 }
@@ -184,11 +191,11 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   }));
   const reads = (session: Session) => new Set(session.memoryReads.filter((path) => !isIndex(path)));
   const readIt = (session: Session, memory: Memory) => pathsOf(memory).some((path) => reads(session).has(path));
-  const shownOf = (session: Session, index: string) => session.memoryReads.includes(index) || (session.provider === "claude" && index === "MEMORY.md") ? Infinity
-    : session.indexesLoaded?.includes(index) ? indexLimit : 0;
+  const got = (session: Session, index: string, { end, line }: Line) => session.memoryReads.includes(index)
+    || (session.provider === "claude" && index === "MEMORY.md" ? line <= claudeMemoryLines : !!session.indexesLoaded?.includes(index) && end <= indexLimit);
   const listed = (session: Session, memory: Memory) => {
     const lines = [...listings.get(memory.path) ?? []];
-    return session.indexesLoaded ? lines.some(([index, end]) => end <= shownOf(session, index)) : lines.length > 0;
+    return session.indexesLoaded ? lines.some(([index, line]) => got(session, index, line)) : lines.length > 0;
   };
   const repeats = (session: Session) => new Set(session.hits.filter((hit) => mistakes.has(hit.kind))
     .flatMap(covering).filter((memory) => existedAt(memory, session.startedAt)));

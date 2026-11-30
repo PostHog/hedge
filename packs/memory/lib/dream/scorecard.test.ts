@@ -206,17 +206,22 @@ test("a session from before the ledger named its indexes misses the line of a me
   expect(text).toContain("`projects/web/caching.md`: recurs in sessions that loaded no index listing it (1)");
 });
 
-test("a link past the part of an index that the memory-index hook shows is no loaded line, except in MEMORY.md, which Claude loads itself", async () => {
+test("a link counts as a loaded line only within what the session got: the hook's clip of an index, and the first 200 lines of MEMORY.md for Claude", async () => {
   const { checkout, commit } = await gitRepo();
-  const filler = `${"- a line that pushes the next link past the clip\n".repeat(400)}`;
+  const lines = (count: number, text: string) => `- ${text}\n`.repeat(count);
+  const memoryIndex = `# Memory\n- [Early](early.md)\n${lines(100, "x".repeat(200))}- [Late](late.md)\n${lines(150, "a short line")}- [Later](later.md)\n- [Early again](early.md)\n`;
   await commit("Import the memory", "2026-10-01T00:00:00Z", index);
-  await commit("Add: late", "2026-10-05T00:00:00Z", { "MEMORY.md": `# Memory\n${filler}- [Late](late.md)\n`, "late.md": "A late lesson.\n" });
+  await commit("Add: three memories", "2026-10-05T00:00:00Z", { "MEMORY.md": memoryIndex, "early.md": "Early.\n", "late.md": "Late.\n", "later.md": "Later.\n" });
   const text = await card(checkout, [
     { id: "s-1", startedAt: "2026-10-27T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["late"] },
     { id: "s-2", startedAt: "2026-10-28T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["late"] },
+    { id: "s-3", startedAt: "2026-10-29T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["later"] },
+    { id: "s-4", startedAt: "2026-10-30T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["early"] },
   ]);
   expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 50.0 |");
   expect(text).toContain("|    Unlisted: covered, in no index the session loaded, per 100 sessions | 50.0 |");
+  expect(text).toContain("`later.md`: recurs in sessions that loaded no index listing it (1)");
+  expect(text).toContain("`early.md`: recurs although its index line was loaded, never opened (1)");
 });
 
 test("the week that trigger recall ended in splits at 11-27, and the scorecard says the columns on each side are separate series", async () => {
