@@ -1057,12 +1057,13 @@ describe("the mention pager in the Slack trigger", () => {
   }
 
   test("while its workflow is on, a person's mention reaches the pager's log", async () => {
-    const { home } = await mentionOverSocket({ pager });
+    const { home, printed } = await mentionOverSocket({ pager });
     expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
+    expect(printed.some((line) => line.endsWith("mention pager on"))).toBe(true);
   });
 
   test("while its workflow is off, the trigger runs without it", async () => {
-    const { home } = await mentionOverSocket({});
-    expect(existsSync(pagerLog(home))).toBe(false);
+    const { home, printed } = await mentionOverSocket({});
+    expect([existsSync(pagerLog(home)), printed.some((line) => line.includes("mention pager"))]).toEqual([false, false]);
   });
 });
