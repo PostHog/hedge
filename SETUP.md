@@ -911,18 +911,14 @@ user ID is not `0`. On another system, tell the person that this path is for
 a Mac, and follow steps 1 to 11.
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
-here already. An earlier Fleet keeps it in `~/.config/fleet/machine.json`
-until Mac 3 moves it; that counts the same. Then leave out the Packs question in Mac 2, and in Mac 4 leave
+here already. Then leave out the Packs question in Mac 2, and in Mac 4 leave
 out `--preset`: setup starts from the packs in their profile, and `--add`
 and `--remove` name only what changes.
 
 A person can also have a profile from cloud boxes or another Mac. When
-`gh auth status` passes, read their login with `gh api user --jq .login`,
-and look for the repos that item 3 of step 5 names. Only a repo that answers
-is a profile: the name item 3 falls back to does not exist yet. When none
-answers, or `gh auth status` does not pass, add a **Profile** question to
-Mac 2: "Do you have a Hedge or Fleet profile already, from cloud boxes,
-another Mac, or a team's GitHub org?", with No (recommended) and Yes.
+`gh auth status` passes, look for it as item 3 of step 5 does. When it does
+not pass, add a **Profile** question to Mac 2: "Do you have a Hedge profile
+already, from cloud boxes or another Mac?", with No (recommended) and Yes.
 When they have one, this Mac joins it: leave out the Packs question and
 `--preset` in the same way, so setup keeps the packs their other machines
 use.
@@ -959,8 +955,7 @@ Tell the person in two lines what it adds when missing: Bun, the engine in
 line in their login file. It needs the GitHub CLI, `gh`. On a Mac, it also
 stops and turns off the launchd jobs of an earlier Fleet or Hedge, and moves
 an earlier Fleet's setup into Hedge. Look for
-those jobs first, loaded or not, with
-`{ launchctl list; ls ~/Library/LaunchAgents; } 2>/dev/null | grep -E '(dev|com)[.]fleet[.]'`. When
+them first, with `launchctl list | grep -E '(dev|com)[.]fleet[.]'`. When
 there are any, or the script does more than this, tell them what, and ask
 before you start it.
 
@@ -1055,7 +1050,7 @@ picked. Your agents run here, on this Mac. So they stop while it sleeps.
 A workflow is one way of working that agents follow. Such as a draft pull
 request for every fix. A pack is a set of workflows. You turn it on as a
 whole. Base is always on. The packs you picked add the rest. You can change
-them any time: ask an agent to run `hedge packs`.
+them any time with `hedge packs`.
 
 #### Your profile: one private repo for your answers
 
