@@ -1,48 +1,51 @@
 # <img src="docs/hedge-logo.svg" alt="" width="30" height="30"> PostHog Hedge
 
-<img src="docs/hedge.svg" alt="Your Mac and your phone run only the T3 Code app. It links to your nodes in the cloud, where agent threads work in their own worktrees. Your hub in the cloud links the nodes and keeps the secrets of your packs. Every cloud box reads the same private profile repo on GitHub." width="760">
+<img src="docs/hedge.svg" alt="Your Mac runs T3 Code, and agent threads work there in their own worktrees. When you want more, T3 Connect links your Mac to more machines, such as nodes in the cloud that stay on while your Mac sleeps, and a hub that links them and keeps the secrets of your packs. Every machine reads the same private profile repo on GitHub." width="760">
 
-**PostHog Hedge runs your coding agents in the cloud, not on your Mac.**
+**PostHog Hedge runs your coding agents on your Mac. Start now, and grow to
+the cloud when you want.**
 
-- **Always on.** Agents keep working when you close your Mac or go to sleep.
-- **Secure.** Agents run on isolated cloud boxes. Pack secrets, such as your
-  Slack, incident.io, and MCP gateway sign-ins, stay on your hub. Your Mac
-  stays clean.
+- **Starts on your Mac.** One prompt in T3 Code sets up Hedge, and your first
+  build runs there.
+- **Grows with your work.** Add any machine, a Linux box in the cloud or
+  another Mac, when you need more agents at once.
+- **Always on, when you want it.** Add a node in the cloud, and agents keep
+  working when you close your Mac or go to sleep.
+- **Secure.** Pack secrets, such as your Slack, incident.io, and MCP gateway
+  sign-ins, stay on your hub.
 - **With you everywhere.** Read and steer every thread from your Mac or your
   phone.
-- **Grows with your work.** Add a node when you need more agents at once.
 
-Hedge sets up one **hub** and one or more **nodes**: Linux boxes in the
-cloud, such as Coder workspaces. Each gets T3 Code, Claude Code, Codex, and
-the agent workflows you pick as **packs**. Your answers live in your own
-private **profile** repo, so every box gets the same setup. Your Mac and
-your phone run only the T3 Code app. Hedge installs nothing on them.
+Hedge sets up your Mac first. Each machine gets T3 Code, Claude Code, Codex,
+and the agent workflows you pick as **packs**. Your answers live in your own
+private **profile** repo, so every machine gets the same setup. When you want
+more, add **nodes**, machines that stay on, such as Coder workspaces, and one
+**hub** that links them and keeps the secrets of your packs.
 
 https://github.com/user-attachments/assets/153cb394-af22-4096-8344-2c5487af3cfe
 
 ## Getting started
 
-You need a Coder deployment where you can create workspaces. The setup agent
-creates your boxes with the Coder CLI and reaches them over SSH. Plain Linux
-boxes without Coder are not supported yet.
+You need a Mac with Apple silicon and a GitHub account. An Intel Mac may
+work, but nobody tests it.
 
 1. **Download [T3 Code](https://t3.codes)** on your Mac, and open it. Its
    Welcome page sets up one agent, Claude Code or Codex, and signs you in.
-   The first setup runs there. Add T3 Code on your phone once your boxes are
-   linked.
-2. **Sign in with T3 Connect.** In T3 Code, open **Settings → Sharing &
-   access**, sign in, and turn on **T3 Connect**. It shows your hub and your
-   nodes in T3 Code on your Mac and your phone.
-3. **Paste this prompt** into a new thread in T3 Code, or
+2. **Paste this prompt** into a new thread in T3 Code, or
    [open it in T3 Code](https://app.t3.codes/new?prompt=Set%20up%20Hedge%20with%20me.%20Read%20https%3A%2F%2Fraw.githubusercontent.com%2FPostHog%2Fhedge%2Fmain%2FSETUP.md%20and%20follow%20it%20step%20by%20step.):
 
    ```text
    Set up Hedge with me. Read https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md and follow it step by step.
    ```
 
-From here the agent leads. It creates your hub, sets Hedge up there over
-SSH, and adds your nodes from the hub. It explains each part and runs the
-steps itself. You answer its questions and do your own sign-ins.
+From here the agent leads. It installs Hedge on your Mac, makes your
+private profile repo, and applies your packs. It explains each part and runs
+the steps itself. You answer its questions and do your own sign-ins. Then
+type `/build` and say what you want.
+
+To add more machines later, turn on **T3 Connect** in T3 Code, in
+**Settings → Sharing & access**. It shows every machine in T3 Code on your
+Mac and your phone.
 
 ## Packs
 
@@ -67,7 +70,7 @@ short video.
 
 ## Day to day
 
-On the hub or a node:
+On any of your machines:
 
 - `hedge packs` lists your packs. `--add <pack>` or `--remove <pack>` turns
   one on or off.
@@ -83,8 +86,7 @@ On the hub or a node:
 ## Coming from Fleet
 
 Hedge was named Fleet before. Run the `get.sh` line below once on each box
-that ran Fleet: it stops Fleet, copies your setup, and starts Hedge. On a
-Mac, it only stops Fleet's jobs, so run it there after your hub works.
+that ran Fleet: it stops Fleet, copies your setup, and starts Hedge.
 `fleet` still runs the same command. To undo the move, see
 [Go back to Fleet](SETUP.md#go-back-to-fleet).
 
@@ -98,18 +100,19 @@ lists every change since v0.1.0, released under the name Fleet.
 
 ## Set it up by hand
 
-Run this on the hub as your login user, not with `sudo`. It needs Linux (x64
-or arm64) with `curl`, `git`, `tar`, `sha256sum`, `python3`, cron, and
-systemd's user manager. To keep T3 Code running after you log out, an
-administrator runs `sudo loginctl enable-linger <your user>` once. On a Mac,
-`get.sh` installs nothing.
+Run this on your Mac or a Linux machine as your login user, not with
+`sudo`. On a Mac, it needs macOS on Apple silicon and the T3 Code app. On
+Linux, it needs x64 or arm64 with `curl`, `git`, `tar`, `sha256sum`,
+`python3`, cron, and systemd's user manager. To keep T3 Code running after
+you log out of a Linux machine, an administrator runs
+`sudo loginctl enable-linger <your user>` once.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
 ```
 
-[`get.sh`](get.sh) installs the GitHub CLI, Bun, and T3 Code when they are
-missing, fetches the engine into `~/.local/share/hedge/engine`, and puts
+[`get.sh`](get.sh) installs the GitHub CLI and Bun when they are missing, and
+T3 Code on Linux, fetches the engine into `~/.local/share/hedge/engine`, and puts
 `hedge` on your `PATH` in your shell profile, so open a new shell to use it.
 Then `hedge setup` asks plain-language questions, has
 you sign in to GitHub and to Claude, ChatGPT, or both, saves your answers to
