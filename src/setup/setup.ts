@@ -3,6 +3,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource, withoutUserinfo } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
+import { quote } from "../hub/ssh.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
@@ -59,7 +60,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const remember = async () => {
     if (machine.profileDir || !passed.length) await saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   };
-  const keptNothing = () => (!machine.profileDir && passed.length ? `Setup made no profile, so it kept nothing of --source. Run the same command again: hedge setup ${args.map((arg, index) => (args[index - 1] === "--source" ? `${arg.split("=")[0]}=<repository>` : arg)).join(" ")}` : undefined);
+  const keptNothing = () => (!machine.profileDir && passed.length ? `Setup made no profile, so it kept nothing of --source. Run the same command again: hedge setup ${args.map((arg, index) => (args[index - 1] === "--source" ? `${arg.split("=")[0]}=<repository>` : arg)).map(quote).join(" ")}` : undefined);
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const loadTeams = async () => {
     for (const ref of teamRefs(progress.draft)) {
@@ -121,7 +122,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     for (const ref of passed) {
       const source = await fetchTeam(ref);
       const failure = "error" in source ? source.error : source.stale;
-      if ("error" in source || failure !== undefined) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source: ${String(failure).replace(new RegExp(ref.repo.replace(/[.]/g, "\\."), "gi"), `<${ref.name} source>`)}. Check that this GitHub account can read the repository of --source ${ref.name}, then run hedge setup again, or leave out --source ${ref.name}.`));
+      if ("error" in source || failure !== undefined) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source: ${String(failure).replace(new RegExp(ref.repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), `<${ref.name} source>`)}. Check that this GitHub account can read the repository of --source ${ref.name}, then run hedge setup again, or leave out --source ${ref.name}.`));
       fetched.push(source);
     }
     for (const source of fetched) {

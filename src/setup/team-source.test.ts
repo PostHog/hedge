@@ -67,6 +67,15 @@ describe("hedge setup --source on a machine with no profile", () => {
     expect(result.output.toLowerCase()).not.toContain("acme-corp/hedge-pack");
   });
 
+  test("prints a rerun command whose words paste back as passed, a backslash, a quote and a space included", async () => {
+    const home = temp.make("home-");
+    const value = "pull-requests.mergeCommand=gh pr merge 'it' \\ --squash";
+    const stopped = await hedgeSetup(home, [...passed, "--set", value, "--plan", "claude"], [], fakeMachine(home), teamSource());
+    const command = stopped.output.split("\n").find((line) => line.startsWith("Setup made no profile"))?.split("Run the same command again: hedge setup ")[1] ?? "";
+    const words = Bun.spawnSync(["sh", "-c", `printf '%s\\n' ${command}`]).stdout.toString().split("\n").slice(0, -1);
+    expect([stopped.code, words]).toEqual([130, ["--source", "acme=<repository>", "--set", value, "--plan", "claude"]]);
+  });
+
   test("takes a checkout that stands in for the fetch as a failed fetch, and saves nothing", async () => {
     const home = temp.make("home-");
     const fresh = teamSource();
@@ -280,7 +289,7 @@ describe("hedge setup --source after a stop, when a profile appears before the r
   ])("a stop saves nothing of the flag and prints the rerun, and %s that finds another machine's profile puts nothing of the flag's source into it", async (_, args, lines) => {
     const home = temp.make("home-");
     const stopped = await hedgeSetup(home, [...passed, "--plan", "claude"], [], fakeMachine(home), teamSource());
-    expect([stopped.code, stopped.output]).toEqual([130, expect.stringContaining("Setup made no profile, so it kept nothing of --source. Run the same command again: hedge setup --source acme=<repository> --plan claude")]);
+    expect([stopped.code, stopped.output]).toEqual([130, expect.stringContaining("Setup made no profile, so it kept nothing of --source. Run the same command again: hedge setup --source 'acme=<repository>' --plan claude")]);
     expect(JSON.stringify(machineFile(home).setup)).not.toContain("acme");
     const other = temp.make("home-");
     expect((await hedgeSetup(other, quiet)).code).toBe(0);
