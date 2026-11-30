@@ -10,9 +10,9 @@ const dirs: string[] = [];
 
 type Read = { code?: number; text: string };
 
-const status = (runs: number, lastExit: string, extra = "") => ({ text: `gui/501/${label} = {\n\tstate = not running\n\truns = ${runs}\n\tlast exit code = ${lastExit}\n${extra}}\n` });
+const status = (runs: number | string, lastExit: string, extra = "", state = "not running") => ({ text: `gui/501/${label} = {\n\tstate = ${state}\n${runs === "" ? "" : `\truns = ${runs}\n`}\tlast exit code = ${lastExit}\n${extra}}\n` });
 
-function launchdRun(reads: Read[], log = "") {
+function launchdRun(reads: Read[], log = "", marked: { before?: string; stuck?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "hedge-launchd-run-"));
   dirs.push(dir);
   const bin = join(dir, "bin");
@@ -24,14 +24,16 @@ function launchdRun(reads: Read[], log = "") {
   });
   writeFileSync(join(dir, "log"), log);
   writeFileSync(join(dir, "count"), "0");
+  if (marked.before !== undefined) writeFileSync(marker, marked.before);
   const stub = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
   stub("sleep", "exit 0");
+  if (marked.stuck) stub("rm", "exit 1");
   stub("launchctl", `dir='${dir}'
 case "$1" in
-  kickstart) [ "$2" = "gui/501/${label}" ] || exit 1; cat "$dir/log" > '${marker}' ;;
+  kickstart) [ "$2" = "gui/501/${label}" ] || exit 1; cat "$dir/log" >> '${marker}' ;;
   print)
     [ "$2" = "gui/501/${label}" ] || exit 113
     n=$(($(cat "$dir/count") + 1)); echo "$n" > "$dir/count"
@@ -41,7 +43,7 @@ case "$1" in
 esac`);
   const result = Bun.spawnSync(["sh", check, "gui/501", label, marker], { env: { PATH: `${bin}:/usr/bin:/bin`, HEDGE_PROOF_LAUNCHD_WAIT: "3" } });
   const [said = "", ...report] = result.stdout.toString().split("\n");
-  return { code: result.exitCode, verdict: result.exitCode === 0 ? "PASS" : "FAIL", said, report: report.join("\n") };
+  return { code: result.exitCode, verdict: result.exitCode === 0 ? "PASS" : "FAIL", said, report: report.join("\n"), marker };
 }
 
 afterEach(() => {
@@ -51,7 +53,7 @@ afterEach(() => {
 describe("the fresh-Mac proof's launchd run check", () => {
   test("passes a run that ends with exit 0", () => {
     const run = launchdRun([status(8, "0"), status(9, "0")], "Done: 0 removed\n");
-    expect(run).toEqual({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)`, report: "" });
+    expect(run).toMatchObject({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)`, report: "" });
   });
 
   test("passes a run that ends with exit 1 when the job logged that the machine has no profile", () => {
@@ -95,7 +97,46 @@ describe("the fresh-Mac proof's launchd run check", () => {
   test("waits past a read taken while launchd spawns the job, which still shows the last run's exit", () => {
     const spawning = { text: `gui/501/${label} = {\n\tstate = spawn scheduled\n\truns = 9\n\tlast exit code = 1\n}\n` };
     const run = launchdRun([status(8, "1"), spawning, status(9, "0")], "Done: 0 removed\n");
-    expect(run).toEqual({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)`, report: "" });
+    expect(run).toMatchObject({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)`, report: "" });
+  });
+
+  test("fails exit 1 when the marker cannot be emptied and keeps an earlier run's no-profile line", () => {
+    const run = launchdRun([status(8, "1"), status(9, "1")], "hedge: something else broke\n", { before: noProfile, stuck: true });
+    expect(run.verdict).toBe("FAIL");
+    expect(run.said).toBe(`the proof could not empty the marker ${run.marker} before the kickstart`);
+  });
+
+  test("fails exit 1 when the run count grew by two, so another run may have written the no-profile line", () => {
+    const run = launchdRun([status(8, "0"), status(10, "1")], noProfile);
+    expect(run.verdict).toBe("FAIL");
+    expect(run.said).toBe(`launchd ran ${label} more than once (runs 8 to 10), so its exit 1 and its log may come from different runs`);
+  });
+
+  test("passes exit 0 when the run count grew by two", () => {
+    const run = launchdRun([status(8, "0"), status(10, "0")], "Done: 0 removed\n");
+    expect(run.said).toBe(`launchd ran ${label} (runs 8 to 10, last exit 0)`);
+  });
+
+  for (const [why, before, after, shown] of [
+    ["falls", 8, 7, "runs 8 to 7"],
+    ["is not a number after the run", 8, "many", "runs 8 to many"],
+  ] as const) {
+    test(`fails when the run count ${why}`, () => {
+      const run = launchdRun([status(before, "0"), status(after, "0")], "Done\n");
+      expect(run.verdict).toBe("FAIL");
+      expect(run.said).toBe(`launchd did not run ${label} to its end (${shown}, marker present, state: not running)`);
+    });
+  }
+
+  test("fails when the status read before the kickstart shows no run count", () => {
+    const run = launchdRun([status("", "0")], "Done\n");
+    expect(run.verdict).toBe("FAIL");
+    expect(run.said).toBe(`launchctl print gui/501/${label} showed no run count, or the job did not stop, before the kickstart`);
+  });
+
+  test("waits for a run that is under way at the read before the kickstart", () => {
+    const run = launchdRun([status(8, "0", "", "running"), status(8, "1"), status(9, "0")], "Done: 0 removed\n");
+    expect(run).toMatchObject({ verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)` });
   });
 
   test("fails a run that has not ended when the wait is over", () => {
