@@ -183,10 +183,9 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   return { gh, login, exists, name, org, team, dir, found, personal };
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
   const located = await locate(machine, home, packs, picked, current);
   const { found, personal, login, dir } = located;
-  if (found && owned === "own" && !same(owner(found), login)) throw new Error(`You chose to keep your profile in your own GitHub account, but your profile is ${found}, so Hedge writes nothing. To keep using it, run hedge setup again with --set ${ownerSetting}=org.`);
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
@@ -211,7 +210,7 @@ export async function existingProfile(machine: Machine, home: string, packs: Pac
 
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
-  const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current, draft.settings?.[ownerSetting]);
+  const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
