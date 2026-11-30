@@ -4,7 +4,8 @@ import { lastProgramArgument } from "./download.ts";
 import { output, pipelinesIn, shellInput, shells, type Command } from "./shell-words.ts";
 
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|bun|deno|perl|ruby|php|pwsh)$/;
-const inlineFlags = new Set(["-c", "-e", "-E", "--eval", "-p", "--print", "-r", "--command", "-Command"]);
+const inlineFlags = new Set(["--eval", "--print", "--command", "-Command"]);
+const inlineLetters: [RegExp, string][] = [[/^(?:python|pypy)/, "c"], [/^(?:node|bun)$/, "ep"], [/^perl$/, "eE"], [/^ruby$/, "e"], [/^php$/, "r"], [/^pwsh$/, "c"]];
 const dataTools = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "gh", "echo", "printf", "cat", "tee"]);
 const decodeCall = new RegExp([
   String.raw`\b(?:b64|b32|b32hex|b16|a85|b85|z85|urlsafe_b64|standard_b64)decode\b`,
@@ -38,14 +39,31 @@ const encodedCodeReason = (person: string) => "Hedge blocked this command: it de
   + "Decoding data that you do not run, such as `base64 -d > image.png`, is fine. "
   + `If you are not sure, stop and ask ${person}.`;
 
-function callArguments(text: string, start: number, parenthesized: boolean): string {
-  if (!parenthesized) return text.slice(start).split(/[;\n]/)[0];
+function callArguments(text: string, start: number): string[] {
+  const args: string[] = [];
   let depth = 1;
+  let quote: string | undefined;
+  let from = start;
   for (let index = start; index < text.length; index++) {
-    if (text[index] === "(") depth++;
-    else if (text[index] === ")" && --depth === 0) return text.slice(start, index);
+    const char = text[index];
+    if (quote) {
+      if (char === "\\") index++;
+      else if (char === quote) quote = undefined;
+    } else if (char === "'" || char === '"' || char === "`") quote = char;
+    else if (char === "(" || char === "[" || char === "{") depth++;
+    else if (char === "," && depth === 1) {
+      args.push(text.slice(from, index));
+      from = index + 1;
+    } else if ((char === ")" || char === "]" || char === "}") && --depth === 0) return [...args, text.slice(from, index)];
   }
-  return text.slice(start);
+  return [...args, text.slice(from)];
+}
+
+function executedArgument(text: string, match: RegExpExecArray): string {
+  const start = match.index + match[0].length;
+  if (!match[0].endsWith("(")) return text.slice(start).split(/[;\n]/)[0];
+  const args = callArguments(text, start);
+  return /Function\s*\($/.test(match[0]) ? args.join(",") : args[0];
 }
 
 function decodedNames(text: string): string[] {
@@ -58,29 +76,33 @@ function runsDecodedText(text: string): boolean {
   if (!decodeCall.test(text)) return false;
   const names = decodedNames(text).map((name) => new RegExp(String.raw`\b${name}\b`));
   return [...text.matchAll(runCall)].some((match) => {
-    const args = callArguments(text, match.index + match[0].length, match[0].endsWith("("));
-    return decodeCall.test(args) || names.some((name) => name.test(args));
+    const executed = executedArgument(text, match);
+    return decodeCall.test(executed) || names.some((name) => name.test(executed));
   });
 }
 
 const operands = (args: string[]) => args.filter((arg) => !arg.startsWith("-") || arg === "-");
 
-function inlineProgram(args: string[]): string | undefined {
+const lettersOf = (name: string) => inlineLetters.find(([family]) => family.test(name))?.[1] ?? "";
+
+const takesInlineProgram = (name: string, arg: string) => inlineFlags.has(arg) || (/^-[A-Za-z]+$/.test(arg) && lettersOf(name).includes(arg.at(-1) ?? ""));
+
+function inlineProgram({ name, args }: Command): string | undefined {
   const values = args.flatMap((arg, index) => {
-    if (inlineFlags.has(arg)) return [args[index + 1] ?? ""];
+    if (takesInlineProgram(name, arg)) return [args[index + 1] ?? ""];
     return arg.match(/^--command=(.*)$/s)?.slice(1) ?? [];
   });
   return values.length > 0 ? values.join("\n") : undefined;
 }
 
-const stdinFromFile = (command: Command) => command.redirects.map((raw) => raw.match(/^\d*<(?![<&>])\s*(.+)$/s)?.[1]).find((target) => target !== undefined);
+const stdinFromFile = (command: Command) => command.redirects.map((raw) => raw.match(/^0?<(?![<&>])\s*(.+)$/s)?.[1]).find((target) => target !== undefined);
 
 function readsProgramFromStdin(command: Command): boolean {
   if (shells.has(command.name)) {
     const input = shellInput(command);
     return input !== undefined && "stdin" in input;
   }
-  if (!interpreter.test(command.name) || inlineProgram(command.args) !== undefined) return false;
+  if (!interpreter.test(command.name) || inlineProgram(command) !== undefined) return false;
   const [first, second] = operands(command.args);
   return first === undefined || first === "-" || (/manage\.py$/.test(first) && second === "shell");
 }
@@ -89,7 +111,7 @@ const readsProgramFromPipe = (command: Command) => readsProgramFromStdin(command
 
 function programOf(pipeline: Command[], index: number): string {
   const command = pipeline[index];
-  const inline = inlineProgram(command.args);
+  const inline = inlineProgram(command);
   if (inline !== undefined) return inline;
   if (!readsProgramFromStdin(command) || stdinFromFile(command) !== undefined) return "";
   return command.stdin?.body ?? output(pipeline, index - 1) ?? "";
@@ -103,7 +125,7 @@ function decodes(command: Command): boolean {
   if (name === "xxd") return args.some((arg) => decodeFlag(arg, "r"));
   if (name === "openssl") return args.includes("-d") && args.some((arg) => ["base64", "-base64", "-a", "-A"].includes(arg));
   if (!interpreter.test(name)) return false;
-  return (args.includes("-m") && args.includes("base64") && args.some((arg) => decodeFlag(arg, "du"))) || decodeCall.test(inlineProgram(args) ?? "");
+  return (args.includes("-m") && args.includes("base64") && args.some((arg) => decodeFlag(arg, "du"))) || decodeCall.test(inlineProgram(command) ?? "");
 }
 
 const pipelineDecodes = (program: string) => pipelinesIn(program).flat().some(decodes);
@@ -123,24 +145,34 @@ function programSubstitutions(command: Command): string[] {
   return [...named, ...fromArgs, ...fromStdin];
 }
 
-function decodedVariables(commands: Command[]): string[] {
-  return commands.filter((command) => command.leadingSubstitutions.some(pipelineDecodes))
-    .flatMap((command) => command.rawPrefix.map((raw) => raw.match(/^([A-Za-z_]\w*)=.*[$`]/s)?.[1]).filter((name) => name !== undefined));
-}
+const assignedNames = (command: Command) => command.rawPrefix.map((raw) => raw.match(/^([A-Za-z_]\w*)=/)?.[1]).filter((name) => name !== undefined);
+
+const decodesValues = (command: Command) => command.leadingSubstitutions.some(pipelineDecodes);
 
 function programTexts(pipeline: Command[], index: number): string[] {
   const command = pipeline[index];
-  if (command.name === "eval") return [command.name, ...command.args];
+  if (command.name === "eval" || command.name === "source" || command.name === ".") return [command.invoked, ...command.args];
   const input = shellInput(command);
-  if (input && "program" in input) return [command.name, input.program];
-  return [command.name, ...(interpreter.test(command.name) ? [programOf(pipeline, index)] : [])];
+  if (input && "program" in input) return [command.invoked, input.program];
+  return [command.invoked, ...(interpreter.test(command.name) ? [programOf(pipeline, index)] : [])];
 }
 
 function runsDecodedVariable(pipelines: Command[][]): boolean {
-  const names = decodedVariables(pipelines.flat());
-  if (names.length === 0) return false;
-  const reference = new RegExp(String.raw`\$\{?(?:${names.join("|")})\b`);
-  return pipelines.some((pipeline) => pipeline.some((command, index) => programTexts(pipeline, index).some((text) => reference.test(text))));
+  const commands = pipelines.flat();
+  const passedDown = new Set(commands.filter((command) => command.name !== "" && decodesValues(command)).flatMap(assignedNames));
+  const decoded = new Set(passedDown);
+  const isDecoded = (text: string) => decoded.has(text.match(/^\$\{?([A-Za-z_]\w*)\}?$/)?.[1] ?? "");
+  for (const pipeline of pipelines) {
+    for (const [index, command] of pipeline.entries()) {
+      if (programTexts(pipeline, index).some(isDecoded)) return true;
+      if (command.name !== "") continue;
+      for (const name of assignedNames(command)) {
+        if (decodesValues(command)) decoded.add(name);
+        else if (!passedDown.has(name)) decoded.delete(name);
+      }
+    }
+  }
+  return false;
 }
 
 const located = (path: string, directory: string | undefined) => (isAbsolute(path) ? resolve(path) : directory && !path.startsWith("~") ? resolve(directory, path) : path);
@@ -150,10 +182,17 @@ function executedFiles(command: Command): string[] {
   const input = shellInput(command);
   const script = input && "script" in input ? [input.script] : [];
   const sourced = name === "source" || name === "." ? args.slice(0, 1) : [];
-  const interpreted = interpreter.test(name) && inlineProgram(args) === undefined ? operands(args).slice(0, 1) : [];
+  const interpreted = interpreter.test(name) && inlineProgram(command) === undefined ? operands(args).slice(0, 1) : [];
   const fromStdin = readsProgramFromStdin(command) ? [stdinFromFile(command)].filter((file) => file !== undefined) : [];
-  return [...(name.includes("/") ? [name] : []), ...script, ...sourced, ...interpreted, ...fromStdin].filter((file) => file !== "-");
+  return [...(command.invoked.includes("/") ? [command.invoked] : []), ...script, ...sourced, ...interpreted, ...fromStdin].filter((file) => file !== "-");
 }
+
+function decodedOutputs(pipeline: Command[]): Command[] {
+  const decoder = pipeline.findIndex(decodes);
+  return decoder < 0 ? [] : pipeline.slice(decoder);
+}
+
+const writtenFiles = (command: Command) => [...command.outputs, ...(command.name === "tee" ? operands(command.args) : [])];
 
 function runsDecodedFile(pipelines: Command[][], cwd: string): boolean {
   const directories = new Map(withDirectories(pipelines.flat(), cwd));
@@ -163,7 +202,7 @@ function runsDecodedFile(pipelines: Command[][], cwd: string): boolean {
       const directory = directories.get(command);
       if (executedFiles(command).some((file) => decoded.has(located(file, directory)))) return true;
     }
-    if (pipeline.some(decodes)) for (const command of pipeline) for (const file of command.outputs) decoded.add(located(file, directories.get(command)));
+    for (const command of decodedOutputs(pipeline)) for (const file of writtenFiles(command)) decoded.add(located(file, directories.get(command)));
   }
   return false;
 }

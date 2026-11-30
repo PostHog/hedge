@@ -458,12 +458,21 @@ describe("the encoded code guard", () => {
     `echo ${shell} | base64 -d > /tmp/run.sh && bash /tmp/run.sh`,
     `cd /tmp && base64 -d <<< ${shell} > run.sh && bash /tmp/run.sh`,
     `base64 -d <<< ${python} > run.py; python3 run.py`,
+    `base64 -d <<< ${python} > run.py; python3 -E run.py`,
     `base64 -d <<< ${python} > check.py; python manage.py shell < check.py`,
     `ssh box "echo ${shell} | base64 -d | sh"`,
     `ssh box "python3 -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
     `docker exec web python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
     `hedge worktree-box run -- 'python manage.py shell -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
     `uv run python -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${shell} | base64 -d > run.sh && chmod +x run.sh && ./run.sh`,
+    `cd /tmp && echo ${shell} | base64 -d > run.sh && /tmp/run.sh`,
+    `python3 -Ic "import base64; exec(base64.b64decode('${python}'))"`,
+    `perl -we 'use MIME::Base64; eval decode_base64("${perl}")'`,
+    `python3 -c "import base64, subprocess; subprocess.run(base64.b64decode('${shell}'), shell=True)"`,
+    `node -e "new Function('a', atob('${javascript}'))(1)"`,
+    `T=$(echo ${shell} | base64 -d) bash -c 'eval "$T"'`,
+    `echo ${python} | base64 -d | tee run.py; python3 run.py`,
   ])("refuses code decoded and run: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -500,6 +509,11 @@ describe("the encoded code guard", () => {
     `cat > ~/scratch/check.py <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `echo "exec(base64.b64decode(x))" > notes.md`,
     `docker exec web python3 -c "import base64; print(base64.b64decode('${python}'))"`,
+    `python3 -c "import base64, subprocess; subprocess.run(['wc', '-c'], input=base64.b64decode('${python}'))"`,
+    `TEXT=$(echo ${shell} | base64 -d); TEXT='echo ok'; bash -c "$TEXT"`,
+    `T=$(echo ${shell} | base64 -d) bash -c 'echo "$T"'`,
+    `printf '%s\\n' 'print(1)' > report.py | base64 -d; python3 report.py`,
+    `base64 -d <<< ${python} > data.bin; python3 3<data.bin <<< 'print(1)'`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
