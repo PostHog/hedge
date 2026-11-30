@@ -28,12 +28,15 @@ die() { printf 'proof: %s\n' "$*" >&2; exit 2; }
 [ -n "$source_engine" ] || die "set HEDGE_PROOF_ENGINE to a Git repo of the engine."
 for tool in curl git shasum ditto launchctl; do command -v "$tool" >/dev/null 2>&1 || die "$tool is missing."; done
 hedge_labels() { launchctl print "$domain" 2>/dev/null | sed '/disabled services = {/,/^[[:space:]]*}/d' | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true; }
+turned_off_hedge_labels() { launchctl print-disabled "$domain" 2>/dev/null | grep -E '"dev[.]hedge[.][A-Za-z0-9._-]*" => (disabled|true)' | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true; }
 launchctl print "$domain" >/dev/null 2>&1 || die "launchd has no GUI domain $domain, so no LaunchAgent can load. Run this in a logged-in GUI session."
 commit=$(git -c safe.directory='*' -C "$source_engine" rev-parse HEAD)
 expected=${HEDGE_PROOF_COMMIT:-$commit}
 [ "$commit" = "$expected" ] || die "HEDGE_PROOF_ENGINE is at $commit, not at HEDGE_PROOF_COMMIT $expected."
 taken=$(hedge_labels)
 [ -z "$taken" ] || die "launchd runs Hedge jobs already ($(printf '%s' "$taken" | tr '\n' ' ')), so the proof could not tell its own jobs apart. Run it on a Mac without Hedge."
+turned_off=$(turned_off_hedge_labels)
+[ -z "$turned_off" ] || die "launchd has Hedge jobs turned off ($(printf '%s' "$turned_off" | tr '\n' ' ')), so the proof's jobs under those labels could not load. Run it on a Mac without Hedge, or turn each one on with launchctl enable $domain/<label>."
 runner_gh=$(command -v gh || true)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/hedge-mac-proof.XXXXXX")

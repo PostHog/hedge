@@ -35,8 +35,11 @@ login. It keeps their files. To turn a job on again, run
 It leaves Hedge's own jobs (`dev.hedge.*`) alone, on both paths. Hedge on
 a Mac loads them under the same labels, and its apply never turns a job on
 again, so a rerun would leave that Mac without its jobs. To stop the jobs
-of an earlier Hedge, run `launchctl bootout gui/<uid>/<label>` and
-`launchctl disable gui/<uid>/<label>` for each of them.
+of an earlier Hedge, run `launchctl bootout gui/<uid>/<label>` for each
+of them, and move its `~/Library/LaunchAgents/<label>.plist` out of that
+folder so that it does not start at the next login. Do not turn it off
+with `launchctl disable`: Hedge on a Mac could not load a job under that
+label again.
 
 With `-- --dry-run`, it changes nothing. It only names each job that it
 would stop and turn off.
