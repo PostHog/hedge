@@ -85,19 +85,35 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
 
 const counted = (chain: Lineage) => chain.complete ? chain.threads : chain.threads.slice(0, 1);
 
-export function resolveMode(env: Env, events: LedgerEvent[], chain: Lineage, repository?: string): ResolvedMode {
+export type ModeRead = { events: LedgerEvent[]; lineage: Lineage };
+export type ThreadMode = { own?: ResolvedMode; of: (repository?: string) => ResolvedMode };
+
+const unreadSession: ResolvedMode = { mode: "supervised", from: "the session's settings could not be read" };
+
+function ownMode({ events, lineage: chain }: ModeRead): ResolvedMode | undefined {
   const grant = grantFor(events, counted(chain));
-  if (!grant) {
-    if (!chain.complete) return { mode: "supervised", from: "the thread's lineage could not be read in full, so it has no grant of its own to go by" };
-    return configuredMode({ ...env, HEDGE_SETTINGS: withoutThreadMode(env) }, repository);
-  }
+  if (!grant) return chain.complete ? undefined : { mode: "supervised", from: "the thread's lineage could not be read in full, so it has no grant of its own to go by" };
   const said = `${grant.at.slice(0, 10)} in thread ${grant.thread}`;
   return { mode: grant.mode, from: grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}` };
 }
 
-function withoutThreadMode(env: Env) {
-  if (!env.HEDGE_SETTINGS) return env.HEDGE_SETTINGS;
-  const { [threadModeKey]: _, ...rest } = JSON.parse(env.HEDGE_SETTINGS) as Record<string, unknown>;
+export function threadMode(env: Env, read: ModeRead | undefined, { session }: { session?: string } = {}): ThreadMode {
+  const own = read ? ownMode(read) : unreadLedger;
+  const of = (repository?: string) => {
+    const configured = (settings: string | undefined) => own ?? configuredMode({ ...env, HEDGE_SETTINGS: withoutThreadMode(settings) }, repository);
+    const applied = configured(env.HEDGE_SETTINGS);
+    if (session === undefined) return applied;
+    const held = (settings: string) => { try { return configured(settings); } catch { return unreadSession; } };
+    if (held(session).mode === applied.mode) return applied;
+    const lowered = held(fullHeldAtAuto(session));
+    return stricter(applied.mode, lowered.mode) === applied.mode ? applied : lowered;
+  };
+  return { own, of };
+}
+
+function withoutThreadMode(settings: string | undefined) {
+  if (!settings) return settings;
+  const { [threadModeKey]: _, ...rest } = JSON.parse(settings) as Record<string, unknown>;
   return JSON.stringify(rest);
 }
 
@@ -136,7 +152,7 @@ export async function withHeardFull(events: LedgerEvent[], chain: Lineage, words
 
 export type ThreadReads = { threads: ReadThreads; words: ThreadWords };
 export type T3Reader = <T>(run: (reads: ThreadReads) => Promise<T>) => Promise<T>;
-export type HeardLedger = { lineage: Lineage; events: LedgerEvent[] };
+export type HeardLedger = ModeRead;
 
 export const givenReader = (reads: ThreadReads): T3Reader => (run) => run(reads);
 
@@ -166,11 +182,9 @@ const heldAtAuto = (settings: Record<string, unknown>) => ({
   ...typeof settings["pull-requests.repoModes"] === "string" ? { "pull-requests.repoModes": settings["pull-requests.repoModes"].replace(/=\s*full\b/gi, "=auto") } : {},
 });
 
-export function withThreadMode(env: Env, events: LedgerEvent[], chain: Lineage): Env {
-  const grant = grantFor(events, counted(chain));
-  const settings = JSON.parse(withoutThreadMode(env) ?? "{}") as Record<string, unknown>;
-  const scoped = grant ? { ...settings, [threadModeKey]: grant.mode } : chain.complete ? settings : { ...settings, [threadModeKey]: "supervised" };
-  return { ...env, HEDGE_SETTINGS: JSON.stringify(scoped) };
+export function withThreadMode(env: Env, own: ResolvedMode | undefined): Env {
+  const settings = JSON.parse(withoutThreadMode(env.HEDGE_SETTINGS) ?? "{}") as Record<string, unknown>;
+  return { ...env, HEDGE_SETTINGS: JSON.stringify(own ? { ...settings, [threadModeKey]: own.mode } : settings) };
 }
 
 export type ReadThreads = () => Promise<ShellThread[]>;

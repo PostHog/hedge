@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { sameThread, thisMachine, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, unreadLedger, grantedBy, grantFor, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, resolveMode, t3Threads, withThreadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, unreadLedger, grantedBy, grantFor, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, t3Threads, threadMode, withThreadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -56,7 +56,7 @@ async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
   const events = await ledgerOf(context).read().catch(() => undefined);
-  const resolved = events ? resolveMode(context.env, events, await chainOf(thread, threadsOf(context)), parsed.options.get("--repo") ?? checkoutRepository(context)) : unreadLedger;
+  const resolved = events ? threadMode(context.env, { events, lineage: await chainOf(thread, threadsOf(context)) }).of(parsed.options.get("--repo") ?? checkoutRepository(context)) : unreadLedger;
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nlabel: ${modeLabel(resolved.mode)}`);
   return 0;
 }
@@ -88,7 +88,7 @@ async function set(parsed: Parsed, context: ModeContext) {
     throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   }
   if (!same) await appendHeard(ledger, grant);
-  const now = same ? resolveMode(context.env, events, chain).mode : mode;
+  const now = same ? threadMode(context.env, { events, lineage: chain }).of().mode : mode;
   context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : ""}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
 }
@@ -105,7 +105,8 @@ export async function threadModeEnv(home: string, env: Env, threads: ReadThreads
   const thread = env.T3CODE_THREAD_ID;
   if (!env.HEDGE_SETTINGS) return env;
   const events = thread ? await ledgerOf({ home, env }).read().catch(() => undefined) : [];
-  return events ? withThreadMode(env, events, await chainOf(thread, threads)) : withThreadMode(env, [], { threads: [], complete: false });
+  const read = events && { events, lineage: await chainOf(thread, threads) };
+  return withThreadMode(env, threadMode(env, read).own);
 }
 
 export type { Mode };
