@@ -74,7 +74,11 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   appendFileSync(${JSON.stringify(log)}, \`\${init?.method ?? "GET"} \${url.pathname}\${forwarded}\\n\`);
   if (path === "routing/strategy") return Response.json({ strategy: "fill-first" });
   if (path === "auth-files") return Response.json({ files: [{ name: "a.json", provider: "claude", auth_index: "1", priority: 1 }] });
-  if (path === "api-call") return Response.json({ status_code: 200, body: JSON.stringify(usage) });
+  if (path === "api-call") {
+    const forward = JSON.parse(String(init?.body));
+    if (!forward.url || !forward.auth_index) return new Response("bad request", { status: 400 });
+    return Response.json({ status_code: 200, body: JSON.stringify(usage) });
+  }
   if (path === "quota-ledger/samples") return Response.json({ accepted: 1 });
   return new Response("missing", { status: 404 });
 }) as typeof fetch;
