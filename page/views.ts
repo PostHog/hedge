@@ -18,7 +18,7 @@ type GrowStep = { when: string; title: string; line: string; art: Art; tone: Ton
 
 const growth: GrowStep[] = [
   { when: "Today", title: "The machine you have", line: "Paste one prompt into T3 Code. Your agent installs Hedge, asks you its questions as cards, and hands you <code>/build</code>.", art: scenes.lessons, tone: "yellow" },
-  { when: "When you need more", title: "Any machine, Linux or Mac", line: "Take another machine into your Hedge. It reads the same profile, so it matches. A machine that stays on keeps your agents working while your laptop sleeps.", art: packCast.orchestration!.art, tone: "sky", notLiveYet: "adding a Mac, or a Linux machine over SSH" },
+  { when: "When you need more", title: "Any machine, Linux or Mac", line: "Take another machine into your Hedge, today a Linux workspace in the cloud. It reads the same profile, so it matches. A machine that stays on keeps your agents working while your laptop sleeps.", art: packCast.orchestration!.art, tone: "sky", notLiveYet: "adding a Mac, or a Linux machine over SSH" },
   { when: "For many machines", title: "A hub", line: "Promote any of your machines to the hub. Keep it a hub of its own, or let a node also do the hub's work. The hub keeps the secrets of your packs and links your machines.", art: scenes.hub, tone: "lilac", notLiveYet: "a Mac as the hub, and moving the hub to another machine" },
 ];
 

@@ -89,7 +89,7 @@ describe("the site build", () => {
     const cards = [...page("index.html").matchAll(/<li class="grow-card">([\s\S]*?)<\/li>/g)].map((match) => visibleText(match[1]!).trim());
     expect(cards).toHaveLength(3);
     expect(cards[0]).toStartWith("Today The machine you have Paste one prompt into T3 Code.");
-    expect(cards[1]).toStartWith("When you need more Any machine, Linux or Mac Take another machine into your Hedge.");
+    expect(cards[1]).toStartWith("When you need more Any machine, Linux or Mac Take another machine into your Hedge, today a Linux workspace in the cloud.");
     expect(cards[2]).toStartWith("For many machines A hub Promote any of your machines to the hub. Keep it a hub of its own, or let a node also do the hub's work.");
   });
 
