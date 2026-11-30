@@ -16,7 +16,7 @@ export const rolloutLogSetting = "orchestration.rolloutLog";
 const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--rollouts <file>]";
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
-const pullRequestLine = /^PR: https:\/\/github\.com\/((?!\.\.?\/)[\w.-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})$/;
+const pullRequestLine = /^PR: https:\/\/github\.com\/([A-Za-z0-9-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})$/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -36,7 +36,11 @@ const missShape: Shape<Miss> = {
 export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>, warn: Warn): Promise<string> {
   const map = await fetchDiscussion(ref.owner, ref.repo, ref.number);
   const failures = [...failuresIn(map.body, `[map #${ref.number}](${issueLink(ref)})`), ...failuresInComments(map.comments, "map")];
-  const keys = new Set(boardKeys(map.body));
+  const keys = new Map<string, string>();
+  const addKey = (value: string) => {
+    if (!keys.has(value.toLowerCase())) keys.set(value.toLowerCase(), value);
+  };
+  boardKeys(map.body).forEach(addKey);
   const unrecorded: Ticket[] = [];
   let laneRecords = 0;
   for (const ticket of await descendants(await fetchIssue(ref.owner, ref.repo, ref.number), fetchIssue)) {
@@ -46,10 +50,10 @@ export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDisc
     const records = comments.filter(isLaneRecord);
     laneRecords += records.length;
     const ticketKeys = records.flatMap((record) => recordedPullRequests(record, warn));
-    ticketKeys.forEach((value) => keys.add(value));
+    ticketKeys.forEach(addKey);
     if (!ticketKeys.length && ticket.state === "CLOSED" && ticketType(ticket) === "implement") unrecorded.push(ticket);
   }
-  const pullRequests = [...keys].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
+  const pullRequests = [...keys.values()].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
   return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests)), ...laneRecords ? unrecordedLine(unrecorded) : []].join("\n");
 }
 

@@ -28,6 +28,10 @@
 - The pinned `build` skill writes a `PR:` line with the URL of each pull
   request into the lane record of its ticket.
 - `hedge decisions` ends with a count of the human's decision lines.
+- `hedge lessons` reads a map's pull requests from the `PR:` lines of the
+  lane records on its tickets, and from a Stacks board. It warns about each
+  other line that starts with `PR:`. On a map with lane records, it names
+  each closed `implement` ticket with no usable `PR:` line.
 
 ### Merge risk grades with Warp's five categories
 
