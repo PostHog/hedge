@@ -881,7 +881,7 @@ GitHub repo on the Mac with `git -C "<project folder>" remote get-url origin`,
 then clone it into `~/dev` on each node and add it to T3 Code there:
 
 ```sh
-ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && if [ -d "$d" ]; then case "$(git -C "$d" remote get-url origin 2>/dev/null)" in *[/:]<owner>/<repo>|*[/:]<owner>/<repo>.git) ;; *) echo "$d holds another repo." >&2; exit 1 ;; esac; else gh repo clone <owner>/<repo> "$d"; fi && t3 project add --title "<name>" "$d"'
+ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then [ "$(cd "$d" && gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" = "$w" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title "<name>" "$d"'
 ```
 
 `<name>` is the project's folder name on the Mac. When the command says

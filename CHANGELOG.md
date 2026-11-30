@@ -6,8 +6,7 @@
 
 - `scripts/template-parameters.sh` no longer marks a parameter as secret
   because its name or description says "author", such as a Git author name.
-  Other `auth` words, such as "authorization" and "authority", still count
-  as secret.
+  "Authorization", "authorise" and "authority" still count as secret.
 - Step 7 of `SETUP.md` signs the hub in to Coder at an address it reaches,
   and runs `coder config-ssh` from a copy in `~/.local/bin`, so the SSH
   config does not point at the workspace agent's copy in `/tmp`.

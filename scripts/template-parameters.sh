@@ -28,7 +28,7 @@ token() { if [ -n "${CODER_SESSION_TOKEN:-}" ]; then printf '%s\n' "$CODER_SESSI
 parameters=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS -H @- "$url/api/v2/templateversions/$version/rich-parameters") || { echo "Coder did not return the parameters of $template." >&2; exit 1; }
 
 printf '%s' "$parameters" | json '
-  my $secret = qr/token|secret|passw|credential|api[_ -]?key|private[_ -]?key|\bkey\b|auth(?!or(?:s|ed)?(?![a-z]))|cookie|session|\bpat\b/i;
+  my $secret = qr/token|secret|passw|credential|api[_ -]?key|private[_ -]?key|\bkey\b|auth(?!or(?!i[szt]))|cookie|session|\bpat\b/i;
   for my $parameter (@{ decode_json(join "", <STDIN>) }) {
     my $words = join " ", map { $_ // "" } @{$parameter}{qw(name display_name description description_plaintext)};
     my $type = $parameter->{type} // "string";
