@@ -60,7 +60,7 @@ function picker(form: HTMLFormElement, data: PromptData) {
 }
 
 function addressOpensAnotherStep(control: Element) {
-  const addressed = document.getElementById(location.hash.slice(1));
+  const addressed = location.hash ? document.getElementById(location.hash.slice(1)) : document.querySelector("li.step");
   return addressed?.matches("li.step") === true && addressed !== control.closest("li.step");
 }
 
