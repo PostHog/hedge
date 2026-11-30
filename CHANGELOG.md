@@ -11,9 +11,9 @@
   answered. A name you type for a profile in your account now wins.
 - Setup no longer reuses a profile name that GitHub redirects to a renamed
   repo. It makes a new profile under the old name, and names the redirect
-  that ends before it asks you to go ahead. A profile clone whose repo GitHub now redirects stops setup
-  before any push, with the command that fixes the clone, or with where to
-  move the repo back to.
+  that ends before it asks you to go ahead. A profile clone whose repo
+  GitHub now redirects stops setup before any push, with the command that
+  fixes the clone, or with where to move the repo.
 - With `base.profileOwner=own`, setup reuses a profile in your own account
   first, a private legacy one included. When it finds only a profile repo of
   yours in the team org, or the machine's clone is of one, it stops before
@@ -25,6 +25,23 @@
   no longer fails it.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
+
+### get.sh installs Hedge on a Mac, as a preview
+
+- On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
+  on the shell side of the pipe:
+  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
+  It then installs Bun and the engine, puts `hedge` on the login shell's
+  `PATH`, and runs `hedge setup`. It needs `gh` and the T3 Code app's `t3`
+  on the Mac already. Without the switch a Mac gets the stop it got before,
+  and on Linux the switch changes nothing.
+- `get.sh` on a Mac no longer stops or turns off the current Hedge's
+  launchd jobs (`dev.hedge.*`), with or without the switch. It still stops
+  and turns off the jobs of Fleet from before the rename.
+- The new CI job `install-smoke-macos` runs `proof/fresh-mac.sh` on GitHub's
+  `macos-26` runner for each pull request: a newcomer's one-liner from that
+  commit, signed out and then signed in with a sandbox account, a rerun,
+  a fresh login shell, and a real launchd job.
 
 ### A machine knows its system
 

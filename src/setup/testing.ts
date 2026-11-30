@@ -9,6 +9,7 @@ import { gitEnv, spawnGit } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
+import { neededTools, preflightScript } from "./preflight.ts";
 
 export const engineRoot = join(import.meta.dir, "../..");
 
@@ -37,6 +38,9 @@ export const deadEnvironmentToken: ClaudeSignedIn = { authMethod: "oauth_token",
 
 const scopes = "  - Token scopes: 'admin:public_key', 'admin:ssh_signing_key', 'read:org', 'repo', 'workflow'";
 
+/** The git config that sends github.com URLs to the bare repos under a test home. */
+export const githubRewrite = (home: string) => `url.${join(home, "github-remotes")}/.insteadOf=https://github.com/`;
+
 /** The bare repo that stands in for github.com/<repo> under a test home. */
 export const githubRepo = (home: string, repo: string) => join(home, "github-remotes", `${repo}.git`);
 
@@ -53,13 +57,12 @@ export const ownedRepos = (home: string, owner: string) => {
 
 /** Git with github.com rewritten to the bare repos; a clone keeps the rewrite, so later pushes from any code reach them too. */
 async function realGit(home: string, args: string[], cwd?: string, env: Record<string, string | undefined> = gitEnv, renamed: Record<string, string> = {}): Promise<ExecResult> {
-  const remotes = `${join(home, "github-remotes")}/`;
   const run = async (command: string[]) => {
     const child = Bun.spawn(command, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { code, output: `${stdout}${stderr}`, stdout };
   };
-  const rewrite = `url.${remotes}.insteadOf=https://github.com/`;
+  const rewrite = githubRewrite(home);
   const redirects = Object.entries(renamed).filter(([old]) => !existsSync(githubRepo(home, old))).flatMap(([old, now]) => ["-c", `url.${githubRepo(home, now)}.insteadOf=https://github.com/${old}.git`]);
   return run(["git", "-c", rewrite, ...redirects, ...(args[0] === "clone" ? ["clone", "--config", rewrite, ...args.slice(1)] : args)]);
 }
@@ -124,7 +127,7 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * With node set, every other command on a box runs on a Node.
  * Its gh repo view and git follow renamed, old name to new, as GitHub's rename redirect does, until a repo takes the old name. With homeGitconfig, git here runs in the test home, reads its ~/.gitconfig, and reaches no SSH agent.
  */
-export function fakeMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: { org?: boolean; renamed?: Record<string, string>; homeGitconfig?: boolean; createFails?: string; createFailsAfterMaking?: string; topicFails?: boolean; lookupFails?: string; publicRepos?: string[]; scopes?: string; failRun?: boolean; exits?: Partial<Record<SignInName, number>>; connectHere?: boolean; boxFiles?: Record<string, string>; hubDown?: boolean; hubUpdateFails?: string; boxCoderSameUser?: boolean; boxEnv?: Record<string, string>; coderRedirects?: Array<"probe" | "binary">; coderCli?: "non-200" | "empty" | "broken"; claude?: Partial<Record<"claude" | "box:claude", ClaudeSignedIn>>; startedAt?: number; cliPrintsTunnel?: boolean; serverWithoutLinkState?: Array<"box" | "here">; runtimeOrigin?: string; runtimePid?: unknown; serverGone?: boolean; boxConnect?: { authenticated: unknown; linked: unknown }; hereConnect?: { desired?: unknown; authenticated?: unknown; linked?: unknown }; t3Home?: string; devServerUrl?: string; tunnelStartsAfter?: number; hereTunnelStartsAfter?: number; withoutT3?: string[]; hereLinks?: HereLink[]; unreachable?: string[]; unlinkFails?: string; hereStatusFailures?: number; installers?: Record<string, string>; installerEnv?: Record<string, string>; hubLinks?: HereLink[]; boxReachesCoderAt?: string; coderAt?: string; coderTokenRemoveFails?: boolean; coderConfigSshFails?: boolean; coderLoginKilled?: boolean; signInTimesOut?: boolean; signInConnectionStalls?: boolean; coderTokenRemoveHangs?: boolean; node?: Node; codexProbe?: { output: string; loggedIn: boolean; statusError?: string; afterSignIn?: string }; codexConfig?: string; boxCodexAfterSignIn?: string } = {}) {
+export function fakeMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: { org?: boolean; renamed?: Record<string, string>; homeGitconfig?: boolean; createFails?: string; createFailsAfterMaking?: string; topicFails?: boolean; lookupFails?: string; publicRepos?: string[]; scopes?: string; failRun?: boolean; exits?: Partial<Record<SignInName, number>>; connectHere?: boolean; boxFiles?: Record<string, string>; hubDown?: boolean; hubUpdateFails?: string; boxCoderSameUser?: boolean; boxEnv?: Record<string, string>; coderRedirects?: Array<"probe" | "binary">; coderCli?: "non-200" | "empty" | "broken"; claude?: Partial<Record<"claude" | "box:claude", ClaudeSignedIn>>; startedAt?: number; cliPrintsTunnel?: boolean; serverWithoutLinkState?: Array<"box" | "here">; runtimeOrigin?: string; runtimePid?: unknown; serverGone?: boolean; boxConnect?: { authenticated: unknown; linked: unknown }; hereConnect?: { desired?: unknown; authenticated?: unknown; linked?: unknown }; t3Home?: string; devServerUrl?: string; tunnelStartsAfter?: number; hereTunnelStartsAfter?: number; withoutT3?: string[]; hereLinks?: HereLink[]; unreachable?: string[]; unlinkFails?: string; hereStatusFailures?: number; installers?: Record<string, string>; installerEnv?: Record<string, string>; hubLinks?: HereLink[]; boxReachesCoderAt?: string; coderAt?: string; coderTokenRemoveFails?: boolean; coderConfigSshFails?: boolean; coderLoginKilled?: boolean; signInTimesOut?: boolean; signInConnectionStalls?: boolean; coderTokenRemoveHangs?: boolean; node?: Node; codexProbe?: { output: string; loggedIn: boolean; statusError?: string; afterSignIn?: string }; codexConfig?: string; boxCodexAfterSignIn?: string; target?: Target } = {}) {
   const left: Record<SignInName, number> = { github: 0, claude: 0, chatgpt: 0, coder: 0, "box:github": 0, "box:claude": 0, "box:chatgpt": 0, "box:t3": 0, "box:coder": 0, ...polls };
   const started = new Set<SignInName>();
   const calls: Array<{ command: string[]; cwd?: string; timeoutMs?: number; input?: string }> = [];
@@ -379,6 +382,8 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
   const box = async (line: string, input: string | undefined, host: string): Promise<ExecResult> => {
     const hub = await onTheHub(line, host);
     if (hub) return hub;
+    if (line.startsWith("sudo -n loginctl ") || line.startsWith("loginctl ")) return forReal(line, host, input, undefined, { PATH: targetBin(home, host, options.target ?? {}) }, "/bin/sh");
+    if (line === preflightLine || line === "uname -s") return forReal(line, host, input, undefined, { PATH: targetBin(home, host, options.target ?? {}) }, "/bin/sh");
     if (["coder whoami", "coder whoami -o json", "coder config-ssh --yes"].includes(line)) {
       const signedIn = boxCoderSession(host);
       if (!signedIn) return result(false, "You are not logged in");
@@ -502,6 +507,35 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
 const renewedUntil = "2099-01-01T00:00:00.000Z";
 
 const sshLostExit = 255;
+
+export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unreadable" | { prints: string; code: number }; sudo?: boolean; user?: string; banner?: string };
+
+const preflightLine = ["sh", "-c", preflightScript].map(quote).join(" ");
+
+export const lingerFile = (home: string, host: string) => join(home, "target-state", host, "lingering");
+
+function targetBin(home: string, host: string, target: Target) {
+  const bin = join(home, "target-bin", host);
+  rmSync(bin, { recursive: true, force: true });
+  mkdirSync(bin, { recursive: true });
+  const write = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const tool of neededTools.filter((tool) => !target.missing?.includes(tool))) write(tool, `exec ${Bun.which(tool)} "$@"`);
+  write("sh", `${target.banner === undefined ? "" : `echo ${quote(target.banner)}\n`}exec ${Bun.which("sh")} "$@"`);
+  const uid = target.uid ?? 1000;
+  const state = target.systemd ?? "running";
+  const user = target.user ?? (uid === 0 ? "root" : "nora");
+  write("uname", `case "$1" in -s) echo ${quote(target.system ?? "Linux")} ;; -m) echo ${quote(target.arch ?? "x86_64")} ;; *) exec /usr/bin/uname "$@" ;; esac`);
+  write("id", `case "$1" in -u) echo ${uid} ;; -un) printf '%s\\n' ${quote(user)} ;; *) exec /usr/bin/id "$@" ;; esac`);
+  if (state === "none") return bin;
+  const lingered = lingerFile(home, host);
+  const manager = target.manager ?? true ? "echo HOME=$HOME" : `[ -f ${quote(lingered)} ] || { echo "Failed to connect to bus: No medium found" >&2; exit 1; }\necho HOME=$HOME`;
+  write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);
+  mkdirSync(dirname(lingered), { recursive: true });
+  write("sudo", target.sudo ? '[ "$1" != -n ] || shift\nexec "$@"' : 'echo "sudo: a password is required" >&2\nexit 1');
+  const linger = typeof target.linger === "object" ? `printf '%s\\n' ${quote(target.linger.prints)}\nexit ${target.linger.code}` : target.linger === "unreadable" ? 'echo "Failed to get user: access denied" >&2\nexit 1' : `echo ${target.linger ?? "yes"}`;
+  write("loginctl", `[ "$1 $2" != ${quote(`enable-linger ${user}`)} ] || { ${Bun.which("touch")} ${quote(lingered)}; exit 0; }\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n[ ! -f ${quote(lingered)} ] || { echo yes; exit 0; }\n${linger}`);
+  return bin;
+}
 
 type CoderFails = { configSsh: boolean; login: "killed" | "stuck" | "announces" | undefined };
 
@@ -695,7 +729,8 @@ function nodeBin(home: string, host: string) {
   const git = Bun.which("git")!;
   write(join(bin, "sudo"), `[ "$1" != -n ] || shift\ncase "$*" in *guards/earlyoom.sh) touch "$state/earlyoom"; exit 0 ;; esac\nSUDO_USER=$(id -un) exec "$@"`);
   write(join(bin, "git"), `[ "$1 $3 $4" = "-C rev-parse HEAD" ] && [ "$2" = "${engine}" ] && { cat "$state/engine-commit" 2>/dev/null; exit; }\nexec ${git} "$@"`);
-  write(join(bin, "gh"), `[ "$1 $2" = "repo clone" ] && exec ${git} clone -q "${join(home, "github-remotes")}/\${3#https://github.com/}" "$4"`);
+  const rewrite = githubRewrite(home);
+  write(join(bin, "gh"), `[ "$1 $2" = "repo clone" ] && exec ${git} -c ${quote(rewrite)} clone --config ${quote(rewrite)} -q "$3" "$4"`);
   write(join(bin, "ssh"), `echo "ssh: connect to host $1: Connection refused" >&2\nexit 255`);
   write(join(bin, "curl"), `out=; for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\ncp "${join(engine, "get.sh")}" "$out"`);
   write(join(engine, "hedge"), `[ ! -f "$state/packages-missing" ] || { echo "error: Cannot find package 'smol-toml'" >&2; exit 1; }\nexec ${process.execPath} ${join(import.meta.dir, "fixtures/node-engine.ts")} "$@"`);
