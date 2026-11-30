@@ -22,7 +22,6 @@ base_path=/usr/bin:/bin:/usr/sbin:/sbin
 say() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 die() { printf 'proof: %s\n' "$*" >&2; exit 2; }
-. "$here/launchd-run.sh"
 
 [ "$(uname -s)" = Darwin ] || die "this proof runs on macOS."
 [ "$uid" -ne 0 ] || die "run this as the logged-in user, without sudo."
@@ -202,13 +201,15 @@ check_marker() {
     return
   fi
   marker="$home/.local/state/hedge/jobs/${label#dev.hedge.}.log"
-  if launchd_run "$label" "$marker"; then
-    pass "launchd job $when" "$run_said, and it wrote its marker ~/${marker#"$home"/}"
+  set +e
+  ran=$(sh "$here/launchd-run.sh" "$domain" "$label" "$marker")
+  ran_code=$?
+  set -e
+  if [ "$ran_code" = 0 ]; then
+    pass "launchd job $when" "$ran, and it wrote its marker ~/${marker#"$home"/}"
   else
-    fail "launchd job $when" "$run_said"
-    note "launchd's last status of $label:"
-    printf '%s\n' "${run_status:-}" | grep -E '^[[:space:]]*(state|runs|pid|last exit code|last terminating signal) = ' | sed 's/^[[:space:]]*/     /' || true
-    note "its log ~/${marker#"$home"/}: $([ -e "$marker" ] && wc -c <"$marker" | tr -d ' ' || echo absent) bytes"
+    fail "launchd job $when" "$(printf '%s\n' "$ran" | head -n 1)"
+    printf '%s\n' "$ran" | sed 1d
   fi
   [ ! -s "$marker" ] || { note "what the job wrote under launchd, with the runner's own home folder:"; tail -n 5 "$marker" | sed 's/^/     /'; }
   launcher="$home/.local/state/hedge/jobs/${label#dev.hedge.}.sh"
