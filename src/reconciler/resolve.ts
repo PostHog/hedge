@@ -5,6 +5,7 @@ import type {
   AvailableSource,
   DesiredFile,
   FetchedSource,
+  KnownMachine,
   LoadedPack,
   MachineFile,
   ModelRow,
@@ -45,9 +46,9 @@ const contextPathSetting = "context.path";
 
 type Candidate = LoadedPack & { source: AvailableSource };
 
-export function resolve(profile: Profile, saved: MachineFile, sources: FetchedSource[]): Plan {
-  const machine = placedMachine(saved, profile.hub);
-  const os: Os = machine.role === "mac" ? "darwin" : "linux";
+export function resolve(profile: Profile, known: KnownMachine, sources: FetchedSource[]): Plan {
+  const machine = placedMachine(known, profile.hub);
+  const os = machine.os;
   const { order, packs, aliases, byOldName } = choosePacks(profile, sources);
   checkUniqueIds(order);
   const engine = sources.find((source): source is AvailableSource => source.ref.name === "engine" && !("error" in source));

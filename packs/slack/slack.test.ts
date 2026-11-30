@@ -1002,14 +1002,14 @@ describe("where the trigger runs", () => {
   });
 
   test("runs on the hub when the Hub pack is on, and not on the Mac or a devbox", () => {
-    expect(runsHere(resolve({ packs: ["slack", "hub"] }, { schema: 1, role: "hub" }))).toBe(true);
+    expect(runsHere(resolve({ packs: ["slack", "hub"] }, { schema: 1, role: "hub", os: "linux" }))).toBe(true);
     expect(runsHere(resolve({ packs: ["slack", "hub"] }, mac))).toBe(false);
     expect(runsHere(resolve({ packs: ["slack", "hub"] }, devbox))).toBe(false);
   });
 
   test("never runs on a devbox without a hub, even when the devbox lists no devboxes of its own", () => {
     expect(runsHere(resolve({ packs: ["slack"] }, devbox))).toBe(false);
-    expect(runsHere(resolve({ packs: ["slack"] }, { schema: 1, role: "linux" }))).toBe(true);
+    expect(runsHere(resolve({ packs: ["slack"] }, { schema: 1, role: "linux", os: "linux" }))).toBe(true);
   });
 
   test("runs nowhere without a hub when the profile has devboxes", () => {

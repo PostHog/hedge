@@ -35,6 +35,13 @@ function profileRepo(file: unknown = profile) {
 }
 
 describe("profile", () => {
+  test("a machine takes the kind of the system it runs on, whatever its saved role says, and a saved hub stays the hub", () => {
+    expect(thisMachine({ schema: 1, role: "linux", name: "laptop" }, "darwin", {})).toEqual({ schema: 1, role: "mac", os: "darwin", name: "laptop" });
+    expect(thisMachine({ schema: 1, role: "mac", name: "box" }, "linux", {})).toEqual({ schema: 1, role: "linux", os: "linux", name: "box" });
+    expect(thisMachine({ schema: 1, role: "devbox", os: "darwin", name: "box" }, "linux", {})).toEqual({ schema: 1, role: "devbox", os: "linux", name: "box" });
+    expect(thisMachine({ schema: 1, role: "hub", name: "laptop" }, "darwin", {})).toEqual({ schema: 1, role: "hub", os: "darwin", name: "laptop" });
+  });
+
   test("rejects a schema it does not know", async () => {
     const dir = await profileRepo({ ...profile, schema: 3 });
     expect(loadProfile(dir)).rejects.toThrow(new ProfileError(`${join(dir, "hedge.json")}: unknown schema 3`));
@@ -378,10 +385,10 @@ describe("machine file", () => {
 
   test("a new Mac is a mac and never a Coder devbox, even with Coder's variables set", () => {
     const coder = { CODER_AGENT_URL: "https://coder.example", CODER: "true" };
-    expect(thisMachine(undefined, "darwin", {}, "laptop")).toEqual({ schema: 1, role: "mac", name: "laptop" });
-    expect(thisMachine(undefined, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", name: "laptop" });
-    expect(thisMachine({ schema: 1, role: "mac", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" }, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" });
-    expect(thisMachine(undefined, "linux", coder, "not a host")).toEqual({ schema: 1, role: "devbox", coder: true });
+    expect(thisMachine(undefined, "darwin", {}, "laptop")).toEqual({ schema: 1, role: "mac", os: "darwin", name: "laptop" });
+    expect(thisMachine(undefined, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", os: "darwin", name: "laptop" });
+    expect(thisMachine({ schema: 1, role: "mac", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" }, "darwin", coder, "laptop")).toEqual({ schema: 1, role: "mac", os: "darwin", name: "octo-mac", profileDir: "/Users/octo/hedge-profile" });
+    expect(thisMachine(undefined, "linux", coder, "not a host")).toEqual({ schema: 1, role: "devbox", os: "linux", coder: true });
   });
 
   test("rejects a schema it does not know", async () => {

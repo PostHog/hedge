@@ -59,8 +59,17 @@ describe("hedge apply", () => {
     expect(readFileSync(join(home, ".agents/AGENTS.md"), "utf8")).toStartWith("# Agent rules\n");
     expect(readFileSync(join(home, ".codex/AGENTS.md"), "utf8")).toBe(readFileSync(join(home, ".agents/AGENTS.md"), "utf8"));
     expect(readFileSync(join(home, ".gemini/AGENTS.md"), "utf8")).toBe(readFileSync(join(home, ".agents/AGENTS.md"), "utf8"));
-    expect(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "linux", profileDir: profile, name: hostname() });
+    expect(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "linux", os: "linux", profileDir: profile, name: hostname() });
     expect((await hedge(["apply"], home)).output).toContain("Applied 0 changes.");
+  });
+
+  test("an old machine file without a system gets the system of the platform at the next apply", async () => {
+    const home = temp.make("home-");
+    const profile = profileDir();
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile, name: hostname() }));
+    expect(await hedge(["apply"], home)).toMatchObject({ code: 0 });
+    expect(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "linux", os: "linux", profileDir: profile, name: hostname() });
   });
 
   test("a profile the parent passes down is checked by doctor, but never applied or remembered", async () => {
@@ -88,7 +97,7 @@ describe("hedge apply", () => {
       const home = temp.make("home-");
       const profile = profileDir();
       expect(await hedge(["apply", "--profile", profile], home, repoRoot, { CODER: "true", CODER_AGENT_URL: "https://coder.example.test/" })).toMatchObject({ code: 0 });
-      expect(machineFile(home)).toEqual({ schema: 1, role: "devbox", coder: true, profileDir: profile, name: hostname() });
+      expect(machineFile(home)).toEqual({ schema: 1, role: "devbox", os: "linux", coder: true, profileDir: profile, name: hostname() });
       expect(signer(home)).toBe("coder");
       expect(existsSync(join(home, slice))).toBe(true);
     });

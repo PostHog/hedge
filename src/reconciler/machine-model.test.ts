@@ -2,7 +2,7 @@ import { beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AvailableSource, MachineFile, MachineRole, Plan, Profile } from "../pack/types.ts";
-import { thisMachine } from "../profile/profile.ts";
+import { asDevbox, thisMachine } from "../profile/profile.ts";
 import { tempDirs } from "../testing/git.ts";
 import { engineSource, skillSources } from "../testing/packs.ts";
 import { resolve } from "./resolve.ts";
@@ -49,7 +49,7 @@ function profileFor({ placement, listed }: Case): Profile {
 function planOf(item: Case): Plan {
   const saved: MachineFile = { schema: 1, role: item.role, name: "alpha", ...(item.coder ? { coder: true } : {}) };
   const machine = thisMachine(saved, item.platform, {}, "alpha");
-  return resolve(profileFor(item), item.asDevbox ? { ...machine, role: "devbox" } : machine, sources);
+  return resolve(profileFor(item), item.asDevbox ? asDevbox(machine) : machine, sources);
 }
 
 const labelOf = (item: Record<string, unknown>) => String(item.target ?? [item.pack, item.id ?? item.key ?? item.seam ?? item.role ?? item.name].filter((part) => part !== undefined).join(" "));
@@ -88,11 +88,32 @@ function record(all: Map<string, string[]>): Golden {
 
 const goldenPlan = (golden: Golden, name: string) => [...golden.common, ...golden.plans[golden.cases[name]!]!].sort();
 
-test("each old machine file gets the plan the resolver gave it before the machine had a system of its own", () => {
-  const all = new Map([...grid, ...macsSavedAsLinuxRoles, ...devboxesPlannedOnAMac].map((item) => [caseName(item), planLines(planOf(item))]));
+const aMacThatIsTheHub = (item: Case) => item.platform === "darwin" && !item.asDevbox && (item.placement === "the hub" || (item.placement === "no hub" && item.role === "hub"));
+
+function expectedPlan(item: Case, golden: Golden): string[] | undefined {
+  if (aMacThatIsTheHub(item)) return undefined;
+  return goldenPlan(golden, caseName(macsSavedAsLinuxRoles.includes(item) ? { ...item, role: "mac" } : item));
+}
+
+test("each old machine file gets the plan the resolver gave it before the machine had a system of its own, except that a Mac never gets a Linux plan", () => {
+  const cases = [...grid, ...macsSavedAsLinuxRoles, ...devboxesPlannedOnAMac];
+  const all = new Map(cases.map((item) => [caseName(item), planLines(planOf(item))]));
   if (process.env.UPDATE_GOLDEN === "1") writeFileSync(goldenPath, JSON.stringify(record(all), null, 1) + "\n");
   if (!existsSync(goldenPath)) throw new Error(`${goldenPath} is missing. Run UPDATE_GOLDEN=1 bun test ${import.meta.file} and read its diff.`);
   const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Golden;
   expect(Object.keys(golden.cases).sort()).toEqual([...all.keys()].sort());
-  for (const [name, lines] of all) expect({ name, lines }).toEqual({ name, lines: goldenPlan(golden, name) });
+  for (const item of cases) {
+    const name = caseName(item);
+    const lines = all.get(name)!;
+    const expected = expectedPlan(item, golden);
+    if (expected) expect({ name, lines }).toEqual({ name, lines: expected });
+    else expect({ name, os: lines.find((line) => line.startsWith("os ")) }).toEqual({ name, os: 'os "darwin"' });
+  }
+});
+
+test.each(["mac", "hub", "linux"] as const)("a Mac that the profile names as the hub gets a macOS plan when its saved role says %s", (role) => {
+  const plan = planOf({ role, coder: false, placement: "the hub", listed: true, platform: "darwin" });
+  expect({ os: plan.os, role: plan.machine.role }).toEqual({ os: "darwin", role: "hub" });
+  expect(plan.steps.map((step) => step.id)).not.toContain("node-runtime");
+  expect(plan.files.map((file) => file.target)).not.toContain(".config/systemd/user/hedge-heavy.slice");
 });

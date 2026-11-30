@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A machine knows its system
+
+- The machine file records the system Hedge runs on, `darwin` or `linux`,
+  and `hedge apply` saves it. An old machine file gets it at its next apply.
+- The plan follows the system, not the role. A Mac that the profile names as
+  the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
+  again. Before, both got a Linux plan.
+
 ### The thread you write in conducts a map
 
 - The pinned `build` skill conducts a map itself, in the thread you wrote

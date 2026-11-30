@@ -71,7 +71,7 @@ The module that resolves a plan, applies it, and checks it.
 _Avoid_: Installer, sync
 
 **Machine file**:
-`~/.config/hedge/machine.json`: this machine's role, whether it is a Coder workspace, its profile directory, and setup progress. It never enters the profile.
+`~/.config/hedge/machine.json`: this machine's role, its system (`darwin` or `linux`), whether it is a Coder workspace, its profile directory, and setup progress. It never enters the profile.
 _Avoid_: Local config, state file
 
 ## Machines
