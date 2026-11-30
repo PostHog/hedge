@@ -59,7 +59,7 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
 function codeSpans(text: string): string[] {
-  if (typeof Bun.markdown?.render !== "function") return [...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!);
+  if (typeof Bun.markdown?.render !== "function") return [...text.matchAll(/`([^`\s]+)`/g)].map((match) => match[1]!);
   const spans: string[] = [];
   Bun.markdown.render(text, { codespan: (content: string) => (spans.push(content), "") });
   return spans;
@@ -67,7 +67,7 @@ function codeSpans(text: string): string[] {
 
 const citedPaths = (text: string, pattern: RegExp) => [...new Set(codeSpans(text).filter((content) => pattern.test(content)))];
 const namedPaths = (text: string) => citedPaths(text, /^[\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5}$/);
-const packPaths = (text: string) => citedPaths(text, /^(?:\.\/+)*packs(?:\/+[\w@.-]+){2,}\/*$/);
+const packPaths = (text: string) => citedPaths(text, /^(?:\.\/+)*packs(?:\/+[\p{L}\p{N}_@.+-]+){2,}\/*$/u);
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 

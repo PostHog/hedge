@@ -142,7 +142,7 @@ test("budget names each plain packs path outside a repo folder that the installe
   const home = subtreeHome({
     "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n- [Spans](spans.md) — s\n",
     "spans.md": note("spans", fresh, "Run `cat `packs/guards/bin/retired` | head`; see ` packs/guards/bin/padded ` and ``packs/guards/bin/double``.\n\n- a stray ` sign\n- see `packs/guards/bin/listed`\n\n~~~sh\necho `packs/guards/bin/fenced`\n~~~\n"),
-    "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
+    "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts`, `packs/guards/lib/old+helper.ts`, `packs/guards/lib/café.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
     "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.`, `packs/guards/lib//git.ts`, `packs/guards/old/../lib/git.ts` and `.//packs/guards/lib/git.ts`, the outside `packs/guards/../../../outside.ts`, the bare `packs/gone/../`, a file as a pack `packs/catalog.ts/bin/old`, paths out of packs `packs/a/../../README.md/x/y` and `packs/a/../../scripts/lib/f.ts`, links out as `packs/guards/link/one.ts`, `packs/guards/link/../tool` and `packs/linked/one.ts`, and the folder in `packs/guards/lib/`."),
     "projects/other/INDEX.md": "# other\n- [Own](own.md) — o\n",
     "projects/other/own.md": note("own", fresh, "Its own `packs/guards/lib/own.ts`."),
@@ -169,6 +169,8 @@ test("budget names each plain packs path outside a repo folder that the installe
     "tech/cli/hook.md: names `packs/guards/link/one.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/masks/`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/old/../lib/git.ts`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
+    "wait.md: names `packs/guards/lib/café.ts`, which the installed engine lacks; check it, then fix or delete the memory",
+    "wait.md: names `packs/guards/lib/old+helper.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory",
   ]);
 });
@@ -194,7 +196,7 @@ test("budget skips the memory folder's README, even a dangling link, before it r
 });
 
 test("budget on a Bun without Bun.markdown reads one-line code spans as main did, and still names a gone engine path", async () => {
-  const home = subtreeHome({ "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n", "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`.") });
+  const home = subtreeHome({ "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n", "wait.md": note("wait", fresh, "Read \\`x `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`.") });
   writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n" });
   const { io, printed } = quietIo(home, { env: { HEDGE_SETTINGS: JSON.stringify(dreamSettings), HEDGE_ENGINE_DIR: join(home, "engine") } });
   const markdown = Bun.markdown;
