@@ -12,7 +12,7 @@ import { refuseLinks, writePrivateFile, type Fetch } from "../../mcp-gateway/lib
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { isKeptForBoxes } from "../../../src/hub/names.ts";
 import { waitsForPerson } from "../../../src/pack/types.ts";
-import { codexProvider, codexProviderTable, keyHelper } from "../../../src/adapters/provider-config/proxy-route.ts";
+import { codexProvider, codexProviderTable, haikuModel, keyHelper } from "../../../src/adapters/provider-config/proxy-route.ts";
 import { refreshCodexCatalog } from "./codex-catalog.ts";
 import { must, proxyPort } from "./run.ts";
 
@@ -340,6 +340,7 @@ async function leaveClaude(home: string): Promise<void> {
   const before = JSON.stringify(settings);
   const env = settings.env ?? {};
   if (env.ANTHROPIC_BASE_URL === proxyUrl) delete env.ANTHROPIC_BASE_URL;
+  if (env.ANTHROPIC_DEFAULT_HAIKU_MODEL === haikuModel) delete env.ANTHROPIC_DEFAULT_HAIKU_MODEL;
   if (settings.env && !Object.keys(env).length) delete settings.env;
   if (ownHelper(settings.apiKeyHelper)) delete settings.apiKeyHelper;
   if (JSON.stringify(settings) !== before) await replaceUnchanged(path, text, `${JSON.stringify(settings, null, 2)}\n`);

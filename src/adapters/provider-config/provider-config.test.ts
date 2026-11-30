@@ -239,6 +239,20 @@ describe("provider config", () => {
     expect(report.actions).toEqual([]);
   });
 
+  test("a Haiku model you set by hand stays and the proxy route still goes on, while a route you hold keeps Hedge's Haiku model off", async () => {
+    const route = [{ provider: "claude" as const, key: "env.ANTHROPIC_BASE_URL", value: "http://127.0.0.1:8317", pack: "hub" }, { provider: "claude" as const, key: "apiKeyHelper", value: 'cat "$HOME/.config/hedge/cli-proxy.key"', pack: "hub" }, { provider: "claude" as const, key: "env.ANTHROPIC_DEFAULT_HAIKU_MODEL", value: "claude-haiku-5-5", pack: "hub" }];
+    const mine = temp.make("home-");
+    write(mine, claude, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "my-haiku" } });
+    await apply(plan(route), { home: mine, adapters: adapters() });
+    expect(read(mine, claude)).toEqual({ env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "my-haiku", ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" }, apiKeyHelper: 'cat "$HOME/.config/hedge/cli-proxy.key"' });
+
+    const gateway = temp.make("home-");
+    const held = { env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" } };
+    write(gateway, claude, held);
+    await apply(plan(route), { home: gateway, adapters: adapters() });
+    expect(read(gateway, claude)).toEqual(held);
+  });
+
   test("keeps a base URL that points at a gateway the user chose", async () => {
     const home = temp.make("home-");
     const settings = { env: { ANTHROPIC_BASE_URL: "https://gateway.example.com", ANTHROPIC_AUTH_TOKEN: "token" } };

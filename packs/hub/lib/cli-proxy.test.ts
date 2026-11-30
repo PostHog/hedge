@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { cliProxy, keyHelper, proxyUrl, type ProxyMachine } from "./cli-proxy.ts";
+import { haikuModel } from "../../../src/adapters/provider-config/proxy-route.ts";
 import { archive, balancingPlan, clientKey, dataDir, hedgeApply, otherKey, proxyMachine, release, type Proxy } from "./cli-proxy-testing.ts";
 import type { AiPlan, Plan } from "../../../src/pack/types.ts";
 import { fakeRun, modeOf, roleHome } from "./run-testing.ts";
@@ -397,7 +398,7 @@ test("connect on a devbox checks the key against the proxy first, then saves it 
   expect(calls).toEqual([]);
   expect(printed).toEqual([saved("Claude Code")]);
   expect((await apply()).code).toBe(0);
-  expect(readJson(settingsFile(home))).toEqual({ model: "opus", env: { MY_FLAG: "1", ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: keyHelper });
+  expect(readJson(settingsFile(home))).toEqual({ model: "opus", env: { MY_FLAG: "1", ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: keyHelper });
   expect(readFileSync(settingsFile(home), "utf8")).not.toContain(clientKey);
 });
 test("connect to a proxy that holds none of your subscriptions saves the key, and hedge apply keeps Claude Code on its own sign-in", async () => {
@@ -688,17 +689,18 @@ test("disconnect takes off the key helper and the Codex provider that fleet cli-
   expect(readJson(settingsFile(left.home))).toEqual({ model: "opus" });
   expect(readCodex(left.home)).toEqual(mine);
 });
-test("disconnect removes only Hedge's own values: a base URL or key helper you set stays", async () => {
+test("disconnect removes only Hedge's own values: a base URL, key helper or Haiku model you set stays", async () => {
   const { machine, home } = client();
   connected(home);
-  writeFileSync(settingsFile(home), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" }, apiKeyHelper: "my-helper" }));
+  const mine = { env: { ANTHROPIC_BASE_URL: "https://gateway.example.com", ANTHROPIC_DEFAULT_HAIKU_MODEL: "my-haiku" }, apiKeyHelper: "my-helper" };
+  writeFileSync(settingsFile(home), JSON.stringify(mine));
   expect(await cliProxy("disconnect", machine)).toBe(0);
-  expect(readJson(settingsFile(home))).toEqual({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" }, apiKeyHelper: "my-helper" });
+  expect(readJson(settingsFile(home))).toEqual(mine);
 });
 
 test("disconnect removes Hedge's Claude settings and the key, and says how to sign in again; the hub keeps its key", async () => {
   const { machine, home, printed } = client();
-  connected(home);
+  connected(home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
   expect(await cliProxy("disconnect", machine)).toBe(0);
   expect(readJson(settingsFile(home))).toEqual({ model: "opus", env: { MY_FLAG: "1" } });
   expect(existsSync(keyFile(home))).toBe(false);
@@ -759,7 +761,7 @@ test("hedge apply after connect keeps Claude settings that change while connect 
     return fetch(input, init);
   };
   expect((await connectAndApply()).code).toBe(0);
-  expect(readJson(settingsFile(home))).toEqual({ model: "opus", permissions: { deny: ["Bash(rm:*)"] }, env: { MY_FLAG: "2", ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: keyHelper });
+  expect(readJson(settingsFile(home))).toEqual({ model: "opus", permissions: { deny: ["Bash(rm:*)"] }, env: { MY_FLAG: "2", ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: keyHelper });
 });
 
 test("connect waits for a forward that is still coming up, and gives up after a while", async () => {

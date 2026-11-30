@@ -268,7 +268,7 @@ describe("the Own-account balancing workflow", () => {
   });
 
   test("with it on, the hub gets the proxy, its balancer, and the route; a devbox gets only the route; the Mac gets nothing", () => {
-    const route = { checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", ...codexRoute] };
+    const route = { checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] };
     expect(proxyItems(plan(balancing, hub))).toEqual({ jobs: ["cli-proxy-balance: hedge cli-proxy-balance every 5m"], steps: ["cli-proxy"], ...route, checks: ["cli-proxy-accounts", ...route.checks] });
     expect(proxyItems(plan(balancing, devbox))).toEqual({ jobs: [], steps: [], ...route });
     expect(proxyItems(plan(balancing, mac))).toEqual(nothing);
@@ -277,8 +277,8 @@ describe("the Own-account balancing workflow", () => {
 
   test("each plan routes its own agents: Claude on the Claude plan, Codex on the Codex plan, both on both", () => {
     const routed = { jobs: [], steps: [] };
-    expect(proxyItems(plan({ ...balancing, plan: "both" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", ...codexRoute] });
-    expect(proxyItems(plan({ ...balancing, plan: "claude" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper"] });
+    expect(proxyItems(plan({ ...balancing, plan: "both" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] });
+    expect(proxyItems(plan({ ...balancing, plan: "claude" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL"] });
     expect(proxyItems(plan({ ...balancing, plan: "codex" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-codex"], config: codexRoute });
     for (const ai of ["claude", "codex", "both"] as const) expect(proxyItems(plan({ ...balancing, plan: ai }, mac))).toEqual(nothing);
   });
@@ -341,7 +341,7 @@ describe("the Own-account balancing workflow", () => {
     const { applyOff, codex, claude, connectAndApply } = connectedDevbox();
     expect((await connectAndApply()).code).toBe(0);
     expect(codex()).toEqual({ model_provider: "hedge-proxy", model_providers: { "hedge-proxy": codexProviderTable } });
-    expect(claude()).toEqual({ env: { ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: helper });
+    expect(claude()).toEqual({ env: { ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: helper });
     expect((await applyOff()).code).toBe(0);
     expect(codex()).toEqual({});
     expect(claude()).toEqual({});
@@ -387,7 +387,7 @@ describe("the Own-account balancing workflow", () => {
   test("Hedge's Claude route leaves with your own ANTHROPIC_AUTH_TOKEN beside it when balancing turns off, so the token never goes to Anthropic, and a To do names the token without its value", async () => {
     const { applyOff, claude, connectAndApply } = connectedDevbox({ ".claude/settings.json": JSON.stringify({ model: "opus", env: { ANTHROPIC_AUTH_TOKEN: "my-token" } }) });
     expect((await connectAndApply()).code).toBe(0);
-    expect(claude()).toEqual({ model: "opus", env: { ANTHROPIC_AUTH_TOKEN: "my-token", ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: helper });
+    expect(claude()).toEqual({ model: "opus", env: { ANTHROPIC_AUTH_TOKEN: "my-token", ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: helper });
     const off = await applyOff();
     expect(claude()).toEqual({ model: "opus" });
     expect(off.stdout).toContain("To do: Took Hedge's proxy route out of .claude/settings.json, and with it your env.ANTHROPIC_AUTH_TOKEN, which only worked through that route.");
@@ -396,13 +396,13 @@ describe("the Own-account balancing workflow", () => {
 
   test("sends Claude Code to the loopback proxy, and keeps the client key out of the settings: Claude reads it from a private file", () => {
     const config = plan(balancing, devbox).config.filter((entry) => entry.workflow === "own-account-balancing");
-    expect(Object.fromEntries(config.filter((entry) => entry.provider === "claude").map((entry) => [entry.key, entry.value]))).toEqual({ "env.ANTHROPIC_BASE_URL": "http://127.0.0.1:8317", apiKeyHelper: "cat \"$HOME/.config/hedge/cli-proxy.key\"" });
-    expect(config.map((entry) => entry.pack)).toEqual(["hub", "hub", "hub", "hub"]);
+    expect(Object.fromEntries(config.filter((entry) => entry.provider === "claude").map((entry) => [entry.key, entry.value]))).toEqual({ "env.ANTHROPIC_BASE_URL": "http://127.0.0.1:8317", apiKeyHelper: "cat \"$HOME/.config/hedge/cli-proxy.key\"", "env.ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5" });
+    expect(config.map((entry) => entry.pack)).toEqual(["hub", "hub", "hub", "hub", "hub"]);
   });
 
   test("each provider's route waits for its own check, so one provider down never moves the other", () => {
     const waits = Object.fromEntries(plan({ ...balancing, plan: "both" }, devbox).config.filter((entry) => entry.workflow === "own-account-balancing").map((entry) => [`${entry.provider}:${entry.key}`, entry.after]));
-    expect(waits).toEqual({ "claude:env.ANTHROPIC_BASE_URL": "cli-proxy-client", "claude:apiKeyHelper": "cli-proxy-client", "codex:model_provider": "cli-proxy-codex", "codex:model_providers.hedge-proxy": "cli-proxy-codex" });
+    expect(waits).toEqual({ "claude:env.ANTHROPIC_BASE_URL": "cli-proxy-client", "claude:apiKeyHelper": "cli-proxy-client", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL": "cli-proxy-client", "codex:model_provider": "cli-proxy-codex", "codex:model_providers.hedge-proxy": "cli-proxy-codex" });
     const checks = plan({ ...balancing, plan: "both" }, devbox).checks.filter((check) => check.workflow === "own-account-balancing");
     expect(checks.map((check) => check.run.join(" "))).toEqual(["hedge cli-proxy check", "hedge cli-proxy check codex"]);
   });
@@ -414,10 +414,23 @@ describe("the Own-account balancing workflow", () => {
     expect(result.config.filter(onRoute).map((entry) => [`${entry.provider}:${entry.key}`, entry.pack])).toEqual([["claude:env.ANTHROPIC_BASE_URL", "profile"], ["codex:model_providers", "profile"]]);
     expect(result.dropped.filter((entry) => entry.reason.endsWith("leaves as one unit"))).toEqual([
       { pack: "hub", item: "config claude:apiKeyHelper", reason: "your profile sets claude:env.ANTHROPIC_BASE_URL, so Hedge's Claude Code proxy route leaves as one unit" },
+      { pack: "hub", item: "config claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", reason: "your profile sets claude:env.ANTHROPIC_BASE_URL, so Hedge's Claude Code proxy route leaves as one unit" },
       { pack: "hub", item: "config codex:model_provider", reason: "your profile sets codex:model_providers, so Hedge's Codex proxy route leaves as one unit" },
       { pack: "hub", item: "config codex:model_providers.hedge-proxy", reason: "your profile sets codex:model_providers, so Hedge's Codex proxy route leaves as one unit" },
     ]);
     expect(plan({ ...balancing, plan: "both" }, devbox).config.filter(onRoute)).toHaveLength(4);
+  });
+
+  test("a profile Haiku model of your own replaces Hedge's and keeps the rest of the Claude route", () => {
+    const overrides = { config: [{ provider: "claude" as const, key: "env.ANTHROPIC_DEFAULT_HAIKU_MODEL", value: "my-haiku" }] };
+    const result = plan({ ...balancing, overrides }, devbox);
+    const claude = result.config.filter((entry) => entry.provider === "claude" && (entry.key.startsWith("env.ANTHROPIC") || entry.key === "apiKeyHelper"));
+    expect(claude.map((entry) => [entry.key, entry.value, entry.pack])).toEqual([
+      ["env.ANTHROPIC_BASE_URL", "http://127.0.0.1:8317", "hub"],
+      ["apiKeyHelper", "cat \"$HOME/.config/hedge/cli-proxy.key\"", "hub"],
+      ["env.ANTHROPIC_DEFAULT_HAIKU_MODEL", "my-haiku", "profile"],
+    ]);
+    expect(result.dropped.filter((entry) => entry.reason.endsWith("leaves as one unit"))).toEqual([]);
   });
 
   describe("apply while the proxy does not answer or serves nothing", () => {
