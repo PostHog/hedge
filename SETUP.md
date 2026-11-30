@@ -494,7 +494,7 @@ Every command in this step runs on the hub over SSH. Wait until
    input, so it never shows in the chat:
 
    ```sh
-   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -fT "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <coder address> && "$c" config-ssh --yes'
+   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; case "<coder address>" in https://*) ;; *) echo "The Coder address does not start with https://." >&2; exit 1 ;; esac; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -fT "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <coder address> && "$c" config-ssh --yes'
    ```
 
    When the hub prints `The hub has no coder command.`, stop, and tell the

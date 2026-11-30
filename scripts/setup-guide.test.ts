@@ -327,6 +327,12 @@ describe("the agent setup guide", () => {
     const noCoder = await runShell(remotePart(tokenLogin).replaceAll("<coder address>", "https://coder.example.com"), { PATH: `${tools}:/usr/bin:/bin`, HOME: home }, ["fixture", "session", "token"].join("-"));
     expect([noCoder.code, noCoder.stderr]).toEqual([1, "The hub has no coder command.\n"]);
     expect(existsSync(join(home, ".local/bin/coder"))).toBe(false);
+
+    const plainHome = temp.make("hub-");
+    const coder = fakeTools({ coder: `printf '%s' "$*" > "${plainHome}/coder-called"` });
+    const plainLogin = await runShell(remotePart(tokenLogin).replaceAll("<coder address>", "http://coder.example.com"), { PATH: `${coder}:/usr/bin:/bin`, HOME: plainHome }, ["fixture", "session", "token"].join("-"));
+    expect([plainLogin.code, plainLogin.stderr]).toEqual([1, "The Coder address does not start with https://.\n"]);
+    expect(existsSync(join(plainHome, "coder-called"))).toBe(false);
   });
 
   test("the hub reads the whole Coder token from standard input, also without a final new line, and refuses an empty one", async () => {
