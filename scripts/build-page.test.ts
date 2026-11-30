@@ -78,11 +78,32 @@ describe("the site build", () => {
     }
   });
 
-  test("the landing page's first screen says that Hedge runs agents in the cloud, not on the Mac, and why", () => {
-    const hero = visibleText(page("index.html").match(/<section class="hero"[^>]*>[\s\S]*?<\/section>/)![0]).replaceAll(" ,", ",");
-    expect(hero).toContain(
-      "Hedge runs your agents in the cloud, not on your Mac. Always on. Agents keep working when you close your Mac or go to sleep. Secure. Agents run on isolated cloud boxes. The sign-ins and tokens of your packs stay on your hub. Your Mac stays clean. With you everywhere. Read and steer every thread from your Mac or your phone. Grows with your work. Add a node when you need more agents at once.",
-    );
+  test("the first screen says Start now. Grow to the cloud., with one Get started button to the start route, and names no Mac and no Windows", () => {
+    const hero = page("index.html").match(/<section class="hero hero-first"[^>]*>[\s\S]*?<\/section>/)![0];
+    expect(visibleText(hero.match(/<h1[\s\S]*?<\/h1>/)![0]).trim()).toBe("Start now. Grow to the cloud.");
+    expect([...hero.matchAll(/<a class="btn[^"]*" href="([^"]*)">([^<]*)<\/a>/g)].map((match) => [match[1], match[2]])).toEqual([["start/", "Get started"]]);
+    expect(visibleText(hero)).not.toMatch(/\bMac\b|Windows/);
+  });
+
+  test("three cards say how Hedge grows: the machine you have, any machine, Linux or Mac, and a hub for many machines", () => {
+    const cards = [...page("index.html").matchAll(/<li class="grow-card">([\s\S]*?)<\/li>/g)].map((match) => visibleText(match[1]!).trim());
+    expect(cards).toHaveLength(3);
+    expect(cards[0]).toStartWith("Today The machine you have Paste one prompt into T3 Code.");
+    expect(cards[1]).toStartWith("When you need more Any machine, Linux or Mac Take another machine into your Hedge.");
+    expect(cards[2]).toStartWith("For many machines A hub Promote any of your machines to the hub, at any time. Keep it a hub of its own, or let a node also do the hub's work.");
+  });
+
+  test("a card marks each part that is not live yet, in plain words, and the first card has none", () => {
+    const marks = [...page("index.html").matchAll(/<li class="grow-card">([\s\S]*?)<\/li>/g)].map((match) => [...match[1]!.matchAll(/<p class="not-yet">([\s\S]*?)<\/p>/g)].map((mark) => visibleText(mark[1]!).trim()));
+    expect(marks).toEqual([[], ["Not live yet: adding a Mac."], ["Not live yet: a Mac as the hub, and moving the hub to another machine."]]);
+  });
+
+  test("the landing page and the start route no longer say that Hedge runs only in the cloud", () => {
+    for (const path of ["index.html", "start/index.html"]) expect([path, visibleText(page(path)).match(/not on your Mac|in the cloud\.|installs nothing|hub and nodes in the cloud/g)]).toEqual([path, null]);
+  });
+
+  test("step 3 of the start route links the cards on the first screen for how Hedge grows", () => {
+    expect(stepOf(page("start/index.html"), "how-it-works")).toContain('<a href="../#grow">How Hedge grows</a>');
   });
 
   test("the start route has three steps in order, Download T3 Code, the start prompt, and How Hedge works, and no sign-in step", () => {
@@ -136,7 +157,7 @@ describe("the site build", () => {
       const targets = [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(?:No Hedge yet\? )?Get started/g)].map((match) => posix.join(posix.dirname(path), match[1]!));
       expect([path, targets.length > 0, targets.filter((target) => target !== "start/")]).toEqual([path, true, []]);
     }
-    expect(page("index.html")).toMatch(/<section class="hero" id="start">/);
+    expect(page("index.html")).toMatch(/<section class="hero hero-first" id="start">/);
   });
 
   test("the packs page shows Base and Hub in every Hedge without a switch, then the picks in three groups, leaves Integrations off the site, and lets a visitor add Hub from its page", async () => {

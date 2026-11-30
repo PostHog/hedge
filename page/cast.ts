@@ -42,14 +42,7 @@ export const packGroups: Array<{ title: string; packs: string[] }> = [
 
 export const teamRole = (line: string): Role => ({ art: hog("heart-hog"), tone: "yellow", line });
 
-export const crew: Array<{ pack: string; says: string }> = [
-  { pack: "orchestration", says: "4 threads running" },
-  { pack: "pull-requests", says: "Draft PR is up" },
-  { pack: "communication", says: "Update posted" },
-];
-
 export const scenes = {
-  crew: "Three hedgehogs at work: a professor, a builder, and a reporter.",
   problems: [
     { art: hog("burning-money-hog"), tone: "peach" as Tone, title: "Every machine needs its own setup", line: "You add rules, skills, hooks, and sign-ins by hand." },
     { art: hog("surprised-hog"), tone: "sky" as Tone, title: "Your machines stop matching", line: "Your laptop knows a rule that your devbox does not." },

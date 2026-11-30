@@ -1,4 +1,4 @@
-import { crew, logos, packCast, packGroups, packVideos, scenes, teamRole, type Art, type Role, type Tone } from "./cast.ts";
+import { logos, packCast, packGroups, packVideos, scenes, teamRole, type Art, type Role, type Tone } from "./cast.ts";
 import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
@@ -14,11 +14,12 @@ export type Assets = { script: string; styles: string };
 
 type Frame = { root: string; title: string; description: string; current?: "packs" | "learn"; body: string; data?: unknown };
 
-const pitch = [
-  { head: "Always on.", line: "Agents keep working when you close your Mac or go to sleep." },
-  { head: "Secure.", line: "Agents run on isolated cloud boxes. The sign-ins and tokens of your packs stay on your hub. Your Mac stays clean." },
-  { head: "With you everywhere.", line: "Read and steer every thread from your Mac or your phone." },
-  { head: "Grows with your work.", line: "Add a node when you need more agents at once." },
+type GrowStep = { when: string; title: string; line: string; art: Art; tone: Tone; notLiveYet?: string };
+
+const growth: GrowStep[] = [
+  { when: "Today", title: "The machine you have", line: "Paste one prompt into T3 Code. Your agent installs Hedge, asks you its questions as cards, and hands you <code>/build</code>.", art: scenes.lessons, tone: "yellow" },
+  { when: "When you need more", title: "Any machine, Linux or Mac", line: "Take another machine into your Hedge. It reads the same profile, so it matches. A machine that stays on keeps your agents working while your laptop sleeps.", art: packCast.orchestration!.art, tone: "sky", notLiveYet: "adding a Mac" },
+  { when: "For many machines", title: "A hub", line: "Promote any of your machines to the hub, at any time. Keep it a hub of its own, or let a node also do the hub's work. The hub keeps the secrets of your packs and links your machines.", art: scenes.hub, tone: "lilac", notLiveYet: "a Mac as the hub, and moving the hub to another machine" },
 ];
 
 export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = []): Route[] {
@@ -63,7 +64,7 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
-  <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>Your coding agents, in the cloud.</p></div>
+  <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>Start now. Grow to the cloud.</p></div>
   <nav aria-label="More"><a href="${root}start/">Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a></p>
 </div></footer>
@@ -140,15 +141,18 @@ ${shelves
 
   const landing = () => {
     const root = "./";
-    const crewHtml = crew.map(({ pack, says }) => `<figure class="mate"><span class="bubble">${esc(says)}</span>${image(root, roleOf(packOf(pack)).art, true)}</figure>`).join("");
     const problems = scenes.problems.map(({ art, tone, title, line }) => `<li class="problem">${stage(root, art, tone)}<h3>${title}</h3><p>${line}</p></li>`).join("");
-    const body = `<section class="hero" id="start"><div class="wrap hero-in">
+    const card = ({ when, title, line, art, tone, notLiveYet }: GrowStep) =>
+      `<li class="grow-card"><p class="eyebrow">${when}</p>${stage(root, art, tone, true)}<h3>${title}</h3><p>${line}</p>${notLiveYet ? `<p class="not-yet"><span class="tag">Not live yet:</span> ${notLiveYet}.</p>` : ""}</li>`;
+    const body = `<section class="hero hero-first" id="start"><div class="wrap">
   <div class="hero-text">
-    <h1 class="pitch">Hedge runs your agents <mark>in the cloud</mark>, not on your Mac.</h1>
-    <ul class="ticks pitch-points">${pitch.map(({ head, line }) => `<li><span><b>${head}</b> ${line}</span></li>`).join("")}</ul>
-    <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
+    <h1 class="pitch">Start now. <mark>Grow to the cloud.</mark></h1>
+    <p class="lead">Hedge sets up Claude Code and T3 Code with safe rules, skills, and a review flow for every change. It saves your answers in a private GitHub repo, and each machine you add reads the same repo.</p>
+    <p class="cta"><a class="btn btn-yellow big" href="start/">Get started</a></p>
   </div>
-  <div class="stage tone-blue crew" role="img" aria-label="${scenes.crew}">${crewHtml}</div>
+</div></section>
+<section class="band band-tight" id="grow" aria-label="How Hedge grows"><div class="wrap">
+  <ol class="grow">${growth.map(card).join("")}</ol>
 </div></section>
 <section class="band band-ink" aria-labelledby="problem-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">The problem</p><h2 id="problem-h">Good agents need a good setup.</h2></header>
@@ -160,17 +164,17 @@ ${shelves
     <p class="eyebrow">What Hedge does</p>
     <h2 id="hedge-h">One prompt sets up all of it.</h2>
     <ul class="ticks">
-      <li><span>It sets up a hub and nodes in the cloud with T3 Code, Claude Code, Codex, rules, and skills.</span></li>
+      <li><span>It sets up T3 Code, Claude Code, Codex, rules, and skills on each of your machines.</span></li>
       <li><span>You pick the workflows as <b>packs</b>.</span></li>
-      <li><span>It saves your answers in your private <b>profile</b> repo, so every node matches.</span></li>
+      <li><span>It saves your answers in your private <b>profile</b> repo, so every machine matches.</span></li>
     </ul>
   </div>
 </div></section>
 ${learnBand(root)}`;
     return frame({
       root,
-      title: "PostHog Hedge: your coding agents in the cloud",
-      description: "Hedge runs your coding agents on a hub and nodes in the cloud, not on your Mac. They keep working while your Mac sleeps, and you steer them from your Mac or your phone. Copy one prompt that sets it up.",
+      title: "PostHog Hedge: start now, grow to the cloud",
+      description: "Hedge sets up your coding agents on the machine you have, with safe rules, skills, and a review flow for every change. Add more machines when you need them, and make any of them your hub.",
       body,
     });
   };
@@ -208,7 +212,7 @@ ${learnBand(root)}`;
         <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
         <li><span><b>Then /build.</b> When setup is done, start a new thread in your project, and type <code>/build</code> and what you want.</span></li>
       </ul>
-      <p>When you want more, ask your agent to take another machine into your Hedge.</p>`)}
+      <p>When you want more, ask your agent to take another machine into your Hedge. <a href="../#grow">How Hedge grows</a></p>`)}
   </ol>
 </div></section>`;
     return frame({ root, title: "Get started with PostHog Hedge", description: "Download T3 Code, and paste one prompt. Your agent sets up Hedge and asks you each choice. Watch how Hedge works while it runs.", body });
