@@ -1,5 +1,5 @@
 import { decidesAlone } from "./mode.ts";
-import { agentRefusal, isOneWayDoor, riskCalloutOf, tierOf, type AskClass, type Env, type Tier } from "./decision-ledger.ts";
+import { isOneWayDoor, riskCalloutOf, tierOf, type Env, type Tier } from "./decision-ledger.ts";
 
 export type Autonomy = "ask" | "end";
 export type Grade = { tier: Tier; oneWay: boolean };
@@ -13,7 +13,5 @@ export const gradeOf = (body: string | undefined): Grade =>
 
 export const decidesAll = (env: Env, repository?: string) => decidesAlone(env, repository);
 
-export function autonomyOf(env: Env, gradeAt: () => Grade, decisionClass: AskClass, kinds?: string[], repository?: string): Autonomy {
-  if (!decidesAll(env, repository)) return "ask";
-  return agentRefusal(gradeAt().tier, decisionClass, kinds, true) ? "ask" : "end";
-}
+export const autonomyOf = (env: Env, gradeAt: () => Grade, repository?: string): Autonomy =>
+  decidesAll(env, repository) && gradeAt().tier !== "ungraded" ? "end" : "ask";

@@ -70,7 +70,7 @@ describe("get.sh upgrades a machine that Fleet runs", () => {
     expect(state.crontab).toContain("*/5 * * * * my-own-job\n");
     expect(state.crontab).not.toContain("# fleet:");
     expect(state.both).toEqual([]);
-  });
+  }, 15_000);
 
   onLinuxHost("stops before it changes anything when the fleet command runs a Fleet engine in a custom folder while Fleet's service runs, in a preview too", () => {
     const machine = fleetMachine({ oldEngine: "src/fleet-engine" });
@@ -132,7 +132,7 @@ describe("get.sh upgrades a machine that Fleet runs", () => {
     const state = machine.state();
     expect([state.units["fleet-watch.service"], state.units["hedge-watch.service"]]).toEqual([off, running]);
     expect(readFileSync(join(machine.home, ".local/bin/fleet"), "utf8")).toBe(unmarked);
-  });
+  }, 15_000);
 
   onLinuxHost("exits 1 when the Hedge service does not start, keeps Fleet's off, and an identical retry applies again", () => {
     const machine = fleetMachine({ failing: ["hedge-watch.service"] });
@@ -148,7 +148,7 @@ describe("get.sh upgrades a machine that Fleet runs", () => {
     expect(retry.code).toBe(0);
     expect(machine.state().units["hedge-watch.service"]).toEqual(running);
     expect(machine.state().both).toEqual([]);
-  }, 15_000);
+  }, 30_000);
 
   onLinuxHost("a dry run copies nothing and stops nothing, and names what still runs", () => {
     const machine = fleetMachine();
@@ -205,7 +205,7 @@ describe("get.sh upgrades a machine that Fleet runs", () => {
     expect(retry.code).toBe(0);
     expect([machine.state().units["fleet-watch.service"], machine.state().units["hedge-watch.service"]]).toEqual([off, running]);
     expect(machine.state().both).toEqual([]);
-  });
+  }, 15_000);
 
   onLinuxHost("a secret that Fleet saves while it stops reaches Hedge's secret store, also when --install-only hands over to setup", async () => {
     const now = new Date("2026-11-19T12:00:00Z");

@@ -164,7 +164,7 @@ function report(run: string, since: string, tally: Tally, results: Checked[], fa
     ...groups,
     "## Recheck", "",
     rechecks.length ? "The most-read notes that nobody wrote or verified for 30 days. Check each against the code or the machines." : "No much-read note is older than 30 days.",
-    ...rechecks.map(({ path, sessions }) => `- \`${path}\`: read or shown in ${sessions} sessions`),
+    ...rechecks.map(({ path, sessions }) => `- \`${path}\`: opened in ${sessions} sessions`),
   ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
 }
 
