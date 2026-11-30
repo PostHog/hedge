@@ -37,7 +37,7 @@ printf '%s' "$parameters" | json '
     push @facts, "mutable" if $parameter->{mutable};
     push @facts, "ephemeral" if $parameter->{ephemeral};
     my @labels = grep { length } map { lc(($_ // "") =~ s/([a-z0-9])([A-Z])/$1 $2/gr =~ s/[_-]/ /gr) =~ s/\s+/ /gr =~ s/^ | $//gr } @{$parameter}{qw(name display_name)};
-    my $author_identity = $type eq "string" && @labels && !(grep { !/^(?:(?:git|commit) )*(?:author(?:ship)?(?: name| e ?mail)?|name|e ?mail)$/ } @labels) && (grep { /author/ } @labels);
+    my $author_identity = $type eq "string" && @labels && !(grep { !/^(?:(?:git|commit) )*(?:author )?(?:name|e ?mail)$/ } @labels) && (grep { /author/ } @labels);
     my $auth_words = $author_identity ? lc($words) =~ s/author(?:s|ship)?//gr : lc($words);
     my $hidden = $words =~ $secret || $auth_words =~ /auth/ || lc($words =~ s/[^A-Za-z]//gr) =~ /authori[szt]/ || ($parameter->{styling} && $parameter->{styling}{mask_input}) || ($parameter->{form_type} // "") eq "password";
     push @facts, "secret" if $hidden;
