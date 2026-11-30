@@ -1,5 +1,3 @@
-import { basename } from "node:path";
-import { profileFile } from "../legacy.ts";
 import type { MachineFile } from "../pack/types.ts";
 import { loadProfile, pullProfile, saveAnswers, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
@@ -12,16 +10,15 @@ export type RemoveContext = { home: string; terminal: Terminal; machine: Machine
 /** Takes a replaced hub or node out of the profile and this machine's list, unlinks it in T3 Code here, and drops its load balancing weight. It unlinks first, so a failed unlink changes nothing and a second run tries again; the profile is pushed on every run, so a push that failed before reaches the remote now. The hub stops its tunnel, disk watch and link at its next hedge update. */
 export async function removeDevbox(host: string, context: RemoveContext) {
   const { terminal, machineFile } = context;
-  const recorded = { ...machineFile.t3Environments };
-  const steps = machineFile.setup?.done ?? [];
   const profileDir = machineFile.profileDir;
-  const pulled = profileDir ? await pullProfile(profileDir).then(() => undefined, (error: unknown) => error) : undefined;
+  if (profileDir) await pullProfile(profileDir);
   const profile = profileDir ? await loadProfile(profileDir) : undefined;
   if (profile?.hub === host) throw new Error(`${host} is your hub. Run hedge hub here on the new hub first, then hedge machine remove ${host}.`);
-  const known = [...(profile?.devboxes ?? []), ...(await publishedDevboxes(context.machine, profileDir)), ...(machineFile.devboxes ?? []), ...Object.keys(recorded)].includes(host);
-  if (!known && steps.some((id) => isStepOf(host, id))) return forgetUnfinishedAdd(host, context, steps);
-  if (pulled !== undefined) throw pulled;
-  if (!known) throw new Error(`${host} is not one of your devboxes. hedge machine lists them.`);
+  const recorded = { ...machineFile.t3Environments };
+  const steps = machineFile.setup?.done ?? [];
+  const listed = [...(profile?.devboxes ?? []), ...(machineFile.devboxes ?? []), ...Object.keys(recorded)].includes(host);
+  if (!listed && steps.some((id) => isStepOf(host, id))) return forgetUnfinishedAdd(host, context, steps);
+  if (!listed) throw new Error(`${host} is not one of your devboxes. hedge machine lists them.`);
   const links = await t3Links(context.machine);
   const id = await environmentOf(host, recorded, links, context.machine);
   const linked = id !== undefined && links.some((link) => link.environmentId === id);
@@ -46,16 +43,6 @@ async function forgetUnfinishedAdd(host: string, context: RemoveContext, steps: 
   context.machineFile.setup = { ...context.machineFile.setup, done: steps.filter((id) => !isStepOf(host, id)) };
   await saveMachine(context.home, context.machineFile);
   context.terminal.print(`✓ Forgot the unfinished add of ${host}.`);
-}
-
-async function publishedDevboxes(machine: Machine, profileDir: string | undefined): Promise<string[]> {
-  if (!profileDir) return [];
-  const shown = await machine.exec(["git", "-C", profileDir, "show", `@{upstream}:${basename(profileFile(profileDir))}`]);
-  try {
-    return shown.code === 0 ? ((JSON.parse(shown.stdout) as { devboxes?: string[] }).devboxes ?? []) : [];
-  } catch {
-    return [];
-  }
 }
 
 /** The id Hedge recorded for the host when it last answered; else the id the host reports, unless Hedge recorded it for another host; else the one link here labelled with its name. */

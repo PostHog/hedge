@@ -768,8 +768,8 @@ export const machineFile = (home: string) => JSON.parse(readFileSync(join(home, 
 export const savedAnswers = (home: string) => JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
 
 /** The answers as pushed to the fake github.com. */
-export async function pushedAnswers(home: string, repo = "nora/nora-hedge", file = "hedge.json") {
-  return JSON.parse((await realGit(home, ["--git-dir", githubRepo(home, repo), "show", `main:${file}`])).output);
+export async function pushedAnswers(home: string, repo = "nora/nora-hedge") {
+  return JSON.parse((await realGit(home, ["--git-dir", githubRepo(home, repo), "show", "main:hedge.json"])).output);
 }
 
 export async function changeOnFirstCommit(home: string, elsewhere: string, change: string) {
