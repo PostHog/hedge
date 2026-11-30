@@ -64,9 +64,10 @@ describe("hedge explain packs", () => {
   test("the card is a document html_preview takes, and carries each pack's own hedgehog as the bytes of its file in page/art", async () => {
     const { html, document } = await card(["orchestration", "memory", "--profile", "ada/ada-hedge"]);
     expect(html).toStartWith("<!doctype html>");
-    const dataUri = (file: string) => `data:image/png;base64,${readFileSync(join(repoRoot, "page/art", file)).toString("base64")}`;
-    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src"));
-    expect(sources).toEqual([scenes.packs.file, packCast.orchestration!.art.file, packCast.memory!.art.file].map(dataUri));
+    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
+    for (const source of sources) expect(source).toStartWith("data:image/png;base64,");
+    const bytes = sources.map((source) => Buffer.from(decodeURIComponent(source.slice(source.indexOf(",") + 1)), "base64"));
+    expect(bytes).toEqual([scenes.packs.file, packCast.orchestration!.art.file, packCast.memory!.art.file].map((file) => readFileSync(join(repoRoot, "page/art", file))));
     const list = document.querySelector('[aria-label="Your packs"]')!;
     expect(list.tagName).toBe("UL");
     expect([...list.children].map((item) => item.tagName)).toEqual(["LI", "LI"]);
