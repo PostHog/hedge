@@ -540,6 +540,7 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     kind: "auto",
     async run() {
       context.terminal.print(`▶ ${register.title}`);
+      await nameBox(overSsh(context.machine, host), host);
       const listedHub = await listInProfile(context.profileDir, host);
       if (listedHub && listedHub !== host && !(await tellHub(context, listedHub, host))) for (const id of waitsOnHub(host)) context.unsettled.add(id);
       context.terminal.print(`  ✓ ${register.title}: done`);

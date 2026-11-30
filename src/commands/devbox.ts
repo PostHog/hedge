@@ -3,7 +3,7 @@ import { saveMachine, validHost } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
-import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, overSsh, printLeftForYou, profileForBox, registerId, startedId, stepHost } from "../setup/devbox.ts";
+import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, nameBox, overSsh, printLeftForYou, profileForBox, registerId, startedId, stepHost } from "../setup/devbox.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
@@ -29,6 +29,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   refuseUnusableDevbox(host);
   const box = overSsh(context.machine, host);
   await preflight(box, host, { rerun: `hedge devbox add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
+  await nameBox(box, host);
   const remember = () => saveMachine(context.home, machineFile);
   const unsettled = new Set<string>();
   const hub = hubSteps(host, { terminal, machine: context.machine, profileDir: machineFile.profileDir, unsettled, ...(machineFile.name ? { self: machineFile.name } : {}) });

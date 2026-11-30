@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
@@ -41,6 +41,14 @@ async function anotherMachineAdds(home: string, host: string) {
   writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, devboxes: [host] }, null, 2) + "\n");
   await spawnGit(profilePath(home), "commit", "-q", "-am", `Another machine adds ${host}`);
   await spawnGit(profilePath(home), "push", "-q");
+}
+
+const rolePath = (home: string) => join(boxHome(home, "node-2"), ".config/hedge/machine.json");
+const roleOfNode2 = (home: string) => JSON.parse(readFileSync(rolePath(home), "utf8"));
+
+function callItself(home: string, name: string) {
+  mkdirSync(join(boxHome(home, "node-2"), ".config/hedge"), { recursive: true });
+  writeFileSync(rolePath(home), JSON.stringify({ schema: 1, role: "devbox", name, os: "linux" }) + "\n");
 }
 
 const unfinished = "node-2 is not added yet. Run hedge devbox add node-2 to finish adding it.";
@@ -143,7 +151,7 @@ describe("hedge devbox add is safe to run again", () => {
   });
 
   test("a remove run again after its push was rejected exits 1 and keeps the unfinished add of a machine another machine registered", async () => {
-    const { home, io } = await withHub();
+    const { home, io, list } = await withHub();
     const devbox = devboxIn(home, io);
     const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
     expect(await devbox(["add", "node-2"], failing)).toBe(1);
@@ -152,22 +160,59 @@ describe("hedge devbox add is safe to run again", () => {
 
     await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+    expect(io.output()).toContain("could not push answers");
     await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
+    const retry = io.output().length;
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+    expect(io.output().slice(retry)).toContain("hedge: node-2 is not one of your devboxes. hedge devbox lists them.");
+    expect((await pushedAnswers(home)).devboxes).toContain("node-2");
 
-    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
+    const listed = io.output().length;
+    expect(await list(failing)).toBe(0);
+    expect(io.output().slice(listed)).toContain(unfinished);
   });
 
   test("a remove on a profile branch without upstream that predates another machine's registration keeps the unfinished add", async () => {
-    const { home, io } = await withHub();
+    const { home, io, list } = await withHub();
     const devbox = devboxIn(home, io);
     const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
     expect(await devbox(["add", "node-2"], failing)).toBe(1);
     await anotherMachineAdds(home, "node-2");
     await spawnGit(profilePath(home), "checkout", "-q", "-b", "local", "HEAD~1");
 
+    const removed = io.output().length;
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
-    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
+    expect(io.output().slice(removed)).toContain("hedge: node-2 is not one of your devboxes. hedge devbox lists them.");
+    expect((await pushedAnswers(home)).devboxes).toContain("node-2");
+
+    const listed = io.output().length;
+    expect(await list(failing)).toBe(0);
+    expect(io.output().slice(listed)).toContain(unfinished);
+  });
+
+  test("a resumed add refuses a machine that now calls itself by another name, and registers it nowhere", async () => {
+    const { home, io, add } = await withHub();
+    expect(await add(fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } }))).toBe(1);
+    callItself(home, "other-node");
+
+    const box = fakeMachine(home);
+    expect(await add(box)).toBe(1);
+    expect(io.output()).toContain("node-2 already calls itself other-node in ~/.config/hedge/machine.json.");
+    await expectRegisteredNowhere(home, box);
+    expect(roleOfNode2(home).name).toBe("other-node");
+  });
+
+  test("hedge setup --devbox run again refuses a machine that now calls itself by another name, and registers it nowhere", async () => {
+    const home = temp.make("home-");
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""], failing)).code).not.toBe(0);
+    callItself(home, "other-node");
+
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""], fakeMachine(home));
+    expect(again.code).not.toBe(0);
+    expect(again.output).toContain("node-2 already calls itself other-node in ~/.config/hedge/machine.json.");
+    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+    expect(roleOfNode2(home).name).toBe("other-node");
   });
 
   test("hedge devbox remove of an add that stopped here takes the machine out of the profile when another machine registered it", async () => {
