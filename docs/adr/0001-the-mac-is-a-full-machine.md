@@ -15,7 +15,7 @@ This replaces the decision of 2026-11-19 that Hedge is cloud only, made in [#284
 
 ## Consequences
 
-- A Mac sleeps when its lid closes, and its agents stop with it. Work that must go on while the person is away runs on a machine that stays on.
+- A Mac sleeps, such as when its lid closes, and its agents stop while it sleeps. Work that must go on while the person is away runs on a machine that stays on.
 - Hedge on a Mac uses the T3 Code desktop app and the `t3` command that comes with it. It installs no second T3 Code.
 - Apple silicon is the chip Hedge supports and tests. Intel Macs may work, but nobody tests them.
 - Windows is out of scope.
