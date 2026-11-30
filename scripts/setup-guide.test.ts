@@ -345,33 +345,38 @@ describe("the agent setup guide", () => {
     for (const home of [linkedSignedIn, linkedWithToken]) expect(lstatSync(join(home, ".local/bin/coder")).isSymbolicLink()).toBe(false);
   });
 
-  test("clones each project the person picks into ~/dev on a node once, adds it to T3 Code there, and refuses a folder that holds another repo", async () => {
+  test("clones each project the person picks into ~/dev on a node once, adds it to T3 Code there, and takes an existing folder only when its origin is that repo on github.com", async () => {
     const node = temp.make("node-");
     const gh = [
-      'canon() { printf "%s\\n" "$1" | sed \'s#/*$##; s#\\.git$##\' | tr A-Z a-z; }',
+      'echo "$*" >> "$HOME/gh-calls"',
+      'canon() { printf "%s\\n" "$1" | sed \'s#^[a-z]*://##; s#^[^@/]*@##; s#^[^:/]*[:/]##; s#/*$##; s#\\.git$##\' | tr A-Z a-z; }',
       'case "$1 $2" in',
-      '  "repo view") [ "$4 $5 $6 $7" = "--json nameWithOwner -q .nameWithOwner" ] || { echo "name: $3"; exit 0; }; case "$3" in *github.com[:/]*) canon "${3#*github.com[:/]}" ;; *://*|*@*) echo "HTTP 404: Not Found" >&2; exit 1 ;; *) canon "$3" ;; esac ;;',
+      '  "repo view") case "$3" in "") canon "x/$GH_REPO" ;; *[:@]*) canon "$3" ;; *) canon "x/$3" ;; esac ;;',
       '  "repo clone") git init -q "$4" && git -C "$4" remote add origin "git@github.com:$3.git" && git -C "$4" remote add upstream git@github.com:parent/widgets.git ;;',
       '  *) exit 1 ;;',
       'esac',
     ].join("\n");
-    const bin = fakeTools({ gh, t3: 'printf "[%s]" "$@" >> "$HOME/projects"; echo >> "$HOME/projects"' });
+    const t3 = 'line=$(printf "[%s]" "$@"); grep -qxF "$line" "$HOME/projects" 2>/dev/null && { echo "Project already exists." >&2; exit 1; }; echo "$line" >> "$HOME/projects"';
+    const bin = fakeTools({ gh, t3 });
     const command = (repo: string, name: string) => remotePart(blockWith(step(10), "ssh coder.<node> '", "t3 project add")).replaceAll("<owner>/<repo>", repo).replaceAll("<name>", name);
-    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node };
+    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node, GH_REPO: "acme/widgets" };
     const folder = join(node, "dev/My Widgets");
-    const lab = join(node, "dev/lab");
-    await runShell(`git init -q "${lab}" && git -C "${lab}" remote add origin https://gitlab.com/acme/widgets.git`, env);
+    const existing = (name: string, origin?: string) => `git init -q "${join(node, "dev", name)}"${origin ? ` && git -C "${join(node, "dev", name)}" remote add origin ${origin}` : ""}`;
+    await runShell([existing("bare"), existing("enterprise", "git@ghe.example.com:acme/widgets.git"), existing("lab", "https://gitlab.com/acme/widgets.git"), existing("https", "https://github.com/Acme/widgets/")].join(" && "), env);
 
     const first = await runShell(command("acme/widgets", "My Widgets"), env);
     const again = await runShell(command("Acme/Widgets", "My Widgets"), env);
     const clash = await runShell(command("other/widgets", "My Widgets"), env);
-    const otherHost = await runShell(command("acme/widgets", "lab"), env);
+    const refused = await Promise.all(["bare", "enterprise", "lab"].map((name) => runShell(command("acme/widgets", name), env)));
+    const https = await runShell(command("acme/widgets", "https"), env);
 
-    expect([first.code, again.code, clash.code, otherHost.code]).toEqual([0, 0, 1, 1]);
+    expect([first.code, clash.code, https.code]).toEqual([0, 1, 0]);
+    expect(again.stderr).toBe("Project already exists.\n");
     expect(await spawnGit(folder, "remote", "get-url", "origin")).toBe("git@github.com:acme/widgets.git");
-    expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title][My Widgets][${folder}]\n`.repeat(2));
+    expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title][My Widgets][${folder}]\n[project][add][--title][https][${join(node, "dev/https")}]\n`);
     expect(clash.stderr).toBe(`${folder} holds another repo.\n`);
-    expect(otherHost.stderr).toEndWith(`Could not read the GitHub repo of ${lab}.\n`);
+    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
+    expect(readFileSync(join(node, "gh-calls"), "utf8").split("\n").filter((call) => call.startsWith("repo view")).map((call) => call.split(" ")[2]).sort()).toEqual(["Acme/Widgets", "acme/widgets", "acme/widgets", "acme/widgets", "acme/widgets", "acme/widgets", "other/widgets"]);
   });
 
   test("on a rerun, says the profile's packs win over the page's picks", () => {

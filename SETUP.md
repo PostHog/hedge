@@ -881,14 +881,14 @@ GitHub repo on the Mac with `git -C "<project folder>" remote get-url origin`,
 then clone it into `~/dev` on each node and add it to T3 Code there:
 
 ```sh
-ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then o=$(gh repo view "$(git -C "$d" remote get-url origin)" --json nameWithOwner -q .nameWithOwner) || { echo "Could not read the GitHub repo of $d." >&2; exit 1; }; [ "$o" = "$w" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title "<name>" "$d"'
+ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then o=$(git -C "$d" remote get-url origin 2>/dev/null | sed -E "s#^(https://|ssh://git@|git@)github\.com[:/]##; s#/+\$##; s#\.git\$##" | tr "[:upper:]" "[:lower:]"); [ -n "$o" ] && [ "$o" = "$(echo "$w" | tr "[:upper:]" "[:lower:]")" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title "<name>" "$d"'
 ```
 
-`<name>` is the project's folder name on the Mac. When the command says
-that the folder holds another repo, such as when two projects share a
-folder name, run it again with `<owner>-<name>` as `<name>`. When it could
-not read the folder's repo, run it again; when that folder is not from
-GitHub, use `<owner>-<name>` too. Skip a project
+`<name>` is the project's folder name on the Mac. The command reads an
+existing folder's `origin` on the node itself and takes the folder only
+when that is the same repo on github.com. When it says that the folder
+holds another repo, such as when two projects share a folder name, run it
+again with `<owner>-<name>` as `<name>`. Skip a project
 whose remote is not on GitHub, and tell the person to clone it on the node
 themselves. When `t3 project add` says that the project exists, the node has
 it already.
