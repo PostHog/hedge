@@ -350,7 +350,7 @@ describe("the agent setup guide", () => {
     const gh = [
       'canon() { printf "%s\\n" "$1" | sed \'s#/*$##; s#\\.git$##\' | tr A-Z a-z; }',
       'case "$1 $2" in',
-      '  "repo view") case "$3" in *github.com[:/]*) canon "${3#*github.com[:/]}" ;; *://*|*@*) exit 1 ;; *) canon "$3" ;; esac ;;',
+      '  "repo view") [ "$4 $5 $6 $7" = "--json nameWithOwner -q .nameWithOwner" ] || { echo "name: $3"; exit 0; }; case "$3" in *github.com[:/]*) canon "${3#*github.com[:/]}" ;; *://*|*@*) echo "HTTP 404: Not Found" >&2; exit 1 ;; *) canon "$3" ;; esac ;;',
       '  "repo clone") git init -q "$4" && git -C "$4" remote add origin "git@github.com:$3.git" && git -C "$4" remote add upstream git@github.com:parent/widgets.git ;;',
       '  *) exit 1 ;;',
       'esac',
@@ -370,7 +370,8 @@ describe("the agent setup guide", () => {
     expect([first.code, again.code, clash.code, otherHost.code]).toEqual([0, 0, 1, 1]);
     expect(await spawnGit(folder, "remote", "get-url", "origin")).toBe("git@github.com:acme/widgets.git");
     expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title][My Widgets][${folder}]\n`.repeat(2));
-    expect([clash.stderr, otherHost.stderr]).toEqual([`${folder} holds another repo.\n`, `${lab} holds another repo.\n`]);
+    expect(clash.stderr).toBe(`${folder} holds another repo.\n`);
+    expect(otherHost.stderr).toEndWith(`Could not read the GitHub repo of ${lab}.\n`);
   });
 
   test("on a rerun, says the profile's packs win over the page's picks", () => {

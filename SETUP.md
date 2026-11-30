@@ -462,7 +462,7 @@ Every command in this step runs on the hub over SSH. Wait until
    already. Check first:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; coder whoami && { { [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && rm -f "$c.new" && cp "$(command -v coder)" "$c.new" && mv -f "$c.new" "$c"; }; } && "$c" config-ssh --yes'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; coder whoami && { { [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -f "$n" "$c"; }; } && "$c" config-ssh --yes'
    ```
 
    `coder config-ssh` writes the path of the `coder` that runs it into each
@@ -490,7 +490,7 @@ Every command in this step runs on the hub over SSH. Wait until
    chat:
 
    ```sh
-   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && rm -f "$c.new" && if command -v coder >/dev/null; then cp "$(command -v coder)" "$c.new"; else case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; curl -fsSL "<hub coder address>/bin/coder-linux-$a" -o "$c.new" && chmod +x "$c.new"; fi && mv -f "$c.new" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <hub coder address> && "$c" config-ssh --yes'
+   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && if command -v coder >/dev/null; then cp "$(command -v coder)" "$n"; else case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; curl -fsSL "<hub coder address>/bin/coder-linux-$a" -o "$n"; fi && chmod +x "$n" && mv -f "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <hub coder address> && "$c" config-ssh --yes'
    ```
 
    When `coder tokens create` prints `rbac: forbidden`, the Coder deployment
@@ -881,12 +881,14 @@ GitHub repo on the Mac with `git -C "<project folder>" remote get-url origin`,
 then clone it into `~/dev` on each node and add it to T3 Code there:
 
 ```sh
-ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then [ "$(gh repo view "$(git -C "$d" remote get-url origin)" --json nameWithOwner -q .nameWithOwner 2>/dev/null)" = "$w" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title "<name>" "$d"'
+ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then o=$(gh repo view "$(git -C "$d" remote get-url origin)" --json nameWithOwner -q .nameWithOwner) || { echo "Could not read the GitHub repo of $d." >&2; exit 1; }; [ "$o" = "$w" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title "<name>" "$d"'
 ```
 
 `<name>` is the project's folder name on the Mac. When the command says
 that the folder holds another repo, such as when two projects share a
-folder name, run it again with `<owner>-<name>` as `<name>`. Skip a project
+folder name, run it again with `<owner>-<name>` as `<name>`. When it could
+not read the folder's repo, run it again; when that folder is not from
+GitHub, use `<owner>-<name>` too. Skip a project
 whose remote is not on GitHub, and tell the person to clone it on the node
 themselves. When `t3 project add` says that the project exists, the node has
 it already.
