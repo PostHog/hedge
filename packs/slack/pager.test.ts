@@ -451,16 +451,22 @@ test("keeps a secret that incident.io echoes out of the trigger log", async () =
   expect(paged.map((line) => [line.includes(token), line.includes("[redacted GitHub token]")])).toEqual([[false, true]]);
 });
 
-test("pages under the owner's ID when Slack cannot read the owner's profile", async () => {
+test("pages under the owner's ID while Slack cannot read the owner's profile, and names the owner once it can", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
+  let limited = true;
   run.slack.during((method, args) => {
-    if (method === "users.info" && args.user === ownerId) throw new Error("users.info: ratelimited");
+    if (limited && method === "users.info" && args.user === ownerId) throw new Error("users.info: ratelimited");
   });
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in #team-checkout" }]);
-  expect(run.haiku.prompt(1)).toContain(`Recipient: ${ownerId}`);
+  expect(run.haiku.prompt(1)).toContain(`Recipient: ${ownerId}\n`);
+  limited = false;
+  const later = await run.mention("C2");
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(later, 5);
+  expect(run.haiku.prompt(4)).toContain("Recipient: Nora Example\n");
 });
 
 test("finds the mention in a thread longer than one page of replies", async () => {
