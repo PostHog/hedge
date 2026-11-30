@@ -546,7 +546,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   } catch (error) {
     return `Hedge blocked this merge: the merge gate could not check it (${(error as Error).message}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
   }
-  if (!missing.length && hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))]);
+  if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))]);
   const standing = held.length && !heldSupervised() ? order() : undefined;
   if (!missing.length && standing) {
     let fresh: LedgerEvent[];
@@ -559,10 +559,9 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   }
   const supervised = heldSupervised();
   if (!missing.length) return held.length ? heldReason(held, person, supervised) + (supervised ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
-  const hub = hubError ? ` The decision ledger could not be read (${hubError}), so no gate pass counted.` : "";
   const covering = missingSupervised || heldSupervised() ? undefined : order();
   const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";
-  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${hub}${ordered} `
+  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${ordered} `
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
 }
 

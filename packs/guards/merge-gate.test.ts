@@ -534,10 +534,10 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(100), { ...deep, pullFor: async () => 100 })).toContain("loops back to #100");
   });
 
-  test("an unreadable ledger refuses a merge as missing its pass, since only the ledger holds gate passes", async () => {
+  test("an unreadable ledger refuses a merge without quoting the ledger's error, since only the ledger holds gate passes", async () => {
     const refusal = await risk(one(9), gate({ hubDown: true }));
-    expect(refusal).toContain("has not passed at the head of example/product#9");
-    expect(refusal).toContain("The decision ledger could not be read (hub unreachable over SSH), so no gate pass counted.");
+    expect(refusal).toContain("the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
+    expect(refusal).not.toContain("hub unreachable over SSH");
   });
 
   test("GitHub not answering refuses the merge; a comment on an issue GitHub shows as no PR passes, and one it hides does not", async () => {
@@ -1099,6 +1099,14 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const dir = temp.make("checkout-");
     git(dir, "init", "-q");
     expect(await machine({})("gh pr merge 9", dir)).toContain("without naming the PR");
+  });
+
+  test("a failed gate record whose start is not text refuses nothing", async () => {
+    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
+    const records = gateRunDirectory(hook.home, { repository: "example/product", pr: 9, commit: head });
+    await writeJson(join(records, "1.json"), { code: 1, reason: "CI is red", startedAt: ["2026-11-16T09:00:00Z"] });
+    await writeJson(join(records, "2.json"), { code: 1, reason: "CI is red", startedAt: { toString: 1 } });
+    expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
   });
 
   test("a failed or unfinished gate run on this machine refuses an earlier ledger pass at the head, and a later ledger pass lifts it", async () => {
