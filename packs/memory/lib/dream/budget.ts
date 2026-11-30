@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, join, posix, relative, resolve } from "node:path";
 
 export const memoryLimits = {
   indexLines: 180, indexBytes: 24_000, repoIndexLines: 100, repoIndexBytes: 12_000,
@@ -58,9 +58,9 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
-const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!.replace(/^\.\//, "")).filter((path) => !path.startsWith("../") && !path.startsWith("/")))];
+const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!.replace(/^(?:\.\/+)+/, "")))];
 const namedPaths = (text: string) => citedPaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => citedPaths(text, /`(?:\.\/)?(packs(?:\/+[\w@.-]+){2,}\/*)`/g);
+const packPaths = (text: string) => citedPaths(text, /`(?:\.\/+)*(packs(?:\/+[\w@.-]+){2,}\/*)`/g).filter((path) => posix.normalize(path).startsWith("packs/"));
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 
@@ -78,8 +78,9 @@ function indexProblems(index: string, text: string): Problem[] {
 
 function missingPaths(paths: string[], checkout: string, anchorDepth: number): string[] {
   return paths.filter((path) => {
-    const anchor = path.split("/").filter(Boolean).slice(0, anchorDepth);
-    return anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(`${checkout}/${path}`);
+    const inside = posix.normalize(path);
+    const anchor = inside.split("/").slice(0, anchorDepth);
+    return !inside.startsWith("../") && anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(`${checkout}/${path}`);
   });
 }
 

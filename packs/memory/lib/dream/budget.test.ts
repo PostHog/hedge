@@ -32,7 +32,7 @@ test("budget checks the one memory root of the subtree layout: repo indexes, sta
     "odd.md": note("odd", { ...fresh, status: "maybe" }),
     "old.md": note("old", { modified: "2026-10-01", status: "unconfirmed" }),
     "projects/app/INDEX.md": `# app\n- [Paths](paths.md) — paths\n${repoIndexLines}\n`,
-    "projects/app/paths.md": note("paths", fresh, "Edit `src/main.ts` and `src/gone.ts`, not `vendor/lib.ts`."),
+    "projects/app/paths.md": note("paths", fresh, "Edit `src/main.ts` and `src/gone.ts`, not `vendor/lib.ts`, `removed/../src/old.ts` or `src/../../outside.ts`."),
     ".conflicts/paths.md.abc.20261104.devbox-1.lost": "the other side\n",
   });
   writeHome(home, { "dev/app/src/main.ts": "export {};\n" });
@@ -47,6 +47,7 @@ test("budget checks the one memory root of the subtree layout: repo indexes, sta
     "odd.md: status maybe; use confirmed or unconfirmed",
     "old.md: unconfirmed since 2026-10-01; confirm it against a session or the code, or delete it",
     "projects/app/INDEX.md: 102 lines; the limit is 100",
+    "projects/app/paths.md: names `removed/../src/old.ts`, which the hub's app checkout lacks; check it, then fix or delete the memory",
     "projects/app/paths.md: names `src/gone.ts`, which the hub's app checkout lacks; check it, then fix or delete the memory",
   ]);
 });
@@ -134,7 +135,7 @@ test("budget names each packs path outside a repo folder that the installed engi
   const home = subtreeHome({
     "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n",
     "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
-    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.` and `packs/guards/lib//git.ts`, through a gone folder as `packs/guards/old/../lib/git.ts`, its doubled-slash `packs/guards//hooks/old.ts`, and the folder in `packs/guards/lib/`."),
+    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.` and `packs/guards/lib//git.ts`, through a gone folder as `packs/guards/old/../lib/git.ts`, its doubled-slash `packs/guards//hooks/old.ts`, `.//packs/guards/dotted.ts`, the outside `packs/guards/../../../outside.ts`, and the folder in `packs/guards/lib/`."),
     "projects/other/INDEX.md": "# other\n- [Own](own.md) — o\n",
     "projects/other/own.md": note("own", fresh, "Its own `packs/guards/lib/own.ts`."),
   });
@@ -146,6 +147,7 @@ test("budget names each packs path outside a repo folder that the installed engi
   expect(printed.join("\n").split("\n").sort()).toEqual([
     "tech/cli/hook.md: names `packs/guards//hooks/old.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/bin/mask`, which the installed engine lacks; check it, then fix or delete the memory",
+    "tech/cli/hook.md: names `packs/guards/dotted.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/gone.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/hooks/exit-mask.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/lib/git.ts/.`, which the installed engine lacks; check it, then fix or delete the memory",

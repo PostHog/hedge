@@ -104,15 +104,16 @@ the person reviews change by change and merges.
      when it is wrong or no longer matters; rewrite the path when the code
      moved, or drop its backticks when the memory records the removal; set
      `verified: <date>` in its frontmatter when a stale memory still holds.
-     When the path is on the engine's `main` but the installed engine is
-     older, run `hedge update` and run the budget again.
+     When the path is on the engine's `main` but not yet in the installed
+     engine, keep the memory as it is and list it in the report.
 
    Then read the whole index for what the budget cannot see: duplicates,
    contradictions, and one-offs. A one-off memory records a decision for one
    PR, ticket, or task, or belongs to work that has ended. Delete it, or
    rewrite it as the general lesson when one recurs. `memory-helped` findings
    show which memories earn their place. Done when the budget prints
-   `Memory is within budget.`
+   `Memory is within budget.`, or only lines for paths that the report
+   lists as not yet in the installed engine.
 
    On Mondays, also run `hedge dream scorecard` and act on its **Paid off
    least** list: rewrite a memory that recurs although read, or propose a
