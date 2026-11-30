@@ -83,6 +83,7 @@ function scopeProblem(item: Record<string, unknown>) {
   if (item.oncePerHedge !== undefined && typeof item.oncePerHedge !== "boolean") return "oncePerHedge must be true or false";
   if (item.oncePerFleet !== undefined && typeof item.oncePerFleet !== "boolean") return "oncePerFleet must be true or false";
   if (item.notOnHub !== undefined && typeof item.notOnHub !== "boolean") return "notOnHub must be true or false";
+  if (item.whenServed !== undefined && !(typeof item.whenServed === "string" && /^[a-z0-9-]+\/[a-z0-9.-]+$/.test(item.whenServed))) return "whenServed must name a served service as pack/id";
   if (item.plans !== undefined && !isListOf(item.plans, plans)) return "plans must list claude, codex, or both";
   if (item.workflow !== undefined && typeof item.workflow !== "string") return "workflow must be an id";
   if (item.unless !== undefined && !isStrings(item.unless)) return "unless must list workflow ids";

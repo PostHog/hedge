@@ -36,6 +36,7 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
       ...(scope.plans ? { plans: scope.plans } : {}),
       ...(scope.when ? { workflow: own(scope.when, "workflow", label) } : {}),
       ...(scope.after ? { after: own(scope.after, "check", label) } : {}),
+      ...(scope.served ? { whenServed: `${fields.name}/${own(scope.served, "service", label)}` } : {}),
     };
   };
   const runnable = (id: string, label: string) => {

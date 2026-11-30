@@ -94,6 +94,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
       : elected === false ? `runs on one of your machines only, ${onceRunner}`
       : !elected && item.roles && !item.roles.some((role) => kinds.has(role)) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
       : item.notOnHub && machine.role === "hub" ? "it reaches the hub from another machine"
+      : item.whenServed && !plan.catalog?.some((entry) => `${entry.pack}/${entry.id}` === item.whenServed) ? `the hub does not serve ${item.whenServed}`
       : item.plans && !item.plans.includes(profile.plan) ? `not for plan ${profile.plan}`
       : byOldName.has(pack) && !(item.workflow && byOldName.get(pack)!.has(item.workflow)) ? `your profile names ${pack} only by an old name`
       : item.workflow && !active.has(item.workflow) ? `workflow ${item.workflow} is off`
@@ -103,7 +104,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     return !reason;
   };
 
-  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, "linux");
+  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const unfit: Plan["config"] = [];
   for (const { manifest, dir } of order) {
@@ -179,16 +180,22 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
 
 function serviceCatalog(order: Candidate[], profile: Profile, active: Set<string>, byOldName: ByOldName, hubOs: Os) {
   const ports = new Map<number, string>();
-  return order.flatMap(({ manifest }) =>
+  const served = order.flatMap(({ manifest }) =>
     (manifest.served ?? []).flatMap(({ id, port, health, after, ...scope }) => {
-      if ((scope.on && !scope.on.includes(hubOs)) || (scope.plans && !scope.plans.includes(profile.plan)) || (byOldName.has(manifest.name) && !scope.workflow) || (scope.workflow && !active.has(scope.workflow))) return [];
+      if ((scope.plans && !scope.plans.includes(profile.plan)) || (byOldName.has(manifest.name) && !scope.workflow) || (scope.workflow && !active.has(scope.workflow))) return [];
       const name = `${manifest.name}/${id}`;
       const other = ports.get(port);
       if (other) throw new ResolveError(`port ${port} is claimed by both ${other} and ${name}`);
       ports.set(port, name);
-      return [{ pack: manifest.name, id, port, health, ...(after ? { after } : {}), ...(scope.workflow ? { workflow: scope.workflow } : {}) }];
+      return [{ on: scope.on, entry: { pack: manifest.name, id, port, health, ...(after ? { after } : {}), ...(scope.workflow ? { workflow: scope.workflow } : {}) } }];
     }),
   );
+  return served.filter(({ on }) => !on || on.includes(hubOs)).map(({ entry }) => entry);
+}
+
+export function hubSystem(profile: Pick<Profile, "hub" | "systems">, machine: KnownMachine): Os {
+  if (machine.role === "hub") return machine.os;
+  return (profile.hub === undefined ? undefined : profile.systems?.[profile.hub]) ?? "linux";
 }
 
 /** A node that the profile names, other than the hub, reaches the hub's services through its own forward. The Mac and boxes keep today's forwards. */

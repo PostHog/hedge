@@ -15,7 +15,7 @@ type SettingType = keyof ValueOf;
 export type SettingDef<K extends SettingType> = Omit<PackSetting, "type" | "default"> & { type: K; default?: ValueOf[K] };
 export type WorkflowDef = Omit<WorkflowItem, "settings"> & { settings?: Setting[] };
 
-export type Scope = { on?: "hub"; os?: Os; plans?: AiPlan[]; when?: Workflow; after?: Check };
+export type Scope = { on?: "hub"; os?: Os; plans?: AiPlan[]; when?: Workflow; after?: Check; served?: Service };
 
 export type Pack = {
   sdk: 1;

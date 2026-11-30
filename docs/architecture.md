@@ -249,10 +249,16 @@ and Hedge does not wrap it in a unit.
   it filters items for the local machine (`resolve.ts:64-73`), or a node's
   plan would miss the hub service that it needs. The catalog judges `plans`
   and `when` on the profile. It judges `os` on this machine when this
-  machine is the hub, and as `linux` on any other node, because v1's one
-  topology has a Linux hub (D13). It does not judge `after`, which only the
-  hub knows. Nobody sends the catalog, and no daemon discovers services.
-  Two packs that claim one port fail at resolve time.
+  machine is the hub. Any other node judges it by the system the profile
+  records for the hub in `systems`, which `hedge hub here` writes beside
+  `hub`, and as `linux` when the profile records none for the hub's name.
+  It does not judge `after`, which only the hub knows. Nobody sends the
+  catalog, and no daemon discovers services. Two services that claim one
+  port fail at resolve time on every system, so a hub that moves to another
+  system meets no new clash. A config entry that needs a served service
+  (`served` in a `pack.ts`, `whenServed` in a `pack.json`) drops on every
+  machine while the hub does not serve it, as the gateway's `hedge-hub`
+  client entries do on a Mac hub.
 - **Addressing: loopback, the same port everywhere (D12).** A served
   service answers at `http://127.0.0.1:<port>` on every node. On the hub
   that is the service itself. On another node it is a forward.
