@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { answeredFindings, reviewedFindings } from "./proof.ts";
+import { answeredFindings, reviewedFindings, startReview } from "./proof.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -16,18 +15,6 @@ async function panelReview(pr: Checkout, findings = "(none)") {
   return pr.git("rev-parse", "HEAD");
 }
 
-async function reachedArbiter(started: string, command: Promise<unknown>) {
-  const arrived = readFile(started, "utf8");
-  try {
-    await Promise.race([arrived, command.then(() => { throw new Error("The review ended before it reached the arbiter"); })]);
-  } catch (error) {
-    await writeFile(started, "");
-    await arrived;
-    throw error;
-  }
-}
-
-const continueArbiter = (record = "/dev/null") => `cat > "${record}"; echo CONTINUE`;
 
 async function savedPanel(pr: Checkout, findings: string) {
   await pr.hedge("review-start", "--scope", "full");
@@ -38,7 +25,7 @@ async function savedPanel(pr: Checkout, findings: string) {
 
 const lensNames = (output: string) => JSON.parse(output.split("\n")[0]!).lenses.map(({ name }: { name: string }) => name);
 
-test("minor and nit findings need no answer, while a blocker, a major, a finding without severity, or a TESTS item does, and the arbiter reads only blockers and majors", async () => {
+test("minor and nit findings need no answer, while a blocker, a major, a finding without severity, or a TESTS item does", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   const panel = await pr.commit("feature.txt", "new\n");
@@ -71,21 +58,13 @@ test("minor and nit findings need no answer, while a blocker, a major, a finding
   await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
   await finishRound(pr, "2");
   await pr.commit("feature.txt", "new members\n");
-  const arbiter = join(pr.home, "arbiter-prompt.txt");
-  pr.env.HEDGE_REVIEW_ARBITER = continueArbiter(arbiter);
   expect((await pr.hedge("review-start", "--scope", "final", "--base", fixes)).code).toBe(0);
-  const prompt = readFileSync(arbiter, "utf8");
-  expect(prompt).toContain("the greeting drops the name");
-  expect(prompt).toContain("the greeting has no severity");
-  expect(prompt).not.toContain("a helper could go");
-  expect(prompt).not.toContain("the word reads oddly");
-  expect(prompt).not.toContain("asserts the call count");
 });
 
 test("the Anchor check an author saves with the findings repeats them, so its notes need no answer and spend no review", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 1 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
@@ -370,7 +349,7 @@ test("each reviewer runs without the user's harness, and its token use lands in 
 
 test("at the budget a known answer settles a major the PR body lists by file:line, and a known blocker holds the merge", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 1, "pull-requests.reviewCeiling": 1 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   await pr.commit("README.md", "Greet new members.\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   await savedPanel(pr, "FINDINGS:\n- README.md:1 | blocker | Correctness | the page names no member -> members see nothing | name them | anchor: Greet new members.\n- README.md:1 | major | Correctness | the page is terse -> members skim it | expand it | anchor: Greet new members.\nCOVERED: README.md\n");
@@ -468,7 +447,6 @@ test("the last read reads every fix since the panel commit with the Correctness 
   await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
   await finishRound(pr, "2");
   const head = await pr.commit("feature.txt", "greet the new member\n");
-  pr.env.HEDGE_REVIEW_ARBITER = continueArbiter();
   const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
 
   expect((await pr.hedge("review", "--scope", "final", "--base", fixes)).code).toBe(0);
@@ -564,7 +542,7 @@ test("deleting a test file that code imports needs a new review", async () => {
 test("a known answer waits for the budget of its own phase", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await panelReview(pr);
@@ -584,7 +562,7 @@ test("a known answer waits for the budget of its own phase", async () => {
 test("respond refuses a known answer when as many reviews ran as the ceiling allows but a clean panel left the budget unspent", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
@@ -617,106 +595,12 @@ test("a revert carries only from a reviewed commit before the reverted one", asy
 
   const fix = await pr.commit("helper.txt", "names\n");
   const later = await pr.commit("other.txt", "uses the names\n");
-  pr.env.HEDGE_REVIEW_ARBITER = continueArbiter();
   await pr.hedge("review-start", "--scope", "final", "--base", second);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   await pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.1-sol", "findings.md");
   expect(await pr.git("rev-parse", "HEAD")).toBe(later);
   await pr.git("revert", "--no-edit", fix);
   expect((await pr.hedge("gate")).code).toBe(1);
-});
-
-test("a review that another one overtakes while it weighs the budget backs out", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 3 });
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
-  await pr.commit("feature.txt", "greet the member\n");
-  await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  await finishRound(pr, "2");
-  const fixes = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.txt", "greet the new member\n");
-  const [started, go] = ["started", "go"].map((name) => join(pr.home, name));
-  await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
-
-  const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fixes);
-  await reachedArbiter(started, slow);
-  await pr.hedge("review-start", "--scope", "final", "--base", fixes);
-  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-  await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
-  await writeFile(go, "go\n");
-
-  await expect(slow).rejects.toThrow("Review final-1 started while this one weighed the budget");
-  await expect(pr.hedge("show", "--round", "3")).rejects.toThrow("has no reservation");
-});
-
-test("a final read backs out when a panel round captured elsewhere turns into the latest counted review while it weighs the budget", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 1, "pull-requests.reviewCeiling": 20 });
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
-  await pr.commit("feature.txt", "greet the member\n");
-  pr.env.HEDGE_REVIEW_ARBITER = continueArbiter();
-  await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  await finishRound(pr, "2");
-  markPanel(pr, "2");
-  const round = join(pr.pullRequest, "reviews/2/round.json");
-  const captured = (by: string) => writeFileSync(round, JSON.stringify({ ...JSON.parse(readFileSync(round, "utf8")), capturedBy: by }));
-  captured("fleet");
-  await pr.commit("feature.txt", "greet the new member\n");
-  const [started, go] = ["started", "go"].map((name) => join(pr.home, name));
-  await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; echo > "${started}"; read line < "${go}"; echo CONTINUE`;
-
-  const slow = pr.hedge("review-start", "--scope", "final", "--base", panel);
-  await reachedArbiter(started, slow);
-  captured("hedge");
-  await writeFile(go, "go\n");
-
-  await expect(slow).rejects.toThrow("The reviews changed while this one weighed the budget");
-  expect(readdirSync(join(pr.pullRequest, "reviews")).sort()).toEqual(["1", "2"]);
-});
-
-test("of two final reads that weigh the same budget and leave the arbiter together on the same clock, exactly one reserves and the other says why it stops", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 1, "pull-requests.reviewCeiling": 20 });
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  let base = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
-  pr.env.HEDGE_REVIEW_ARBITER = continueArbiter();
-  for (let read = 1; read <= 8; read++) {
-    const head = await pr.commit("feature.txt", `greet ${read}\n`);
-    await pr.hedge("review-start", "--scope", "final", "--base", base);
-    writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-    await pr.hedge("review-finish", "--round", `final-${read}`, "--reviewer", "gpt-6.1-sol", "findings.md");
-    base = head;
-  }
-  await pr.commit("feature.txt", "greet 9\n");
-  const [started1, go1, started2, go2] = ["started1", "go1", "started2", "go2"].map((name) => join(pr.home, name));
-  await spawnAsync(["mkfifo", started1, go1, started2, go2]);
-  pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then n=1; else n=2; fi; echo > "${pr.home}/started$n"; read line < "${pr.home}/go$n"; echo CONTINUE`;
-
-  const first = pr.hedge("review-start", "--scope", "final", "--base", base);
-  await reachedArbiter(started1, first);
-  const second = pr.hedge("review-start", "--scope", "final", "--base", base);
-  await reachedArbiter(started2, second);
-  await Promise.all([writeFile(go1, "go\n"), writeFile(go2, "go\n")]);
-  const results = await Promise.allSettled([first, second]);
-
-  const reserved = results.filter((result) => result.status === "fulfilled");
-  const stopped = results.filter((result) => result.status === "rejected");
-  expect(reserved).toHaveLength(1);
-  expect(reserved[0]!.value.output).toContain(`"id":"final-9"`);
-  expect(stopped).toHaveLength(1);
-  expect(String(stopped[0]!.reason)).toMatch(/A review is unfinished\. Finish it before a final read\.|then run this command again|Review final-9 started while this one weighed the budget/);
-  await expect(pr.hedge("show", "--round", "final-10")).rejects.toThrow("has no reservation");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", base)).rejects.toThrow("A review is unfinished");
 });
 
 async function fixesRoundDue(pr: Checkout) {
@@ -737,7 +621,6 @@ test("a review takes over the budget lock of a hedge proof command that crashed,
   await finishRound(pr, "2");
   const fixes = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet the new member\n");
-  pr.env.HEDGE_REVIEW_ARBITER = continueArbiter();
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", fixes)).output).toContain(`"round":3`);
 });
 
@@ -758,97 +641,82 @@ test.each(["hedge-proof-checkout-", "hedge-proof-o'brien-"])("a budget lock whos
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", panel)).output).toContain(`"round":2`);
 });
 
-test("a review that leaves the arbiter while another command holds the budget lock stops before it reserves, and reserves once that command is done", async () => {
-  const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 1, "pull-requests.reviewCeiling": 3 });
-  const { panel, reviews, lock } = await fixesRoundDue(pr);
-  const [started, go] = ["started", "go"].map((name) => join(pr.home, name));
-  await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
+async function weighWhile(pr: Checkout, request: { scope: string; base?: string }, atHold: number, another: () => Promise<unknown>) {
+  let holds = 0;
+  let sanityRuns = 0;
+  const identity = { repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD") };
+  const outcome = await startReview(pr.home, identity, {
+    ...request, limits: { ceiling: 20 }, capturedBy: "hedge", now: () => new Date(), opening: async () => true,
+    sanity: async () => { sanityRuns++; },
+    lockBudget: async (_, step) => { if (++holds === atHold) await another(); return step(); },
+  }).then((reserved) => reserved.id, (error: Error) => error.message);
+  return { outcome, sanityRuns, reviews: readdirSync(join(pr.pullRequest, "reviews")).filter((name) => !name.endsWith(".lock")).sort() };
+}
 
-  const waiting = pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  await reachedArbiter(started, waiting);
+test("a round that another command opened before this one weighs is the round this one weighs, and runs its sanity pass", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.txt", "greet\n");
+
+  const weighed = await weighWhile(pr, { scope: "full" }, 1, async () => {
+    await pr.hedge("review-start", "--scope", "full");
+    await finishRound(pr, "1");
+  });
+
+  expect(weighed).toEqual({ outcome: "2", sanityRuns: 1, reviews: ["1", "2"] });
+});
+
+test("a review that another command starts and finishes between the weigh and the reserve makes this one stop and weigh again", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  const first = await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  await pr.commit("feature.txt", "greet the member\n");
+
+  const weighed = await weighWhile(pr, { scope: "final", base: first }, 2, async () => {
+    await pr.hedge("review-start", "--scope", "final", "--base", first);
+    await finishRound(pr, "final-1");
+  });
+
+  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", sanityRuns: 0, reviews: ["1", "final-1"] });
+});
+
+test("a final read that another command drops and reserves again under the same name between the weigh and the reserve makes a fixes round stop and weigh again", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  const first = await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  await pr.commit("feature.txt", "greet the member\n");
+  const babysit = () => pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", first);
+  await babysit();
+
+  const weighed = await weighWhile(pr, { scope: "fixes", base: first }, 2, async () => {
+    rmSync(join(pr.pullRequest, "reviews", "final-1"), { recursive: true, force: true });
+    await babysit();
+  });
+
+  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", sanityRuns: 1, reviews: ["1", "final-1"] });
+});
+
+test("a review while another command holds the budget lock stops before it reserves, and reserves once that command is done", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
+  const { panel, reviews, lock } = await fixesRoundDue(pr);
+
   const holder = await lockHolder(reviews);
   try {
-    await writeFile(go, "go\n");
-    await expect(waiting).rejects.toThrow(`Process ${holder.pid}, another hedge proof command, works on ${reviews} and holds its lock ${lock}. Wait for it to end, then run this command again`);
+    await expect(pr.hedge("review-start", "--scope", "fixes", "--base", panel)).rejects.toThrow(`Process ${holder.pid}, another hedge proof command, works on ${reviews} and holds its lock ${lock}. Wait for it to end, then run this command again`);
     await expect(pr.hedge("show", "--round", "2")).rejects.toThrow("has no reservation");
   } finally { expect(await holder.release()).toBe(0); }
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", panel)).output).toContain(`"round":2`);
 });
 
-test("a fixes round backs out when a dropped unfinished final read is started again under the same name, phase, and start time while it weighs the budget", async () => {
+test("a review that cannot read an earlier reservation reserves nothing, so a retry is not blocked as unfinished", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 3 });
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
-  const fix = await pr.commit("feature.txt", "greet the member\n");
-  await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  writeFileSync(join(pr.repository, "findings.md"), "- major | feature.txt:1 | the member goes unnamed | anchor: greet the member\n");
-  await pr.hedge("review-finish", "--round", "2", "--reviewer", "gpt-6.1-sol", "findings.md");
-  await pr.commit("feature.txt", "greet the new member\n");
-  const babysit = JSON.parse((await pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", fix)).output.split("\n")[0]!);
-  expect(babysit).toMatchObject({ round: "final", id: "final-1" });
-  const [started, go] = ["started", "go"].map((name) => join(pr.home, name));
-  await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
-
-  const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fix);
-  await reachedArbiter(started, slow);
-  try {
-    rmSync(babysit.directory, { recursive: true, force: true });
-    expect((await pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", fix)).output).toContain(`"id":"final-1"`);
-  } finally {
-    await writeFile(go, "go\n");
-    await slow.catch(() => undefined);
-  }
-
-  await expect(slow).rejects.toThrow("The reviews changed while this one weighed the budget. Run this command again to weigh it anew");
-  await expect(pr.hedge("show", "--round", "3")).rejects.toThrow("has no reservation");
-  await expect(pr.hedge("show", "--round", "final-1")).resolves.toMatchObject({ code: 0 });
-});
-
-test("a fixes round backs out when a dropped final read's name is reused in the same millisecond while it weighs the budget, so it never opens past the ceiling", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 3 });
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
-  const fix = await pr.commit("feature.txt", "greet the member\n");
-  await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  writeFileSync(join(pr.repository, "findings.md"), "- major | feature.txt:1 | the member goes unnamed | anchor: greet the member\n");
-  await pr.hedge("review-finish", "--round", "2", "--reviewer", "gpt-6.1-sol", "findings.md");
-  await pr.commit("feature.txt", "greet the new member\n");
-  const babysit = JSON.parse((await pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", fix)).output.split("\n")[0]!);
-  expect(babysit).toMatchObject({ round: "final", id: "final-1" });
-  const [started, go] = ["started", "go"].map((name) => join(pr.home, name));
-  await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
-
-  const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fix);
-  await reachedArbiter(started, slow);
-  try {
-    rmSync(babysit.directory, { recursive: true, force: true });
-    expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-1"`);
-    writeFileSync(join(pr.repository, "findings.md"), "- major | feature.txt:1 | the new member goes unnamed | anchor: greet the new member\n");
-    await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
-  } finally {
-    await writeFile(go, "go\n");
-    await slow.catch(() => undefined);
-  }
-
-  await expect(slow).rejects.toThrow("The reviews changed while this one weighed the budget. Run this command again to weigh it anew");
-  await expect(pr.hedge("show", "--round", "3")).rejects.toThrow("has no reservation");
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", fix)).rejects.toThrow("The review budget of 3 reviews is spent");
-});
-
-test("a review that cannot read an earlier reservation while it weighs the budget reserves nothing, so a retry is not blocked as unfinished", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 3 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
@@ -857,19 +725,12 @@ test("a review that cannot read an earlier reservation while it weighs the budge
   await finishRound(pr, "2");
   const fixes = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet the new member\n");
-  const [started, go] = ["started", "go"].map((name) => join(pr.home, name));
-  await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_REVIEW_ARBITER = `cat >/dev/null; if mkdir "${pr.home}/first" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo CONTINUE`;
   const earlier = join(pr.pullRequest, "reviews", "2", "round.json");
   const saved = readFileSync(earlier, "utf8");
-
-  const slow = pr.hedge("review-start", "--scope", "fixes", "--base", fixes);
-  await reachedArbiter(started, slow);
   rmSync(earlier);
   mkdirSync(earlier);
-  await writeFile(go, "go\n");
 
-  await expect(slow).rejects.toThrow("EISDIR");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", fixes)).rejects.toThrow("EISDIR");
   rmSync(earlier, { recursive: true });
   writeFileSync(earlier, saved);
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", fixes)).output).toContain(`"round":3`);
@@ -878,7 +739,7 @@ test("a review that cannot read an earlier reservation while it weighs the budge
 test("respond surfaces a reservation it cannot read instead of counting that review as unspent, and takes the known answer once the reservation reads again", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
@@ -900,7 +761,7 @@ test("respond surfaces a reservation it cannot read instead of counting that rev
 
 test("respond refuses a known answer while an unfinished review fills the budget, so a review that then finishes clean leaves no known answer below the ceiling", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   const { panel } = await fixesRoundDue(pr);
   await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
   writeFileSync(join(pr.repository, "responses.md"), [1, 2, 3].map((finding) => `${finding}. known: listed under Known issues.\n`).join(""));
@@ -937,7 +798,7 @@ const spentOf = (ceiling: number, ran: number) => `Answer a finding "known" only
 
 async function atCeiling(pr: Checkout) {
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: major("the greeting drops the name") });
@@ -950,7 +811,7 @@ async function atCeiling(pr: Checkout) {
 test("a finished review with no blocker or major spends no review budget, while a finding without a severity does", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
@@ -972,7 +833,7 @@ test("a finished review with no blocker or major spends no review budget, while 
 test("every TESTS item needs an answer and spends review budget whatever words it starts with, while a nit finding above TESTS needs none", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 4 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 4 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   let base = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
@@ -1000,7 +861,7 @@ test("every TESTS item needs an answer and spends review budget whatever words i
 async function fixesRoundWith(findings: string) {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 1 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
@@ -1054,7 +915,7 @@ test("a panel lens's TESTS item after its COVERED list needs an answer though it
 test("a panel lens's TESTS items under a ## TESTS: ## heading need an answer and spend review budget", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 1 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   await cannedPanel(pr, { design: `${lensAnswer("- feature.txt:1 | nit | Design | a name reads plain | rename it | anchor: greet")}## TESTS: ##\n- nit: feature.test.ts:3 asserts the call count of greet | rewrite\n`, others: lensAnswer("(none)") });
@@ -1067,7 +928,7 @@ test("a panel lens's TESTS items under a ## TESTS: ## heading need an answer and
 test("a review that lists only minor or nit items that lead with the severity and a comma or colon needs no answer and spends no review budget, while a minor that may be a major still does", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 1 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
@@ -1088,7 +949,7 @@ test("a review that lists only minor or nit items that lead with the severity an
 test.skipIf(process.getuid?.() === 0)("a findings file that cannot be read stops the next review with the read error, instead of counting its review as unfinished", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 1 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
@@ -1107,7 +968,7 @@ test.skipIf(process.getuid?.() === 0)("a findings file that cannot be read stops
 test("for a panel that mixes a prose-only lens with a lens that lists a minor, the review budget spends exactly when the gate asks for an answer", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 1 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: lensAnswer("The greeting drops the name."), others: minor });
@@ -1125,7 +986,7 @@ test("for a panel that mixes a prose-only lens with a lens that lists a minor, t
 
 async function finalReadSpendsTheCeiling(pr: Checkout) {
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: major("the greeting drops the name") });
@@ -1138,25 +999,22 @@ async function finalReadSpendsTheCeiling(pr: Checkout) {
 
 const refusal = (run: Promise<unknown>) => run.then(() => "", (error: Error) => error.message);
 
-test("at the ceiling a final read of a production fix after the last read stops with what to do, --agent cannot pass it, and a revert of the fix ends the loop", async () => {
+test("at the ceiling a final read of a production fix after the last read asks the user in mode supervised, --agent cannot pass it, and a revert of the fix ends the loop", async () => {
   const pr = await checkout();
   const { panel, fix, after } = await finalReadSpendsTheCeiling(pr);
 
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", panel)).rejects.toThrow("The review budget of 2 reviews is spent");
   const stopped = await refusal(pr.hedge("review-start", "--scope", "final", "--base", fix));
-  expect(stopped).toStartWith(`The review budget of 2 reviews is spent, and no read checks the production changes since ${fix.slice(0, 7)}. Revert each commit of the PR since ${fix.slice(0, 7)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit. When a merge of the base holds them, such as a conflict resolution, only the user's --override reads them. hedge proof asks nothing more.`);
-  expect(stopped).toContain("Only the user's --override runs another review or final read");
-  expect(stopped).not.toContain("question tool");
-  const alone = await refusal(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix."));
-  expect(alone).toContain("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
-  expect(alone).not.toContain("question tool");
+  const lead = `The review budget of 2 reviews is spent, and no read checks the production changes since ${fix.slice(0, 7)}.`;
+  expect(stopped).toStartWith(`${lead} Ask the user with your question tool. Question: "Run one more review round? example/product#42: ${lead}" Options: "Run one more round", "Stop here". When they choose "Run one more round", run this command again with --override '<date> "Run one more round"'. When they choose "Stop here": Revert each commit of the PR since ${fix.slice(0, 7)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit. When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them.`);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
 
   await pr.git("revert", "--no-edit", after);
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${fix.slice(0, 7)}: revert of a PR commit`);
   expect((await answerKnown(pr, "final-1", 1)).code).toBe(0);
 });
 
-test("at the ceiling a merge of the base that resolves a conflict with an unread production change stops the final read too, and names the user's --override", async () => {
+test("at the ceiling a merge of the base that resolves a conflict with an unread production change stops the final read too, and says a revert cannot reach it", async () => {
   const pr = await checkout();
   const { fix, after } = await finalReadSpendsTheCeiling(pr);
   await pr.git("reset", "-q", "--hard", fix);
@@ -1168,7 +1026,7 @@ test("at the ceiling a merge of the base that resolves a conflict with an unread
 
   const stopped = await refusal(pr.hedge("review-start", "--scope", "final", "--base", fix));
   expect(stopped).toContain(`The review budget of 2 reviews is spent, and no read checks the production changes since ${fix.slice(0, 7)}.`);
-  expect(stopped).toContain("When a merge of the base holds them, such as a conflict resolution, only the user's --override reads them.");
+  expect(stopped).toContain("When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them.");
 });
 
 test("at the ceiling the user's --override runs a final read of a production fix after the last read", async () => {
@@ -1209,7 +1067,7 @@ test("a HEAD that the gate carries across a revert of the latest reviewed fix ha
 test("with as many finished rounds as the ceiling but budget left by a clean panel, a HEAD the gate carries across a test-only commit gets its needs-no-final-read answer with the --agent and --override retry advice", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: minor });
@@ -1225,7 +1083,7 @@ test("with as many finished rounds as the ceiling but budget left by a clean pan
 test("a final read whose round.json is gone while its directory stays leaves the needs-no-final-read answer for a HEAD carried across a revert and a test-only commit, with the --agent and --override retry advice", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 10 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 10 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: major("the greeting drops the name") });
@@ -1246,7 +1104,7 @@ test("a final read whose round.json is gone while its directory stays leaves the
 test("a final read skips a slot whose directory lost its round.json but keeps its lock, and takes the next one", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 10 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 10 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: major("the greeting drops the name") });
@@ -1264,7 +1122,7 @@ test("a final read skips a slot whose directory lost its round.json but keeps it
 test("a fixes round left unfinished and then reverted still gets the needs-no-final-read answer, without retry advice that the unfinished review would refuse", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 10, "pull-requests.reviewCeiling": 10 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 10 });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: major("the greeting drops the name") });
