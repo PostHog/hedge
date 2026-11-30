@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
-import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, lingerFile, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
+import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -64,58 +64,14 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     expect(boxMachineFile(home, "node-2")).toMatchObject({ name: "node-2", os: "linux" });
   });
 
-  test("a machine without lingering is added when sudo turns lingering on without a password", async () => {
+  test("a machine without lingering is added, and Hedge leaves lingering to hedge apply there", async () => {
     const home = await setUp();
 
-    expect((await add(home, { linger: "no", manager: false, sudo: true })).code).toBe(0);
+    const result = await add(home, { linger: "no" });
+
+    expect(result.code).toBe(0);
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
-    expect(existsSync(lingerFile(home, "node-2"))).toBe(true);
-    expect(boxMachineFile(home, "node-2")).toMatchObject({ name: "node-2", os: "linux" });
-  });
-
-  test("a machine without lingering is added when sudo may turn lingering on and nothing else", async () => {
-    const home = await setUp();
-
-    expect((await add(home, { linger: "no", manager: false, sudo: "enable-linger" })).code).toBe(0);
-    expect(machineFile(home).devboxes).toEqual(["node-2"]);
-  });
-
-  test("a machine whose user manager does not start once sudo turns lingering on is refused, and nothing is registered", async () => {
-    const home = await setUp();
-
-    const result = await add(home, { linger: "no", manager: "never", sudo: true });
-
-    expect(result.code).toBe(1);
-    expect(result.output.split("\n").at(-1)).toBe("hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again.");
-    await expectNothingRegistered(home);
-    expect(existsSync(lingerFile(home, "node-2"))).toBe(false);
-  });
-
-  test("a machine whose user manager answers 10 seconds after lingering is turned on is added", async () => {
-    const home = await setUp();
-
-    expect((await add(home, { linger: "no", manager: 12, sudo: true })).code).toBe(0);
-    expect(machineFile(home).devboxes).toEqual(["node-2"]);
-  });
-
-  test("a machine where sudo runs loginctl but turning lingering on fails says why, and nothing is registered", async () => {
-    const home = await setUp();
-
-    const result = await add(home, { linger: "no", manager: false, sudo: true, lingerFails: "Failed to enable linger: Could not activate remote peer." });
-
-    expect(result.code).toBe(1);
-    expect(result.output.split("\n").at(-1)).toBe("hedge: Hedge could not turn on lingering for nora on node-2, so T3 Code there would stop when you log out: Failed to enable linger: Could not activate remote peer. Fix that on node-2. Then run hedge devbox add node-2 again.");
-    await expectNothingRegistered(home);
-  });
-
-  test.each<[string, Target]>([
-    ["its processor", { arch: "armv7l" }],
-    ["its tools", { missing: ["python3"] }],
-  ])("a machine refused for %s keeps lingering off, also when sudo could turn it on", async (_, target) => {
-    const home = await setUp();
-
-    expect((await add(home, { ...target, linger: "no", manager: false, sudo: true })).code).toBe(1);
-    expect(existsSync(lingerFile(home, "node-2"))).toBe(false);
+    expect(result.box.calls.map((call) => call.command.join(" ")).filter((line) => line.includes("sudo"))).toEqual([]);
   });
 
   test.each<[string, Target, string]>([
@@ -127,10 +83,7 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     ["a machine without the tools the install needs", { missing: ["sha256sum", "python3"] }, "hedge: node-2 has no sha256sum or python3, which Hedge needs to install. Install them on node-2. Then run hedge devbox add node-2 again."],
     ["a machine without systemd", { systemd: "none" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge devbox add node-2 again."],
     ["a machine whose systemd did not boot", { systemd: "offline" }, "hedge: node-2 does not run systemd, which T3 Code needs to run as a service there. Then run hedge devbox add node-2 again."],
-    ["a machine without lingering and without sudo", { linger: "no", manager: false }, "hedge: Lingering is off for nora on node-2, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on node-2: sudo loginctl enable-linger nora. Then run hedge devbox add node-2 again."],
-    ["a machine without lingering where sudo lists commands without a password but asks one to turn lingering on", { linger: "no", manager: false, sudo: "lists" }, "hedge: Lingering is off for nora on node-2, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on node-2: sudo loginctl enable-linger nora. Then run hedge devbox add node-2 again."],
-    ["a machine whose login manager does not know the user", { linger: "unknown user", manager: false }, "hedge: Lingering is off for nora on node-2, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on node-2: sudo loginctl enable-linger nora. Then run hedge devbox add node-2 again."],
-    ["a machine whose user manager does not answer although lingering is on", { manager: false, sudo: true }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
+    ["a machine whose user manager does not answer", { manager: false }, "hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again."],
   ])("%s is refused, and nothing is registered", async (_, target, line) => {
     const home = await setUp();
 
