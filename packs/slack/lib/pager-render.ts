@@ -159,7 +159,7 @@ function render(talk: Conversation, checkpoint: number, names: Names, facts?: Pr
   const head = talk.head.filter((message) => !beforeTs.has(message.ts));
   const visible = [...talk.head, ...talk.before, ...talk.after].map((message) => message.text).join("\n");
   const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${message.author}: ${clean(message.text, names)}`;
-  const mine = talk.before.filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
+  const mine = [...(talk.threadReply ? [] : head), ...talk.before].filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
   return [
     `Recipient: ${recipient.name}${recipient.title ? ` (${recipient.title})` : ""}`,
     `Channel: #${talk.channelName}`,

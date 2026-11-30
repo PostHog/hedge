@@ -467,6 +467,22 @@ test("in an incident channel, Haiku also sees how the channel started", async ()
   expect(run.haiku.prompt(1)).toContain("[2026-11-24 06:10 UTC] Sam Example: Looking at the gateway\n\n--- Conversation up to and including the mention ---");
 });
 
+test("an incident opener by the owner counts as their post in the channel", async () => {
+  const run = await pagerAt(tuesday - 5 * 3_600_000);
+  run.slack.post("CI", ownerId, "Declared: checkout is down");
+  run.clock.now += 10 * minute;
+  for (const text of ["Customers see 500s", "Rolled back the deploy", "Still failing", "Paging payments", "Payments looks fine", "Looking at the gateway", "Gateway logs attached"]) {
+    run.slack.post("CI", sam, text);
+    run.clock.now += 10 * minute;
+  }
+  run.clock.now = tuesday;
+  const message = await run.mention("CI", `<@${ownerId}> can you check the gateway?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.haiku.prompt(1)).toContain("--- Start of this incident channel ---\n[2026-11-24 05:00 UTC] Nora Example: Declared: checkout is down");
+  expect(run.haiku.prompt(1)).toContain("Fact: the recipient last posted in this conversation 300 minutes before the mention.");
+});
+
 test("tells Haiku which PRs in view the owner wrote and merged", async () => {
   const merged = new Date(tuesday - 2 * 86_400_000).toISOString();
   const gh = fakeGh([["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged], ["https://api.github.com/repos/octo-org/octo-docs", 77, "Fix a typo", null]]).bin;
