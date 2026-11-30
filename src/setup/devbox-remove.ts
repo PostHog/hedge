@@ -13,10 +13,17 @@ export async function removeDevbox(host: string, context: RemoveContext) {
   const recorded = { ...machineFile.t3Environments };
   const steps = machineFile.setup?.done ?? [];
   const here = [...(machineFile.devboxes ?? []), ...Object.keys(recorded)].includes(host);
-  if (!here && steps.some((id) => isStepOf(host, id))) return forgetUnfinishedAdd(host, context, steps);
+  const onlyStepsHere = !here && steps.some((id) => isStepOf(host, id));
   const profileDir = machineFile.profileDir;
-  if (profileDir) await pullProfile(profileDir);
+  if (profileDir) {
+    const pulled = await pullProfile(profileDir).then(() => true, (error: unknown) => {
+      if (!onlyStepsHere) throw error;
+      return false;
+    });
+    if (!pulled) return forgetUnfinishedAdd(host, context, steps);
+  }
   const profile = profileDir ? await loadProfile(profileDir) : undefined;
+  if (onlyStepsHere && !profile?.devboxes?.includes(host)) return forgetUnfinishedAdd(host, context, steps);
   if (profile?.hub === host) throw new Error(`${host} is your hub. Run hedge hub here on the new hub first, then hedge devbox remove ${host}.`);
   if (!here && !profile?.devboxes?.includes(host)) throw new Error(`${host} is not one of your devboxes. hedge devbox lists them.`);
   const links = await t3Links(context.machine);
