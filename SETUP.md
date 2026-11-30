@@ -116,7 +116,7 @@ repeat one. Skip a topic that does not fit their picks:
   last screen of setup lists the other jobs under "Runs by itself".
 
 Say whether the step runs once or again later. The install and each sign-in
-run again on every `hedge devbox add` of a box, and a sign-in that still
+run again on every `hedge machine add` of a box, and a sign-in that still
 holds passes at once. `hedge update` runs again every night by itself.
 
 ## 1. Check this machine and Coder
