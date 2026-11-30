@@ -171,6 +171,7 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
   });
   each("served", (item, label) => {
     need(typeof item.id === "string" && Number.isInteger(item.port) && typeof item.health === "string", `${label}: needs an id, a port, and a health path`);
+    need(item.notOnHub === undefined, `${label}: a served service runs on the hub, so it takes no notOnHub`);
     waitsWithin(item, label);
     filters(item, label);
   });
