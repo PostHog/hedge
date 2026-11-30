@@ -4,10 +4,11 @@
 
 ### See your subscription usage without the proxy panel
 
-- `hedge cli-proxy usage` on the hub prints each subscription in the
-  own-account proxy with its weekly and five-hour windows, when they reset,
-  and its priority, also for a subscription the next balance run pauses. It
-  changes nothing on the proxy, and it needs no panel.
+- `hedge cli-proxy usage` on the hub prints each enabled subscription in the
+  own-account proxy, and each one the balancer paused, with its weekly and
+  five-hour windows, when they reset, and its priority. It leaves out a
+  subscription you turned off by hand. It changes nothing on the proxy, and
+  it needs no panel.
 
 ### A machine knows its system
 
