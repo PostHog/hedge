@@ -80,7 +80,8 @@ On any of your machines:
   Every box also runs it each night while Nightly updates is on.
 - `hedge devbox add <ssh host>`, on the hub, makes a box one of your nodes.
 
-[Getting started](docs/getting-started.md) shows each setup step by hand. The
+[Getting started](docs/getting-started.md) shows each step of a cloud setup,
+a hub and a node on Coder, by hand. The
 [Slack](docs/slack.md), [incident.io](docs/incident-io.md), and
 [secret store](docs/secret-store.md) docs cover those parts in depth.
 

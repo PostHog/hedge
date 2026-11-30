@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Window } from "happy-dom";
 
 const root = join(import.meta.dir, "..");
 const readme = () => readFileSync(join(root, "README.md"), "utf8");
@@ -31,10 +32,15 @@ describe("the README", () => {
   });
 
   test("gets you started in two steps: download T3 Code, then paste the prompt", () => {
-    const steps = [...gettingStarted().matchAll(/^(\d+)\. (.+)$/gm)].map((match) => ({ number: Number(match[1]), text: match[2]!.replace(/[*_]/g, "") }));
-    expect(steps.map((step) => step.number)).toEqual([1, 2]);
-    expect(steps[0]!.text).toStartWith("Download [T3 Code](https://t3.codes)");
-    expect(steps[1]!.text).toStartWith("Paste this prompt");
+    const document = new Window().document;
+    document.body.innerHTML = Bun.markdown.html(gettingStarted());
+    const lists = document.querySelectorAll("ol");
+    expect(lists.length).toBe(1);
+    const steps = [...lists[0]!.children].map((step) => step.textContent.trim());
+    expect(steps.length).toBe(2);
+    expect(steps[0]).toStartWith("Download T3 Code on your Mac");
+    expect(steps[1]).toStartWith("Paste this prompt");
+    expect(lists[0]!.querySelector("a")!.getAttribute("href")).toBe("https://t3.codes");
   });
 
   test("gives one prompt that points at a setup guide on main that is in the repo", () => {
