@@ -895,13 +895,14 @@ need the Orchestration pack.
 
 Follow this part only when the prompt has the line
 `Where Hedge runs: this Mac`. Hedge installs on the Mac you run on, and its
-agents run here. There is no hub, no node, no Coder, and no T3 Connect. The
+agents run here. This path sets up no hub, no node, no Coder, and no T3
+Connect. The
 Mac install is a preview: it has not run on a real Mac yet. Tell the person
 so in one line before you start, and say that `hedge triage` reports what
 breaks.
 
 "How you work" at the top holds here too. Run every command here, not over
-SSH, and begin each `hedge` command with the `PATH` line of "One PATH".
+SSH, and begin each one with the `PATH` line of "One PATH".
 
 ### Mac 1. Check this Mac
 
@@ -909,10 +910,18 @@ Run `uname -s` and `id -u`. Go on when `uname -s` prints `Darwin` and the
 user ID is not `0`. On another system, tell the person that this path is for
 a Mac, and follow steps 1 to 11.
 
-When `~/.local/bin/hedge` exists, Hedge is set up here already. Then leave
-out the Packs question in Mac 2, and in Mac 4 leave out `--preset`: setup
-starts from the packs in their profile, and `--add` and `--remove` name only
-what changes.
+When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
+here already. Then leave out the Packs question in Mac 2, and in Mac 4 leave
+out `--preset`: setup starts from the packs in their profile, and `--add`
+and `--remove` name only what changes.
+
+A person can also have a profile from cloud boxes or another Mac. When
+`gh auth status` passes, look for it as item 3 of step 5 does. When it does
+not pass, add a **Profile** question to Mac 2: "Do you have a Hedge profile
+already, from cloud boxes or another Mac?", with No (recommended) and Yes.
+When they have one, this Mac joins it: leave out the Packs question and
+`--preset` in the same way, so setup keeps the packs their other machines
+use.
 
 ### Mac 2. Ask everything in one call
 
@@ -938,18 +947,19 @@ Download the install script and read it. Keep it in view, because a pipe
 into `sh` hides what runs:
 
 ```sh
-mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh
 ```
 
 Tell the person in two lines what it adds when missing: Bun, the engine in
 `~/.local/share/hedge/engine`, `hedge` in `~/.local/bin`, and one `PATH`
 line in their login file. It needs the GitHub CLI, `gh`. On a Mac, it also
-stops and turns off the launchd jobs of an earlier Fleet or Hedge. Look for
+stops and turns off the launchd jobs of an earlier Fleet or Hedge, and moves
+an earlier Fleet's setup into Hedge. Look for
 them first, with `launchctl list | grep -E '(dev|com)[.]fleet[.]'`. When
 there are any, or the script does more than this, tell them what, and ask
 before you start it.
 
-Run `gh --version`. When it fails, give the person the GitHub CLI's install
+Run `gh --version`, with the `PATH` line. When it fails, give the person the GitHub CLI's install
 page, `https://cli.github.com`, and go on once `gh --version` works.
 
 `HEDGE_MAC_PREVIEW=1` lets the script past the stop that keeps it off a Mac
@@ -957,7 +967,7 @@ until the preview ends. Set it on the command, never in a login file. Start
 it in the background:
 
 ```sh
-HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only
 ```
 
 On a Mac without Apple's Command Line Tools, macOS asks to install them the
@@ -1003,7 +1013,7 @@ there, explain each line as step 8 says, with each command here.
 Add their profile as a T3 Code project, with the command of step 11 run
 here, without SSH. When `t3` is not found, ask the person to add the folder
 that the command reads from `~/.config/hedge/machine.json` as a project in
-T3 Code.
+T3 Code, named `hedge-profile`.
 
 Then give them the first prompt. Setup ends with it under "Start a new thread in T3 Code in a
 project of yours, and paste this:". Give it to the person as it is. A
@@ -1024,16 +1034,16 @@ or two at each wait, in this order: **Hedge**, **Packs**, **Your profile**,
 twice. When the waits end before the explainers do, give the rest before
 Mac 5. With no pick, say only what the step does and whether it runs once.
 
+After **Hedge**, offer the three-minute lesson "What Hedge is" with your
+question tool: "Show me the lesson now" or "Not now" (recommended). It shows
+Hedge on cloud boxes, where agents keep working while the Mac sleeps. Say so
+in one line when you show it, as "While something runs" says.
+
 #### Hedge: the setup around your agents
 
 Hedge is the setup around your agents. It installs their rules, skills and
 workflows on this Mac. So every thread starts the same way. With what you
-picked. The three-minute lesson "What Hedge is" shows it on cloud boxes.
-On this Mac, it works the same way.
-
-After this explainer, offer the lesson with your question tool: "Show me the
-lesson now" or "Not now" (recommended). When they want it, show it as
-"While something runs" says.
+picked. Your agents run here, on this Mac. So they stop while it sleeps.
 
 #### Packs: ways of working you turn on
 

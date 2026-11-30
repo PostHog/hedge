@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
@@ -595,11 +595,21 @@ describe("the Mac path of the agent setup guide", () => {
     expect(guide().indexOf(macHeading)).toBeGreaterThan(guide().indexOf("\n## 11. "));
   });
 
-  test("passes the preview switch to the install script on its own command line, and runs everything here, without SSH or Coder", () => {
-    const code = codeIn(macPath());
-    expect(code).toContain("HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only\n");
-    expect(code.filter((line) => /HEDGE_MAC_PREVIEW/.test(line) && !line.startsWith("HEDGE_MAC_PREVIEW=1 sh "))).toEqual(["HEDGE_MAC_PREVIEW=1"]);
-    expect(code.filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
+  test("its install command takes get.sh past the stop that keeps it off a Mac, with the PATH line, and runs everything here, without SSH or Coder", async () => {
+    const install = blockWith(macPath(), `export PATH="${guidePath}"; `, "get.sh --install-only");
+    const onMac = fakeTools({ uname: 'echo Darwin' });
+    const run = async (command: string) => {
+      const home = temp.make("home-");
+      cpSync(join(root, "get.sh"), join(home, ".cache/hedge-setup/get.sh"));
+      mkdirSync(join(home, ".local/share/fleet"), { recursive: true });
+      symlinkSync(join(home, "elsewhere"), join(home, ".local/share/fleet/engine"));
+      const { stdout, stderr } = await runShell(command, { HOME: home, PATH: `${onMac}:/usr/bin:/bin` });
+      return `${stdout}${stderr}`;
+    };
+    const pastTheStop = "is a link, and Hedge finds and stops only a Fleet engine";
+    expect((await run(install)).includes(pastTheStop)).toBe(true);
+    expect((await run(install.replace("HEDGE_MAC_PREVIEW=1 ", ""))).includes(pastTheStop)).toBe(false);
+    expect(codeIn(macPath()).filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
   });
 
   test("its hedge setup command sets up each preset on a Mac without a question, a devbox or a hub", async () => {
