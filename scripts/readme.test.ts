@@ -30,9 +30,9 @@ describe("the README", () => {
     expect(existsSync(join(root, picture![1]!))).toBe(true);
   });
 
-  test("gets you started in exactly three steps", () => {
-    const steps = [...gettingStarted().matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));
-    expect(steps).toEqual([1, 2, 3]);
+  test("gets you started in two steps: download T3 Code, then paste the prompt", () => {
+    const steps = [...gettingStarted().matchAll(/^(\d+)\. \*\*(.+?)\*\*/gm)].map((match) => `${match[1]} ${match[2]}`);
+    expect(steps).toEqual(["1 Download [T3 Code](https://t3.codes)", "2 Paste this prompt"]);
   });
 
   test("gives one prompt that points at a setup guide on main that is in the repo", () => {
