@@ -290,7 +290,7 @@ check_first_run() {
   prompt="a /build prompt"
   grep -q -F -x '  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.' "$work/first-run" || prompt="no /build prompt"
   skill="the build skill"
-  [ -r "$home/.claude/skills/build/SKILL.md" ] || skill="no readable ~/.claude/skills/build/SKILL.md"
+  { [ -f "$home/.claude/skills/build/SKILL.md" ] && [ -r "$home/.claude/skills/build/SKILL.md" ]; } || skill="no readable ~/.claude/skills/build/SKILL.md"
   if [ "$prompt" = "a /build prompt" ] && [ "$skill" = "the build skill" ]; then pass "first prompt" "the done screen gives the /build prompt, and Claude Code has the build skill"; else fail "first prompt" "expected a /build prompt and the build skill, got $prompt and $skill"; fi
 }
 
