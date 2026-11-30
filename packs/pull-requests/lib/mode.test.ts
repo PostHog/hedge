@@ -304,21 +304,62 @@ describe("hedge mode", () => {
     await expect(setRepo("full", "oldest")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one");
   });
 
-  test("a wider repository answer names the narrower grants that still come first, and a grant for * needs a known repository", async () => {
+  const setRepoIn = (run: ModeContext) => (mode: string, message: string, scope: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", scope], run);
+
+  test("a wider repository answer names the narrower grants that still come first", async () => {
     const printed: string[] = [];
-    const run = context([
+    const setRepo = setRepoIn(context([
       card("mode full", "Which mode should repository own/tools run in?", "narrow"),
       card("mode supervised", "Which mode should repository * run in?", "every", "2026-11-27T09:00:00.000Z"),
-      card("mode full", "Which mode should repository `example/***` run in?", "stars", "2026-11-27T10:00:00.000Z"),
-    ], threads, printed);
-    const setRepo = (mode: string, message: string, scope: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", scope], run);
+    ], threads, printed));
     expect(await setRepo("full", "narrow", "own/tools")).toBe(0);
     expect(await setRepo("supervised", "every", "*")).toBe(0);
     expect(printed.at(-1)).toBe("Mode: Supervised for repository *. A thread's own or inherited grant still comes first, and so do the grants for own/tools (full).");
+  });
+
+  test("a scope in bold or in a bold question counts as written, and stars never widen it", async () => {
+    const printed: string[] = [];
+    const setRepo = setRepoIn(context([
+      card("mode full", "**Which mode should repository own/tools run in?** Full merges alone.", "bold-question"),
+      card("mode full", "Which mode should repository **own/*** run in?", "bold-scope"),
+      card("mode full", "Which mode should repository `example/***` run in?", "stars"),
+      card("mode full", "**Which mode should repository example/*** run in?**", "bold-stars"),
+    ], threads, printed));
+    expect(await setRepo("full", "bold-question", "own/tools")).toBe(0);
+    expect(await setRepo("full", "bold-scope", "own/*")).toBe(0);
     await expect(setRepo("full", "stars", "example/*")).rejects.toThrow('does not start with "Which mode should repository example/* run in?"');
+    await expect(setRepo("full", "bold-stars", "example/*")).rejects.toThrow('does not start with "Which mode should repository example/* run in?"');
+  });
+
+  test("show matches a grant for * only for a named repository", async () => {
+    const printed: string[] = [];
+    const run = context([card("mode full", "Which mode should repository * run in?", "every")], threads, printed);
+    expect(await setRepoIn(run)("full", "every", "*")).toBe(0);
     const { repository: _, ...outside } = run;
     await modeCommand(["show", "--thread", "side-fix"], outside);
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
+    for (const named of ["", "tools", "own/*", "*"]) await expect(modeCommand(["show", "--thread", "side-fix", "--repo", named], outside)).rejects.toThrow(`--repo takes owner/name, not ${named}`);
+  });
+
+  test("a repository answer the ledger holds prints its mode when the hub drops after the read-back", async () => {
+    const printed: string[] = [];
+    const run = context([card("mode full", "Which mode should repository own/tools run in?", "late")], threads, printed);
+    const remote = temp.make("hub-home-");
+    let appended = false;
+    let reads = 0;
+    const hub: ModeContext = {
+      ...run,
+      env: { HEDGE_SETTINGS: JSON.stringify({ ...JSON.parse(run.env.HEDGE_SETTINGS!), "hub.alias": "hedge-hub" }) },
+      ssh: async (_host, command, stdin) => {
+        if (stdin !== undefined) appended = true;
+        else if (appended && ++reads > 1) return { code: 255, stdout: "", stderr: "Connection refused" };
+        const child = Bun.spawn(["bash", "-c", command], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+        const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+        return { code, stdout, stderr };
+      },
+    };
+    expect(await setRepoIn(hub)("full", "late", "own/tools")).toBe(0);
+    expect(printed.at(-1)).toStartWith("Mode: Full for repository own/tools.");
   });
 
   test("a ledger row that names both a thread and a repository, or a scope that is no repository, grants nothing", async () => {

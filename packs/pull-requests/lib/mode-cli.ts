@@ -30,7 +30,9 @@ thread. A thread that another thread started inherits its mode until a grant of 
 own, such as a side fix, takes the defaults. An older answer never replaces a newer grant.
 
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
-<scope> run in?" with the same options; the scope must be the one the question names. A thread without a grant of its
+<scope> run in?" with the same options; the scope must be the one the question names. Describe "mode full" as
+"Merges every pull request in every repository this scope covers on its own, also in repositories that want your
+approval for each one", so that the answer is an informed approval. A thread without a grant of its
 own or from the thread that started it runs in the mode of the most specific scope that covers its repository, and
 for one scope the newest answer counts.`;
 
@@ -63,7 +65,9 @@ async function show(parsed: Parsed, context: ModeContext) {
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
   const events = await readModeLedger(context.env, () => ledgerOf(context).read());
   const own = await grantOf(events, thread, threadsOf(context));
-  const repository = parsed.options.get("--repo") ?? checkoutRepository(context);
+  const named = parsed.options.get("--repo");
+  if (named !== undefined && (!isScope(named) || named.includes("*"))) throw new Error(`--repo takes owner/name, not ${named}. Run hedge mode --help`);
+  const repository = named ?? checkoutRepository(context);
   const resolved = threadMode(context.env, own, { events }).of(repository);
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}`);
   return 0;
@@ -118,8 +122,7 @@ async function setRepo(mode: Mode, scope: string, words: string, thread: string,
   const same = events.some((event) => event.type === "mode" && "repo" in event && event.repo === scope && event.message === grant.message && sameThread(event.thread, grant.thread));
   const newest = newestRepoGrants(events).find((event) => event.repo === scope);
   if (!same && newest && Date.parse(newest.at) > Date.parse(grant.at)) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
-  if (!same) await appendHeard(ledger, grant);
-  const recorded = newestRepoGrants(await ledger.read());
+  const recorded = newestRepoGrants(same ? events : await appendHeard(ledger, grant));
   const now = recorded.find((event) => event.repo === scope)?.mode ?? mode;
   const narrower = recorded.filter((event) => event.repo !== scope && (scope === "*" || (scope.endsWith("/*") && covers(scope, event.repo))));
   context.print(`${modeLine(now)} for repository ${scope}${same ? `, the answer for mode ${mode} already recorded` : ""}. A thread's own or inherited grant still comes first${narrower.length ? `, and so do the grants for ${narrower.map((event) => `${event.repo} (${event.mode})`).join(", ")}` : ""}.`);

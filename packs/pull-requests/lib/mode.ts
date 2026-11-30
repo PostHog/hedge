@@ -173,7 +173,7 @@ export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a
 
 const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
 export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));
-export const repoAskedFor = (question: string) => asked("repository", question.replace(/\*\*(\S+?)\*\*/g, "$1"));
+export const repoAskedFor = (question: string) => asked("repository", question.trim().replace(/^\*\*(.*?\?)\*\*/, "$1").replace(/(?<!\S)\*\*(\S+?)\*\*(?!\S)/g, "$1"));
 
 const heldAtAuto = (settings: Record<string, unknown>) => ({
   ...settings,
