@@ -28,9 +28,8 @@ export async function balanceThreads(context: BalanceContext) {
   const ids = await environmentIds(context, [...new Set([...devboxes, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
   const here = validEnvironmentId(await readFile(join(userdata, "environment-id"), "utf8").catch(() => ""));
   if (!here) return terminal.print(`· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. ${manualSteps}`);
-  const hubElsewhere = hub !== undefined && hub !== machineFile.name && !devboxes.includes(hub) ? hub : undefined;
-  const hubId = hubElsewhere && ids.get(hubElsewhere);
-  if (hubElsewhere && !hubId) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
+  const hubId = hub === undefined || hub === machineFile.name ? undefined : ids.get(hub);
+  if (hub !== undefined && hub !== machineFile.name && !hubId) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
   const document = await readDocument(path);
   if (!document) return terminal.print(`· Hedge cannot read ${path}, so it left it alone. ${manualSteps}`);
   const weights: Weights = { ...document.weights };
@@ -39,13 +38,11 @@ export async function balanceThreads(context: BalanceContext) {
     const id = ids.get(host);
     if (id) weights[id] ??= normal;
   }
-  if (hubId) weights[hubId] ??= manualOnly;
+  if (hubId && !devboxes.includes(hub!)) weights[hubId] ??= manualOnly;
   await writeDocument(path, document.with({ loadBalancingEnabled: true, loadBalancingWeights: weights }));
-  const share = (id: string | undefined) => id !== undefined && (weights[id] ?? normal) > 0;
-  const taking = [...nodes.filter((host) => share(ids.get(host))), ...(hubElsewhere && share(hubId) ? [hubElsewhere] : []), ...(share(here) ? ["this Mac"] : [])];
-  const unread = nodes.filter((host) => !ids.get(host));
-  const unknown = unread.length ? ` Hedge cannot read T3 Code's id on ${unread.join(" and ")}, so it left ${unread.length > 1 ? "their weights" : "its weight"} as T3 Code has ${unread.length > 1 ? "them" : "it"}.` : "";
-  terminal.print(taking.length ? `✓ T3 Code on this Mac starts new threads on ${taking.join(" and ")}.${unknown} Quit and reopen T3 Code so it reads this.` : `· Every node Hedge can read is set to Manual only in T3 Code on this Mac, so new threads start where you choose.${unknown} ${manualSteps}`);
+  const share = (id: string | undefined) => (id === undefined ? normal : (weights[id] ?? normal)) > 0;
+  const taking = [...nodes.filter((host) => share(ids.get(host))), ...(share(here) ? ["this Mac"] : [])];
+  terminal.print(taking.length ? `✓ T3 Code on this Mac starts new threads on ${taking.join(" and ")}. Quit and reopen T3 Code so it reads this.` : `· Every node is set to Manual only in T3 Code on this Mac, so new threads start where you choose. ${manualSteps}`);
 }
 
 /** The id T3 Code goes by on each host, as the host reports it, or as Hedge recorded it when the host last answered. Hedge records each answer, so a host that is gone later is still known by its id. */

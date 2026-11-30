@@ -94,11 +94,11 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
       : elected === false ? `runs on one of your machines only, ${onceRunner}`
       : !elected && item.roles && !item.roles.some((role) => kinds.has(role)) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
       : item.notOnHub && machine.role === "hub" ? "it reaches the hub from another machine"
+      : item.whenServed && !plan.catalog?.some((entry) => `${entry.pack}/${entry.id}` === item.whenServed) ? `the hub does not serve ${item.whenServed}`
       : item.plans && !item.plans.includes(profile.plan) ? `not for plan ${profile.plan}`
       : byOldName.has(pack) && !(item.workflow && byOldName.get(pack)!.has(item.workflow)) ? `your profile names ${pack} only by an old name`
       : item.workflow && !active.has(item.workflow) ? `workflow ${item.workflow} is off`
       : item.unless?.some((id) => active.has(id)) ? `gives way to workflow ${item.unless.find((id) => active.has(id))}`
-      : item.whenServed && !plan.catalog?.some((entry) => `${entry.pack}/${entry.id}` === item.whenServed) ? `the hub does not serve ${item.whenServed}`
       : undefined;
     if (reason) plan.dropped.push({ pack, item: label, reason });
     return !reason;
