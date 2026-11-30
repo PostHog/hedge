@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### The setup guide covers what a Coder setup needs
+
+- Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
+  has `coder` and gets a `200` from Coder's health check over HTTPS.
+  Otherwise it stops. It runs `coder config-ssh` from a copy in
+  `~/.local/bin`, so the SSH config does not point at the workspace
+  agent's copy in `/tmp`.
+- The Hub note shows the provider terms before the Provider recovery
+  question, and says how the proxy's Codex sign-in works.
+- A new Integrations note asks about GitHub's plugin and Context7, and says
+  why Codex needs `codex login` for its plugins, also behind the proxy. The
+  `To do:` line says it too.
+- The MCP gateway note says how a repo gets its own MCP account, and the
+  glossary names T3 Connect.
+
 ### The sanity pass and the bloat judge are gone
 
 - A review round no longer waits for a sanity pass when the production
