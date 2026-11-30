@@ -13,7 +13,7 @@ import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileF
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, ownerSetting, profileSteps, saveSettings, takeFetched } from "./profile.ts";
+import { chooseOwner, existingProfile, fetchOrigin, ownerSetting, profileSteps, saveSettings, takeFetched, twoProfiles } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -121,8 +121,16 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
-    const owned = flags.set[ownerSetting]?.trim() ?? progress.draft.settings?.[ownerSetting];
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), (progress.draft.packs ?? catalog.teamPacks).filter((name) => owned !== "own" || !flags.remove.includes(name)), owned);
+    const packs = catalog.packs.map((pack) => pack.manifest);
+    const picked = progress.draft.packs ?? catalog.teamPacks;
+    let owned = flags.set[ownerSetting]?.trim() ?? progress.draft.settings?.[ownerSetting];
+    const two = owned === undefined ? await twoProfiles(box, options.home, packs, picked) : undefined;
+    if (two && flags.nonInteractive) return;
+    if (two) {
+      owned = await chooseOwner(terminal, two.org.split("/")[0]!, two);
+      await context.answer(answered(progress.draft, { [ownerSetting]: owned }));
+    }
+    const existing = await existingProfile(box, options.home, packs, picked, owned);
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
