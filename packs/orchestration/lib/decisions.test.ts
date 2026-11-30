@@ -45,7 +45,7 @@ const expected = [
   `| Which cache? | Redis \\| in memory | 👍 Accepted default | [#2](${url(2, "c-ada-01")}) |`,
   `| Which store? | SQLite | 🤖 Agent | [#3](${url(3, "c-ada-01")}) |`,
   "",
-  "Involvement: 1 grilling answered, 1 prototype iterated over 2 rounds.",
+  "Involvement: 2 human decisions, 1 👤 and 1 👍.",
 ].join("\n");
 
 test("hedge decisions tables the newest answer per question from the map and its closed tickets", async () => {
@@ -57,13 +57,33 @@ test("hedge decisions tables the newest answer per question from the map and its
   expect(code).toBe(0);
 });
 
-test("hedge decisions says when a map has no decisions and no human-in-the-loop tickets", async () => {
+test("hedge decisions says when a map has no decisions and no human decisions", async () => {
   const lines: string[] = [];
   const empty = { issues: [issueNode(repository, 1, { children: [issueNode(repository, 2, { state: "CLOSED" })] })] };
 
   await runDecisions(["acme/maps#1"], { ...fixtureFetchers(empty), tracker: () => "", print: (line) => lines.push(line) });
 
-  expect(lines.join("\n")).toBe("No load-bearing decisions.\n\nInvolvement: no human-in-the-loop tickets.");
+  expect(lines.join("\n")).toBe("No load-bearing decisions.\n\nInvolvement: no human decisions.");
+});
+
+test("hedge decisions counts the human's decision lines on a map that build conducts, not lane records as rounds", async () => {
+  const lines: string[] = [];
+  const lane = "<!-- orchestration-wayfinder-dispatch -->\n\nRuntime: T3 Code\nChild thread: lane-1";
+  const built: GitHubFixture = {
+    issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [
+      issueNode(repository, 2, { state: "CLOSED", labels: ["wayfinder:prototype"], assignees: ["ada"] }),
+      issueNode(repository, 3, { state: "CLOSED", labels: ["wayfinder:implement"], assignees: ["ada"] }),
+    ] })],
+    discussions: {
+      "acme/maps#1": { body: "## Decisions so far\n\n- 👍 **Which store?** Postgres (ada, design)\n- 👤 **Ship it behind a flag?** No (ada, rollout)", comments: [] },
+      "acme/maps#2": { body: "", comments: [comment("ada", lane, 2, "2026-11-02T01:00:00Z"), comment("ada", lane, 2, "2026-11-02T02:00:00Z")] },
+      "acme/maps#3": { body: "", comments: [comment("ada", lane, 3, "2026-11-03T01:00:00Z"), comment("ada", "- 🤖 **Which index?** btree, not hash", 3, "2026-11-03T02:00:00Z")] },
+    },
+  };
+
+  await runDecisions(["acme/maps#1"], { ...fixtureFetchers(built), tracker: () => "", print: (line) => lines.push(line) });
+
+  expect(lines.join("\n").split("\n").at(-1)).toBe("Involvement: 2 human decisions, 1 👤 and 1 👍.");
 });
 
 test("hedge decisions runs as a pack command against the tracker from the settings", async () => {
@@ -84,7 +104,7 @@ test("hedge decisions takes the newest answer by edit time, so an edited comment
       "acme/maps#3": { body: "", comments: [{ author: "bo", body: "- 👤 **Which db?** MySQL", url: url(3, "tuesday"), createdAt: "2026-11-03T09:00:00Z", updatedAt: "2026-11-03T09:00:00Z" }] },
     },
   };
-  const want = ["| Question | Answer | Who | Where |", "| --- | --- | --- | --- |", `| Which db? | Postgres | 👤 Human | [#2](${url(2, "monday")}) |`, "", "Involvement: no human-in-the-loop tickets."].join("\n");
+  const want = ["| Question | Answer | Who | Where |", "| --- | --- | --- | --- |", `| Which db? | Postgres | 👤 Human | [#2](${url(2, "monday")}) |`, "", "Involvement: 1 human decision, 1 👤."].join("\n");
   const lines: string[] = [];
 
   await runDecisions(["acme/maps#1"], { ...fixtureFetchers(edited), tracker: () => "", print: (line) => lines.push(line) });
@@ -123,7 +143,7 @@ test("hedge decisions counts answers in the map's comments next to its body and 
     `| Which store? | CockroachDB | 👤 Human | [map](${url(1, "c2")}) |`,
     `| Which queue? | SQS | 🤖 Agent | [map](${url(1, "c1")}) |`,
     "",
-    "Involvement: no human-in-the-loop tickets.",
+    "Involvement: 1 human decision, 1 👤.",
   ].join("\n"));
 });
 
@@ -138,7 +158,7 @@ test("hedge decisions leaves out an old ✅ progress note whose bold text asks n
     "| --- | --- | --- | --- |",
     `| Old question? | Old answer | ✅ Old mark (retired 2026-11-13) | [map #1](https://github.com/${repository}/issues/1) |`,
     "",
-    "Involvement: no human-in-the-loop tickets.",
+    "Involvement: no human decisions.",
   ].join("\n"));
 });
 
@@ -153,7 +173,7 @@ test("hedge decisions leaves out a question with no answer, under any mark", asy
     "| --- | --- | --- | --- |",
     `| Which store? | Postgres | ✅ Old mark (retired 2026-11-13) | [map #1](https://github.com/${repository}/issues/1) |`,
     "",
-    "Involvement: no human-in-the-loop tickets.",
+    "Involvement: no human decisions.",
   ].join("\n"));
 });
 
@@ -171,7 +191,7 @@ test("hedge decisions keeps a marked answer over an old ✅ answer to the same q
     `| Which store? | Postgres | 👤 Human | ${where} |`,
     `| Which queue? | Redis | ✅ Old mark (retired 2026-11-13) | ${where} |`,
     "",
-    "Involvement: no human-in-the-loop tickets.",
+    "Involvement: 1 human decision, 1 👤.",
   ].join("\n"));
 });
 
@@ -188,7 +208,7 @@ test("hedge decisions lists a marked answer where it was given, not where an old
     `| Which bus? | Kafka | 🤖 Agent | [map #1](https://github.com/${repository}/issues/1) |`,
     `| Which queue? | SQS | 🤖 Agent | [map](${url(1, "c1")}) |`,
     "",
-    "Involvement: no human-in-the-loop tickets.",
+    "Involvement: no human decisions.",
   ].join("\n"));
 });
 
@@ -205,7 +225,7 @@ test("hedge decisions lists a newer ✅ answer where its question first stood", 
     `| Which cache? | Redis | ✅ Old mark (retired 2026-11-13) | [map](${url(1, "c1")}) |`,
     `| Which lock? | etcd | ✅ Old mark (retired 2026-11-13) | [map #1](https://github.com/${repository}/issues/1) |`,
     "",
-    "Involvement: no human-in-the-loop tickets.",
+    "Involvement: no human decisions.",
   ].join("\n"));
 });
 
@@ -223,7 +243,7 @@ test("hedge decisions shows old ✅ lines as their own group after the three mar
     `| Agent question? | Took A | 🤖 Agent | ${where} |`,
     `| Old question? | Old answer | ✅ Old mark (retired 2026-11-13) | ${where} |`,
     "",
-    "Involvement: no human-in-the-loop tickets.",
+    "Involvement: 1 human decision, 1 👤.",
   ].join("\n"));
 });
 
@@ -233,7 +253,7 @@ test("hedge decisions ignores an example decision inside a longer fence", async 
 
   await runDecisions(["acme/maps#1"], { ...fixtureFetchers({ issues: [issueNode(repository, 1)], discussions: { "acme/maps#1": { body, comments: [] } } }), tracker: () => "", print: (line) => lines.push(line) });
 
-  expect(lines.join("\n")).toBe(["| Question | Answer | Who | Where |", "| --- | --- | --- | --- |", `| Which store? | Postgres | 👤 Human | [map #1](https://github.com/${repository}/issues/1) |`, "", "Involvement: no human-in-the-loop tickets."].join("\n"));
+  expect(lines.join("\n")).toBe(["| Question | Answer | Who | Where |", "| --- | --- | --- | --- |", `| Which store? | Postgres | 👤 Human | [map #1](https://github.com/${repository}/issues/1) |`, "", "Involvement: 1 human decision, 1 👤."].join("\n"));
 });
 
 test("hedge decisions refuses a bad map", async () => {
