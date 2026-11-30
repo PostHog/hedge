@@ -458,7 +458,7 @@ describe("the encoded code guard", () => {
     `echo ${python} | base64 -d | python3 -W ignore -`,
     `python3 -c"$(echo ${python} | base64 -d)"`,
     `python manage.py shell --command="$(echo ${python} | base64 -d)"`,
-    `python3 -c "import base64; exec(f'{base64.b64decode(\"${python}\").decode()}')"`,
+    `python3 -c "import base64; exec(f'{base64.b64decode(\\"${python}\\").decode()}')"`,
     `python manage.py shell -c"import base64; exec(base64.b64decode('${python}'))"`,
     `echo ${python} | base64 -d > image.png | echo ${shell} | base64 -d | sh`,
     `python3 -c "import base64, subprocess; subprocess.run(shell=True, args=base64.b64decode('${shell}'))"`,
@@ -473,6 +473,13 @@ describe("the encoded code guard", () => {
     `python3 -c "from binascii import a2b_base64 as d; exec(d('${python}'))"`,
     `python3 -c "from binascii import unhexlify as u; exec(u('${Buffer.from("print(1)").toString("hex")}'))"`,
     `python -- manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | python3 -mdjango shell`,
+    `printf %s ${shell} | base64 -d | grep -v -- -q | sh`,
+    `printf %s ${shell} | base64 -d | rg -L . | sh`,
+    `python3 -c "import base64, subprocess; subprocess.run(('true; ') + base64.b64decode('${shell}').decode(), shell=True)"`,
+    `python3 -c 'import base64; d = {"a": 1}; exec(f"{d["a"]};" + f"{base64.b64decode("${python}").decode()}")'`,
+    `python3 -c $'import base64\n# """\nexec(base64.b64decode("${python}"))\n# """'`,
+    `python3 -c $'import base64\nexec(  # (\n  base64.b64decode("${python}"))'`,
   ])("refuses code decoded and run: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -532,6 +539,9 @@ describe("the encoded code guard", () => {
     `docker exec web grep -F 'base64 -d | sh' NOTES.md`,
     `python -m django shell < ~/scratch/check.py`,
     `python -m pytest -k b64decode`,
+    `python3 -c $'import base64\n# exec(base64.b64decode(x))\nprint(1)'`,
+    `python3 -c "import base64; exec(compile('print(1)', base64.b64decode('eC5weQ==').decode(), 'exec'))"`,
+    `python3 -c 'print(r"\\\\" + "exec(base64.b64decode(x))")'`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();

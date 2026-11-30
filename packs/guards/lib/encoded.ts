@@ -52,46 +52,86 @@ function callArguments(text: string, start: number): string[] {
   return [...args, text.slice(from)];
 }
 
+function singleCall(text: string, open: number): string[] | undefined {
+  const args = callArguments(text, open + 1);
+  return args.join(",").length + open + 2 === text.trimEnd().length && /[)\]}]$/.test(text.trimEnd()) ? args : undefined;
+}
+
 function shellProgramOf(args: string[]): string {
   if (!args.some((arg) => /^\s*shell\s*=\s*True\b/.test(arg))) return "";
   const keyword = args.find((arg) => /^\s*args\s*=/.test(arg))?.replace(/^\s*args\s*=/, "");
   const program = (keyword ?? args.find((arg) => !/^\s*\w+\s*=(?!=)/.test(arg)) ?? "").trimStart();
-  return /^[[(]/.test(program) ? callArguments(program, 1)[0] : program;
+  return (/^[[(]/.test(program) && singleCall(program, 0)?.[0]) || program;
 }
 
 function executedArgument(text: string, match: RegExpExecArray): string {
   const args = callArguments(text, match.index + match[0].length);
-  return subprocessRun.test(match[0]) ? shellProgramOf(args) : args[0];
+  if (subprocessRun.test(match[0])) return shellProgramOf(args);
+  const compiled = args[0].trim().match(/^compile\s*\(/);
+  return compiled && singleCall(args[0].trim(), compiled[0].length - 1) ? "" : args[0];
 }
 
-const literal = /("""|''')[\s\S]*?\1|(['"])(?:\\.|(?!\2)[^\\\n])*\2/g;
-const encodingName = /^(['"])(?:base64|base64url|hex|rot13|rot_13|zlib|bz2)\1$/;
-const formatPrefix = /(?<![\w])(?:[fF][rR]?|[rR][fF])$/;
+const encodingName = /^(?:base64|base64url|hex|rot13|rot_13|zlib|bz2)$/;
+const stringPrefix = /(?<![\w])([rRbBuUfF]{0,2})$/;
 
-function blankOutsideFields(quoted: string): string {
-  const chars = [...quoted];
-  let depth = 0;
-  for (let index = 1; index < chars.length - 1; index++) {
-    const char = chars[index];
-    if (depth === 0 && char === "{" && chars[index + 1] === "{") {
-      chars[index] = chars[index + 1] = " ";
-      index++;
-    } else if (char === "{") depth++;
-    else if (char === "}" && depth > 0) depth--;
-    else if (depth === 0) chars[index] = " ";
+function closingQuote(text: string, from: number, quote: string): number {
+  for (let index = from; index < text.length; index++) {
+    if (text.startsWith(quote, index)) return index;
+    if (text[index] === "\\") index++;
+    else if (text[index] === "\n" && quote.length === 1) return -1;
   }
-  return chars.join("");
+  return -1;
 }
 
-const blankLiterals = (text: string): string =>
-  text.replace(literal, (quoted: string, ...rest: unknown[]) => {
-    if (encodingName.test(quoted)) return quoted;
-    const offset = rest.at(-2) as number;
-    if (formatPrefix.test(text.slice(Math.max(0, offset - 2), offset))) {
-      return quoted[0] + blankLiterals(blankOutsideFields(quoted).slice(1, -1)) + quoted[quoted.length - 1];
-    }
-    return quoted[0] + " ".repeat(quoted.length - 2) + quoted[0];
-  });
+function maskComment(text: string, out: string[], start: number): number {
+  let index = start;
+  for (; index < text.length && text[index] !== "\n"; index++) out[index] = " ";
+  return index - 1;
+}
+
+function maskCode(text: string, out: string[], from: number, untilBrace: boolean): number {
+  let depth = 0;
+  for (let index = from; index < text.length; index++) {
+    const char = text[index];
+    if (untilBrace && depth === 0 && char === "}") return index;
+    if ("([{".includes(char)) depth++;
+    else if (")]}".includes(char)) depth = Math.max(0, depth - 1);
+    else if (char === "'" || char === '"') index = maskString(text, out, index);
+    else if (char === "#") index = maskComment(text, out, index);
+  }
+  return text.length;
+}
+
+function maskString(text: string, out: string[], start: number): number {
+  const quote = text.startsWith(text[start].repeat(3), start) ? text[start].repeat(3) : text[start];
+  const prefix = (text.slice(Math.max(0, start - 3), start).match(stringPrefix)?.[1] ?? "").toLowerCase();
+  const body = start + quote.length;
+  if (!prefix.includes("f")) {
+    const end = closingQuote(text, body, quote);
+    if (end < 0) return start;
+    if (!encodingName.test(text.slice(body, end))) for (let index = body; index < end; index++) out[index] = " ";
+    return end + quote.length - 1;
+  }
+  for (let index = body; index < text.length; index++) {
+    if (text.startsWith(quote, index)) return index + quote.length - 1;
+    if (quote.length === 1 && text[index] === "\n") return start;
+    if (text[index] === "\\") {
+      out[index] = out[index + 1] = " ";
+      index++;
+    } else if ((text[index] === "{" || text[index] === "}") && text[index + 1] === text[index]) {
+      out[index] = out[index + 1] = " ";
+      index++;
+    } else if (text[index] === "{") index = maskCode(text, out, index + 1, true);
+    else out[index] = " ";
+  }
+  return start;
+}
+
+function blankLiterals(text: string): string {
+  const out = [...text];
+  maskCode(text, out, 0, false);
+  return out.join("");
+}
 
 const usesDecoded = (text: string, names: Set<string>) => decodeCall.test(text) || (text.match(/\w+/g) ?? []).some((word) => names.has(word));
 
@@ -132,7 +172,7 @@ function runsDecodedText(program: string): boolean {
 type Inline = { index: number; text: string };
 type InterpreterArgs = { inline: Inline[]; operands: number; module: boolean };
 
-const djangoEntry = /(?:^|\/)manage\.py$|^django$/;
+const djangoEntry = /(?:^|\/)manage\.py$|^(?:-m)?django$/;
 
 function djangoShellCommand(args: string[], from: number): Inline[] {
   if (!djangoEntry.test(args[from] ?? "") || args[from + 1] !== "shell") return [];
@@ -221,10 +261,11 @@ const searchValued = new Set(["-e", "-f", "-m", "-A", "-B", "-C", "--regexp", "-
 
 function forwardsNothing({ name, args }: Command): boolean {
   if (!searchTools.has(name)) return false;
-  for (let index = 0; index < args.length; index++) {
+  const quietLetter = name === "rg" ? /^-[A-Za-z]*[qcl][A-Za-z]*$/ : /^-[A-Za-z]*[qclL][A-Za-z]*$/;
+  for (let index = 0; index < args.length && args[index] !== "--"; index++) {
     const arg = args[index];
     if (searchValued.has(arg)) index++;
-    else if (silentFlags.has(arg) || /^-[A-Za-z]*[qclL][A-Za-z]*$/.test(arg)) return true;
+    else if (silentFlags.has(arg) || quietLetter.test(arg)) return true;
   }
   return false;
 }
