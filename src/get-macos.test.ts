@@ -38,8 +38,9 @@ describe("get.sh on macOS", () => {
     const box = previewBox(sandbox);
     const result = getSh(box, ["--ref", "v0.1.0", "--", "--non-interactive", "--dry-run"], preview);
     expect(result.output).not.toContain("takes only --dry-run");
-    expect(result.output).toContain("Hedge: A preview without --profile runs no setup. Run the same command without --dry-run to set up, or add --profile <dir> to preview the apply.\n");
+    expect(result.output).toContain("Hedge: A preview without --profile runs no setup. Run get.sh with HEDGE_MAC_PREVIEW=1 and nothing after -- to set up, or add --profile <dir> to preview the apply.\n");
     expect(result.output).not.toContain("Run get.sh without --dry-run");
+    expect(result.output).not.toContain("Run the same command without --dry-run");
     expect(result.code).toBe(0);
   });
 

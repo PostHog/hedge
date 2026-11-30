@@ -432,7 +432,9 @@ if [ -n "$preview" ]; then
   else say "The engine at $ref cannot list Fleet without stopping it, so this preview does not name what still runs."
   fi
   if [ -z "$profile" ]; then
-    say "A preview without --profile runs no setup. Run $rerun without --dry-run to set up, or add --profile <dir> to preview the apply."
+    setup_run="get.sh without --dry-run"
+    [ "$os" != Darwin ] || setup_run="get.sh with HEDGE_MAC_PREVIEW=1 and nothing after --"
+    say "A preview without --profile runs no setup. Run $setup_run to set up, or add --profile <dir> to preview the apply."
     exit 0
   fi
 fi
