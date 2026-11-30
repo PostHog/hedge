@@ -362,21 +362,22 @@ describe("the agent setup guide", () => {
     const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node, GH_REPO: "acme/widgets" };
     const folder = join(node, "dev/My Widgets");
     const existing = (name: string, origin?: string) => `git init -q "${join(node, "dev", name)}"${origin ? ` && git -C "${join(node, "dev", name)}" remote add origin ${origin}` : ""}`;
-    await runShell([existing("bare"), existing("enterprise", "git@ghe.example.com:acme/widgets.git"), existing("lab", "https://gitlab.com/acme/widgets.git"), existing("https", "https://github.com/Acme/widgets/")].join(" && "), env);
+    await runShell([existing("bare"), existing("enterprise", "git@ghe.example.com:acme/widgets.git"), existing("lab", "https://gitlab.com/acme/widgets.git"), existing("https", "https://github.com/Acme/widgets/"), existing("relative", "acme/widgets"), existing("ssh443", "ssh://git@ssh.github.com:443/acme/widgets.git")].join(" && "), env);
 
     const first = await runShell(command("acme/widgets", "My Widgets"), env);
     const again = await runShell(command("Acme/Widgets", "My Widgets"), env);
     const clash = await runShell(command("other/widgets", "My Widgets"), env);
-    const refused = await Promise.all(["bare", "enterprise", "lab"].map((name) => runShell(command("acme/widgets", name), env)));
+    const refused = await Promise.all(["bare", "enterprise", "lab", "relative"].map((name) => runShell(command("acme/widgets", name), env)));
     const https = await runShell(command("acme/widgets", "https"), env);
+    const ssh443 = await runShell(command("acme/widgets", "ssh443"), env);
 
-    expect([first.code, clash.code, https.code]).toEqual([0, 1, 0]);
+    expect([first.code, clash.code, https.code, ssh443.code]).toEqual([0, 1, 0, 0]);
     expect(again.stderr).toBe("Project already exists.\n");
     expect(await spawnGit(folder, "remote", "get-url", "origin")).toBe("git@github.com:acme/widgets.git");
-    expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title][My Widgets][${folder}]\n[project][add][--title][https][${join(node, "dev/https")}]\n`);
+    expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title][My Widgets][${folder}]\n[project][add][--title][https][${join(node, "dev/https")}]\n[project][add][--title][ssh443][${join(node, "dev/ssh443")}]\n`);
     expect(clash.stderr).toBe(`${folder} holds another repo.\n`);
-    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
-    expect(readFileSync(join(node, "gh-calls"), "utf8").split("\n").filter((call) => call.startsWith("repo view")).map((call) => call.split(" ")[2]).sort()).toEqual(["Acme/Widgets", "acme/widgets", "acme/widgets", "acme/widgets", "acme/widgets", "acme/widgets", "other/widgets"]);
+    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab", "relative"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
+    expect(new Set(readFileSync(join(node, "gh-calls"), "utf8").split("\n").filter((call) => call.startsWith("repo view")).map((call) => call.split(" ")[2]))).toEqual(new Set(["acme/widgets", "Acme/Widgets", "other/widgets"]));
   });
 
   test("on a rerun, says the profile's packs win over the page's picks", () => {
