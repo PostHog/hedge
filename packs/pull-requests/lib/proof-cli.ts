@@ -871,8 +871,7 @@ async function recordRound(directory: string, context: CommandContext) {
   if (!reservation?.decision || reservation.recorded) return;
   if (reservation.decision.mark === "🤖" && !decidesAll(context.env, reservation.repository)) {
     if (await ledgerHolds(ledgerOf(context), reservation.decision.id)) return markRecorded(directory);
-    await rm(directory, { recursive: true, force: true });
-    throw new Error(`${refText(reservation)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. The round the agent reserved is dropped. Reserve a new one with hedge proof review or review-start, without --agent, and do what it prints`);
+    throw new Error(`${refText(reservation)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${directory} is not recorded. If the mode is right, remove ${directory} and reserve a new round without --agent. If Hedge could not read the mode, run the same command again`);
   }
   try { await appendOnce(ledgerOf(context), reservation.decision); }
   catch (error) { if (error instanceof AnswerTaken) await rm(directory, { recursive: true, force: true }); throw error; }

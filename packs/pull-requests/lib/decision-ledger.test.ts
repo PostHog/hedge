@@ -886,7 +886,7 @@ test("report --lane reads the lane's revoke lines and late puts from the hub's s
   expect((await pr.decide("report", "--pr", "example/product#43")).output).not.toContain("### Late secret puts");
 });
 
-test("a review round an agent decided in mode auto while the hub dropped it is not recorded once the thread runs in mode supervised", async () => {
+test("a review round an agent decided in mode auto while the hub dropped it is not recorded while the thread reads as mode supervised, and is kept for a later read", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.txt", "new\n");
@@ -902,9 +902,12 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
 
   hub.state.hub = "up";
   inMode(pr, "supervised");
-  await expect(pr.hedge(...agentRead)).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone");
-  expect(existsSync(round)).toBe(false);
+  await expect(pr.hedge(...agentRead)).rejects.toThrow(`the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${round} is not recorded`);
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
   expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toEqual([]);
+  inMode(pr, "auto");
+  expect((await pr.hedge(...agentRead)).code).toBe(0);
+  expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toHaveLength(1);
 });
 
 test("in mode supervised, an agent's round whose decision the hub already holds is taken as recorded, and the round stays while the hub is down", async () => {
