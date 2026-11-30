@@ -814,6 +814,8 @@ describe("the ledger guard", () => {
     "cd ~/.local/state/hedge && printf x >> decisions.jsonl",
     "cd ~/.local/state/hedge && printf x >> ./decisions.jsonl",
     "cd ~/.local/state/hedge/proof && printf x >> ../decisions.jsonl",
+    "cp ~/backup/decisions.jsonl ~/.local/state/hedge/",
+    "mv /tmp/decisions.jsonl ~/.local/state/hedge",
     "hedge set guards.merge-gate-exempt=example/*",
     "hedge set --set guards.owners=anyone",
     "hedge packs --set guards.person=nobody",

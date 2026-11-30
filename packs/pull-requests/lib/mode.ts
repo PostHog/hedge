@@ -113,7 +113,7 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
   return undefined;
 }
 
-export const lostLineageGrant = (events: LedgerEvent[], answer: ModeGrant) => events.filter(isGrant).filter((grant) => Date.parse(grant.at) >= Date.parse(answer.at) && (modes.indexOf(grant.mode) < modes.indexOf(answer.mode) || sameThread(grant.for, answer.for))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+export const newestGrant = (events: LedgerEvent[]) => events.filter(isGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;

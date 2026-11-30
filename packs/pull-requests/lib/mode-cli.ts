@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { sameThread, thisMachine, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, lostLineageGrant, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -85,10 +85,10 @@ async function set(parsed: Parsed, context: ModeContext) {
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await ledger.read();
   const same = events.find((event): event is ModeGrant => event.type === "mode" && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
-  const newer = lost ? lostLineageGrant(events, grant) : grantFor(events, chain);
+  const newer = lost ? newestGrant(events) : grantFor(events, chain);
   const behind = newer && !same ? Date.parse(newer.at) - Date.parse(grant.at) : -1;
   if (newer && (behind > 0 || (lost && behind === 0))) {
-    if (lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} in mode ${newer.mode}, as new as this answer or newer. Without the lineage an answer records only when no grant that new holds a lower mode, so it never lifts the thread above an ancestor's newer grant; ${ask}`);
+    if (lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} in mode ${newer.mode}, as new as this answer or newer. Without the lineage hedge cannot tell an ancestor's grant from another, so only an answer newer than every grant switches it; ${ask}`);
     throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   }
   if (!same) await appendHeard(ledger, grant);

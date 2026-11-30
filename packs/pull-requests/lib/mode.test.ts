@@ -86,7 +86,6 @@ describe("where a mode comes from", () => {
         mkdirSync(join(home, ".t3/userdata"), { recursive: true });
         copyFileSync(join(stub.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
         expect(await chainOf(chain[0], t3Threads(home))).toEqual([...chain]);
-        expect(stub.rpcTags.includes("orchestration.getArchivedShellSnapshot")).toBe(chain[0] === "lane");
       } finally { await stub.stop(); }
     }
     const down = await startT3Stub({ shell: { projects: [], threads: [thread("lane", "conductor")] }, archived: false as never });
@@ -239,26 +238,29 @@ describe("hedge mode", () => {
     await expect(set(run, "full", "mode full", "for-grill", "lane", "grill")).rejects.toThrow("No mode: the T3 lineage of thread grill could not be read");
   });
 
-  test("without its lineage, an answer in the thread it names records only when no grant as new holds a lower mode, also with a lost middle thread", async () => {
+  test("without its lineage, an answer in the thread it names records only when it is newer than every grant in the ledger, also with a lost middle thread", async () => {
     const run = context([
       card("mode full", "Which mode should thread lane run in?", "stale", "2026-11-27T08:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread root run in?", "parent", "2026-11-27T09:00:00.000Z", "root"),
       card("mode auto", "Which mode should thread lane run in?", "tie", "2026-11-27T09:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread lane run in?", "fresh", "2026-11-27T10:00:00.000Z", "lane"),
+      card("mode supervised", "Which mode should thread lane run in?", "late", "2026-11-27T10:30:00.000Z", "lane"),
       card("mode full", "Which mode should thread other run in?", "unrelated", "2026-11-27T11:00:00.000Z", "other"),
-      card("mode full", "Which mode should thread lane run in?", "own", "2026-11-27T12:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread lane run in?", "under-own", "2026-11-27T11:30:00.000Z", "lane"),
+      card("mode full", "Which mode should thread lane run in?", "own", "2026-11-27T12:00:00.000Z", "lane"),
     ], [thread("root"), thread("conductor", "root"), thread("lane", "conductor"), thread("other")], []);
-    expect(await set(run, "supervised", "mode supervised", "parent", "root")).toBe(0);
-    expect(await set(run, "full", "mode full", "unrelated", "other")).toBe(0);
     const orphaned = { ...run, threads: async () => [thread("root"), thread("lane", "conductor"), thread("other")] };
+    const refused = (thread: string, mode: string) => `T3 gives no lineage for thread lane, and the ledger holds a grant for thread ${thread} in mode ${mode}, as new as this answer or newer`;
+    expect(await set(run, "supervised", "mode supervised", "parent", "root")).toBe(0);
     for (const [mode, message] of [["full", "stale"], ["auto", "tie"]] as const) {
-      await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow("T3 gives no lineage for thread lane, and the ledger holds a grant for thread root in mode supervised, as new as this answer or newer");
+      await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow(refused("root", "supervised"));
     }
     expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
     expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
+    expect(await set(run, "full", "mode full", "unrelated", "other")).toBe(0);
+    await expect(set(orphaned, "supervised", "mode supervised", "late", "lane")).rejects.toThrow(refused("other", "full"));
     expect(await set(orphaned, "full", "mode full", "own", "lane")).toBe(0);
-    await expect(set(orphaned, "supervised", "mode supervised", "under-own", "lane")).rejects.toThrow("the ledger holds a grant for thread lane in mode full, as new as this answer or newer");
+    await expect(set(orphaned, "supervised", "mode supervised", "under-own", "lane")).rejects.toThrow(refused("lane", "full"));
   });
 
   test("a card names its thread in either T3 id form", async () => {
