@@ -432,7 +432,7 @@ if [ -n "$preview" ]; then
   else say "The engine at $ref cannot list Fleet without stopping it, so this preview does not name what still runs."
   fi
   if [ -z "$profile" ]; then
-    say "A preview without --profile runs no setup. Run get.sh without --dry-run to set up, or add --profile <dir> to preview the apply."
+    say "A preview without --profile runs no setup. Run $rerun without --dry-run to set up, or add --profile <dir> to preview the apply."
     exit 0
   fi
 fi

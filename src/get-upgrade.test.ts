@@ -184,7 +184,7 @@ describe("get.sh upgrades a machine that Fleet runs", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("Hedge: The systemd unit fleet-watch.service from before the rename still runs (it is active)");
     expect(result.output).toContain("The cron job nightly from before the rename still runs");
-    expect(result.output).toContain("A preview without --profile runs no setup.");
+    expect(result.output).toContain("A preview without --profile runs no setup. Run get.sh without --dry-run to set up, or add --profile <dir> to preview the apply.");
     expect(result.output).not.toContain("unknown option");
     expect(machine.state()).toEqual({ ...emptySchedulers(), units: { "fleet-watch.service": running }, crontab: oldCron });
     expect(existsSync(join(machine.home, ".config/hedge"))).toBe(false);

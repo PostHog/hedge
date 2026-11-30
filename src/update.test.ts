@@ -110,8 +110,9 @@ async function updateOnMac(engineRoot: string, profile?: object | string) {
 }
 
 function expectMacNoticeOnce(output: string) {
-  expect(output.split("\n").filter((line) => line === "Hedge on a Mac is a preview, and its main path is a cloud hub: https://posthog.github.io/hedge/#start. To repair Hedge on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh")).toHaveLength(1);
+  expect(output.split("\n").filter((line) => line === "Hedge on a Mac is a preview, and its main path is a cloud hub: https://posthog.github.io/hedge/#start.")).toHaveLength(1);
   expect(output).not.toContain("cloud boxes");
+  expect(output).not.toContain("HEDGE_MAC_PREVIEW=1 sh");
 }
 
 async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = []) {
@@ -513,7 +514,7 @@ describe("hedge update", () => {
     expect(result.output).toContain("could not fetch the engine");
   });
 
-  test("on a Mac, an update whose engine fetch fails points once at the hub's setup page and at the get.sh run with the preview switch that repairs Hedge there", async () => {
+  test("on a Mac, an update whose engine fetch fails says once that Hedge on a Mac is a preview and points at the hub's setup page, with no reinstall command", async () => {
     const engineDir = await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0");
     await spawnGit(engineDir, "remote", "set-url", "origin", join(temp.make(), "gone"));
     const result = await updateOnMac(engineDir, { schema: 1, engine: { repo: "gone", ref: "v0.1.0", channel: "release" }, sources: [], packs: [], plan: "both", settings: {}, workflows: {} });
@@ -522,7 +523,7 @@ describe("hedge update", () => {
     expectMacNoticeOnce(result.output);
   });
 
-  test("on a Mac, an update with no profile names hedge setup, not get.sh without the preview switch, and points once at the get.sh run that repairs Hedge there", async () => {
+  test("on a Mac, an update with no profile names hedge setup, not get.sh without the preview switch, and says once that Hedge on a Mac is a preview", async () => {
     const result = await updateOnMac(await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0"));
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: no profile on this machine. Run hedge setup, or hedge apply --profile <dir>.\n");
@@ -530,7 +531,7 @@ describe("hedge update", () => {
     expectMacNoticeOnce(result.output);
   });
 
-  test("on a Mac, an update whose profile cannot be read points once at the get.sh run with the preview switch that repairs Hedge there", async () => {
+  test("on a Mac, an update whose profile cannot be read says once that Hedge on a Mac is a preview, with no reinstall command", async () => {
     const result = await updateOnMac(await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0"), "not json");
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: ");

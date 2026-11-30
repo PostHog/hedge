@@ -10,7 +10,7 @@ describe("get.sh on macOS", () => {
   const stop = "Hedge: Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start\n";
 
   for (const [why, value] of [["without the preview switch", undefined], ["with the preview switch empty", ""], ["with the preview switch at 0", "0"], ["with the preview switch at true", "true"], ["with the preview switch at 1 and a space", "1 "]] as const) {
-    onLinuxHost(`${why}, stops before it installs or writes anything, points at the setup page, and names the preview switch`, () => {
+    onLinuxHost(`${why}, stops before it installs or writes anything, and points at the setup page`, () => {
       const box = sandbox("Darwin");
       const result = getSh(box, ["--ref", "v0.1.0"], value === undefined ? {} : { env: { HEDGE_MAC_PREVIEW: value } });
       expect(result.code).toBe(1);
@@ -26,7 +26,7 @@ describe("get.sh on macOS", () => {
     const box = previewBox(sandbox);
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
     expect(result.code).toBe(0);
-    expect(result.output).not.toContain("Hedge on a Mac is a preview.");
+    expect(result.output).not.toContain(stop.trimEnd());
     expect(result.calls).not.toContain("t3 installer");
     expect(result.calls).not.toMatch(/releases[.]atom|t3[.]codes|cli\/cli\/releases|linux/);
     expect(result.calls).toContain("bun install ran in");
@@ -38,7 +38,8 @@ describe("get.sh on macOS", () => {
     const box = previewBox(sandbox);
     const result = getSh(box, ["--ref", "v0.1.0", "--", "--non-interactive", "--dry-run"], preview);
     expect(result.output).not.toContain("takes only --dry-run");
-    expect(result.output).toContain("A preview without --profile runs no setup.");
+    expect(result.output).toContain("Hedge: A preview without --profile runs no setup. Run the same command without --dry-run to set up, or add --profile <dir> to preview the apply.\n");
+    expect(result.output).not.toContain("Run get.sh without --dry-run");
     expect(result.code).toBe(0);
   });
 
@@ -156,7 +157,7 @@ describe("get.sh on macOS", () => {
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
     expect(result.code).toBe(1);
     expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: dev.fleet.nightly. Run the commands above, then run the same command again.\n");
-    expect(result.calls).not.toContain("bun install ran in");
+    expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
   });
 
   onLinuxHost("with the preview switch at 1, when a Hedge folder leads into a Fleet path, says to run the same command again", () => {

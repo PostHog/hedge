@@ -27,7 +27,7 @@
   switch, `get.sh` keeps the stop it had. On a Mac, every hint to run `get.sh` again names the switch or
   says to run the same command again, and `hedge update`, `hedge apply` and
   `hedge refresh` with no profile name `hedge setup`. A failed `hedge update`
-  on a Mac names the `get.sh` run with the switch that repairs it.
+  on a Mac says that Hedge there is a preview and points at the hub page.
 - The new CI job `install-smoke-macos` runs `proof/fresh-mac.sh` on GitHub's
   `macos-26` runner for each pull request: a newcomer's one-liner from that
   commit, signed out and then signed in with a sandbox account, a rerun,
