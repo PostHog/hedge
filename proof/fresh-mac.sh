@@ -127,7 +127,13 @@ fresh_home() {
   mkdir -p "$home/.proof/bin" "$home/.ssh"
   chmod 700 "$home/.ssh"
   [ -z "$runner_gh" ] || ln -s "$runner_gh" "$home/.proof/bin/gh"
-  printf '#!/bin/sh\ncase "${1:-}" in\n  --version) echo "t3 0.0.0 (hedge-proof stand-in)" ;;\n  *) echo "hedge-proof stand-in t3: $* is not part of the proof" >&2; exit 1 ;;\nesac\n' >"$home/.proof/bin/t3"
+  cat >"$home/.proof/bin/t3" <<'EOF'
+#!/bin/sh
+case "${1:-}" in
+  --version) echo "t3 0.0.0 (hedge-proof stand-in)" ;;
+  *) echo "hedge-proof stand-in t3: $* is not part of the proof" >&2; exit 1 ;;
+esac
+EOF
   chmod 755 "$home/.proof/bin/t3"
   homes="$homes $home"
   note "a new, empty home $home"
@@ -299,6 +305,10 @@ fi
 if [ -d "$github/remotes/hedge-proof/hedge-proof-hedge.git" ]; then note "setup created the profile repo hedge-proof/hedge-proof-hedge (a local bare repo)"; else fail "profile repo" "setup did not create the profile repo"; fi
 
 say "Checks"
+for tool in bun gh claude codex hedge; do
+  where=$(in_home "$home" env PATH="$home/.local/bin:$home/.bun/bin:$home/.proof/bin:$base_path" /bin/sh -c "command -v $tool" || true)
+  note "$tool: ${where:-none}${where:+: $(in_home "$home" "$where" --version 2>&1 | head -n 1)}"
+done
 check_commit "$home"
 check_launch_agents "$home"
 check_login_shell "$home"
@@ -306,8 +316,8 @@ check_marker "$home" "before the rerun"
 
 say "The one-liner again"
 snapshot "$home" >"$work/before"
-note "managed files:"
-grep -v '^launchd ' "$work/before" | grep -v '^[0-9a-f]\{64\} ' | sed 's/^/     /'
+note "managed files, without the engine, the profile's Git objects, and the Codex release:"
+grep -v -E '^(launchd |[0-9a-f]{64} )' "$work/before" | grep -v -E '[.]/[.]local/share/hedge/(engine|codex/releases|profile/[.]git/objects)/' | sed 's/^/     /'
 code=$(logged "$work/run3" in_home "$home" sh -c "$oneliner")
 note "exit $code"
 snapshot "$home" >"$work/after"
