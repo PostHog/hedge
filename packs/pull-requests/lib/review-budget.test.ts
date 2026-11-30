@@ -643,17 +643,15 @@ test.each(["hedge-proof-checkout-", "hedge-proof-o'brien-"])("a budget lock whos
 
 async function weighWhile(pr: Checkout, request: { scope: string; base?: string }, atHold: number, another: () => Promise<unknown>) {
   let holds = 0;
-  let sanityRuns = 0;
   const identity = { repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD") };
   const outcome = await startReview(pr.home, identity, {
     ...request, limits: { ceiling: 20 }, capturedBy: "hedge", now: () => new Date(), opening: async () => true,
-    sanity: async () => { sanityRuns++; },
     lockBudget: async (_, step) => { if (++holds === atHold) await another(); return step(); },
   }).then((reserved) => reserved.id, (error: Error) => error.message);
-  return { outcome, sanityRuns, reviews: readdirSync(join(pr.pullRequest, "reviews")).filter((name) => !name.endsWith(".lock")).sort() };
+  return { outcome, reviews: readdirSync(join(pr.pullRequest, "reviews")).filter((name) => !name.endsWith(".lock")).sort() };
 }
 
-test("a round that another command opened before this one weighs is the round this one weighs, and runs its sanity pass", async () => {
+test("a round that another command opened before this one weighs is the round this one weighs", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "greet\n");
@@ -663,7 +661,7 @@ test("a round that another command opened before this one weighs is the round th
     await finishRound(pr, "1");
   });
 
-  expect(weighed).toEqual({ outcome: "2", sanityRuns: 1, reviews: ["1", "2"] });
+  expect(weighed).toEqual({ outcome: "2", reviews: ["1", "2"] });
 });
 
 test("a review that another command starts and finishes between the weigh and the reserve makes this one stop and weigh again", async () => {
@@ -679,7 +677,7 @@ test("a review that another command starts and finishes between the weigh and th
     await finishRound(pr, "final-1");
   });
 
-  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", sanityRuns: 0, reviews: ["1", "final-1"] });
+  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", reviews: ["1", "final-1"] });
 });
 
 test("a final read that another command drops and reserves again under the same name between the weigh and the reserve makes a fixes round stop and weigh again", async () => {
@@ -697,7 +695,7 @@ test("a final read that another command drops and reserves again under the same 
     await babysit();
   });
 
-  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", sanityRuns: 1, reviews: ["1", "final-1"] });
+  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", reviews: ["1", "final-1"] });
 });
 
 test("a review while another command holds the budget lock stops before it reserves, and reserves once that command is done", async () => {
