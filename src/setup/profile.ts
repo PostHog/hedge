@@ -183,18 +183,22 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const allowed = (repo: string) => owned !== "own" || !same(owner(repo), org);
   const now = inUse && (await named(inUse));
-  if (inUse && now && !same(now, inUse) && !candidates.some((repo) => same(repo, now))) throw new Error(`${dir} is a clone of ${inUse}, which GitHub now redirects to ${now}. If ${now} is your profile, run git -C ${dir} remote set-url origin https://github.com/${now}.git. If it is not, move ${dir} away. Then run hedge setup again.`);
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, candidates));
   let found = now || undefined;
   for (const repo of candidates) if (!found && allowed(repo) && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
-  return { gh, login, exists, named, name, org, team, dir, found, personal, moved: inUse && found && !same(inUse, found) && same(now, found) };
+  return { gh, login, exists, named, name, org, team, dir, found, personal };
+}
+
+function movedClone(dir: string, was: string, now: string, profileNames: string[]) {
+  const fix = profileNames.some((repo) => same(repo, now)) ? `If ${now} is your profile, run git -C ${dir} remote set-url origin https://github.com/${now}.git.` : `Hedge keeps a profile only under a profile name. If ${now} is your profile, rename it back to ${was} on GitHub.`;
+  return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge writes nothing to it. ${fix} If it is not, move ${dir} away. Then run hedge setup again.`;
 }
 
 async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
   const located = await locate(machine, home, packs, picked, current, owned);
   const { found, dir, personal, login } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
-  if (located.moved) await git(machine, dir, "remote", "set-url", "origin", `https://github.com/${found}.git`);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
   return { ...located, movable };
