@@ -168,7 +168,7 @@ const major = "FINDINGS:\n- major | feature.ts:1 | the greeting drops the name\n
 
 async function budgeted(triage: string | undefined, body: string, ceiling = 100, file?: string) {
   const pr = await triaged(triage, body, file);
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.freeReviews": 100, "pull-requests.reviewCeiling": ceiling });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.reviewCeiling": ceiling });
   fakeModel(pr, "REVIEWER", major);
   return pr;
 }
@@ -197,7 +197,7 @@ test("with triage on, a treated pull request on the standard path gets a hard bu
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
 });
 
-test("on end, the agent's own reason runs up to three reads past a spent treated budget, and then the budget holds", async () => {
+test("on end, each read past a spent treated budget runs on the agent's own reason", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
   await firstLine(pr, "--single");
@@ -205,41 +205,36 @@ test("on end, the agent's own reason runs up to three reads past a spent treated
 
   const spent = await readAgain(pr, "final-1").then(() => "", (error: Error) => error.message);
   expect(spent).toContain("The review budget of 2 reviews is spent, and no read checks the production changes since");
-  expect(spent).toContain("Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. You may run 3 more reads past the budget this way");
+  expect(spent).toContain("Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision");
   expect(spent).not.toContain("--override");
   expect(spent).toContain("Ask the user nothing about it. When no read is worth it: Revert each commit of the PR since");
   const again = async () => pr.hedge("review", "--scope", "final", "--base", await latestReviewed(pr), "--agent", "The last fix changed the greeting.");
   expect((await again()).code).toBe(0);
-  for (const answered of ["final-2", "final-3"]) expect((await readAgain(pr, answered, "--agent", "The last fix changed the greeting.")).code).toBe(0);
-
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: The final reads keep finding the same greeting bug.'";
-  await expect(readAgain(pr, "final-4", "--agent", "The last fix changed the greeting.")).rejects.toThrow("The agent's 3 reads past the budget are spent too, and the review arbiter lets no other run: The final reads keep finding the same greeting bug.");
+  for (const answered of ["final-2", "final-3", "final-4"]) expect((await readAgain(pr, answered, "--agent", "The last fix changed the greeting.")).code).toBe(0);
 
   const babysat = (answered: string, ...args: string[]) => readAgain(pr, answered, "--phase", "babysit", ...args);
-  expect((await pr.hedge("review", "--scope", "final", "--phase", "babysit", "--base", await latestReviewed(pr))).code).toBe(0);
-  expect((await babysat("final-5")).code).toBe(0);
-  await expect(babysat("final-6")).rejects.toThrow("You may run 3 more reads past the budget this way");
+  for (const answered of ["final-5", "final-6"]) expect((await babysat(answered)).code).toBe(0);
+  await expect(babysat("final-7")).rejects.toThrow("Decide yourself whether one more read is worth it");
 }, 15_000);
 
-test("on end, a read past the budget that finds nothing still takes one of the agent's three reads", async () => {
+test("on end, a read past the budget that finds nothing leaves the budget spent, so the next read needs --agent too", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
   await firstLine(pr, "--single");
   expect((await readAgain(pr, "1")).code).toBe(0);
   await answerFixed(pr, "final-1");
   fakeModel(pr, "REVIEWER", noFindings("feature.ts"));
-  const quietRead = async (line: number) => {
+  const quietRead = async (line: number, ...args: string[]) => {
     const base = await pr.git("rev-parse", "HEAD");
     await pr.commit("feature.ts", `export const greet = (name: string) => \`${line} \${name}\`;\n`);
-    return pr.hedge("review", "--scope", "final", "--base", base, "--agent", "The last fix changed the greeting.");
+    return pr.hedge("review", "--scope", "final", "--base", base, ...args);
   };
 
-  for (const line of [1, 2, 3]) expect((await quietRead(line)).code).toBe(0);
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: The greeting fix returns each read.'";
-  await expect(quietRead(4)).rejects.toThrow("The agent's 3 reads past the budget are spent too");
+  for (const line of [1, 2, 3]) expect((await quietRead(line, "--agent", "The last fix changed the greeting.")).code).toBe(0);
+  await expect(quietRead(4)).rejects.toThrow("Decide yourself whether one more read is worth it");
 });
 
-test("on end, the user's override that takes over an unrecorded agent read past the budget leaves the agent all three reads", async () => {
+test("on end, the user's override takes over an agent read past the budget that the ledger did not record", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
   await firstLine(pr, "--single");
@@ -259,7 +254,7 @@ test("on end, the user's override that takes over an unrecorded agent read past 
 
   await pr.commit("feature.ts", "export const greet = (name: string) => `hello ${name}`;\n");
   const next = await pr.hedge("review", "--scope", "final", "--base", await latestReviewed(pr)).then(() => "", (error: Error) => error.message);
-  expect(next).toContain("You may run 3 more reads past the budget this way");
+  expect(next).toContain("Decide yourself whether one more read is worth it");
 });
 
 test("a treated pull request on the strict path gets three reads", async () => {
@@ -297,7 +292,7 @@ test("a control pull request keeps the profile's ceiling", async () => {
   const control = [1, 2, 3, 4, 5, 6, 7, 8].find((number) => armOf("split", "example/product", number) === "control")!;
   const target = ["--repo", "example/product", "--pr", String(control)];
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.triage": "split", "pull-requests.freeReviews": 100 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.triage": "split" });
   pr.pullRequestState({ body: graded("non-critical", "medium"), number: control });
   await pr.commit("feature.ts", "export const greet = (name: string) => name;\n");
   await pr.hedge("require", "--none", "--reason", "fixture", ...target);

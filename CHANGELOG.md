@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Setup asks where a team profile goes, and signs its first commit
+### Setup asks where a team profile goes
 
 - When a team pack keeps profiles in its GitHub org and no profile exists
   yet, setup asks where the profile goes: in the org, recommended, or in
@@ -12,19 +12,42 @@
 - Setup no longer reuses a profile name that GitHub redirects to a renamed
   repo. It makes a new profile under the old name, and names the redirect
   that ends before it asks you to go ahead. A profile clone whose repo
-  GitHub now redirects stops setup before any push, with the command that
-  fixes the clone, or with where to move the repo.
+  GitHub now redirects stops setup before any push, and names the
+  redirect.
 - With `base.profileOwner=own`, setup reuses a profile in your own account
   first, a private legacy one included. When it finds only a profile repo of
   yours in the team org, or the machine's clone is of one, it stops before
   any write and says how to go on.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
-- Setup puts Hedge's Git commit signer in place before its first profile
-  commit, so a `~/.gitconfig` that signs with a key only an SSH agent holds
-  no longer fails it.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
+
+### The sanity pass and the bloat judge are gone
+
+- A review round no longer waits for a sanity pass when the production
+  lines grow past 1.5 times those of the first review, and no bloat judge
+  scores the growth. `hedge proof sanity` is gone.
+- The end table drops its Sanity pass column. Its Production lines column
+  still shows the lines at the first review and at HEAD, with the growth.
+- A sanity pass or a bloat verdict stored by an older engine stays on disk.
+  Nothing reads what it holds, and the gate and the end table show what
+  they would without it.
+
+### The review ceiling alone ends the review loop
+
+- No model weighs a review round anymore. The review arbiter, the judge's
+  retry arbiter, the three extra agent reads and the `--council` flag are
+  gone, and so is the `pull-requests.freeReviews` setting.
+- Below `pull-requests.reviewCeiling` every review runs. At the ceiling, a
+  thread in mode auto or mode full runs each further read on its own reason
+  with `--agent`, and mode supervised prints the round question for the
+  user. In mode auto or full, a PR with no Tier line in its merge-risk
+  callout is told to add one first, and the user is not asked.
+- A proof record from an older engine with an arbiter's read or a judge
+  escalation still loads, prints and passes the gate. `hedge lessons` no
+  longer lists an arbiter's escalation from an old round record; the receipt
+  page still prints a judge escalation.
 
 ### get.sh installs Hedge on a Mac, as a preview
 
