@@ -149,6 +149,24 @@ describe("get.sh on macOS", () => {
     expectJobs(jobs, { loaded: ["dev.hedge.update", "dev.hedge.worktree-prune"], off: [] }, ["dev.hedge.update", "dev.hedge.worktree-prune"]);
   });
 
+  for (const [why, args, options] of [
+    ["without the preview switch", [], {}],
+    ["with the preview switch at 1", ["--ref", "v0.1.0", "--install-only"], preview],
+  ] as const) {
+    onLinuxHost(`${why}, hands no Hedge label to launchctl when the file name of a Fleet plist holds a space`, () => {
+      const box = options === preview ? previewBox(sandbox) : sandbox("Darwin");
+      const jobs = launchd(box);
+      mkdirSync(jobs.agents, { recursive: true });
+      for (const label of ["dev.fleet.nightly dev.hedge.update", "dev.hedge.update"]) writeFileSync(join(jobs.agents, `${label}.plist`), "<plist/>\n");
+      writeFileSync(jobs.loaded, "dev.hedge.update\n");
+      const result = getSh(box, [...args], options);
+      expect(result.code).toBe(options === preview ? 0 : 1);
+      expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
+      expect(result.output).not.toContain("launchd job");
+      expect(jobs.state()).toEqual({ loaded: ["dev.hedge.update"], off: [] });
+    });
+  }
+
   onLinuxHost("with the preview switch at 1, stops and turns off an earlier Fleet's jobs and leaves the current Hedge's jobs running", () => {
     const box = previewBox(sandbox);
     const jobs = earlierJobs(box);

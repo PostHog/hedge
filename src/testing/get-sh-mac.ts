@@ -87,9 +87,14 @@ export function launchd(box: Sandbox, options: { failDisable?: string[]; keepRun
   const disabled = join(box.root, "disabled");
   const agents = join(box.home, "Library/LaunchAgents");
   writeFileSync(disabled, "");
-  box.stub("launchctl", `label=\${2##*/}
+  box.stub("launchctl", `domain="gui/$(id -u)"
+label=\${2##*/}
 case "$1" in
-  list) printf 'PID\\tStatus\\tLabel\\n'; printf -- '-\\t0\\t%s\\n' $(cat "${loaded}") ;;
+  bootout|disable|print) case "$2" in "$domain"/*) ;; *) echo "Could not find domain for \${2%/*}" >&2; exit 125 ;; esac ;;
+  print-disabled) [ "$2" = "$domain" ] || { echo "Could not find domain for $2" >&2; exit 125; } ;;
+esac
+case "$1" in
+  list) printf 'PID\\tStatus\\tLabel\\n'; while IFS= read -r job; do printf -- '-\\t0\\t%s\\n' "$job"; done < "${loaded}" ;;
   bootout) case " ${(options.keepRunning ?? []).join(" ")} " in *" $label "*) exit 5 ;; esac; grep -vx "$label" "${loaded}" > "${loaded}.new"; mv "${loaded}.new" "${loaded}" ;;
   disable) case " ${(options.failDisable ?? []).join(" ")} " in *" $label "*) exit 1 ;; esac; echo "$label" >> "${disabled}" ;;
   print) grep -qx "$label" "${loaded}" || exit 113 ;;
