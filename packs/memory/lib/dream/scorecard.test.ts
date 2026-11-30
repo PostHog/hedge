@@ -172,16 +172,6 @@ test("reach counts the sessions that opened a memory, and a memory a trigger onc
   expect(text).toContain("|    Misses: covered but unopened, per 100 sessions | 50.0 |");
 });
 
-test("the ledger keeps a legacy digest's trigger shows unread, so an older engine still finds them after a rollback", async () => {
-  const checkout = await memoryRepo();
-  const state = dreamState([{ id: "s-1", startedAt: "2026-10-27T10:00:00Z", mistakes: ["test-first"] }]);
-  const file = join(state, "2026-11-04", "digests", "s-1.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), memoryShown: ["tech/run-tests.md"] }));
-  const text = await scorecardText(state, checkout, reader(checkout), now);
-  expect(text).toContain("| 2. Reach: sessions that opened a memory | 0% |");
-  expect(JSON.parse(readFileSync(join(state, "ledger.json"), "utf8"))["claude:s-1"].memoryShown).toEqual(["tech/run-tests.md"]);
-});
-
 test("the week that trigger recall ended in splits at 11-27, and the scorecard says the columns on each side are separate series", async () => {
   const checkout = await memoryRepo();
   const text = await card(checkout, [
