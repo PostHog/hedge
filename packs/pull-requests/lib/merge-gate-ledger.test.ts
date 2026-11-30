@@ -92,7 +92,7 @@ test("an old standing-order row lists as the user's answer it was", async () => 
   writeFileSync(ledgerFile(pr.home), `${JSON.stringify({ type: "decide", decision: order })}\n`);
   const listed = await pr.decide("list", "--class", "merge", "--live");
   expect(listed.code).toBe(0);
-  expect(listed.output).toContain("[d-order]");
+  expect(listed.output).toBe(`- 👤 **${standingOrderQuestion}** 2026-10-25 "Merge on your own" (the user, merge, thread mcp:thread-1) [d-order]`);
 });
 test("a gate run that throws after a pass at the same head is shared, so another machine's merge gate refuses the merge", async () => {
   const pr = await checkout();
