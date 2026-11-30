@@ -200,6 +200,13 @@ test("render shortens a long session from the middle and keeps the opening and t
   expect(text).toMatch(/\[… \d+ entries left out …\]/);
 });
 
+test("render tells the analyst which memories the session opened and which indexes the hook loaded", () => {
+  const text = render(digest({ memoryReads: ["tech/proof-traps.md"], indexesLoaded: ["MEMORY.md", "projects/app/INDEX.md"] }));
+  expect(text).toContain("Memory opened: tech/proof-traps.md\nMemory indexes the hook loaded: MEMORY.md, projects/app/INDEX.md\n");
+  expect(render(digest({}))).toContain("Memory indexes the hook loaded: none recorded\n");
+  expect(render(digest({ provider: "codex" }))).toContain("Memory indexes the hook loaded: none recorded\n");
+});
+
 test("the analyst comes from the model table's lookup row, for Claude and for Codex, and its prompt names no one", () => {
   expect(analystPrompt).toContain("for the person who runs");
   expect(analystPrompt).not.toMatch(/\b(he|his|him)\b/);

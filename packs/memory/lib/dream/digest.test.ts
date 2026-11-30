@@ -363,7 +363,9 @@ test("final finding 3: with HEDGE_MEMORY_DIR set, both parsers record reads and 
   expect([claude.memoryReads, claude.memoryWrites]).toEqual([["tech/rule.md"], ["tech/new.md"]]);
   expect([codex.memoryReads, codex.memoryWrites]).toEqual([["tech/tip.md"], ["tech/rule.md"]]);
   const git = async () => ({ code: 0, stdout: "", stderr: "" });
-  await collect("1d", { home, env, self: "devbox-1", now: () => now, peers: [], onPeer: git, boxes: () => undefined, git, say: () => {} });
+  const legacy = { ...claude, machine: "devbox-old", session: "s-legacy", memoryReads: [], memoryWrites: [], memoryShown: ["tech/shown.md"] };
+  const onPeer = async () => ({ code: 0, stdout: `${JSON.stringify(legacy)}\n`, stderr: "" });
+  await collect("1d", { home, env, self: "devbox-1", now: () => now, peers: ["devbox-old"], onPeer, boxes: () => undefined, git, say: () => {} });
   const usage = JSON.parse(readFileSync(join(home, ".local/state/hedge/dream/usage.json"), "utf8"));
   expect(Object.keys(usage).sort()).toEqual(["tech/new.md", "tech/rule.md", "tech/tip.md"]);
   expect(budget(memory, usage, now).filter((problem) => problem.problem.startsWith("stale"))).toEqual([]);

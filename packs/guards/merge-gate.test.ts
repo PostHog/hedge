@@ -596,13 +596,15 @@ describe("a standing order of the person's", () => {
     },
   });
   const pass = gatePass(9, head);
+  const conductorReader = givenReader({ threads: async () => [{ id: conductor, title: conductor, projectId: "product", status: "idle" }], words: async () => [] });
   const github: Pick<GateIO, "pull" | "pullFor"> = { pull: async () => pulls[9], pullFor: async () => undefined };
   const mergeFrom = async (thread: string | undefined, ledger: LedgerEvent[], clock: { now?: () => number; github?: typeof github; command?: string } = {}) => {
-    const home = homeIn({ "guards.person": "Robin" });
+    const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "auto" });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), ledger.map((event) => JSON.stringify(event)).join("\n") + "\n");
     const env = thread === undefined ? {} : { T3CODE_THREAD_ID: thread };
+    const reader = givenReader({ threads: async () => thread === undefined ? [] : [{ id: thread, title: thread, projectId: "product", status: "idle" }], words: async () => [] });
     const command = clock.command ?? "gh pr merge 9 --repo example/product";
-    return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env, github: clock.github ?? github, now: clock.now, intent: io }))?.hookSpecificOutput.permissionDecisionReason;
+    return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env, github: clock.github ?? github, now: clock.now, intent: io, reader }))?.hookSpecificOutput.permissionDecisionReason;
   };
 
   test("covers a PR whose gaps an agent accepted, when the conductor merges it from the thread the person chose it in", async () => {
@@ -672,9 +674,45 @@ describe("a standing order of the person's", () => {
     const before = [gap, onEnd, order()];
     expect(await risk(one(9), reads(before, before))).toBeUndefined();
     const refusal = await risk(one(9), reads(before, [...before, supervised]));
-    expect(refusal).toContain("the gate results or a thread's mode changed while the merge gate read the ledger");
+    expect(refusal).toContain("changed while the merge gate read the ledger");
     const failed = gatePass(9, head, false, "2026-11-28T00:30:00Z");
-    expect(await risk(one(9), reads(before, [...before, failed]))).toContain("the gate results or a thread's mode changed while the merge gate read the ledger");
+    expect(await risk(one(9), reads(before, [...before, failed]))).toContain("changed while the merge gate read the ledger");
+  });
+
+  test("an order lifts no hold that the fresh ledger read shows in mode supervised, a gate-exempt repository included, and a gap elsewhere changes nothing", async () => {
+    const gapIn = (repository: string, id: string): LedgerEvent => {
+      const one = structuredClone(gap);
+      if (one.type === "decide") Object.assign(one.decision, { id, question: `Accept the live-run gap? ${repository}#9: only a run from main proves it`, scope: { prs: [`${repository}#9`], kinds: ["live-run"] } });
+      return one;
+    };
+    const card: LedgerEvent = { type: "decide", decision: { id: "w-tools", at: "2026-11-27T09:00:00Z", class: "merge", mark: "👤", question: `Merge example/tools#9 at ${head}? An agent accepted d-tools for live-run.`, answer: '2026-11-27 "Merge"', scope: { prs: ["example/tools#9"], condition: `${head}: merge card` }, where: { thread: conductor, message: "m-w", machine: "hub" } } };
+    const merge = async (first: LedgerEvent[], between: LedgerEvent[], extra: Record<string, string> = {}) => {
+      const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "auto", "pull-requests.repoModes": "example/tools=supervised", ...extra });
+      const ledger = join(home, ".local/state/hedge/decisions.jsonl");
+      writeFileSync(ledger, first.map((event) => `${JSON.stringify(event)}\n`).join(""));
+      let reads = 0;
+      const midCall = { pull: async (_repository: string, pr: number) => { if (++reads === 2) appendFileSync(ledger, between.map((event) => `${JSON.stringify(event)}\n`).join("")); return pulls[pr]; }, pullFor: async () => undefined };
+      const command = "gh pr merge 9 --repo example/product && gh pr merge 6 --repo example/product && gh pr merge 9 --repo example/tools";
+      return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: midCall, intent: io, reader: conductorReader }))?.hookSpecificOutput.permissionDecisionReason;
+    };
+    const tools = { ...gatePass(9, head), repository: "example/tools" } as LedgerEvent;
+    const before = [gap, pass, gatePass(6, lower), tools, order()];
+    expect(await merge(before, [])).toBeUndefined();
+    expect(await merge(before, [gapIn("example/elsewhere", "d-elsewhere")])).toBeUndefined();
+    expect(await merge(before, [gapIn("example/tools", "d-tools")])).toContain("changed while the merge gate read the ledger");
+    expect(await merge([...before, gapIn("example/tools", "d-tools")], [])).toContain("A standing order lifts no hold in mode supervised");
+    const carded = [...before, gapIn("example/tools", "d-tools"), card];
+    expect(await merge(carded, [])).toBeUndefined();
+    expect(await merge(carded, [{ type: "void", id: "w-tools", reason: "asked again", at: "2026-11-27T10:00:00Z" }])).toContain("changed while the merge gate read the ledger");
+    const exempt = { "guards.merge-gate-exempt": "example/tools" };
+    expect(await merge([gap, pass, gatePass(6, lower), order()], [], exempt)).toBeUndefined();
+    expect(await merge([gap, pass, gatePass(6, lower), order()], [gapIn("example/tools", "d-tools")], exempt)).toContain("changed while the merge gate read the ledger");
+    const unproven = await merge([gap, pass, gatePass(6, lower), order()], []);
+    expect(unproven).toContain("has not passed at the head of example/tools#9");
+    expect(unproven).not.toContain("standing order d-order");
+    const heldThere = await merge([gap, pass, tools, gapIn("example/tools", "d-tools"), order()], []);
+    expect(heldThere).toContain("has not passed at the head of example/product#6");
+    expect(heldThere).not.toContain("standing order d-order");
   });
 
   test("a ledger entry counts as an order only with the person's choice on the exact standing-order question", async () => {
@@ -695,18 +733,18 @@ describe("a standing order of the person's", () => {
   });
 
   test("an order voided while the call reads a later PR holds the merge", async () => {
-    const home = homeIn({ "guards.person": "Robin" });
+    const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "auto" });
     const ledger = join(home, ".local/state/hedge/decisions.jsonl");
     writeFileSync(ledger, [gap, pass, gatePass(7, head), gatePass(6, lower), order()].map((event) => JSON.stringify(event)).join("\n") + "\n");
     const milestone = JSON.stringify({ type: "void", id: "d-order", reason: "milestone reached", at: "2026-11-28T09:00:00Z" });
     const voidMidCall = { pull: async (_repository: string, pr: number) => { if (pr === 7) appendFileSync(ledger, `${milestone}\n`); return pulls[pr]; }, pullFor: async (_repository: string, branch: string) => branch === "layer-1" ? 6 : undefined };
     const command = "gh pr merge 9 --repo example/product && gh pr merge 7 --repo example/product";
-    const refusal = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io });
+    const refusal = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io, reader: conductorReader });
     expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain("ended on 2026-11-28: milestone reached.");
   });
 
   test("another live order of the same thread still covers the merge when the first ends while the call reads a later PR", async () => {
-    const home = homeIn({ "guards.person": "Robin" });
+    const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "auto" });
     const ledger = join(home, ".local/state/hedge/decisions.jsonl");
     const second = order();
     if (second.type === "decide") Object.assign(second.decision, { id: "d-order-2", where: { ...second.decision.where, message: "m-order-2" } });
@@ -714,7 +752,7 @@ describe("a standing order of the person's", () => {
     const milestone = JSON.stringify({ type: "void", id: "d-order", reason: "milestone reached", at: "2026-11-28T09:00:00Z" });
     const voidMidCall = { pull: async (_repository: string, pr: number) => { if (pr === 7) appendFileSync(ledger, `${milestone}\n`); return pulls[pr]; }, pullFor: async (_repository: string, branch: string) => branch === "layer-1" ? 6 : undefined };
     const command = "gh pr merge 9 --repo example/product && gh pr merge 7 --repo example/product";
-    expect(await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io })).toBeUndefined();
+    expect(await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io, reader: conductorReader })).toBeUndefined();
   });
 });
 
