@@ -79,7 +79,7 @@ function indexProblems(index: string, text: string): Problem[] {
 function missingPaths(paths: string[], checkout: string, anchorDepth: number): string[] {
   return paths.filter((path) => {
     const inside = posix.normalize(path);
-    const anchor = inside.split("/").slice(0, anchorDepth);
+    const anchor = inside.split("/").filter(Boolean).slice(0, anchorDepth);
     return !inside.startsWith("../") && anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(`${checkout}/${path}`);
   });
 }
