@@ -175,8 +175,8 @@ describe("the start route in a browser", () => {
     let finish = () => {};
     window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
     press(window, "prompt", "Copy prompt");
-    window.location.hash = "";
-    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    window.history.back();
+    await settled(window);
     finish();
     await settled(window);
     expect([window.location.hash, states(window)]).toEqual(["", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
