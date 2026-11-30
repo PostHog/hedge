@@ -25,7 +25,7 @@ async function spawned(command: string[], env: Record<string, string>) {
   }
 }
 
-async function machine(packs = ["kit"], settings: Record<string, string> = {}, files: Record<string, string> = {}) {
+async function machine(packs = ["kit"], settings: Record<string, string> = {}, files: Record<string, string> = {}, workflows: Record<string, boolean> = {}) {
   const engine = temp.make("engine-");
   cpSync(join(repoRoot, "packs/base"), join(engine, "packs/base"), { recursive: true });
   cpSync(join(import.meta.dir, "fixtures/kit"), join(engine, "packs/kit"), { recursive: true });
@@ -34,7 +34,7 @@ async function machine(packs = ["kit"], settings: Record<string, string> = {}, f
     writeFileSync(join(engine, path), text);
   }
   const profile = temp.make("profile-");
-  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs, plan: "claude", settings, workflows: {} }));
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs, plan: "claude", settings, workflows }));
   const home = temp.make("home-");
   const bin = temp.make("bin-");
   for (const [tool, version] of [["claude", "claude 1.0.0"], ["npx", "11.0.0"]]) {
@@ -65,6 +65,11 @@ async function machine(packs = ["kit"], settings: Record<string, string> = {}, f
 test("a pack.ts command runs in the engine with the pack's settings", async () => {
   expect(await (await machine()).hedge("kit", "greet", "you")).toEqual({ code: 0, lines: ["hello you"] });
   expect(await (await machine(["kit"], { "kit.greeting": "hi" })).hedge("kit", "greet", "you")).toEqual({ code: 0, lines: ["hi you"] });
+});
+
+test("a pack reads whether its own workflow is on", async () => {
+  expect((await (await machine()).hedge("kit", "extra")).lines).toEqual(["off"]);
+  expect((await (await machine(["kit"], { "kit.note": "noted" }, {}, { "kit-extra": true })).hedge("kit", "extra")).lines).toEqual(["on"]);
 });
 
 test("a pack command from before the rename finds the same values under their FLEET_ names", async () => {

@@ -68,6 +68,8 @@ export type Context = {
   stdin(): ReadableStream<Uint8Array>;
   /** The loopback URL of a served service of this pack and this machine's credential for it. Fails fast when either is missing. */
   use(service: Service): Promise<{ url: string; credential: string }>;
+  /** Whether a workflow of this pack is on in this machine's plan. */
+  isOn(workflow: Workflow): boolean;
 };
 
 export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string };
