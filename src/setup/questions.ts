@@ -73,10 +73,9 @@ function fileAnswer(key: string, home: string) {
   if (!file) return undefined;
   try {
     const answer = readFileSync(join(home, file), "utf8").split("\n")[0]!.trim();
-    return answer ? { answer, file } : undefined;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
+    return ["http:", "https:"].includes(URL.parse(answer)?.protocol ?? "") ? { answer, file } : undefined;
+  } catch {
+    return undefined;
   }
 }
 

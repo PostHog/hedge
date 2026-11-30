@@ -431,7 +431,7 @@ test("a pause stays owned by the balancer when a later status update fails", asy
   expect(JSON.parse(readFileSync(pausedPath, "utf8"))).toEqual(["at-quota.json", "previously-paused.json"]);
 });
 
-test("hedge cli-proxy usage prints each subscription's windows, resets, and priority, and changes nothing on the proxy or the hub", async () => {
+test("hedge cli-proxy usage prints each subscription's windows, resets, and priority, changes nothing on the proxy, and writes no file of its own", async () => {
   const { fetch, calls } = managementApi();
   const home = roleHome(temp.make("hedge-usage-"), "hub");
   mkdirSync(join(home, ".local/share/hedge-cli-proxy"), { recursive: true });
@@ -451,6 +451,19 @@ test("hedge cli-proxy usage prints each subscription's windows, resets, and prio
   expect(calls.filter((call) => call.method !== "GET" && call.path !== "api-call")).toEqual([]);
   expect(calls.filter((call) => call.path === "api-call").every((call) => (call.body as { method: string }).method === "GET")).toBe(true);
   expect(snapshot(home)).toEqual(before);
+});
+
+test("hedge cli-proxy usage shows the windows of a subscription that the next balance run pauses", async () => {
+  const files = [{ name: "full.json", provider: "claude", auth_index: "1", priority: 1 }];
+  const usage = { "1": { seven_day: { utilization: 100, resets_at: new Date(now + day).toISOString() }, extra_usage: { is_enabled: true } } };
+  const { fetch } = managementApi({ strategy: "fill-first", files, usage });
+  const home = roleHome(temp.make("hedge-usage-"), "hub");
+  mkdirSync(join(home, ".local/share/hedge-cli-proxy"), { recursive: true });
+  writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${managementKey}\n`);
+  const printed: string[] = [];
+  const { machine } = proxyMachine(temp.make, { home, fetch, now: () => now, env: {}, print: (line) => printed.push(line) });
+  expect(await cliProxy("usage", machine)).toBe(0);
+  expect(printed).toContain("Claude subscription 1: paused, 7d 100% resets in 1d 0h, 5h unknown");
 });
 
 test("hedge cli-proxy usage runs only on the hub", async () => {

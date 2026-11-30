@@ -6,8 +6,8 @@
 
 - `hedge cli-proxy usage` on the hub prints each subscription in the
   own-account proxy with its weekly and five-hour windows, when they reset,
-  and its priority. It changes nothing on the proxy or the hub, and it needs
-  no panel.
+  and its priority, also for a subscription the next balance run pauses. It
+  changes nothing on the proxy, and it needs no panel.
 - Setup no longer asks `hub.coderUrl` when the Coder CLI is signed in on the
   machine: it takes the address from `~/.config/coderv2/url`, as the hub
   already did.

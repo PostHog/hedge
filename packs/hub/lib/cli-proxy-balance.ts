@@ -136,7 +136,7 @@ export async function balance(options: Balance): Promise<void> {
   const changed = claude.filter((credential) => !fallbackResumes.has(credential) && planned.get(credential.name) !== credential.priority);
   if (options.dryRun || changed.length || credentials.some((credential) => !credential.usage)) {
     for (const credential of credentials) options.log(describe(credential, planned.get(credential.name)!, options.now));
-    for (const credential of all.filter((item) => !credentials.includes(item) && !pause.includes(item))) options.log(describe(credential, undefined, options.now));
+    for (const credential of all.filter((item) => !credentials.includes(item))) options.log(describe(credential, undefined, options.now));
   }
   for (const credential of credentials) {
     if (credential.blocked) options.log(`${label(credential)}: blocked (${credential.blocked}). The proxy skips it ${until(credential.blocked)}.`);

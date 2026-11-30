@@ -208,8 +208,10 @@ describe("the hub's Coder address", () => {
     expect(result.output).toContain("✓ https://saved.example.com");
   });
 
-  test("is still asked without the url file, or with an empty one", async () => {
-    for (const home of [temp.make("home-"), signedIn("\n")]) {
+  test("is still asked without a url file that holds a web address", async () => {
+    const unreadable = temp.make("home-");
+    mkdirSync(join(unreadable, ".config/coderv2/url"), { recursive: true });
+    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), unreadable]) {
       const result = await askCoderUrl(home);
       expect(result.asked).toEqual(["Type a value: "]);
       expect(result.draft.settings).toEqual({ "hub.coderUrl": "https://typed.example.com" });
