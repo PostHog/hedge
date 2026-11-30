@@ -32,12 +32,12 @@ export function logShown(home: string, shown: Omit<Shown, "at" | "event">) {
   appendFileSync(shownFile(home, shown.session), `${JSON.stringify({ at: new Date().toISOString(), event: "memoryShown", ...shown })}\n`, { mode: 0o600 });
 }
 
-export function indexesShown(home: string, session: string): string[] {
+export function indexesShown(home: string, session: string): string[] | undefined {
   let text = "";
   try {
     text = readFileSync(shownFile(home, session), "utf8");
   } catch {
-    return [];
+    return undefined;
   }
   const notes = text.split("\n").flatMap((line) => {
     try {

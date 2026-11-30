@@ -31,6 +31,18 @@ test("digest names the indexes that the memory-index hook loaded for a session, 
   expect([item.session, item.indexesLoaded]).toEqual(["s-1", ["MEMORY.md", "projects/app/INDEX.md"]]);
 });
 
+test("digest leaves the loaded indexes unknown when the session has no log of them, such as one whose log expired", async () => {
+  const home = temp.make("hedge-dream-logs-");
+  hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });
+  claudeSession(home, "s-1", `${home}/dev/app`, "Prove the PR.", "Proved.");
+  const { io, printed } = quietIo(home);
+
+  expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
+
+  const [item] = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
+  expect([item.session, "indexesLoaded" in item]).toEqual(["s-1", false]);
+});
+
 test("logs prints the Dream's own sessions on this machine and leaves the other sessions out", async () => {
   const home = temp.make("hedge-dream-logs-");
   hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });

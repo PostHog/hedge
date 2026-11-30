@@ -221,7 +221,8 @@ export function localDigests(home: string, machine: string, since: number, env: 
   const chosen = [...claude, ...codex].filter((digest) => belongsToDream(digest, home, env) === dreams);
   for (const item of chosen) {
     item.entries = item.entries.filter((entry) => !entry.at || entry.at >= cutoff);
-    item.indexesLoaded = [...new Set([...(item.provider === "claude" ? loadedByClaude : []), ...indexesShown(home, item.session)])];
+    const shown = indexesShown(home, item.session);
+    if (shown) item.indexesLoaded = [...new Set([...(item.provider === "claude" ? loadedByClaude : []), ...shown])];
   }
   return chosen.filter((digest) => digest.session && digest.entries.some((entry) => entry.role === "user"));
 }
