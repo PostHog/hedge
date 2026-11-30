@@ -2,12 +2,14 @@ import type { AiPlan, Os, PackSetting, SettingValue, Workflow as WorkflowItem } 
 
 declare const kind: unique symbol;
 declare const valueType: unique symbol;
+declare const servesPort: unique symbol;
 
 export type Value = SettingValue;
 export type Setting<T extends Value = Value> = { readonly [kind]: "setting"; readonly [valueType]?: T };
 export type Workflow = { readonly [kind]: "workflow" };
 export type Check = { readonly [kind]: "check" };
 export type Service = { readonly [kind]: "service" };
+export type ServedService = Service & { readonly [servesPort]: true };
 
 type ValueOf = { string: string; number: number; boolean: boolean; choice: Value };
 type SettingType = keyof ValueOf;
@@ -15,7 +17,7 @@ type SettingType = keyof ValueOf;
 export type SettingDef<K extends SettingType> = Omit<PackSetting, "type" | "default"> & { type: K; default?: ValueOf[K] };
 export type WorkflowDef = Omit<WorkflowItem, "settings"> & { settings?: Setting[] };
 
-export type Scope = { on?: "hub"; os?: Os; plans?: AiPlan[]; when?: Workflow; after?: Check; served?: Service };
+export type Scope = { on?: "hub"; os?: Os; plans?: AiPlan[]; when?: Workflow; after?: Check; served?: ServedService };
 
 export type Pack = {
   sdk: 1;
@@ -46,6 +48,7 @@ export type Hedge = {
   setting<K extends SettingType>(def: SettingDef<K>): Setting<ValueOf[K]>;
   workflow(def: WorkflowDef): Workflow;
   command(name: string, def: Command): void;
+  service(def: ServiceDef & { serve: Serve }): ServedService;
   service(def: ServiceDef): Service;
   check(def: CheckDef): Check;
   config(def: ConfigDef): void;

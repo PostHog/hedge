@@ -41,9 +41,11 @@ export async function balanceThreads(context: BalanceContext) {
   }
   if (hubId) weights[hubId] ??= manualOnly;
   await writeDocument(path, document.with({ loadBalancingEnabled: true, loadBalancingWeights: weights }));
-  const share = (id: string | undefined) => (id === undefined ? normal : (weights[id] ?? normal)) > 0;
+  const share = (id: string | undefined) => id !== undefined && (weights[id] ?? normal) > 0;
   const taking = [...nodes.filter((host) => share(ids.get(host))), ...(hubElsewhere && share(hubId) ? [hubElsewhere] : []), ...(share(here) ? ["this Mac"] : [])];
-  terminal.print(taking.length ? `✓ T3 Code on this Mac starts new threads on ${taking.join(" and ")}. Quit and reopen T3 Code so it reads this.` : `· Every node is set to Manual only in T3 Code on this Mac, so new threads start where you choose. ${manualSteps}`);
+  const unread = nodes.filter((host) => !ids.get(host));
+  const unknown = unread.length ? ` Hedge cannot read T3 Code's id on ${unread.join(" and ")}, so T3 Code gives ${unread.length > 1 ? "them" : "it"} its default share.` : "";
+  terminal.print(taking.length ? `✓ T3 Code on this Mac starts new threads on ${taking.join(" and ")}.${unknown} Quit and reopen T3 Code so it reads this.` : `· Every node Hedge can read is set to Manual only in T3 Code on this Mac, so new threads start where you choose.${unknown} ${manualSteps}`);
 }
 
 /** The id T3 Code goes by on each host, as the host reports it, or as Hedge recorded it when the host last answered. Hedge records each answer, so a host that is gone later is still known by its id. */

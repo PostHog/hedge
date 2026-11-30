@@ -57,7 +57,7 @@ test("a hub that is a member takes new threads like any node, and keeps the weig
   expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-node-1. Quit and reopen T3 Code so it reads this.");
 });
 
-test("a member hub whose T3 Code Hedge cannot read keeps its default share and holds back no other node's weight", async () => {
+test("a member hub whose T3 Code Hedge cannot read keeps its default share, is named as unread, and holds back no other node's weight", async () => {
   const { home, io, add } = await macWithT3();
   writeFileSync(clientSettings(home), "{}");
   const profile = profilePath(home);
@@ -67,7 +67,7 @@ test("a member hub whose T3 Code Hedge cannot read keeps its default share and h
   await spawnGit(profile, "push", "-q");
   expect(await add("coder.hedge-node-1", fakeMachine(home, {}, { withoutT3: ["coder.hedge-hub"] }))).toBe(0);
   expect(readSettings(home)).toEqual({ loadBalancingEnabled: true, loadBalancingWeights: { "env-mac": 0, "env-coder.hedge-node-1": 50 } });
-  expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-hub and coder.hedge-node-1. Quit and reopen T3 Code so it reads this.");
+  expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-node-1. Hedge cannot read T3 Code's id on coder.hedge-hub, so T3 Code gives it its default share. Quit and reopen T3 Code so it reads this.");
 });
 
 test("a hub that is no member and that a person gave a share is named among the machines that take new threads", async () => {
@@ -96,6 +96,7 @@ test("a Mac without T3 Code's settings, or with settings Hedge cannot read, gets
   writeFileSync(clientSettings(home), "{}");
   expect(await add("coder.hedge-node-2", fakeMachine(home, {}, { withoutT3: ["coder.hedge-node-2"] }))).toBe(0);
   expect(readSettings(home)).toEqual({ loadBalancingEnabled: true, loadBalancingWeights: { "env-mac": 0, "env-coder.hedge-hub": 0, "env-coder.hedge-node-1": 50 } });
+  expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-node-1. Hedge cannot read T3 Code's id on coder.hedge-node-2, so T3 Code gives it its default share. Quit and reopen T3 Code so it reads this.");
 });
 
 test("a machine that is not a Mac leaves T3 Code's settings alone", async () => {
@@ -138,4 +139,13 @@ test("a Mac whose T3 Code id Hedge cannot read keeps its settings", async () => 
   expect(await add("coder.hedge-node-1")).toBe(0);
   expect(existsSync(clientSettings(home))).toBe(false);
   expect(io.output()).toEndWith("· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. In T3 Code, open Settings → Environments → Load balancing, turn it on, and set this Mac to Manual only. Set the hub to Manual only too, unless your profile lists it as a devbox.");
+});
+
+test("when every node Hedge can read is set to Manual only, the Mac says so and names a node whose T3 Code id Hedge cannot read", async () => {
+  const { home, io, add } = await macWithT3();
+  writeFileSync(clientSettings(home), JSON.stringify({ loadBalancingWeights: { "env-coder.hedge-node-1": 0 } }));
+  expect(await add("coder.hedge-node-1")).toBe(0);
+  expect(io.output()).toEndWith("· Every node Hedge can read is set to Manual only in T3 Code on this Mac, so new threads start where you choose. In T3 Code, open Settings → Environments → Load balancing, turn it on, and set this Mac to Manual only. Set the hub to Manual only too, unless your profile lists it as a devbox.");
+  expect(await add("coder.hedge-node-2", fakeMachine(home, {}, { withoutT3: ["coder.hedge-node-2"] }))).toBe(0);
+  expect(io.output()).toEndWith("· Every node Hedge can read is set to Manual only in T3 Code on this Mac, so new threads start where you choose. Hedge cannot read T3 Code's id on coder.hedge-node-2, so T3 Code gives it its default share. In T3 Code, open Settings → Environments → Load balancing, turn it on, and set this Mac to Manual only. Set the hub to Manual only too, unless your profile lists it as a devbox.");
 });
