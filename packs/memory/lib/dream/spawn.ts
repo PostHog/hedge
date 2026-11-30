@@ -13,12 +13,12 @@ function stopGroup(group: number) {
 
 export function boundedSpawn(after: After = realTimer): Spawn {
   return async (argv, options) => {
-    const child = Bun.spawn(argv, { cwd: options.cwd, env: options.env as Record<string, string>, stdin: new Blob([options.stdin]), stdout: "pipe", stderr: "ignore", detached: true });
+    const child = Bun.spawn(argv, { cwd: options.cwd, env: options.env as Record<string, string>, stdin: new Blob([options.stdin]), stdout: "pipe", stderr: "pipe", detached: true });
     let timedOut = false;
     const clear = after(options.timeoutMs, () => { timedOut = true; stopGroup(child.pid); });
     try {
-      const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-      return { code, stdout, timedOut };
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      return { code, stdout, stderr, timedOut };
     } finally {
       clear();
     }

@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
 import type { Env } from "../../../hub/lib/coder.ts";
 import { memoryCheckout, stateDir, type Digest } from "./digest.ts";
+import { redactCredentials } from "./redact.ts";
 import { recordRuns } from "./scorecard.ts";
 
 export type Finding = { kind: string; scope: string; reach: "one-off" | "general"; claim: string; evidence: string; memory: string; importance: number; topic?: string };
@@ -104,18 +105,23 @@ export function analystCommand(row: ModelRow, scratch: string, prompt = analystP
 export type FailureReason = "timed out" | `exit ${number}` | "bad answer" | "not started";
 
 export class AnalystFailure extends Error {
-  constructor(readonly reason: FailureReason) {
+  constructor(readonly reason: FailureReason, readonly detail = "") {
     super(reason);
   }
 }
 
 export const reasonOf = (error: unknown): FailureReason => error instanceof AnalystFailure ? error.reason : "not started";
+export const failureOf = (error: unknown) => error instanceof AnalystFailure && error.detail ? `${error.reason}: ${error.detail}` : reasonOf(error);
 
-export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: string; timeoutMs: number }) => Promise<{ code: number; stdout: string; timedOut?: boolean }>;
+type Answer = { code: number; stdout: string; stderr?: string; timedOut?: boolean };
+export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: string; timeoutMs: number }) => Promise<Answer>;
 
-function checked(answer: { code: number; timedOut?: boolean }) {
-  if (answer.timedOut) throw new AnalystFailure("timed out");
-  if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`);
+const errorTail = 400;
+
+function checked(answer: Answer) {
+  const detail = redactCredentials(answer.stderr ?? "").trim().slice(-errorTail).trim();
+  if (answer.timedOut) throw new AnalystFailure("timed out", detail);
+  if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
 }
 
 function answerIn<T>(read: () => T | undefined): T {

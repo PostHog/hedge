@@ -293,6 +293,21 @@ test("a Claude analyst gets the key helper of the user's settings in front of it
   expect(seen).toEqual([["claude", "--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...analystCommand(lookup("claude"), home, analystPrompt, {}).slice(1)]]);
 });
 
+test("a model that fails keeps the redacted tail of its error output, for Claude and for Codex", async () => {
+  const home = hubHome();
+  const token = `ghp_${"c3".repeat(18)}`;
+  const spawn: Spawn = async () => ({ code: 1, stdout: "", stderr: `${"warming up\n".repeat(100)}auth ${token}\nAPI Error: 529 overloaded\n` });
+  for (const provider of ["claude", "codex"] as const) {
+    const failure = await modelAsk(lookup(provider), home, {}, spawn, analystPrompt, {})("input", home).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AnalystFailure);
+    const { reason, detail } = failure as AnalystFailure;
+    expect([provider, reason]).toEqual([provider, "exit 1"]);
+    expect(detail).toEndWith("API Error: 529 overloaded");
+    expect(detail).not.toContain(token);
+    expect(detail.length).toBeLessThanOrEqual(400);
+  }
+});
+
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {
   const off = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
     "in_app_browser", "computer_use", "image_generation", "view_image", "code_mode_host", "hooks", "shell_snapshot", "skill_mcp_dependency_install", "tool_suggest",
