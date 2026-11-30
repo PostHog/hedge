@@ -128,7 +128,7 @@
     },
     {
       "key": "pull-requests.reviewCeiling",
-      "question": "After how many reviews, the panel, the fixes read, and the last read, does review stop for good?",
+      "question": "After how many reviews, the panel, the fixes read, and the last read, does each further read need the agent's own reason in mode auto or full, or your word in mode supervised?",
       "type": "number",
       "default": 3,
       "ask": "never"

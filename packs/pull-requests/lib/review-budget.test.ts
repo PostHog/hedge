@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { answeredFindings, reviewedFindings } from "./proof.ts";
+import { answeredFindings, reviewedFindings, startReview } from "./proof.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -641,29 +641,45 @@ test.each(["hedge-proof-checkout-", "hedge-proof-o'brien-"])("a budget lock whos
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", panel)).output).toContain(`"round":2`);
 });
 
-test("a read past the ceiling backs out when a round captured elsewhere turns into the latest counted review while it weighs the budget", async () => {
+async function weighWhile(pr: Checkout, request: { scope: string; base?: string }, atHold: number, another: () => Promise<unknown>) {
+  let holds = 0;
+  let sanityRuns = 0;
+  const identity = { repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD") };
+  const outcome = await startReview(pr.home, identity, {
+    ...request, limits: { ceiling: 20 }, capturedBy: "hedge", now: () => new Date(), opening: async () => true,
+    sanity: async () => { sanityRuns++; },
+    lockBudget: async (_, step) => { if (++holds === atHold) await another(); return step(); },
+  }).then((reserved) => reserved.id, (error: Error) => error.message);
+  return { outcome, sanityRuns, reviews: readdirSync(join(pr.pullRequest, "reviews")).filter((name) => !name.endsWith(".lock")).sort() };
+}
+
+test("a round that another command opened before this one weighs is the round this one weighs, and runs its sanity pass", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": "full" });
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
-  const fix = await pr.commit("feature.txt", "greet the member\n");
-  await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  await finishRound(pr, "2");
-  markPanel(pr, "2");
-  const reviews = join(pr.pullRequest, "reviews");
-  const round = join(reviews, "2", "round.json");
-  const capturedBy = (by: string) => JSON.stringify({ ...JSON.parse(readFileSync(round, "utf8")), capturedBy: by });
-  const byHedge = capturedBy("hedge");
-  writeFileSync(round, capturedBy("fleet"));
-  await pr.commit("feature.txt", "greet the new member\n");
-  const git = (await spawnAsync(["sh", "-c", "command -v git"])).stdout.trim();
-  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "git"), `#!/bin/sh\nif [ -e "${join(reviews, "round.lock")}" ] && mkdir "${join(pr.home, "captured")}" 2>/dev/null; then printf '%s' '${byHedge}' > "${round}"; fi\nexec "${git}" "$@"\n`, { mode: 0o755 });
 
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", panel, "--agent", "The last fix renamed the member.")).rejects.toThrow("The reviews changed while this one weighed the budget. Run this command again to weigh it anew");
-  expect(readdirSync(reviews).filter((name) => !name.endsWith(".lock")).sort()).toEqual(["1", "2"]);
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", panel, "--agent", "The last fix renamed the member.")).rejects.toThrow(`Final read base must be the latest reviewed commit ${fix}`);
+  const weighed = await weighWhile(pr, { scope: "full" }, 1, async () => {
+    await pr.hedge("review-start", "--scope", "full");
+    await finishRound(pr, "1");
+  });
+
+  expect(weighed).toEqual({ outcome: "2", sanityRuns: 1, reviews: ["1", "2"] });
+});
+
+test("a review that another command starts and finishes between the weigh and the reserve makes this one stop and weigh again", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  const first = await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  await pr.commit("feature.txt", "greet the member\n");
+
+  const weighed = await weighWhile(pr, { scope: "final", base: first }, 2, async () => {
+    await pr.hedge("review-start", "--scope", "final", "--base", first);
+    await finishRound(pr, "final-1");
+  });
+
+  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", sanityRuns: 0, reviews: ["1", "final-1"] });
 });
 
 test("a review while another command holds the budget lock stops before it reserves, and reserves once that command is done", async () => {

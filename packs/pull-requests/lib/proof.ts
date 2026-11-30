@@ -188,13 +188,14 @@ async function reviewsSpent(reviews: string, phase: FinalReadPhase, spending: Sp
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
 
-const reserveWeighed = <T>(reviews: string, lockBudget: LockBudget, snapshot: () => Promise<T>, permit: (weighed: T) => Promise<Permitted>, reserveIt: (weighed: T, permitted: Permitted) => Promise<Reserved>) =>
-  lockBudget(reviews, async () => {
-    const weighed = await snapshot();
-    const permitted = await permit(weighed);
+async function reserveWeighed<T>(reviews: string, lockBudget: LockBudget, snapshot: () => Promise<T>, permit: (weighed: T) => Promise<Permitted>, reserveIt: (weighed: T, permitted: Permitted) => Promise<Reserved>) {
+  const weighed = await lockBudget(reviews, snapshot);
+  const permitted = await permit(weighed);
+  return lockBudget(reviews, async () => {
     if (budgetState(await snapshot()) !== budgetState(weighed)) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     return reserveIt(weighed, permitted);
   });
+}
 
 const weighAgain = "Run this command again to weigh it anew";
 
@@ -324,12 +325,10 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     const opened = round > 1 && scope === "full" && await opening();
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
-    return permitReview(identity, spent >= ceiling ? budgetSpent(permit.limits) : undefined, decision, permit.autonomy);
+    const permitted = permitReview(identity, spent >= ceiling ? budgetSpent(permit.limits) : undefined, decision, permit.autonomy);
+    if (round > 1) await sanity();
+    return permitted;
   };
-  if (await nextRound(reviews) > 1) {
-    await permitRound(await snapshot());
-    await sanity();
-  }
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
     await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
     return { round, id: String(round), directory: join(reviews, String(round)) };
