@@ -1,4 +1,4 @@
-import { afterAll, expect } from "bun:test";
+import { expect } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ export const releases = {
 export const ghUrl = (name: string) => `https://github.com/cli/cli/releases/download/v2.106.0/${name}.zip`;
 export const bunUrl = (name: string) => `https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/${name}.zip`;
 export const toolsStop = "Hedge: Hedge needs Apple's Command Line Tools, and they are not installed. get.sh asked macOS to install them: finish the window that opens, then run the same command again. If no window opens, run xcode-select --install.\n";
+export const toolsRefused = 'Hedge: Hedge needs Apple\'s Command Line Tools with a git that runs, and macOS refused to install them: xcode-select: error: command line tools are already installed, use "Software Update" in System Settings to install updates. Repair them, or choose a working folder with xcode-select --switch, then run the same command again.\n';
 const appleGitShim = `echo "xcode-select: note: No developer tools were found, requesting install." >&2; exit 1`;
 
 function macTools(box: Sandbox, chip: Chip, tools: DeveloperTools) {
@@ -32,6 +33,7 @@ case "$2" in sysctl.proc_translated) ${translated} ;; *) echo "sysctl: unknown o
   --install) ${tools === "missing" ? `echo "xcode-select: note: install requested for command line developer tools"` : `echo 'xcode-select: error: command line tools are already installed, use "Software Update" in System Settings to install updates' >&2; exit 1`} ;;
   *) echo "xcode-select: error: invalid argument '$1'" >&2; exit 1 ;;
 esac`);
+  for (const forbidden of ["brew", "sudo", "installer", "open"]) box.stub(forbidden, `echo "${forbidden}: the Mac preview must not run me" >&2; exit 1`);
   const standins = join(box.root, "standins");
   writeFileSync(standins, "");
   box.stub("shasum", `[ "$1" = -a ] && [ "$2" = 256 ] && [ $# -eq 3 ] || { echo "fake shasum: only -a 256 <file>" >&2; exit 2; }
@@ -45,7 +47,7 @@ python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.
 }
 
 const zips = mkdtempSync(join(tmpdir(), "hedge-mac-releases-"));
-afterAll(() => rmSync(zips, { recursive: true, force: true }));
+process.on("exit", () => rmSync(zips, { recursive: true, force: true }));
 const built = new Map<string, { zip: string; sum: string }>();
 let zipCount = 0;
 
@@ -53,7 +55,6 @@ function releaseZip(entry: string, body: string) {
   const key = `${entry}\n${body}`;
   const cached = built.get(key);
   if (cached && existsSync(cached.zip)) return cached;
-  mkdirSync(zips, { recursive: true });
   const zip = join(zips, `${zipCount++}.zip`);
   const made = Bun.spawnSync(["python3", "-I", "-c", "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z: z.writestr(sys.argv[2], sys.argv[3])", zip, entry, body]);
   if (made.exitCode !== 0) throw new Error(made.stderr.toString());
