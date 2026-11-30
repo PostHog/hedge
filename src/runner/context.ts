@@ -46,6 +46,7 @@ export async function packContext({ home, plan, pack, code, workflows, print, cl
       if (!credential) throw new Error(`${pack}/${id} has no credential on this machine yet. Run hedge apply on the hub.`);
       return { url: `http://127.0.0.1:${entry.port}`, credential };
     },
+    isOn: (workflow) => plan.workflows.some((entry) => entry.pack === pack && entry.id === code.workflowId(workflow) && entry.active),
   };
 }
 

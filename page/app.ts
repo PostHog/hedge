@@ -59,6 +59,11 @@ function picker(form: HTMLFormElement, data: PromptData) {
   show();
 }
 
+function addressOpensAnotherStep(control: Element) {
+  const addressed = document.getElementById(location.hash.slice(1));
+  return addressed?.matches("li.step") === true && addressed !== control.closest("li.step");
+}
+
 function copyButtons() {
   document.addEventListener("click", async (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-copy]");
@@ -67,10 +72,7 @@ function copyButtons() {
     try {
       await navigator.clipboard.writeText(document.getElementById(button.dataset.copy!)!.textContent!);
       button.textContent = "Copied";
-      const step = button.closest<HTMLElement>("li.step");
-      const addressed = document.getElementById(location.hash.slice(1));
-      const elsewhere = addressed?.matches("li.step") && addressed !== step;
-      if (button.dataset.next && step && !step.hidden && !step.classList.contains("done") && !elsewhere) location.hash = button.dataset.next;
+      if (button.dataset.next && !addressOpensAnotherStep(button)) location.hash = button.dataset.next;
     } catch {
       button.textContent = "Select the text and copy it";
     }
