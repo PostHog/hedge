@@ -60,7 +60,7 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
   <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${repoUrl}">GitHub</a><a class="btn btn-yellow small" href="${root}start/">Get started</a></nav>
 </div></header>
-<main id="main">
+<main id="main" tabindex="-1">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
