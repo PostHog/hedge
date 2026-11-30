@@ -1057,14 +1057,15 @@ describe("the mention pager in the Slack trigger", () => {
   }
 
   test("while its workflow is on, a person's mention reaches the pager's log", async () => {
-    const { home } = await mentionOverSocket({ pager });
+    const { home, printed } = await mentionOverSocket({ pager });
     expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
+    expect(printed.some((line) => line.endsWith("mention pager on"))).toBe(true);
   });
 
   test("while its workflow is off, or its settings are wrong, the trigger runs without it", async () => {
     const off = await mentionOverSocket({});
     const wrong = await mentionOverSocket({ pager: { ...pager, timeZone: "Mars/Olympus" } });
-    expect([existsSync(pagerLog(off.home)), existsSync(pagerLog(wrong.home))]).toEqual([false, false]);
+    expect([existsSync(pagerLog(off.home)), existsSync(pagerLog(wrong.home)), off.printed.some((line) => line.includes("mention pager"))]).toEqual([false, false, false]);
     expect(wrong.printed.some((line) => line.endsWith('mention pager off: slack.pagerTimeZone is "Mars/Olympus", not a time zone such as Europe/Berlin. Set it with hedge set slack.pagerTimeZone=<zone>.'))).toBe(true);
   });
 });

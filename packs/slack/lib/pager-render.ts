@@ -1,4 +1,5 @@
 import { prFactLines, type PrFacts } from "./pager-facts.ts";
+import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import type { SlackApi } from "./slack.ts";
 import { readMessages } from "./trigger.ts";
 
@@ -141,8 +142,8 @@ async function conversation(slack: SlackApi, mention: Mentioned, checkpoint: num
   const head = await incidentHead(slack, mention);
   const users = new Set([...head, ...before, ...later].flatMap((message) => [message.user, ...mentionedUsers(message.text ?? "")]).filter((user): user is string => !!user));
   await Promise.all([...users].map((user) => names.of(user)));
-  const line = (message: SlackMessage): Line => ({ author: message.user ? names.shown(message.user)! : message.bot_profile?.name ?? message.username ?? "bot", authorId: message.user, ts: message.ts, text: body(message) });
-  return { recipient: await names.owner(), channelName: mention.channelName, ts: mention.ts, threadReply: !!mention.threadTs, head: head.map(line), before: before.map(line), after: later.map(line), mentionText: before.find((message) => message.ts === mention.ts)?.text ?? "" };
+  const line = (message: SlackMessage): Line => ({ author: message.user ? names.shown(message.user)! : message.bot_profile?.name ?? message.username ?? "bot", authorId: message.user, ts: message.ts, text: redactSecrets(body(message)) });
+  return { recipient: await names.owner(), channelName: mention.channelName, ts: mention.ts, threadReply: !!mention.threadTs, head: head.map(line), before: before.map(line), after: later.map(line), mentionText: redactSecrets(before.find((message) => message.ts === mention.ts)?.text ?? "") };
 }
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

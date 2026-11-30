@@ -11,7 +11,7 @@ export type Page = (args: string[]) => Promise<{ code: number; output: string }>
 export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slack: SlackApi; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string };
 export type Pager = { onEvent(event: Record<string, any>): Promise<void>; check(): Promise<void> };
 
-type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; paged?: true; answered?: number; resolved?: true; finished?: true };
+type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
 type State = { mentions: Record<string, Tracked>; lastPage: Record<string, { at: number; ts: string }> };
 type Step = "next" | "finished";
 
@@ -22,6 +22,8 @@ const keepFor = 3 * 86_400_000;
 const dedupeFor = 3 * 3_600_000;
 const votesToPage = 2;
 const lateBy = 5 * minute;
+const answerEvery = 30 * minute;
+const humanPosts = [undefined, "thread_broadcast", "file_share", "me_message"];
 const alertWords = new Set(["alert", "alerts", "security", "incident", "incidents"]);
 
 const memberIdPattern = /^[UW][A-Z0-9]+$/;
@@ -50,7 +52,7 @@ export function inPagingHours(now: number, { timeZone, from, until }: Pick<Pager
 }
 
 export function mentionOf(event: Record<string, any>, ownerId: string, ignoredUsers: string[]) {
-  if (event.type !== "message" || (event.subtype !== undefined && event.subtype !== "thread_broadcast")) return undefined;
+  if (event.type !== "message" || !humanPosts.includes(event.subtype)) return undefined;
   if (event.bot_id || typeof event.user !== "string" || event.user === ownerId || ignoredUsers.includes(event.user)) return undefined;
   if (!String(event.text ?? "").includes(`<@${ownerId}>`) && !String(event.text ?? "").includes(`<@${ownerId}|`)) return undefined;
   const threadTs = event.thread_ts && event.thread_ts !== event.ts ? String(event.thread_ts) : undefined;
@@ -61,8 +63,9 @@ const pageKey = (mention: Tracked) => `mention:${mention.channel}:${mention.ts}`
 const shortened = (text: string) => (text.length > 300 ? `${text.slice(0, 297)}...` : text);
 
 function needsYou(mention: Tracked, excerpt: string, reason: string, minutes: number): string[] {
-  const description = [`"${shortened(excerpt)}"`, "", `Why: ${reason}`, `No reply from you for ${minutes} min.`, `Open in Slack: ${mention.permalink}`].join("\n");
-  return ["--key", pageKey(mention), "--title", `${mention.author} needs you in #${mention.channelName}`, "--description", description, "--source-url", mention.permalink!];
+  const told = mention.private ? [] : [`"${shortened(excerpt)}"`, "", `Why: ${reason}`];
+  const description = [...told, `No reply from you for ${minutes} min.`, `Open in Slack: ${mention.permalink}`].join("\n");
+  return ["--key", pageKey(mention), `--title=${redactSecrets(`${mention.author} needs you in #${mention.channelName}`)}`, "--description", redactSecrets(description), "--source-url", mention.permalink!];
 }
 
 function couldNotJudge(mention: Tracked, excerpt: string, minutes: number): string[] {
@@ -106,7 +109,8 @@ export function mentionPager(deps: PagerDeps): Pager {
   const about = (mention: Tracked) => ({ channel: mention.channel, channelName: mention.channelName, ts: mention.ts, ...(mention.permalink ? { permalink: mention.permalink } : {}), ...(mention.author ? { author: mention.author } : {}) });
   const keyOf = (mention: Tracked) => `${mention.channel}:${mention.ts}`;
   const change = (mention: Tracked, fields: Partial<Tracked>) => updateState((state) => void Object.assign(state.mentions[keyOf(mention)] ?? {}, fields));
-  const awaitsResolve = (mention: Tracked) => !!mention.paged && mention.answered !== undefined && !mention.resolved;
+  const awaitsResolve = (mention: Tracked) => !!mention.pageTried && mention.answered !== undefined && !mention.resolved;
+  const ignored = (channel: string, name: string) => deps.settings.ignoredChannels.includes(name) || deps.settings.ignoredChannels.includes(channel);
 
   async function channelName(channel: string, channelType?: string): Promise<string> {
     if (channelType === "im") return "direct message";
@@ -145,6 +149,9 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   async function sendPage(mention: Tracked, checkpoint: number, kind: "needs-you" | "could-not-judge", args: string[]): Promise<Step> {
     const last = readState().lastPage[mention.channel];
+    if (last && last.ts !== mention.ts && deps.now() - last.at < dedupeFor) return record({ kind: "suppressed", ...about(mention), checkpoint, after: last.ts }), "next";
+    if (!inPagingHours(deps.now(), deps.settings)) return record({ kind: "quiet", ...about(mention), checkpoint }), "next";
+    change(mention, { pageTried: true });
     if (last && last.ts !== mention.ts && deps.now() - last.at < dedupeFor) return record({ kind: "suppressed", ...about(mention), checkpoint, page: kind, after: last.ts }), "finished";
     if (!inPagingHours(deps.now(), deps.settings)) return record({ kind: "quiet", ...about(mention), checkpoint, page: kind }), "finished";
     const sent = await deps.page(args);
@@ -163,6 +170,11 @@ export function mentionPager(deps: PagerDeps): Pager {
     mention.author ??= await names.of(mention.user);
     mention.permalink ??= String((await deps.slack("chat.getPermalink", { channel: mention.channel, message_ts: mention.ts })).permalink);
     change(mention, { author: mention.author, permalink: mention.permalink });
+    if (mention.channelName === mention.channel) {
+      mention.channelName = await channelName(mention.channel);
+      change(mention, { channelName: mention.channelName });
+      if (ignored(mention.channel, mention.channelName)) return record({ kind: "ignored", ...about(mention) }), "finished";
+    }
     const posted = await ownerAnswer(mention);
     if (posted !== undefined) answered(mention, posted);
     if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";
@@ -175,15 +187,27 @@ export function mentionPager(deps: PagerDeps): Pager {
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });
     const unjudged = calls.every(isFailure);
     if (pages.length < votesToPage && !unjudged) return "next";
-    if (readState().mentions[keyOf(mention)]?.answered !== undefined) return "finished";
+    const since = await ownerAnswer(mention);
+    if (since !== undefined) answered(mention, since);
+    if (since !== undefined || readState().mentions[keyOf(mention)]?.answered !== undefined) return "finished";
     if (pages.length >= votesToPage) return sendPage(mention, checkpoint, "needs-you", needsYou(mention, redactSecrets(excerpt), (pages[0] as { reason: string }).reason, checkpoint));
     record({ kind: "unjudged", ...about(mention), checkpoint });
     deps.log(`mention pager: every check failed at +${checkpoint} for ${mention.permalink}`);
     return isAlertChannel(mention.channelName) ? sendPage(mention, checkpoint, "could-not-judge", couldNotJudge(mention, redactSecrets(excerpt), checkpoint)) : "next";
   }
 
+  async function watchAnswer(mention: Tracked): Promise<void> {
+    if (deps.now() - (mention.checkedAt ?? 0) < answerEvery) return;
+    change(mention, { checkedAt: deps.now() });
+    const posted = await ownerAnswer(mention);
+    if (posted === undefined) return;
+    answered(mention, posted);
+    await resolve(mention);
+  }
+
   async function checkMention(key: string, mention: Tracked): Promise<void> {
-    if (awaitsResolve(mention)) await resolve(mention);
+    if (awaitsResolve(mention)) return resolve(mention);
+    if (mention.paged && mention.done.includes(answerLastAt)) return watchAnswer(mention).catch((error: Error) => deps.log(`mention pager: ${key}: ${error.message}`));
     for (const checkpoint of [...judgedAt, answerLastAt]) {
       if (mention.done.includes(checkpoint) || deps.now() < Number(mention.ts) * 1000 + checkpoint * minute) continue;
       const step = await checkAt(mention, checkpoint).catch((error: Error): Step => {
@@ -195,7 +219,7 @@ export function mentionPager(deps: PagerDeps): Pager {
         const entry = state.mentions[key];
         if (!entry) return undefined;
         entry.done.push(checkpoint);
-        if (step === "finished" || checkpoint === answerLastAt || (checkpoint === judgedAt.at(-1) && !entry.paged)) entry.finished = true;
+        if (step === "finished" || (checkpoint === judgedAt.at(-1) && !entry.paged)) entry.finished = true;
         return entry;
       });
       if (current && awaitsResolve(current)) return resolve(current);
@@ -206,10 +230,10 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   return {
     async onEvent(event) {
-      if (event.type === "message" && event.user === deps.ownerId && [undefined, "thread_broadcast", "file_share"].includes(event.subtype)) {
+      if (event.type === "message" && event.user === deps.ownerId && humanPosts.includes(event.subtype)) {
         const open = Object.values(readState().mentions).filter((mention) => mention.channel === event.channel && Number(mention.ts) < Number(event.ts) && mention.answered === undefined);
         for (const mention of open) answered(mention, Number(event.ts));
-        await Promise.all(open.filter((mention) => mention.paged).map(resolve));
+        await Promise.all(open.filter((mention) => mention.pageTried).map(resolve));
         return;
       }
       const found = mentionOf(event, deps.ownerId, deps.settings.ignoredUsers);
@@ -217,9 +241,10 @@ export function mentionPager(deps: PagerDeps): Pager {
       const key = `${found.channel}:${found.ts}`;
       if (readState().mentions[key]) return;
       const name = await channelName(found.channel, found.channelType);
-      if (deps.settings.ignoredChannels.includes(name)) return;
-      const { channelType: _, ...mention } = found;
-      const added = updateState((state): Tracked | undefined => (state.mentions[key] ? undefined : (state.mentions[key] = { ...mention, channelName: name, done: [] })));
+      if (ignored(found.channel, name)) return;
+      const { channelType, ...mention } = found;
+      const hidden = ["group", "im", "mpim"].includes(channelType ?? "") ? { private: true as const } : {};
+      const added = updateState((state): Tracked | undefined => (state.mentions[key] ? undefined : (state.mentions[key] = { ...mention, ...hidden, channelName: name, done: [] })));
       if (added) record({ kind: "mention", ...about(added), author: await names.of(found.user) });
     },
     async check() {

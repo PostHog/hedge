@@ -19,6 +19,7 @@ const minute = 60_000;
 const ownerId = "U0OWNER";
 const sam = "U0SAM";
 const bot = "U0NOISYBOT";
+const dash = "U0DASH";
 const tuesday = Date.UTC(2026, 10, 24, 10, 0);
 const saturday = Date.UTC(2026, 10, 28, 10, 0);
 const settings: PagerSettings = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [bot], ignoredChannels: ["github"], githubLogin: "", githubRepo: "" };
@@ -27,7 +28,8 @@ type Posted = { channel: string; user: string; ts: string; text: string; thread_
 
 function fakeSlack(clock: { now: number }, channels: Record<string, string>) {
   const messages: Posted[] = [];
-  const people: Record<string, string> = { [ownerId]: "Nora Example", [sam]: "Sam Example", [bot]: "Noisy Bot" };
+  const people: Record<string, string> = { [ownerId]: "Nora Example", [sam]: "Sam Example", [bot]: "Noisy Bot", [dash]: "-dash Example" };
+  const unreachable = new Set<string>();
   let tick = 0;
   const inRange = (args: Record<string, string | undefined>) => (message: Posted) =>
     (args.oldest === undefined || (args.inclusive ? Number(message.ts) >= Number(args.oldest) : Number(message.ts) > Number(args.oldest)))
@@ -41,6 +43,7 @@ function fakeSlack(clock: { now: number }, channels: Record<string, string>) {
     const channel = String(args.channel);
     const here = messages.filter((message) => message.channel === channel);
     if (method === "conversations.info") {
+      if (unreachable.delete(channel)) throw new Error("conversations.info: ratelimited");
       if (!channels[channel]) throw new Error("conversations.info: channel_not_found");
       return { ok: true, channel: { id: channel, name: channels[channel] } };
     }
@@ -61,6 +64,7 @@ function fakeSlack(clock: { now: number }, channels: Record<string, string>) {
   return {
     api,
     during: (hook: (typeof hooks)[number]) => void hooks.push(hook),
+    infoFailsOnce: (channel: string) => void unreachable.add(channel),
     post(channel: string, user: string, text: string, fields: Partial<Posted> = {}): Posted {
       const message = { channel, user, text, ts: `${Math.floor(clock.now / 1000)}.${String(++tick).padStart(6, "0")}`, ...fields };
       messages.push(message);
@@ -139,7 +143,7 @@ async function pagerAt(start: number, { channels = defaultChannels, github }: { 
   const pageSecrets = secretStore(home, "incident-io");
   await pageSecrets.write("source", JSON.stringify({ url: incident.url, token: "page-token" }));
   const stateDir = join(home, ".local/state/hedge/slack");
-  const pager = mentionPager({
+  const launch = () => mentionPager({
     ownerId, settings: { ...settings, githubLogin: github?.login ?? "", githubRepo: github?.repo ?? "" }, stateDir, home, slack: slack.api, now: () => clock.now, log: () => {}, claude: haiku.bin, gh: github?.gh,
     page: async (args) => {
       const output: string[] = [];
@@ -147,9 +151,12 @@ async function pagerAt(start: number, { channels = defaultChannels, github }: { 
       return { code, output: output.join(" ") };
     },
   });
+  let pager = launch();
   const logPath = join(stateDir, "mention-pager.jsonl");
   return {
-    pager, slack, haiku, clock,
+    get pager() { return pager; },
+    restart: () => void (pager = launch()),
+    slack, haiku, clock,
     failPages: (count: number) => void (incident.failing.next = count),
     pages: () => incident.received,
     log: () => (existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>) : []),
@@ -241,11 +248,21 @@ test("pages a channel at most once in 3 hours", async () => {
 test("outside the paging hours a page is only logged", async () => {
   const run = await pagerAt(saturday);
   const message = await run.mention("C1");
-  run.haiku.answers("page", "page", "page");
+  run.haiku.answers("page", "page", "page", "page", "page", "page");
   await run.checkAt(message, 5);
   await run.checkAt(message, 15);
   expect(run.pages()).toEqual([]);
-  expect(run.kinds()).toEqual(["mention", "check", "quiet"]);
+  expect(run.kinds()).toEqual(["mention", "check", "quiet", "check", "quiet"]);
+});
+
+test("a page held back just before the paging hours goes out at the next checkpoint inside them", async () => {
+  const run = await pagerAt(Date.UTC(2026, 10, 24, 3, 52));
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page", "page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toEqual([]);
+  await run.checkAt(message, 15);
+  expect(run.pages()).toMatchObject([{ status: "firing", description: expect.stringContaining("No reply from you for 15 min.") }]);
 });
 
 test("retries a failed call once and judges with the retries", async () => {
@@ -295,9 +312,13 @@ test("counts only people's @-mentions of the owner, outside the ignored channels
     run.slack.post("C1", sam, `<@${ownerId}> edited`, { subtype: "message_changed" }),
   ];
   for (const event of events) await run.pager.onEvent(run.slack.event(event));
-  const broadcast = run.slack.post("C1", sam, `<@${ownerId}|nora> see this`, { thread_ts: "1700000000.000001", subtype: "thread_broadcast" });
-  await run.pager.onEvent(run.slack.event(broadcast));
-  expect(run.log()).toMatchObject([{ kind: "mention", ts: broadcast.ts, channelName: "team-checkout", author: "Sam Example" }]);
+  const counted = [
+    run.slack.post("C1", sam, `<@${ownerId}|nora> see this`, { thread_ts: "1700000000.000001", subtype: "thread_broadcast" }),
+    run.slack.post("C1", sam, `<@${ownerId}> screenshot of the error`, { subtype: "file_share" }),
+    run.slack.post("C1", sam, `waves at <@${ownerId}>`, { subtype: "me_message" }),
+  ];
+  for (const event of counted) await run.pager.onEvent(run.slack.event(event));
+  expect(run.log()).toMatchObject(counted.map((event) => ({ kind: "mention", ts: event.ts, channelName: "team-checkout", author: "Sam Example" })));
 });
 
 test("an answer over the Socket Mode feed counts in any thread of the channel, also while Haiku judges", async () => {
@@ -341,6 +362,7 @@ test("after a restart, checkpoints that passed long ago are logged, not judged",
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   run.haiku.answers("page", "page", "page");
+  run.restart();
   await run.checkAt(message, 120);
   expect([run.haiku.calls(), run.pages()]).toEqual([0, []]);
   expect(run.log().filter((entry) => entry.kind === "late").map((entry) => entry.checkpoint)).toEqual([5, 15, 30]);
@@ -429,4 +451,79 @@ test("Haiku reads a message's rich text as Slack shows it", async () => {
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(message, 5);
   expect(run.haiku.prompt(1)).toContain(">>> [2026-11-24 10:00 UTC] Sam Example: @Nora Example the *deploy* failed: run 9 (https://ci.example.com/run/9)\n1. roll back\n2. tell support");
+});
+
+test("withdraws a page whose send had no answer, once the owner answers", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  run.failPages(1);
+  await run.checkAt(message, 5);
+  run.clock.now += minute;
+  await run.ownerPosts("C1");
+  expect(run.pages().map((event) => [event.status, event.deduplication_key])).toEqual([["resolved", `mention:C1:${message.ts}`]]);
+});
+
+test("after the last checkpoint, an answer that the feed missed still withdraws the page", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  await run.checkAt(message, 60);
+  await run.checkAt(message, 90);
+  run.slack.post("C1", ownerId, "sorry, was offline", { thread_ts: message.ts });
+  run.restart();
+  await run.checkAt(message, 125);
+  expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
+});
+
+test("reads Slack once more before it pages, so an answer posted while Haiku judged stops the page", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  let posted = false;
+  run.slack.during((method, args) => {
+    if (method !== "users.info" || args.user !== ownerId || posted) return;
+    posted = true;
+    run.slack.post("C1", ownerId, "looking", { thread_ts: message.ts });
+  });
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect([run.haiku.calls(), run.pages()]).toEqual([3, []]);
+});
+
+test("a page for a private conversation names who and where, without its text", async () => {
+  const run = await pagerAt(tuesday);
+  const message = run.slack.post("D1", sam, `<@${ownerId}> the payroll export has the wrong totals`);
+  await run.pager.onEvent({ ...run.slack.event(message), channel_type: "im" });
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in #direct message", description: `No reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}` }]);
+});
+
+test("pages for an author whose name starts with a dash", async () => {
+  const run = await pagerAt(tuesday);
+  const message = run.slack.post("C1", dash, `<@${ownerId}> checkout is down`);
+  await run.pager.onEvent(run.slack.event(message));
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ title: "-dash Example needs you in #team-checkout" }]);
+});
+
+test("names the channel again when its first lookup failed, and drops a mention in an ignored channel", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.infoFailsOnce("C9");
+  const message = await run.mention("C9", `<@${ownerId}> your PR broke main`);
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect([run.haiku.calls(), run.pages(), run.kinds()]).toEqual([0, [], ["mention", "ignored"]]);
+});
+
+test("redacts a token that stands alone on its line before Slack text reaches Haiku", async () => {
+  const run = await pagerAt(tuesday);
+  const token = ["Ab1Cd2Ef3G", "h4Ij5Kl6Mn7Op8Qr9St0Uv"].join("-");
+  const message = await run.mention("C1");
+  run.slack.post("C1", sam, token, { thread_ts: message.ts });
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect([run.haiku.prompt(1).includes(token), run.haiku.prompt(1).includes("[redacted Coder session token]")]).toEqual([false, true]);
 });
