@@ -347,6 +347,10 @@ describe("T3 settings while T3 Code is stopped", () => {
     const result = await seed(plan("darwin", base), home);
     expect(read(home, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
     expect(result.actions.map((action) => action.target)).not.toContain(desktopFile);
+    const fresh = temp.make("home-");
+    await seed(plan("darwin", base), fresh);
+    expect(read(home, ".config/hedge/t3-settings.json")).toEqual(read(fresh, ".config/hedge/t3-settings.json"));
+    expect(Object.keys(read(home, ".config/hedge/t3-settings.json"))).toEqual([settingsFile]);
     const again = await seed(plan("darwin", base), home);
     expect(read(home, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
     expect(again.actions).toEqual([]);

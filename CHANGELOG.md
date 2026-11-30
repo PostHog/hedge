@@ -19,6 +19,16 @@
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
 
+### On a Mac, the T3 Code app updates itself
+
+- On a Mac, Hedge no longer sets the T3 Code app's update channel. The app
+  keeps the channel it has: a Mac that Hedge set to nightly stays on
+  nightly until you change it in the app.
+- The nightly update job skips `t3 update` on a Mac. On Linux it still
+  updates T3 Code every night.
+- `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
+  is nothing to adopt.
+
 ### The thread you write in conducts a map
 
 - The pinned `build` skill conducts a map itself, in the thread you wrote
