@@ -233,6 +233,8 @@ describe("the Integrations pack", () => {
         [[codex, antigravity(true, "authenticated", { status: "disabled" })], "T3 Code shows Antigravity's status as disabled"],
         [[codex, antigravity("false", "authenticated", { enabled: "false" })], "T3 Code's antigravity instance is turned off"],
         [[codex, antigravity("false", "authenticated")], "Antigravity is not installed"],
+        [[codex, antigravity(false, "unknown", { status: "error", message: "the custom binary at /opt/agy is not executable" })], "Antigravity is not installed: the custom binary at /opt/agy is not executable"],
+        [[codex, antigravity(true, "authenticated", { status: "starting" })], "T3 Code shows Antigravity's status as starting"],
         [[codex], "T3 Code lists no antigravity instance on the antigravity driver"],
         [[codex, antigravity(true, "authenticated", { driver: "codex" })], "T3 Code lists no antigravity instance on the antigravity driver"],
         ["not running", "T3 is not running on this machine"],

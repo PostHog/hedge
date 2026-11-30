@@ -23,8 +23,8 @@ export async function antigravityState(client: Pick<T3Client, "call">): Promise<
   const instance = providers.find((provider) => provider.instanceId === antigravity && provider.driver === antigravity);
   if (!instance) return "T3 Code lists no antigravity instance on the antigravity driver";
   if (instance.enabled !== true) return `T3 Code's antigravity instance is turned off${because(instance.unavailableReason)}`;
-  if (instance.installed !== true) return "Antigravity is not installed";
-  if (instance.status === "error" || instance.status === "disabled") return `T3 Code shows Antigravity's status as ${instance.status}${because(instance.message)}`;
+  if (instance.installed !== true) return `Antigravity is not installed${because(instance.message)}`;
+  if (instance.status !== "ready" && instance.status !== "warning") return `T3 Code shows Antigravity's status as ${instance.status}${because(instance.message)}`;
   return instance.auth.status === "authenticated" ? "signed in" : `T3 Code shows the sign-in as ${instance.auth.status}`;
 }
 
