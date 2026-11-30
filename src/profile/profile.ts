@@ -200,7 +200,6 @@ export function coderSshName(env: Record<string, string | undefined>): string | 
   return workspace && validHost(workspace) && !isKeptForBoxes(workspace) ? `coder.${workspace}` : undefined;
 }
 
-/** This machine as saved, or its defaults, on the system Hedge runs on: a saved hub stays the hub, and any other machine is a Mac on macOS, and on Linux a devbox when it is a Coder workspace or was saved as one, else a Linux machine. Its name is the saved one, then its Coder SSH name, then the host name when that is an SSH name. */
 export function thisMachine(saved: MachineFile | undefined, platform: NodeJS.Platform, env: Record<string, string | undefined>, host = hostname()): KnownMachine {
   const os: Os = platform === "darwin" ? "darwin" : "linux";
   const coder = saved?.coder ?? (os === "linux" && inCoderWorkspace(env) ? true : undefined);
@@ -214,7 +213,6 @@ function kindOf(os: Os, coder: true | undefined, saved: MachineRole | undefined)
   return coder || saved === "devbox" ? "devbox" : "linux";
 }
 
-/** A profile that names a hub decides the role: the machine it names is the hub, and a machine saved as the hub that it does not name takes the kind of its system again. */
 export function placedMachine(machine: KnownMachine, hub: string | undefined): KnownMachine {
   if (hub === undefined) return machine;
   if (machine.name === hub) return { ...machine, role: "hub" };

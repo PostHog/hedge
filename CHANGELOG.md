@@ -8,7 +8,8 @@
   and `hedge apply` saves it. An old machine file gets it at its next apply.
 - The plan follows the system, not the role. A Mac that the profile names as
   the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
-  again. Before, both got a Linux plan.
+  again. Before, both got a Linux plan. The list of services the hub serves
+  still takes the hub to run Linux, on the hub as on every node.
 
 ### The thread you write in conducts a map
 

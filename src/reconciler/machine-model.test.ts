@@ -88,7 +88,6 @@ function record(all: Map<string, string[]>): Golden {
 
 const goldenPlan = (golden: Golden, name: string) => [...golden.common, ...golden.plans[golden.cases[name]!]!].sort();
 
-const aMacThatIsTheHub = (item: Case) => item.platform === "darwin" && !item.asDevbox && (item.placement === "the hub" || (item.placement === "no hub" && item.role === "hub"));
 const notOnDarwin = ": not on darwin";
 
 function keptLines(dropped: string): string[] {
@@ -104,29 +103,36 @@ function onAMac(linuxPlan: string[], macPlan: string[]): string[] {
   const offDarwin = macPlan.filter((line) => line.endsWith(notOnDarwin));
   const gone = new Set(offDarwin.flatMap(keptLines));
   const droppedBefore = offDarwin.map((line) => `${line.slice(0, -notOnDarwin.length)}: `);
-  const kept = linuxPlan.filter((line) => !gone.has(line) && !droppedBefore.some((prefix) => line.startsWith(prefix)) && !line.startsWith("os ") && !(line.startsWith("catalog ") && !macPlan.includes(line)));
+  const kept = linuxPlan.filter((line) => !gone.has(line) && !droppedBefore.some((prefix) => line.startsWith(prefix)) && !line.startsWith("os "));
   return [...kept, ...offDarwin, 'os "darwin"'].sort();
-}
-
-function expectedPlan(item: Case, golden: Golden, lines: string[]): string[] {
-  if (aMacThatIsTheHub(item)) return onAMac(goldenPlan(golden, caseName(item)), lines);
-  return goldenPlan(golden, caseName(macsSavedAsLinuxRoles.includes(item) ? { ...item, role: "mac" } : item));
 }
 
 const regenerate = `After a change to a pack, run UPDATE_GOLDEN=1 bun test ${import.meta.file}, and read the diff of the golden file before you commit it.`;
 
-test("each machine file gets the plan its golden file holds, except that a Mac never gets a Linux plan: a Mac that is the hub drops each item that is not for macOS, and a Mac saved as a hub or a Linux machine gets the plan of a Mac", () => {
+test("each machine file gets the plan its golden file holds", () => {
   const cases = [...grid, ...macsSavedAsLinuxRoles, ...devboxesPlannedOnAMac];
   const all = new Map(cases.map((item) => [caseName(item), planLines(planOf(item))]));
   if (process.env.UPDATE_GOLDEN === "1") writeFileSync(goldenPath, JSON.stringify(record(all), null, 1) + "\n");
   if (!existsSync(goldenPath)) throw new Error(`${goldenPath} is missing. ${regenerate}`);
   const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Golden;
   expect(Object.keys(golden.cases).sort()).toEqual([...all.keys()].sort());
-  for (const item of cases) {
-    const name = caseName(item);
-    const lines = all.get(name)!;
-    expect({ name, lines, regenerate }).toEqual({ name, lines: expectedPlan(item, golden, lines), regenerate });
-  }
+  for (const [name, lines] of all) expect({ name, lines, regenerate }).toEqual({ name, lines: goldenPlan(golden, name), regenerate });
+});
+
+test.each(macsSavedAsLinuxRoles.filter((item) => !(item.role === "hub" && item.placement === "no hub")).map((item) => [caseName(item), item] as const))("%s gets the plan of a Mac", (_, item) => {
+  expect(planLines(planOf(item))).toEqual(planLines(planOf({ ...item, role: "mac" })));
+});
+
+test.each(grid.filter((item) => item.role === "hub" && item.placement !== "another hub").map((item) => [caseName({ ...item, platform: "darwin" }), item] as const))("%s gets the plan of the same hub on Linux, with each item that is not for macOS dropped", (_, item) => {
+  const macPlan = planLines(planOf({ ...item, platform: "darwin" }));
+  expect(macPlan).toEqual(onAMac(planLines(planOf(item)), macPlan));
+});
+
+test("a Mac that is the hub and the nodes that forward to it plan the same service list", () => {
+  const hub = planOf({ role: "mac", coder: false, placement: "the hub", listed: true, platform: "darwin" });
+  const node = resolve(profileFor({ role: "devbox", coder: true, placement: "the hub", listed: true, platform: "linux" }), thisMachine({ schema: 1, role: "devbox", name: "beta", coder: true }, "linux", {}, "beta"), sources);
+  expect(node.reachesHub).toBe(true);
+  expect(hub.catalog).toEqual(node.catalog);
 });
 
 test.each(["mac", "hub", "linux"] as const)("a Mac that the profile names as the hub gets a macOS plan when its saved role says %s", (role) => {
