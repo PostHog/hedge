@@ -10,10 +10,9 @@
   `--set base.profileOwner=<org|own>` and create nothing until it is
   answered. A name you type for a profile in your account now wins.
 - Setup no longer reuses a profile name that GitHub redirects to a renamed
-  repo. It says which repo took the new name, then makes a new profile under
-  the old one. A profile clone whose repo moved to another profile name
-  follows it, and a clone whose repo was renamed to any other name stops
-  setup with the steps to fix it.
+  repo. It makes a new profile under the old name and says which redirect
+  that ends. A profile clone whose repo GitHub now redirects stops setup
+  before any write, with the command that fixes the clone.
 - With `base.profileOwner=own`, setup skips a profile repo in the team org.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
