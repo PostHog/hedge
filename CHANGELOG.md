@@ -7,9 +7,9 @@
 - `hedge mode set <mode> --repo <scope>` records the user's answer to
   "Which mode should repository <scope> run in?" as a repository grant.
   The scope is `owner/name`, `owner/*` or `*`, and the command reads it
-  from the question, so an answer never reaches a wider scope. The card
-  says that mode full merges every pull request in the scope on its own,
-  so a Full answer is the user's merge approval there.
+  from the question, so an answer never reaches a wider scope. A Full
+  grant for a repository is no approval for a pull request that its
+  repository wants the user to approve: that one still gets a merge card.
 - A thread without a grant of its own or from a thread that started it
   takes the most specific repository grant, the newest one of that scope,
   before the settings. `hedge mode show` names the repository it read.

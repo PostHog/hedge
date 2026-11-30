@@ -325,7 +325,11 @@ describe("hedge mode", () => {
       card("mode full", "Which mode should repository `example/***` run in?", "stars"),
       card("mode full", "**Which mode should repository example/*** run in?**", "bold-stars"),
       card("mode full", "**Which mode should repository own/docs run in? Full merges alone.**", "bold-all"),
+      card("mode full", "“**Which mode should repository own/site run in?**”", "quoted-bold"),
+      card("mode full", "Which mode should repository ***** run in?", "five-stars"),
     ], threads, printed));
+    expect(await setRepo("full", "quoted-bold", "own/site")).toBe(0);
+    await expect(setRepo("full", "five-stars", "*")).rejects.toThrow('does not start with "Which mode should repository * run in?"');
     expect(await setRepo("full", "bold-question", "own/tools")).toBe(0);
     expect(await setRepo("full", "bold-all", "own/docs")).toBe(0);
     expect(await setRepo("full", "bold-scope", "own/*")).toBe(0);
