@@ -478,10 +478,11 @@ Every command in this step runs on the hub over SSH. Wait until
 
    When it passes, the hub is signed in: go on with item 2. Otherwise check
    that the hub has `coder` and reaches Coder over HTTPS, before you make a
-   token. `--proto =https` makes `curl` refuse any other protocol:
+   token. `--proto =https` makes `curl` refuse any other protocol, and only
+   a `200` answer counts, so a redirect to a sign-in page does not:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; curl -fsS --proto =https -m 10 -o /dev/null <coder address>/healthz && echo reachable'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; [ "$(curl -sS --proto =https -m 10 -o /dev/null -w "%{http_code}" <coder address>/healthz)" = 200 ] && echo reachable'
    ```
 
    When the hub prints `The hub has no coder command.`, stop, and tell the

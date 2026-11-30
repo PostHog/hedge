@@ -328,22 +328,24 @@ describe("the agent setup guide", () => {
 
     const probe = remotePart(blockWith(step7, "ssh coder.<hub> '", "/healthz"));
     let requests = 0;
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { requests += 1; return new Response("ok"); } });
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => { requests += 1; return new URL(request.url).pathname.startsWith("/proxy") ? new Response(null, { status: 302, headers: { location: "/login" } }) : new Response("ok"); } });
+    const hermetic = (command: string) => command.replace("/opt/homebrew/bin:/usr/local/bin:", "");
     const withCoder = fakeTools({ coder: "exit 0" });
     try {
       const local = `http://127.0.0.1:${server.port}`;
       const plain = await runShell(probe.replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
       const unguarded = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
-      const withoutCoder = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
-      expect([plain.code === 0, plain.stdout, unguarded.stdout, requests]).toEqual([false, "", "reachable\n", 1]);
-      expect([withoutCoder.code, withoutCoder.stdout, withoutCoder.stderr, requests]).toEqual([1, "", "The hub has no coder command.\n", 1]);
+      const redirected = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", `${local}/proxy`), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
+      const withoutCoder = await runShell(hermetic(probe).replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
+      expect([plain.code === 0, plain.stdout, unguarded.stdout, redirected.code === 0, redirected.stdout, requests]).toEqual([false, "", "reachable\n", false, "", 2]);
+      expect([withoutCoder.code, withoutCoder.stdout, withoutCoder.stderr, requests]).toEqual([1, "", "The hub has no coder command.\n", 2]);
     } finally {
       server.stop(true);
     }
 
     const home = temp.make("hub-");
     const tools = fakeTools({ curl: "exit 1" });
-    const noCoder = await runShell(remotePart(tokenLogin).replaceAll("<coder address>", "https://coder.example.com"), { PATH: `${tools}:/usr/bin:/bin`, HOME: home }, ["fixture", "session", "token"].join("-"));
+    const noCoder = await runShell(remotePart(tokenLogin).replace("/opt/homebrew/bin:/usr/local/bin:", "").replaceAll("<coder address>", "https://coder.example.com"), { PATH: `${tools}:/usr/bin:/bin`, HOME: home }, ["fixture", "session", "token"].join("-"));
     expect([noCoder.code, noCoder.stderr]).toEqual([1, "The hub has no coder command.\n"]);
     expect(existsSync(join(home, ".local/bin/coder"))).toBe(false);
 
