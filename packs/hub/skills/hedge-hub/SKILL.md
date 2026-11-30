@@ -138,7 +138,7 @@ the person's own subscriptions, never for someone else's.
   priority 0 for routing new sessions. A session already bound to an exempt
   subscription can still incur extra usage. `hedge cli-proxy usage` on the hub
   prints each subscription's windows, resets, and priority, and changes
-  nothing; it is the read-only view to give a person who asks about their
+  nothing on the proxy; it is the read-only view to give a person who asks about their
   usage. `hedge cli-proxy-balance --dry-run` prints the same. Unreadable usage does not fail the run. Its log lines name a
   subscription by provider and short id, such as `Claude subscription
   aaaabbbb`, never by its file name, which holds the account's email. The

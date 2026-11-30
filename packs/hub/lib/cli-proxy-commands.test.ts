@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { hedgeMachine, runHedge } from "../../orchestration/lib/testing.ts";
@@ -93,3 +93,24 @@ test("through hedge, cli-proxy-balance posts quota history to the ledger only wh
     expect([panel, proxy.calls().includes("POST /v0/management/quota-ledger/samples\n")]).toEqual([panel, posted]);
   }
 });
+
+test("through hedge, cli-proxy usage on the hub prints each subscription and only reads the proxy, also while the Proxy panel workflow is on", async () => {
+  const home = await balancingDevbox();
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")), role: "hub" }));
+  mkdirSync(join(home, ".local/share/hedge-cli-proxy"), { recursive: true });
+  writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${"d2".repeat(32)}\n`);
+  const profilePath = join(home, "profile/hedge.json");
+  writeFileSync(profilePath, JSON.stringify({ ...JSON.parse(readFileSync(profilePath, "utf8")), workflows: { "own-account-balancing": true, "proxy-panel": true } }));
+  const proxy = fakeProxy(temp.make("hedge-fake-proxy-"));
+  const before = listing(join(home, ".local/share/hedge-cli-proxy"));
+  const run = await runHedge(["cli-proxy", "usage"], { HOME: home, ...proxy.env });
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  expect(run.stdout).toContain("this command changes nothing on the proxy.\n");
+  expect(run.stdout).toMatch(/Claude subscription 1: priority 1, 7d 20% resets in \d+d \d+h, 5h unknown\n/);
+  expect(proxy.calls().split("\n").filter(Boolean).every((line) => line.startsWith("GET ") || line === "POST /v0/management/api-call")).toBe(true);
+  expect(listing(join(home, ".local/share/hedge-cli-proxy"))).toEqual(before);
+});
+
+function listing(dir: string) {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort().map((name) => [name, statSync(join(dir, name)).isFile() ? readFileSync(join(dir, name), "utf8") : ""]);
+}
