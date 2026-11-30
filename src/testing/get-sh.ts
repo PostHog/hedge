@@ -9,7 +9,7 @@ export const onLinuxHost = test.if(process.platform === "linux");
 const systemTools = ["sh", "env", "id", "cat", "mkdir", "mktemp", "rm", "chmod", "dirname", "sed", "grep", "head", "install", "tar", "gzip", "git", "bun", "sha256sum", "tr", "tail", "ls", "cp", "find", "mv", "ln", "basename", "sleep", "python3", "date", "sort", "ps"];
 
 type SandboxOptions = { without?: string[]; t3Failures?: number; releasesFeed?: string };
-export type Sandbox = { root: string; bin: string; home: string; log: string; stub: (name: string, body: string) => void; failDownloads: (pattern: string, times: number) => void; stallDownloads: (pattern: string, times: number) => void };
+export type Sandbox = { root: string; bin: string; home: string; log: string; stub: (name: string, body: string) => void; failDownloads: (pattern: string, times: number) => void; stallDownloads: (pattern: string, times: number) => void; serve: (url: string, file: string) => void };
 
 const t3Feed = ["mobile-android-build%2F2.3.0%2Fabc", "v0.1.9-nightly.20990102.7", "v0.1.9-nightly.20990101.3"]
   .map((tag) => `<entry><link rel="alternate" type="text/html" href="https://github.com/pingdotgg/t3code/releases/tag/${tag}"/></entry>`)
@@ -73,6 +73,9 @@ export function getShHarness() {
     let rules = 0;
     const failDownloads = (pattern: string, times: number) => writeFileSync(join(failures, String(rules++)), `fail ${pattern} ${times}\n`);
     const stallDownloads = (pattern: string, times: number) => writeFileSync(join(failures, String(rules++)), `stall ${pattern} ${times}\n`);
+    const served = join(root, "served");
+    mkdirSync(served);
+    const serve = (url: string, file: string) => writeFileSync(join(served, url.replace(/[^A-Za-z0-9.]/g, "_")), `${url} ${file}\n`);
     stub("curl", `
 out=; url=; effective=; connect=0; floor=0; window=0
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; -w) effective=1; shift ;; --connect-timeout) connect=$2; shift ;; --speed-limit) floor=$2; shift ;; --speed-time) window=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
@@ -88,6 +91,11 @@ for rule in "${failures}"/*; do
     echo "curl: (28) Operation too slow." >&2; exit 28
   fi ;; esac
 done
+for rule in "${served}"/*; do
+  [ -f "$rule" ] || continue
+  read -r from file < "$rule"
+  [ "$url" != "$from" ] || { cp "$file" "$out"; exit 0; }
+done
 case "$url" in
   https://github.com/pingdotgg/t3code/releases.atom) cat "${feed}" ;;
   https://github.com/pingdotgg/t3code/releases/download/*/SHA256SUMS) echo sums > "$out" ;;
@@ -99,7 +107,7 @@ case "$url" in
   *) echo "unexpected url $url" >&2; exit 22 ;;
 esac`);
     symlinkSync(Bun.which("cut") ?? "/usr/bin/cut", join(bin, "cut"));
-    return { root, bin, home, log, stub, failDownloads, stallDownloads };
+    return { root, bin, home, log, stub, failDownloads, stallDownloads, serve };
   }
 
   function profile() {
