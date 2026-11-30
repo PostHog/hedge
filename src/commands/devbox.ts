@@ -27,8 +27,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   if (action === "remove") return await removeDevbox(host, context), 0;
   refuseUnusableDevbox(host);
   const box = overSsh(context.machine, host);
-  const profileUrl = machineFile.profileDir ? (await profileForBox(context.machine, machineFile.profileDir)).url : undefined;
-  await preflight(box, host, { rerun: `hedge devbox add ${host}`, ...(profileUrl ? { profileUrl } : {}) });
+  await preflight(box, host, { rerun: `hedge devbox add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
   await nameBox(box, host);
   const remember = () => saveMachine(context.home, machineFile);
   if (!machineFile.devboxes?.includes(host)) {

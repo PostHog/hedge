@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
+import { neededTools } from "./preflight.ts";
 import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
 
 isolateGit();
@@ -109,8 +110,14 @@ describe("hedge devbox add checks the machine before it registers it", () => {
 
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""], fakeMachine(home, {}, { target: { system: "Darwin" } }), undefined, 0, "darwin");
 
+    expect(result.code).toBe(1);
     expect(result.output).toContain("node-2 runs macOS. Adding a Mac is not built yet.");
     expect(machineFile(home).devboxes ?? []).not.toContain("node-2");
     expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(false);
   });
+});
+
+test("the preflight checks the same tools get.sh needs to install", () => {
+  const getSh = readFileSync(join(engineRoot, "get.sh"), "utf8");
+  expect(getSh).toContain(`for tool in ${neededTools.join(" ")}; do has "$tool" || fail "install $tool first."; done`);
 });

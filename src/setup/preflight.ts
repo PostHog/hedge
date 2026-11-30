@@ -16,31 +16,34 @@ export const preflightScript = [
   `printf 'systemd=%s\\n' "$(systemctl is-system-running 2>/dev/null)";`,
   `${userBus} systemctl --user show-environment >/dev/null 2>&1 && echo manager=yes;`,
   `printf 'linger=%s\\n' "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)";`,
-  `sudo -n true >/dev/null 2>&1 && echo sudo=yes;`,
+  `[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || { sudo -n true >/dev/null 2>&1 && echo sudo=yes; };`,
   `[ ! -d "${boxProfile}/.git" ] || printf 'profile=%s\\n' "$(git -C "${boxProfile}" config --get remote.origin.url)";`,
   "exit 0",
 ].join(" ");
 
 type Facts = { system: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; sudo: boolean; profile?: string };
 
-export type PreflightContext = { profileUrl?: string; rerun: string };
+export type PreflightContext = { profileUrl: string; rerun: string };
 
-export async function preflight(box: Machine, host: string, context: PreflightContext): Promise<System> {
-  const facts = await factsOf(box, host);
-  const system = systemOf(host, facts.system);
-  const refusal = linuxRefusal(host, facts, context);
+export async function preflight(box: Machine, host: string, context: PreflightContext): Promise<void> {
+  const facts = factsFrom(await reach(box, host, ["sh", "-c", preflightScript]));
+  systemOf(host, facts.system);
+  const refusal = sessionRefusal(host, facts) ?? otherProfile(host, facts.profile, context.profileUrl);
   if (refusal) throw new Error(`${refusal} Then run ${context.rerun} again.`);
-  return system;
 }
 
 export async function readSystem(box: Machine, host: string): Promise<System> {
-  return systemOf(host, (await factsOf(box, host)).system);
+  return systemOf(host, (await reach(box, host, ["uname", "-s"])).trim());
 }
 
-async function factsOf(box: Machine, host: string): Promise<Facts> {
-  const read = await box.exec(["sh", "-c", preflightScript]);
+async function reach(box: Machine, host: string, command: string[]) {
+  const read = await box.exec(command);
   if (read.code !== 0) throw new Error(`Hedge could not reach ${host} over SSH: ${read.output.trim()}`);
-  const lines = read.stdout.split("\n").flatMap((line) => {
+  return read.stdout;
+}
+
+function factsFrom(stdout: string): Facts {
+  const lines = stdout.split("\n").flatMap((line) => {
     const at = line.indexOf("=");
     return at > 0 ? [[line.slice(0, at), line.slice(at + 1).trim()] as const] : [];
   });
@@ -67,19 +70,19 @@ function systemOf(host: string, system: string): System {
 
 const bootedStates = ["running", "degraded", "starting", "initializing", "maintenance"];
 
-function linuxRefusal(host: string, facts: Facts, context: PreflightContext): string | undefined {
+function sessionRefusal(host: string, facts: Facts): string | undefined {
   const user = facts.user || "your user";
   if (facts.uid === "0") return `Hedge logs in to ${host} as root, and Hedge runs as a person's own user. Give ${host} an SSH name that logs in as your user.`;
   if (facts.missing.length) return `${host} has no ${and(facts.missing)}, which Hedge needs to install. Install ${facts.missing.length === 1 ? "it" : "them"} on ${host}.`;
   if (!bootedStates.includes(facts.systemd ?? "")) return `${host} does not run systemd, which T3 Code needs to run as a service there.`;
-  if (facts.manager && facts.linger === "yes") return otherProfile(host, facts.profile, context.profileUrl);
+  if (facts.manager && facts.linger === "yes") return undefined;
   if (facts.linger === "yes") return `systemd's user manager for ${user} on ${host} does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on ${host}.`;
   if (!facts.sudo) return `Lingering is off for ${user} on ${host}, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on ${host}: sudo loginctl enable-linger ${user}.`;
-  return otherProfile(host, facts.profile, context.profileUrl);
+  return undefined;
 }
 
-function otherProfile(host: string, theirs: string | undefined, ours: string | undefined) {
-  if (!theirs || !ours || sameRepo(theirs, ours)) return undefined;
+function otherProfile(host: string, theirs: string | undefined, ours: string) {
+  if (!theirs || sameRepo(theirs, ours)) return undefined;
   return `${host} already applies another profile, ${repoName(theirs)}, and Hedge does not replace it. Move ~/.local/share/hedge/profile on ${host} aside to add it to this Hedge.`;
 }
 

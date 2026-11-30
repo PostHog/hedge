@@ -177,7 +177,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     flag: flags.devbox,
     nonInteractive: flags.nonInteractive,
     async answer(host) {
-      if (host) await preflight(overSsh(box, host), host, { rerun: "hedge setup", ...(machine.profileDir ? { profileUrl: (await profileForBox(box, machine.profileDir)).url } : {}) });
+      if (host) await preflight(overSsh(box, host), host, { rerun: "hedge setup", profileUrl: (await profileForBox(box, machine.profileDir)).url });
       machine.devboxes = host ? [host] : [];
       await remember();
     },

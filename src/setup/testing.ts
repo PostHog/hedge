@@ -38,6 +38,9 @@ export const deadEnvironmentToken: ClaudeSignedIn = { authMethod: "oauth_token",
 
 const scopes = "  - Token scopes: 'admin:public_key', 'admin:ssh_signing_key', 'read:org', 'repo', 'workflow'";
 
+/** The git config that sends github.com URLs to the bare repos under a test home. */
+export const githubRewrite = (home: string) => `url.${join(home, "github-remotes")}/.insteadOf=https://github.com/`;
+
 /** The bare repo that stands in for github.com/<repo> under a test home. */
 export const githubRepo = (home: string, repo: string) => join(home, "github-remotes", `${repo}.git`);
 
@@ -54,13 +57,12 @@ export const ownedRepos = (home: string, owner: string) => {
 
 /** Git with github.com rewritten to the bare repos; a clone keeps the rewrite, so later pushes from any code reach them too. */
 async function realGit(home: string, args: string[], cwd?: string): Promise<ExecResult> {
-  const remotes = `${join(home, "github-remotes")}/`;
   const run = async (command: string[]) => {
     const child = Bun.spawn(command, { cwd, env: gitEnv, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { code, output: `${stdout}${stderr}`, stdout };
   };
-  const rewrite = `url.${remotes}.insteadOf=https://github.com/`;
+  const rewrite = githubRewrite(home);
   return run(["git", "-c", rewrite, ...(args[0] === "clone" ? ["clone", "--config", rewrite, ...args.slice(1)] : args)]);
 }
 
@@ -365,7 +367,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
   const box = async (line: string, input: string | undefined, host: string): Promise<ExecResult> => {
     const hub = await onTheHub(line, host);
     if (hub) return hub;
-    if (line === preflightLine) return forReal(line, host, input, undefined, { PATH: targetBin(home, host, options.target ?? {}) }, "/bin/sh");
+    if (line === preflightLine || line === "uname -s") return forReal(line, host, input, undefined, { PATH: targetBin(home, host, options.target ?? {}) }, "/bin/sh");
     if (["coder whoami", "coder whoami -o json", "coder config-ssh --yes"].includes(line)) {
       const signedIn = boxCoderSession(host);
       if (!signedIn) return result(false, "You are not logged in");
@@ -705,7 +707,7 @@ function nodeBin(home: string, host: string) {
   const git = Bun.which("git")!;
   write(join(bin, "sudo"), `[ "$1" != -n ] || shift\ncase "$*" in *guards/earlyoom.sh) touch "$state/earlyoom"; exit 0 ;; esac\nSUDO_USER=$(id -un) exec "$@"`);
   write(join(bin, "git"), `[ "$1 $3 $4" = "-C rev-parse HEAD" ] && [ "$2" = "${engine}" ] && { cat "$state/engine-commit" 2>/dev/null; exit; }\nexec ${git} "$@"`);
-  const rewrite = `url.${join(home, "github-remotes")}/.insteadOf=https://github.com/`;
+  const rewrite = githubRewrite(home);
   write(join(bin, "gh"), `[ "$1 $2" = "repo clone" ] && exec ${git} -c ${quote(rewrite)} clone --config ${quote(rewrite)} -q "$3" "$4"`);
   write(join(bin, "ssh"), `echo "ssh: connect to host $1: Connection refused" >&2\nexit 255`);
   write(join(bin, "curl"), `out=; for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\ncp "${join(engine, "get.sh")}" "$out"`);

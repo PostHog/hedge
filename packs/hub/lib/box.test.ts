@@ -349,15 +349,15 @@ describe("hedge box grants, while Boxes is off", () => {
     };
     const reached: string[] = [];
     const { machine, lines } = fakeMachine(home, {
-      self: "my-hub", isHub: true, devboxes: fields.devboxes ?? ["coder.devbox-1", "coder.devbox-2"],
+      self: "coder.my-hub", isHub: true, devboxes: fields.devboxes ?? ["coder.devbox-1", "coder.devbox-2"],
       onPeer: async (alias, command) => (reached.push(alias), { ...ok, code: alias === fields.failWriteOn && command.startsWith("umask") ? 255 : 0, stdout: command.startsWith("cut ") ? `${alias === "coder.devbox-1" ? "k1" : "k2"}\n` : "" }),
     });
-    const deps: BoxDeps = { machine: boxesOff, coder: boxesOff, tokens: () => ({ here: machine, hub: "hub", coder }), print: (line) => lines.push(line), readStdin: async () => "", hooks: {} };
+    const deps: BoxDeps = { machine: boxesOff, coder: boxesOff, tokens: () => ({ here: machine, hub: "coder.hub", coder }), print: (line) => lines.push(line), readStdin: async () => "", hooks: {} };
     return { deps, created, lines, reached };
   }
 
   test("grants no token to the hub, under its alias or its own name, nor to a box, when the profile lists them as devboxes", async () => {
-    const { deps, created, lines, reached } = grantsOn({ devboxes: ["coder.devbox-1", "hub", "my-hub", "box-lane", "coder.devbox-2"] });
+    const { deps, created, lines, reached } = grantsOn({ devboxes: ["coder.devbox-1", "coder.hub", "coder.my-hub", "box-lane", "coder.devbox-2"] });
     expect(await boxCommand(["grants"], deps)).toBe(0);
     expect(lines.filter((line) => line.includes(" grant "))).toEqual([expect.stringMatching(/ grant coder.devbox-1$/), expect.stringMatching(/ grant coder.devbox-2$/)]);
     expect([...new Set(reached)]).toEqual(["coder.devbox-1", "coder.devbox-2"]);
@@ -402,9 +402,9 @@ describe("hedge box grants, while Boxes is off", () => {
 
 async function grantsFromProfile(devboxes: string[]) {
   const home = temp.make("hedge-hub-");
-  writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub", name: "my-hub" }) });
+  writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub", name: "coder.my-hub" }) });
   const profile = temp.make("hedge-profile-");
-  writeHome(profile, { "hedge.json": JSON.stringify({ schema: 1, packs: ["hub"], workflows: { "devbox-tokens": true }, hub: "hub", devboxes }) });
+  writeHome(profile, { "hedge.json": JSON.stringify({ schema: 1, packs: ["hub"], workflows: { "devbox-tokens": true }, hub: "coder.hub", devboxes }) });
   const bin = temp.make("hedge-bin-");
   const peers = temp.make("hedge-peers-");
   writeHome(bin, {
@@ -413,13 +413,13 @@ async function grantsFromProfile(devboxes: string[]) {
   });
   for (const name of ["coder", "ssh"]) chmodSync(join(bin, name), 0o755);
   const { CODER_SESSION_TOKEN: _token, CODER_URL: _url, ...outer } = Bun.env;
-  const env = { ...outer, HOME: home, PATH: `${bin}:${Bun.env.PATH}`, HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hub", "hub.coderUrl": "https://coder.example.com" }) };
+  const env = { ...outer, HOME: home, PATH: `${bin}:${Bun.env.PATH}`, HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "coder.hub", "hub.coderUrl": "https://coder.example.com" }) };
   const ran = await spawnAsync(["bun", join(import.meta.dir, "../commands/box.ts"), "grants"], { env });
   return { home, peers, ran };
 }
 
 test("hedge box grants runs on a hub with Boxes off and only the Coder address set, and grants each devbox but the hub and boxes", async () => {
-  const { home, peers, ran } = await grantsFromProfile(["coder.devbox-1", "hub", "my-hub", "box-lane"]);
+  const { home, peers, ran } = await grantsFromProfile(["coder.devbox-1", "coder.hub", "coder.my-hub", "box-lane"]);
   expect([ran.exitCode, `${ran.stdout}${ran.stderr}`]).toEqual([0, expect.not.stringContaining("Boxes is off")]);
   expect(readdirSync(peers)).toEqual(["coder.devbox-1"]);
   expect(readFileSync(join(peers, "coder.devbox-1/.config/hedge/coder-session"), "utf8")).toBe("new-secret\n");
