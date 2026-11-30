@@ -13,7 +13,7 @@ import { anchorHeading } from "./finding-anchors.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import type { ReadBudget, TriageMark } from "./proof-triage.ts";
-import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
+import { endTableNote, gradeOf, shellQuoted, type Autonomy, type ReviewAutonomy } from "./proof-autonomy.ts";
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
 const sha = /^[0-9a-f]{40}$/;
@@ -204,17 +204,17 @@ const fixesUnread = ({ ceiling }: ReviewLimits, latest: string): Stop => ({ lead
 
 const decideAlone = (stop: Stop) => `${stop.lead} Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision, and ${endTableNote}. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
 const addTier = (stop: Stop) => `${stop.lead} hedge reads no Tier line in the merge-risk callout of the PR body, so the read is not yours to decide yet. Add the callout with its Tier line, then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
+const unreadBody = (stop: Stop) => `${stop.lead} hedge cannot read the PR body from GitHub, so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR. When no read is worth it: ${stop.next}`;
 const askUser = (identity: ProofIdentity, stop: Stop) => `${stop.lead} Ask the user with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop.lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${stop.next}`;
 
 type Permitted = { pastBudget?: true };
-
-export type ReviewAutonomy = Autonomy | "ungraded";
 
 function permitReview(identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, autonomy: (() => ReviewAutonomy) | undefined): Permitted {
   if (!stop) return {};
   if (decision?.mark === "👤") return { pastBudget: true };
   const decides = autonomy?.();
   if (decides === "ungraded") throw new Error(addTier(stop));
+  if (decides === "unread") throw new Error(unreadBody(stop));
   if (decides !== "end") throw new Error(askUser(identity, stop));
   if (!decision) throw new Error(decideAlone(stop));
   return { pastBudget: true };

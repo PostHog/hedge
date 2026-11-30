@@ -2,10 +2,10 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, startGateRun, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type ReviewAutonomy, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, startGateRun, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf } from "./decision-cli.ts";
 import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
-import { autonomyOf, decidesAll, gradeOf, type Grade } from "./proof-autonomy.ts";
+import { autonomyOf, decidesAll, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
 import { configuredMode } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, runIn } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
@@ -78,7 +78,8 @@ process and lock file; wait for it to end, then run the command again, or, on a 
 which waits for it. A round is taken over when its command is gone, when its process id now names a process that
 started later, or when its lock file stays empty for a minute. A new review reads the reviews, weighs the budget with
 its git and GitHub reads, and reserves its round under one hold of the lock of the PR's reviews directory, which is
-taken over by the same rule.
+taken over by the same rule. A round past the first runs the same checks once before its sanity pass, outside the
+lock, so a round that would be refused stops with its own reason first.
 The setting pull-requests.reviewCeiling sets where the loop stops: the panel rounds and the final reads of the review phase count together, and the
 final reads of the babysit phase count apart. Only a review that leads to fixes counts: a finished review
 counts when the gate asks for an answer to one of its findings, so one with only minor and nit findings spends nothing,
@@ -1128,7 +1129,8 @@ function roundOption(options: Map<string, string>) {
 }
 
 async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ autonomy: () => ReviewAutonomy; limits: { ceiling: number }; decision?: Decision }> {
-  const autonomy = (): ReviewAutonomy => autonomyOf(context.env, () => gradeAt(head, context), "review", undefined, head.repository) === "end" ? "end" : decidesAll(context.env, head.repository) ? "ungraded" : "ask";
+  let decides: ReviewAutonomy | undefined;
+  const autonomy = () => decides ??= reviewAutonomy(context.env, () => pullOf(head, context.run)?.body, head.repository);
   const rest = { autonomy, limits: { ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");

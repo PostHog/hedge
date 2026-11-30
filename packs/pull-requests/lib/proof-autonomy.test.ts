@@ -32,7 +32,7 @@ for (const mode of ["auto", "full"]) test(`in mode ${mode}, each read past the c
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "One more.", "--council", "9, 9, 9: run it")).rejects.toThrow("Unknown option --council");
 });
 
-for (const mode of ["auto", "full"]) test(`in mode ${mode}, a PR with no Tier line at the ceiling is told to add one, and the user is not asked`, async () => {
+async function ungradedAtCeiling(mode: string) {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": mode });
   pr.pullRequestState({ body: "## Problem\n\nThe greeting drops the name.\n" });
@@ -43,13 +43,30 @@ for (const mode of ["auto", "full"]) test(`in mode ${mode}, a PR with no Tier li
   await pr.hedge("review-start", "--scope", "fixes", "--base", first);
   await finishRound(pr, "2");
   await pr.commit("feature.txt", "fix 3\n");
+  return { pr, second };
+}
+
+for (const mode of ["auto", "full"]) test(`in mode ${mode}, a PR with no Tier line at the ceiling is told to add one, and the user is not asked`, async () => {
+  const { pr, second } = await ungradedAtCeiling(mode);
 
   const refused = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);
   expect(refused).toContain("The review budget of 2 reviews is spent. hedge reads no Tier line in the merge-risk callout of the PR body, so the read is not yours to decide yet. Add the callout with its Tier line, then run this command again with --agent '<your reason>'. Ask the user nothing about it.");
   expect(refused).not.toContain("question tool");
   expect(refused).not.toContain("--override");
+  const finalRead = await pr.hedge("review-start", "--scope", "final", "--base", second).then(() => "", (error: Error) => error.message);
+  expect(finalRead).toContain("hedge reads no Tier line in the merge-risk callout of the PR body");
+  expect(finalRead).not.toContain("question tool");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.")).code).toBe(0);
+});
+
+test("in mode full, a PR whose body GitHub does not return at the ceiling is told to run again, not to add a Tier line", async () => {
+  const { pr, second } = await ungradedAtCeiling("full");
+  pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)" });
+
+  const unread = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);
+  expect(unread).toContain("The review budget of 2 reviews is spent. hedge cannot read the PR body from GitHub, so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR.");
+  expect(unread).not.toContain("Tier line");
 });
 
 test("on end, a gap prints the agent's own decision, and the ledger takes it", async () => {

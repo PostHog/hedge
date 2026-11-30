@@ -13,6 +13,16 @@ export const gradeOf = (body: string | undefined): Grade =>
 
 export const decidesAll = (env: Env, repository?: string) => decidesAlone(env, repository);
 
+export type ReviewAutonomy = Autonomy | "ungraded" | "unread";
+
+export function reviewAutonomy(env: Env, bodyAt: () => string | undefined, repository?: string): ReviewAutonomy {
+  if (!decidesAll(env, repository)) return "ask";
+  const body = bodyAt();
+  if (body === undefined) return "unread";
+  const refusal = agentRefusal(gradeOf(body).tier, "review", [], true);
+  return refusal === "ungraded" ? "ungraded" : refusal ? "ask" : "end";
+}
+
 export function autonomyOf(env: Env, gradeAt: () => Grade, decisionClass: AskClass, kinds?: string[], repository?: string): Autonomy {
   if (!decidesAll(env, repository)) return "ask";
   return agentRefusal(gradeAt().tier, decisionClass, kinds, true) ? "ask" : "end";
