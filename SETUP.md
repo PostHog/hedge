@@ -792,8 +792,9 @@ creates no node ends at step 8 (see step 1).
    node applies, so the hub's tunnels, disk watch, and credentials include
    it. It prints two lines that start with `✓ The hub` when both worked.
    When it says the hub did not answer, run `hedge update` on the hub. When
-   it says the hub has not linked the node yet, run
-   `hedge peers link coder.<node>` on the hub.
+   it says the hub has not linked the node yet, run the command it prints.
+   It names the node by the host the add was given, such as `coder.<node>`
+   or a plain machine's SSH host.
 
    When the node applied the profile and `hedge doctor` there finds
    nothing but steps for the person, such as the Git allowlist, earlyoom
@@ -844,12 +845,20 @@ as the MCP gateway and the proxy, for credentials the hub serves, and for
 commands that run on the hub. The add does not set that host up on a plain
 machine. Give the machine an SSH host named `coder.<hub>` in its own
 `~/.ssh/config` that reaches the hub in batch mode, for example with
-`coder login` and `coder config-ssh` there. Check it before the add; it
-prints nothing and exits 0 when it works:
+`coder login` and `coder config-ssh` there. Check it before the add. The
+check asks the hub to open a forward to a closed port, as Hedge's forwards
+do, so it always exits 255; read what it prints:
 
 ```sh
-ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> ssh -o BatchMode=yes coder.<hub> true'
+ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> "ssh -o BatchMode=yes -W 127.0.0.1:1 coder.<hub> </dev/null"'
 ```
+
+When it prints `connect failed`, the machine reached the hub and the hub
+tried the forward: the route works. When it prints
+`administratively prohibited`, the hub refuses forwards: allow TCP
+forwarding for the person's user in the hub's SSH server. Any other line,
+such as `Permission denied` or `Could not resolve hostname`, means the
+machine does not reach the hub yet: fix its SSH host for the hub.
 
 Then run item 3 with that host:
 
@@ -912,7 +921,18 @@ ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/
 workspace. For a plain Linux machine, give the Mac the same SSH host as the
 hub has for it in step 9. When the Mac cannot reach the machine itself, add
 `ProxyJump coder.<hub>` to that SSH host on the Mac, with the `HostName` the
-hub uses. On an engine from before `hedge machine`, run
+hub uses. ssh takes the first `ProxyJump` or `ProxyCommand` it reads for a
+host, so put that host's block above any block that sets `ProxyCommand` for
+it. The jump only routes the connection: the machine must accept the Mac's
+own key for the person's user. Check it from the Mac; it prints nothing and
+exits 0 when it works:
+
+```sh
+ssh -o BatchMode=yes <ssh host> true
+```
+
+Once the Mac reaches the machine directly, remove the `ProxyJump` line. On
+an engine from before `hedge machine`, run
 `hedge devbox address` instead.
 
 It asks the T3 Code server that runs on that box, so it finds the address

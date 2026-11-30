@@ -27,8 +27,8 @@ function machine(saved: MachineFile, extra: Record<string, string> = {}) {
   }
   const home = temp.make("home-");
   const profile = temp.make("profile-");
-  const writeProfile = (fields: { packs?: string[]; workflows?: Record<string, boolean>; devboxes?: string[] } = {}) =>
-    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: fields.packs ?? ["served", ...Object.keys(extra)], plan: "claude", settings: {}, workflows: fields.workflows ?? {}, hub: "hub-1", devboxes: fields.devboxes ?? ["node-2"] }));
+  const writeProfile = (fields: { packs?: string[]; workflows?: Record<string, boolean>; devboxes?: string[]; hub?: string } = {}) =>
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: fields.packs ?? ["served", ...Object.keys(extra)], plan: "claude", settings: {}, workflows: fields.workflows ?? {}, hub: fields.hub ?? "hub-1", devboxes: fields.devboxes ?? ["node-2"] }));
   writeProfile();
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...saved, profileDir: profile }));
@@ -76,6 +76,13 @@ test("a plain Linux node outside Coder also dials the hub under the profile's hu
   const hedge = machine({ schema: 1, role: "devbox", name: "node-2" });
   expect((await hedge.apply()).code).toBe(0);
   expect(hedge.forward()).toMatchObject({ to: "hub-1", batch: true });
+});
+
+test("a plain Linux node dials a hub that the profile names by its coder. alias under that alias", async () => {
+  const hedge = machine({ schema: 1, role: "devbox", name: "node-2" });
+  hedge.writeProfile({ hub: "coder.hub-1" });
+  expect((await hedge.apply()).code).toBe(0);
+  expect(hedge.forward()).toMatchObject({ to: "coder.hub-1", batch: true });
 });
 
 test("a node's apply starts one forward to the hub with the catalog's ports", async () => {

@@ -684,7 +684,9 @@ describe("the agent setup guide", () => {
   test("the guide has the person give a plain Linux machine its SSH host for the hub and check it before the add", () => {
     expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`.");
     const code = codeIn(hubStep());
-    const check = code.indexOf("ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> ssh -o BatchMode=yes coder.<hub> true'\n");
+    const check = code.indexOf(`ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> "ssh -o BatchMode=yes -W 127.0.0.1:1 coder.<hub> </dev/null"'\n`);
+    expect(words(hubStep())).toContain("When it prints `connect failed`, the machine reached the hub and the hub tried the forward: the route works.");
+    expect(words(hubStep())).toContain("When it prints `administratively prohibited`, the hub refuses forwards: allow TCP forwarding for the person's user in the hub's SSH server.");
     const add = code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
     expect([check >= 0, check < add]).toEqual([true, true]);
   });
@@ -692,6 +694,11 @@ describe("the agent setup guide", () => {
   test("the guide promises no change only for the first check, and pairs a machine the Mac cannot reach through the hub", () => {
     expect(words(hubStep())).toContain("It checks the machine over SSH before it installs anything, and again right before it registers the machine. When the first check fails, it stops, changes nothing, and says what to fix. When the later check fails, it registers nothing.");
     expect(words(step(10))).toContain("When the Mac cannot reach the machine itself, add `ProxyJump coder.<hub>` to that SSH host on the Mac, with the `HostName` the hub uses.");
+    expect(words(step(10))).toContain("ssh takes the first `ProxyJump` or `ProxyCommand` it reads for a host, so put that host's block above any block that sets `ProxyCommand` for it.");
+    expect(words(step(10))).toContain("The jump only routes the connection: the machine must accept the Mac's own key for the person's user.");
+    expect(codeIn(step(10))).toContain("ssh -o BatchMode=yes <ssh host> true\n");
+    expect(words(step(10))).toContain("Once the Mac reaches the machine directly, remove the `ProxyJump` line.");
+    expect(words(hubStep())).toContain("When it says the hub has not linked the node yet, run the command it prints. It names the node by the host the add was given, such as `coder.<node>` or a plain machine's SSH host.");
   });
 
   test("fetches only files that are in the repo", () => {

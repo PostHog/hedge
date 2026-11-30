@@ -47,6 +47,13 @@ test("hedge machine names itself in its usage, and a failed add says to run hedg
   expect(io.output()).toContain("Fix what it says above, then run hedge machine add node-2 again.");
 });
 
+test("hedge devbox names hedge devbox in its usage, also for --help", async () => {
+  const { io, hedge } = await hubHome();
+  expect(await hedge(["devbox", "drop", "node-2"])).toBe(2);
+  expect(await hedge(["devbox", "--help"])).toBe(2);
+  expect(io.output().split("\n").filter((line) => line.includes("usage:"))).toEqual(Array(2).fill("hedge devbox: usage: hedge devbox, hedge devbox add <ssh host>, hedge devbox remove <ssh host>, or hedge devbox address"));
+});
+
 test("hedge devbox add and hedge devbox remove keep working as the same commands", async () => {
   const { home, io, hedge } = await hubHome();
   expect(await hedge(["devbox", "add", "node-2"])).toBe(0);

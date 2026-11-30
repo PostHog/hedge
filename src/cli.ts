@@ -224,7 +224,7 @@ async function devbox(command: string, args: string[], options: CliOptions) {
   if (asksAddress(args)) return await printAddress({ terminal, machine });
   const { plan } = await loadPlan(options, undefined, { fetch: false });
   try {
-    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan });
+    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     options.print(`hedge ${command}: ${error.message}`);

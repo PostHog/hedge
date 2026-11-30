@@ -9,9 +9,9 @@ import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
-export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan };
+export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string };
 
-const usage = "usage: hedge machine, hedge machine add <ssh host>, hedge machine remove <ssh host>, or hedge machine address";
+const usage = (typed: string) => `usage: hedge ${typed}, hedge ${typed} add <ssh host>, hedge ${typed} remove <ssh host>, or hedge ${typed} address`;
 
 /** Lists the devboxes, or makes an SSH host a devbox with the same steps setup runs. */
 export async function devboxCommand(args: string[], context: DevboxCommandContext): Promise<number> {
@@ -24,7 +24,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     return 0;
   }
   const [action, host, ...rest] = args;
-  if ((action !== "add" && action !== "remove") || !host || rest.length || !validHost(host)) throw new FlagError(usage);
+  if ((action !== "add" && action !== "remove") || !host || rest.length || !validHost(host)) throw new FlagError(usage(context.typed ?? "machine"));
   if (action === "remove") return await removeDevbox(host, context), 0;
   refuseUnusableDevbox(host);
   const box = overSsh(context.machine, host);
