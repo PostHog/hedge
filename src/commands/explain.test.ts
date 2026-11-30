@@ -68,7 +68,10 @@ describe("hedge explain packs", () => {
     const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
     expect(sources).toHaveLength(3);
     expect(document.querySelector('[aria-label="Your packs"]')!.textContent).toMatch(/^Orchestration.*Memory/s);
-    for (const source of sources) expect(art).toContain(source.replace(/^data:image\/png;base64,/, ""));
+    for (const source of sources) {
+      expect(source).toStartWith("data:image/png;base64,");
+      expect(art).toContain(source.slice("data:image/png;base64,".length));
+    }
   });
 
   test("the terminal text fits 50 columns, and only a terminal that shows colour gets the headline in yellow", async () => {
