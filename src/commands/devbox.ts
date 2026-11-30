@@ -3,7 +3,7 @@ import { saveMachine, validHost } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
-import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, nameBox, overSsh, printLeftForYou, profileForBox, registerId, startedId, stepHost } from "../setup/devbox.ts";
+import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, nameBox, overSsh, printLeftForYou, profileForBox, startedId, stepHost } from "../setup/devbox.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
@@ -45,16 +45,12 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   };
   let left: LeftStep[] = [];
   const steps = () => [...devboxSteps(host, { terminal, machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge devbox add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) }), hub.link];
-  const done = machineFile.setup?.done ?? [];
-  const fresh = done.includes(linkId(host)) ? done.filter((id) => !isStepOf(host, id)) : done;
-  if (!fresh.includes(startedId(host))) {
-    machineFile.setup = { ...machineFile.setup, done: [...fresh, startedId(host)] };
-    await remember();
-  }
+  machineFile.setup = { ...machineFile.setup, done: [...(machineFile.setup?.done ?? []).filter((id) => !isStepOf(host, id)), startedId(host)] };
+  await remember();
   try {
     const result = await runSteps(steps, {
       terminal,
-      done: (machineFile.setup?.done ?? []).filter((id) => id !== `devbox:${host}:coder` && id !== registerId(host)),
+      done: machineFile.setup.done,
       async save(done) {
         machineFile.setup = { ...machineFile.setup, done: done.filter((id) => !unsettled.has(id)) };
         await remember();

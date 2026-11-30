@@ -171,13 +171,14 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     };
     return codexOnly.length ? [first, later(codex)] : [first];
   };
+  const checkTarget = async (host: string) => preflight(overSsh(box, host), host, { rerun: host === flags.devbox ? `hedge setup --devbox ${host}` : "hedge setup", profileUrl: (await profileForBox(box, machine.profileDir)).url });
   const question = devboxQuestion({
     terminal,
     home: options.home,
     flag: flags.devbox,
     nonInteractive: flags.nonInteractive,
     async answer(host) {
-      if (host) await preflight(overSsh(box, host), host, { rerun: host === flags.devbox ? `hedge setup --devbox ${host}` : "hedge setup", profileUrl: (await profileForBox(box, machine.profileDir)).url });
+      if (host) await checkTarget(host);
       machine.devboxes = host ? [host] : [];
       await remember();
     },
@@ -195,7 +196,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }),
     steps: (host, plan) => {
       const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
-      return [...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir), register: hub.register }), hub.link];
+      const register: Step = { ...hub.register, run: async () => (await checkTarget(host), hub.register.run()) };
+      return [...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir), register }), hub.link];
     },
   };
   const check = () =>
