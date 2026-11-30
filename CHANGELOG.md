@@ -8,7 +8,9 @@
   yet, setup asks where the profile goes: in the org, recommended, or in
   your own account. `hedge setup --chat` and `--non-interactive` list it as
   `--set base.profileOwner=<org|own>` and create nothing until it is
-  answered. A name you type for a profile in your account now wins.
+  answered. A name you type for a profile in your account now wins. An
+  `org` answer counts only for the org it was given for: when the team's
+  profile org changes, setup asks again.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
