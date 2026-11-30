@@ -36,7 +36,7 @@ export class Names {
 
   async owner(): Promise<Recipient> {
     if (!this.recipient) {
-      const profile = (await this.slack("users.info", { user: this.ownerId })).user;
+      const profile = await this.slack("users.info", { user: this.ownerId }).then((result) => result.user, () => undefined);
       this.recipient = { id: this.ownerId, name: profile?.real_name || profile?.profile?.display_name || this.ownerId, title: profile?.profile?.title ?? "" };
     }
     return this.recipient;

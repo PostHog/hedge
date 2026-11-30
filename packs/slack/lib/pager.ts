@@ -129,7 +129,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     sending.add(keyOf(mention));
     const sent = await deps.page(args).finally(() => sending.delete(keyOf(mention)));
     record({ kind: "paged", ...about(mention), checkpoint, code: sent.code, output: sent.output });
-    deps.log(`mention pager: paged (${sent.code}) for ${mention.permalink}: ${sent.output}`);
+    deps.log(redactSecrets(`mention pager: paged (${sent.code}) for ${mention.permalink}: ${sent.output}`));
     if (sent.code !== 0) return "next";
     updateState((state) => {
       state.lastPage[mention.channel] = { at: deps.now(), ts: mention.ts };

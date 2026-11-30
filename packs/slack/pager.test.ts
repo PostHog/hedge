@@ -110,14 +110,14 @@ exit 1
 
 function fakeIncidentIo() {
   const received: Array<Record<string, unknown>> = [];
-  const failing = { next: 0 };
+  const failing = { next: 0, message: "" };
   const hooks: { firing?: () => Promise<void> } = {};
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch: async (request) => {
       const event = await request.json();
       if (event.status === "firing" && hooks.firing) await hooks.firing();
-      if (failing.next > 0) return failing.next--, Response.json({ status: "error" }, { status: 500 });
+      if (failing.next > 0) return failing.next--, Response.json({ status: "error", ...(failing.message ? { message: failing.message } : {}) }, { status: 500 });
       received.push(event);
       return Response.json({ status: "accepted" }, { status: 202 });
     },
@@ -135,8 +135,9 @@ async function pagerAt(start: number, channels: Record<string, string> = { C1: "
   const pageSecrets = secretStore(home, "incident-io");
   await pageSecrets.write("source", JSON.stringify({ url: incident.url, token: "page-token" }));
   const stateDir = join(home, ".local/state/hedge/slack");
+  const logs: string[] = [];
   const launch = () => mentionPager({
-    ownerId, settings, stateDir, home, slack: slack.api, now: () => clock.now, log: () => {}, claude: haiku.bin,
+    ownerId, settings, stateDir, home, slack: slack.api, now: () => clock.now, log: (line) => void logs.push(line), claude: haiku.bin,
     page: async (args) => {
       const output: string[] = [];
       const code = await page(args, { print: (line: string) => output.push(line), secrets: pageSecrets } as unknown as Context);
@@ -148,8 +149,8 @@ async function pagerAt(start: number, channels: Record<string, string> = { C1: "
   return {
     get pager() { return pager; },
     restart: () => void (pager = launch()),
-    slack, haiku, clock,
-    failPages: (count: number) => void (incident.failing.next = count),
+    slack, haiku, clock, logs,
+    failPages: (count: number, message = "") => void Object.assign(incident.failing, { next: count, message }),
     whileFiring: (hook: () => Promise<void>) => void (incident.hooks.firing = hook),
     pages: () => incident.received,
     log: () => (existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>) : []),
@@ -352,6 +353,29 @@ test("keeps secret-shaped text out of Haiku, the page, and the log", async () =>
   await run.checkAt(message, 5);
   const seen = [run.haiku.prompt(1), JSON.stringify(run.pages()), JSON.stringify(run.log())];
   expect(seen.map((text) => [text.includes(token), text.includes("[redacted GitHub token]")])).toEqual([[false, true], [false, true], [false, true]]);
+});
+
+test("keeps a secret that incident.io echoes out of the trigger log", async () => {
+  const run = await pagerAt(tuesday);
+  const token = ["ghp", "_", "Z9y8X7w6".repeat(5)].join("");
+  const message = await run.mention("C1");
+  run.failPages(1, `rejected ${token}`);
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  const paged = run.logs.filter((line) => line.includes("paged (1)"));
+  expect(paged.map((line) => [line.includes(token), line.includes("[redacted GitHub token]")])).toEqual([[false, true]]);
+});
+
+test("pages under the owner's ID when Slack cannot read the owner's profile", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.slack.during((method, args) => {
+    if (method === "users.info" && args.user === ownerId) throw new Error("users.info: ratelimited");
+  });
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in #team-checkout" }]);
+  expect(run.haiku.prompt(1)).toContain(`Recipient: ${ownerId}`);
 });
 
 test("finds the mention in a thread longer than one page of replies", async () => {
