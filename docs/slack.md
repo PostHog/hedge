@@ -127,15 +127,17 @@ signed in on the machine that runs the Slack trigger.
    `hedge page` with the key `mention:<channel>:<ts>`. The title names the
    author and the channel. The description holds the message, Haiku's reason,
    the minutes without an answer, and the link to the message, which is also
-   the source URL. For a direct message or a private channel, the
-   description holds only the minutes and the link, so the text stays in
-   Slack. It then stops judging that mention.
+   the source URL. For a direct message or a private channel, the title
+   says "a private conversation" and the description holds only the minutes
+   and the link, so the name and the text stay in Slack. It then stops
+   judging that mention.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the
    3 hours, it only logs, and the next checkpoint judges again.
-5. After a page, it keeps watching for your answer for 3 days: in the feed,
-   and in Slack history every 30 minutes after the last checkpoint. Right
+5. After a page, also one whose send failed, it keeps watching for your
+   answer for 3 days: in the feed, and in Slack history every 30 minutes
+   after the last checkpoint. Right
    before it pages, it reads Slack once more. When you answer, it runs
    `hedge page --resolve` with the same key, and incident.io withdraws the
    page. When the withdrawal fails, it tries again each minute.

@@ -45,7 +45,8 @@ const shortened = (text: string) => (text.length > 300 ? `${text.slice(0, 297)}.
 function needsYou(mention: Tracked, excerpt: string, reason: string, minutes: number): string[] {
   const told = mention.private ? [] : [`"${shortened(excerpt)}"`, "", `Why: ${reason}`];
   const description = [...told, `No reply from you for ${minutes} min.`, `Open in Slack: ${mention.permalink}`].join("\n");
-  return ["--key", pageKey(mention), `--title=${redactSecrets(`${mention.author} needs you in #${mention.channelName}`)}`, "--description", redactSecrets(description), "--source-url", mention.permalink!];
+  const where = mention.private ? "a private conversation" : `#${mention.channelName}`;
+  return ["--key", pageKey(mention), `--title=${redactSecrets(`${mention.author} needs you in ${where}`)}`, `--description=${redactSecrets(description)}`, "--source-url", mention.permalink!];
 }
 
 export function mentionPager(deps: PagerDeps): Pager {
@@ -54,6 +55,7 @@ export function mentionPager(deps: PagerDeps): Pager {
   const names = new Names(deps.slack, deps.ownerId);
   const judge: Judge = haikuJudge({ claude: deps.claude, home: deps.home, dir: join(deps.stateDir, "mention-pager-judge") });
   const busy = new Set<string>();
+  const sending = new Set<string>();
 
   function readState(): State {
     try {
@@ -95,7 +97,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       const entry = state.mentions[keyOf(mention)];
       if (!entry || entry.answered !== undefined) return false;
       entry.answered = at;
-      if (!entry.paged) entry.finished = true;
+      if (!entry.pageTried) entry.finished = true;
       return true;
     });
     if (first) record({ kind: "answered", ...about(mention), minutes: Number(((at - Number(mention.ts)) / 60).toFixed(1)) });
@@ -124,7 +126,8 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (last && last.ts !== mention.ts && deps.now() - last.at < dedupeFor) return record({ kind: "suppressed", ...about(mention), checkpoint, after: last.ts }), "next";
     if (!inPagingHours(deps.now(), deps.settings)) return record({ kind: "quiet", ...about(mention), checkpoint }), "next";
     change(mention, { pageTried: true });
-    const sent = await deps.page(args);
+    sending.add(keyOf(mention));
+    const sent = await deps.page(args).finally(() => sending.delete(keyOf(mention)));
     record({ kind: "paged", ...about(mention), checkpoint, code: sent.code, output: sent.output });
     deps.log(`mention pager: paged (${sent.code}) for ${mention.permalink}: ${sent.output}`);
     if (sent.code !== 0) return "next";
@@ -147,7 +150,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     }
     const posted = await ownerAnswer(mention);
     if (posted !== undefined) answered(mention, posted);
-    if (mention.paged || posted !== undefined) return posted === undefined ? "next" : "finished";
+    if (mention.paged || checkpoint === answerLastAt || posted !== undefined) return posted === undefined ? "next" : "finished";
     if (deps.now() > Number(mention.ts) * 1000 + checkpoint * minute + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
     const { prompt, excerpt } = await renderMention(deps.slack, mention, checkpoint, names);
     const calls: Call[] = await judge(redactSecrets(prompt));
@@ -171,7 +174,7 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   async function checkMention(key: string, mention: Tracked): Promise<void> {
     if (awaitsResolve(mention)) return resolve(mention);
-    if (mention.paged && mention.done.includes(answerLastAt)) return watchAnswer(mention).catch((error: Error) => deps.log(`mention pager: ${key}: ${error.message}`));
+    if (mention.pageTried && mention.done.includes(answerLastAt)) return watchAnswer(mention).catch((error: Error) => deps.log(`mention pager: ${key}: ${error.message}`));
     for (const checkpoint of [...judgedAt, answerLastAt]) {
       if (mention.done.includes(checkpoint) || deps.now() < Number(mention.ts) * 1000 + checkpoint * minute) continue;
       const step = await checkAt(mention, checkpoint).catch((error: Error): Step => {
@@ -183,7 +186,8 @@ export function mentionPager(deps: PagerDeps): Pager {
         const entry = state.mentions[key];
         if (!entry) return undefined;
         entry.done.push(checkpoint);
-        if (step === "finished" || (checkpoint === judgedAt.at(-1) && !entry.paged)) entry.finished = true;
+        if (checkpoint === answerLastAt) entry.checkedAt = deps.now();
+        if (step === "finished" || (checkpoint === judgedAt.at(-1) && !entry.pageTried)) entry.finished = true;
         return entry;
       });
       if (current && awaitsResolve(current)) return resolve(current);
@@ -197,7 +201,7 @@ export function mentionPager(deps: PagerDeps): Pager {
       if (event.type === "message" && event.user === deps.ownerId && humanPosts.includes(event.subtype)) {
         const open = Object.values(readState().mentions).filter((mention) => mention.channel === event.channel && Number(mention.ts) < Number(event.ts) && mention.answered === undefined);
         for (const mention of open) answered(mention, Number(event.ts));
-        await Promise.all(open.filter((mention) => mention.pageTried).map(resolve));
+        await Promise.all(open.filter((mention) => mention.pageTried && !sending.has(keyOf(mention))).map(resolve));
         return;
       }
       const found = mentionOf(event, deps.ownerId, deps.settings.ignoredUsers);

@@ -111,17 +111,19 @@ exit 1
 function fakeIncidentIo() {
   const received: Array<Record<string, unknown>> = [];
   const failing = { next: 0 };
+  const hooks: { firing?: () => Promise<void> } = {};
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch: async (request) => {
       const event = await request.json();
+      if (event.status === "firing" && hooks.firing) await hooks.firing();
       if (failing.next > 0) return failing.next--, Response.json({ status: "error" }, { status: 500 });
       received.push(event);
       return Response.json({ status: "accepted" }, { status: 202 });
     },
   });
   stops.push(() => server.stop(true));
-  return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received, failing };
+  return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received, failing, hooks };
 }
 
 async function pagerAt(start: number, channels: Record<string, string> = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts" }) {
@@ -148,6 +150,7 @@ async function pagerAt(start: number, channels: Record<string, string> = { C1: "
     restart: () => void (pager = launch()),
     slack, haiku, clock,
     failPages: (count: number) => void (incident.failing.next = count),
+    whileFiring: (hook: () => Promise<void>) => void (incident.hooks.firing = hook),
     pages: () => incident.received,
     log: () => (existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>) : []),
     kinds() { return this.log().map((entry) => entry.kind); },
@@ -373,6 +376,54 @@ test("withdraws a page whose send had no answer, once the owner answers", async 
   expect(run.pages().map((event) => [event.status, event.deduplication_key])).toEqual([["resolved", `mention:C1:${message.ts}`]]);
 });
 
+test("a mention held back by the 3 hours pages at a later checkpoint once they pass", async () => {
+  const run = await pagerAt(tuesday);
+  const first = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(first, 5);
+  run.clock.now = tuesday + 5 * minute + 170 * minute;
+  const second = await run.mention("C1", `<@${ownerId}> still broken`);
+  run.haiku.answers("page", "page", "page", "page", "page", "page");
+  await run.checkAt(second, 5);
+  expect(run.pages().map((event) => event.deduplication_key)).toEqual([`mention:C1:${first.ts}`]);
+  await run.checkAt(second, 15);
+  expect(run.pages().map((event) => event.deduplication_key)).toEqual([`mention:C1:${first.ts}`, `mention:C1:${second.ts}`]);
+});
+
+test("an answer that arrives while the page is sent withdraws the page after it lands", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  run.whileFiring(() => run.ownerPosts("C1"));
+  await run.checkAt(message, 5);
+  expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
+});
+
+test("a page whose sends failed is withdrawn when Slack history shows the answer after the last checkpoint", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers(...Array(9).fill("page"));
+  run.failPages(3);
+  for (const minutes of [5, 15, 30, 60]) await run.checkAt(message, minutes);
+  run.slack.post("C1", ownerId, "sorry, was offline", { thread_ts: message.ts });
+  await run.checkAt(message, 95);
+  expect([run.haiku.calls(), run.pages().map((event) => event.status)]).toEqual([9, ["resolved"]]);
+});
+
+test("after the last checkpoint, Slack history is read once every 30 minutes", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  await run.checkAt(message, 60);
+  let reads = 0;
+  run.slack.during((method) => void (method === "conversations.history" && reads++));
+  for (let minutes = 61; minutes < 90; minutes++) await run.checkAt(message, minutes);
+  expect(reads).toBe(0);
+  await run.checkAt(message, 90);
+  expect(reads).toBe(1);
+});
+
 test("after the last checkpoint, an answer that the feed missed still withdraws the page", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
@@ -386,7 +437,7 @@ test("after the last checkpoint, an answer that the feed missed still withdraws 
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
-test("reads Slack once more before it pages, so an answer posted while Haiku judged stops the page", async () => {
+test("reads Slack once more before it pages, so an answer posted after the first read stops the page", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   let posted = false;
@@ -406,7 +457,7 @@ test("a page for a private conversation names who and where, without its text", 
   await run.pager.onEvent({ ...run.slack.event(message), channel_type: "im" });
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
-  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in #direct message", description: `No reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}` }]);
+  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in a private conversation", description: `No reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}` }]);
 });
 
 test("pages for an author whose name starts with a dash", async () => {
