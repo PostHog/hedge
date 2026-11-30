@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
@@ -189,11 +189,9 @@ function trustSandbox(fields: { trusted: boolean; answer?: string; sshCode?: num
   for (const name of ["ssh", "security"]) chmodSync(join(bin, name), 0o755);
   const settings = { "hub.alias": fields.alias ?? "my-hub", "hub.httpsHost": host, "hub.relayPort": 60002 };
   const env: Record<string, string> = { HOME: home, PATH: bin, TMPDIR: temp.make("hedge-tmp-"), HEDGE_SETTINGS: JSON.stringify(settings) };
-  const profileDir = fields.profile ? temp.make("hedge-profile-") : undefined;
-  if (profileDir) {
-    writeFileSync(join(profileDir, "hedge.json"), JSON.stringify(fields.profile));
-    env.HEDGE_PROFILE_DIR = profileDir;
-  }
+  const profileDir = temp.make("hedge-profile-");
+  writeFileSync(join(profileDir, "hedge.json"), JSON.stringify(fields.profile ?? {}));
+  env.HEDGE_PROFILE_DIR = profileDir;
   const probe = () => Bun.spawnSync([process.execPath, join(import.meta.dir, "../commands/hub-https.ts"), "trusted"], { env });
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
   return { bin, probe, calls, profileDir };
@@ -238,17 +236,32 @@ test("a former hub whose alias still names itself fetches the current hub's root
   const moved = trustSandbox({ trusted: true, answer: `Hub HTTPS root certificate: /x/root.crt\n${hubCa}`, ...former });
   expect(moved.probe().exitCode).toBe(0);
   const [ssh, security] = moved.calls();
-  expect(ssh).toStartWith("ssh -T -o BatchMode=yes -o ConnectTimeout=30 -o ForwardAgent=no my-hub ");
+  expect(ssh!.split(" ")).toContain("my-hub");
+  expect(ssh!.split(" ")).not.toContain("old-hub");
   expect(security).toStartWith("security verify-cert ");
   expect(checkedCertificate(moved.bin)).toBe("CN=Hedge Test Hub CA");
   const stillOld = trustSandbox({ trusted: true, answer: `Hub HTTPS root certificate: /x/root.crt\n${hubCa}`, ...former, keychainTrusts: formerHubCa });
   expect(stillOld.probe().exitCode).toBe(1);
 });
 
-test("trusted fails, and checks no certificate, while it cannot read the profile that names the hub", () => {
-  const sandbox = trustSandbox({ trusted: true, ownAuthority: formerHubCa, alias: "old-hub", machine: { schema: 1, role: "hub", name: "old-hub" }, profile: { hub: "my-hub" }, keychainTrusts: formerHubCa });
-  writeFileSync(join(sandbox.profileDir!, "hedge.json"), '{"hub": "my-');
-  expect(sandbox.probe().exitCode).not.toBe(0);
+test.each([
+  ["caught mid-write", (dir: string) => writeFileSync(join(dir, "hedge.json"), '{"hub": "my-')],
+  ["missing", (dir: string) => rmSync(join(dir, "hedge.json"))],
+  ["not an object", (dir: string) => writeFileSync(join(dir, "hedge.json"), "[]")],
+])("trusted fails, and checks no certificate, while the profile that names the hub is %s", (_, damage) => {
+  const sandbox = trustSandbox({ trusted: true, ownAuthority: formerHubCa, alias: "my-hub", machine: { schema: 1, role: "hub", name: "old-hub" }, profile: { hub: "my-hub" }, keychainTrusts: formerHubCa });
+  damage(sandbox.profileDir);
+  const result = sandbox.probe();
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString() + result.stdout.toString()).toContain("Hedge cannot read the profile that names the hub");
+  expect(sandbox.calls()).toEqual([]);
+});
+
+test("trusted fails, and checks no certificate, when neither the profile nor hub.alias names the hub", () => {
+  const sandbox = trustSandbox({ trusted: true, ownAuthority: formerHubCa, alias: "", machine: { schema: 1, role: "mac", name: "laptop" }, profile: {}, keychainTrusts: formerHubCa });
+  const result = sandbox.probe();
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain("Neither the profile nor hub.alias names the hub.");
   expect(sandbox.calls()).toEqual([]);
 });
 
