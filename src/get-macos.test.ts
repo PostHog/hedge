@@ -1,7 +1,8 @@
 import { describe, expect } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getShHarness, onLinuxHost, type Sandbox } from "./testing/get-sh.ts";
+import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
+import { earlierJobs, expectJobs, launchd, previewBox } from "./testing/get-sh-mac.ts";
 
 const { sandbox, getSh } = getShHarness();
 
@@ -19,18 +20,10 @@ describe("get.sh on macOS", () => {
     });
   }
 
-  function previewBox() {
-    const box = sandbox("Darwin");
-    box.stub("gh", "exit 0");
-    box.stub("shasum", "exit 0");
-    box.stub("ditto", "exit 0");
-    return box;
-  }
-
   const preview = { env: { HEDGE_MAC_PREVIEW: "1" } };
 
   onLinuxHost("with the preview switch at 1, installs the engine and hedge, and installs no T3 Code and no Linux gh", () => {
-    const box = previewBox();
+    const box = previewBox(sandbox);
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
     expect(result.code).toBe(0);
     expect(result.output).not.toContain("cloud boxes");
@@ -41,64 +34,13 @@ describe("get.sh on macOS", () => {
     expect(existsSync(join(box.home, ".local/bin/t3"))).toBe(false);
   });
 
-  onLinuxHost("with the preview switch at 1 and no gh, stops and says to install gh, and downloads no Linux gh", () => {
-    const box = previewBox();
-    rmSync(join(box.bin, "gh"));
-    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
-    expect(result.code).toBe(1);
-    expect(result.output).toContain("Hedge: install gh first, from https://cli.github.com.\n");
-    expect(result.calls).not.toMatch(/^curl /m);
-  });
-
   onLinuxHost("with the preview switch at 1, takes flags for hedge after -- besides --dry-run", () => {
-    const box = previewBox();
+    const box = previewBox(sandbox);
     const result = getSh(box, ["--ref", "v0.1.0", "--", "--non-interactive", "--dry-run"], preview);
     expect(result.output).not.toContain("takes only --dry-run");
     expect(result.output).toContain("A preview without --profile runs no setup.");
     expect(result.code).toBe(0);
   });
-
-  function launchd(box: Sandbox, options: { failDisable?: string[]; keepRunning?: string[]; printDisabledFails?: boolean } = {}) {
-    const loaded = join(box.root, "loaded");
-    const disabled = join(box.root, "disabled");
-    const agents = join(box.home, "Library/LaunchAgents");
-    writeFileSync(disabled, "");
-    box.stub("launchctl", `domain="gui/$(id -u)"
-label=\${2##*/}
-case "$1" in
-  bootout|disable|print) case "$2" in "$domain"/*) ;; *) echo "Could not find domain for \${2%/*}" >&2; exit 125 ;; esac ;;
-  print-disabled) [ "$2" = "$domain" ] || { echo "Could not find domain for $2" >&2; exit 125; } ;;
-esac
-case "$1" in
-  list) printf 'PID\\tStatus\\tLabel\\n'; while IFS= read -r job; do printf -- '-\\t0\\t%s\\n' "$job"; done < "${loaded}" ;;
-  bootout) case " ${(options.keepRunning ?? []).join(" ")} " in *" $label "*) exit 5 ;; esac; grep -vx "$label" "${loaded}" > "${loaded}.new"; mv "${loaded}.new" "${loaded}" ;;
-  disable) case " ${(options.failDisable ?? []).join(" ")} " in *" $label "*) exit 1 ;; esac; echo "$label" >> "${disabled}" ;;
-  print) grep -qx "$label" "${loaded}" || exit 113 ;;
-  print-disabled) echo 'disabled services = {'; while read -r off; do printf '\\t"%s" => disabled\\n' "$off"; done < "${disabled}"; echo '}'; ${options.printDisabledFails ? "exit 1" : ":"} ;;
-esac`);
-    const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean).sort();
-    const login = () => {
-      const off = lines(disabled);
-      const fresh = readdirSync(agents).map((plist) => plist.replace(/\.plist$/, "")).filter((label) => !off.includes(label)).sort();
-      writeFileSync(loaded, [...fresh, ""].join("\n"));
-      return fresh;
-    };
-    const state = () => ({ loaded: lines(loaded), off: lines(disabled) });
-    return { loaded, agents, login, state };
-  }
-
-  function expectJobs(jobs: ReturnType<typeof launchd>, now: { loaded: string[]; off: string[] }, nextLogin: string[]) {
-    expect(jobs.state()).toEqual(now);
-    expect(jobs.login()).toEqual(nextLogin);
-  }
-
-  function earlierJobs(box: Sandbox, options: { failDisable?: string[]; keepRunning?: string[]; printDisabledFails?: boolean } = {}) {
-    const jobs = launchd(box, options);
-    mkdirSync(jobs.agents, { recursive: true });
-    for (const label of ["dev.fleet.nightly", "dev.hedge.update", "com.apple.other", "com.fleet.mcphub"]) writeFileSync(join(jobs.agents, `${label}.plist`), "<plist/>\n");
-    writeFileSync(jobs.loaded, "dev.fleet.nightly\ndev.hedge.update\ncom.fleet.mcphub\ncom.apple.other\n");
-    return jobs;
-  }
 
   onLinuxHost("with an earlier Fleet on the Mac, stops and turns off each of its launchd jobs, leaves the current Hedge's jobs running, keeps every file, installs nothing, and points at the setup page", () => {
     const box = sandbox("Darwin");
@@ -212,7 +154,7 @@ esac`);
     ["with the preview switch at 1", ["--ref", "v0.1.0", "--install-only"], preview],
   ] as const) {
     onLinuxHost(`${why}, hands no Hedge label to launchctl when the file name of a Fleet plist holds a space`, () => {
-      const box = options === preview ? previewBox() : sandbox("Darwin");
+      const box = options === preview ? previewBox(sandbox) : sandbox("Darwin");
       const jobs = launchd(box);
       mkdirSync(jobs.agents, { recursive: true });
       for (const label of ["dev.fleet.nightly dev.hedge.update", "dev.hedge.update"]) writeFileSync(join(jobs.agents, `${label}.plist`), "<plist/>\n");
@@ -225,7 +167,7 @@ esac`);
     });
 
     onLinuxHost(`${why}, hands no cut Fleet label to launchctl when a loaded label holds a tab`, () => {
-      const box = options === preview ? previewBox() : sandbox("Darwin");
+      const box = options === preview ? previewBox(sandbox) : sandbox("Darwin");
       const jobs = launchd(box);
       writeFileSync(jobs.loaded, "dev.fleet.phantom\tactual-suffix\ndev.hedge.update\n");
       const result = getSh(box, [...args], options);
@@ -237,7 +179,7 @@ esac`);
   }
 
   onLinuxHost("with the preview switch at 1, stops and turns off an earlier Fleet's jobs and leaves the current Hedge's jobs running", () => {
-    const box = previewBox();
+    const box = previewBox(sandbox);
     const jobs = earlierJobs(box);
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
     expect(result.code).toBe(0);

@@ -95,6 +95,7 @@ fi
 engine_slug=PostHog/hedge
 default_engine_dir=$HOME/.local/share/hedge/engine
 bun_version=1.4.4
+gh_mac_version=2.106.0
 
 setting() {
   value=$2
@@ -220,6 +221,34 @@ unzip_to() {
   if [ "$os" = Darwin ]; then ditto -x -k "$1" "$2"; else python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$1" "$2"; fi
 }
 
+chip() {
+  if [ "$os" = Darwin ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || :)" = 1 ]; then echo arm64; else uname -m; fi
+}
+
+developer_tools() {
+  dev=$(xcode-select -p 2>/dev/null) && "$dev/usr/bin/git" --version >/dev/null 2>&1 && return 0
+  refused=$(xcode-select --install 2>&1 >/dev/null) || fail "Hedge needs Apple's Command Line Tools with a git that runs, and macOS refused to install them: $refused. Repair them, or choose a working folder with xcode-select --switch, then run the same command again."
+  fail "Hedge needs Apple's Command Line Tools, and they are not installed. get.sh asked macOS to install them: finish the window that opens, then run the same command again. If no window opens, run xcode-select --install."
+}
+
+mac_gh() {
+  if [ -e "$HOME/.local/bin/gh" ] || [ -L "$HOME/.local/bin/gh" ]; then
+    fail "the file at ~/.local/bin/gh is in the way: it is not a gh that runs. Move it aside, then run the same command again."
+  fi
+  case "$(chip)" in
+    arm64) name="gh_${gh_mac_version}_macOS_arm64"; sum=22b2b723dfbc69b6022b1b08604ff51c0db5aa8b6774b4ced1a47b8413a995d6 ;;
+    x86_64) name="gh_${gh_mac_version}_macOS_amd64"; sum=f43a04a5ffe0717e2e39d7591cbc50db24c6c38d09d0ea4998be27cd197758e3 ;;
+    *) fail "no gh build for $(uname -m). Install gh from https://cli.github.com." ;;
+  esac
+  work=$(mktemp -d)
+  fetch "https://github.com/cli/cli/releases/download/v$gh_mac_version/$name.zip" -o "$work/gh.zip" || fail "could not download gh."
+  [ "$(sha256 "$work/gh.zip")" = "$sum" ] || fail "gh checksum mismatch."
+  unzip_to "$work/gh.zip" "$work"
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 "$work/$name/bin/gh" "$HOME/.local/bin/gh"
+  rm -rf "$work"
+}
+
 linux_gh() {
   case "$(uname -m)" in
     aarch64|arm64) arch=arm64 ;;
@@ -240,7 +269,7 @@ linux_gh() {
 }
 
 direct_bun() {
-  case "$os $(uname -m)" in
+  case "$os $(chip)" in
     "Linux aarch64"|"Linux arm64") target=linux-aarch64; sum=baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e ;;
     "Linux x86_64"|"Linux amd64") target=linux-x64; sum=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c ;;
     "Darwin arm64") target=darwin-aarch64; sum=c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510 ;;
@@ -334,6 +363,7 @@ add_login_line() {
 login_path() {
   dirs="\$HOME/.local/bin \$HOME/.bun/bin"
   shell=${SHELL:-}
+  [ -n "$shell" ] || [ "$os" != Darwin ] || shell=zsh
   case "${shell##*/}" in
     zsh) file=.zprofile ;;
     bash) file=.profile; [ ! -f "$HOME/.bash_login" ] || file=.bash_login; [ ! -f "$HOME/.bash_profile" ] || file=.bash_profile ;;
@@ -354,8 +384,9 @@ login_path() {
 }
 
 if [ "$os" = Darwin ]; then
-  for tool in curl git shasum ditto; do has "$tool" || fail "install $tool first."; done
-  has gh || fail "install gh first, from https://cli.github.com."
+  for tool in curl shasum ditto; do has "$tool" || fail "install $tool first."; done
+  developer_tools
+  has gh || mac_gh
   has bun || direct_bun
   ended tools
 else
