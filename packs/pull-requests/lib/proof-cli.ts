@@ -29,8 +29,6 @@ import { anchorCheck } from "./finding-anchors.ts";
 import { armOf, pathOf, readTriage, treatedBudget, triageSetting, type TriageSetting } from "./proof-triage.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { reviewRules } from "./review-rules.ts";
-import { recordSanity, requireSanity } from "./proof-sanity.ts";
-import type { BloatJudge } from "./proof-bloat.ts";
 import type { ThreadWords } from "./proof-answers.ts";
 import { modelFor } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
@@ -78,8 +76,8 @@ its lock already held. A command that finds another hedge proof command at work 
 process and lock file; wait for it to end, then run the command again, or, on a panel, run hedge proof review --wait,
 which waits for it. A round is taken over when its command is gone, when its process id now names a process that
 started later, or when its lock file stays empty for a minute. A new review reads the reviews and reserves its round
-under the lock of the PR's reviews directory, which is taken over by the same rule, and runs git, GitHub, and a
-round's sanity pass outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
+under the lock of the PR's reviews directory, which is taken over by the same rule, and runs its git and GitHub reads
+outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
 The setting pull-requests.reviewCeiling sets where the loop stops: the panel rounds and the final reads of the review phase count together, and the
 final reads of the babysit phase count apart. Only a review that leads to fixes counts: a finished review
 counts when the gate asks for an answer to one of its findings, so one with only minor and nit findings spends nothing,
@@ -423,22 +421,6 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
       return 0;
     },
   },
-  sanity: {
-    usage: "sanity --verdict cut|justified --reason <why>",
-    summary: `Record the sanity pass at HEAD. Once the production lines pass 1.5 times the lines of the first review round, hedge
-proof review starts no other round until a sanity pass covers them. A fresh bloat judge reads the Problem section and
-the diffs at round 1 and at HEAD, and hedge proof review prints the share of the lines it would cut and its hunks. Cut
-those hunks back to base behaviour and record --verdict cut, or record --verdict justified with the reason the growth
-is needed. A pass covers the production lines it saw: a later head that grows past them needs a
-new pass. The end table of the receipt and of hedge decision report shows the last pass.`,
-    examples: ["hedge proof sanity --verdict cut --reason 'Dropped the retry layer; the base never retried'"],
-    options: ["--verdict", "--reason"],
-    run: async ({ options }, identity, context) => {
-      const pass = await recordSanity(context.home, identity(), context.run, required(options, "--verdict", "sanity"), required(options, "--reason", "sanity"), context.now?.() ?? new Date());
-      context.print(JSON.stringify(pass));
-      return 0;
-    },
-  },
   gate: {
     usage: "gate [--landed] [--json] [--wait <minutes>]",
     summary: `Check the owed proofs, the review and the answers to its findings, and the CI of the commit on GitHub, then let
@@ -761,14 +743,6 @@ async function reserveHedgeReview(options: Map<string, string>, head: ProofIdent
   return reserveRound(options, head, context, "hedge", panel);
 }
 
-async function bloatJudge(head: ProofIdentity, context: CommandContext): Promise<BloatJudge> {
-  const row = reviewerRow(await authorOf(context.home, head).catch(() => sessionFamily(context.env) ?? "claude"), context.env);
-  return {
-    model: modelLabel("bloat-judge", row, context.env), cwd: topLevel(context.run) ?? context.cwd, now: context.now ?? (() => new Date()),
-    ask: (request) => askModel("bloat-judge", row, request, context.env, reviewLimit(context.env)),
-  };
-}
-
 const onHistoryOf = (head: ProofIdentity, run: Run) => (commit: string) => commit === head.commit || run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
 
 function requireCheckoutOfPull(options: Map<string, string>, head: ProofIdentity, run: Run) {
@@ -793,7 +767,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { dropUnanswered, emptyRange, triage, budget: record, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), sanity: () => requireSanity(context.home, head, context.run, () => bloatJudge(head, context)), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
+  const reserved = await startReview(context.home, head, { dropUnanswered, emptyRange, triage, budget: record, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
   return { ...reserved, scope, base, from, phase: options.get("--phase") };
 }
 
