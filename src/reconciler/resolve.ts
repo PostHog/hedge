@@ -139,15 +139,6 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
         continue;
       }
       const owner = `${entry.provider}:${entry.key}`;
-      const earlier = plan.owners[owner] ? plan.config.findIndex((item) => `${item.provider}:${item.key}` === owner) : -1;
-      const hubOwn = (item: { roles?: string[] }) => machine.role === "hub" && Boolean(item.roles?.includes("hub"));
-      if (earlier >= 0 && hubOwn(plan.config[earlier]!) !== hubOwn(entry)) {
-        const [kept, lost] = hubOwn(entry) ? [{ ...entry, pack }, plan.config[earlier]!] : [plan.config[earlier]!, { ...entry, pack }];
-        plan.config[earlier] = kept;
-        plan.owners[owner] = kept.pack;
-        plan.dropped.push({ pack: lost.pack, item: `config ${owner}`, reason: "the hub takes its own entry for this key" });
-        continue;
-      }
       if (plan.owners[owner]) throw new ResolveError(`${owner} is owned by both ${plan.owners[owner]} and ${pack}`);
       plan.owners[owner] = pack;
       plan.config.push({ ...entry, pack });
