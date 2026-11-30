@@ -73,7 +73,8 @@ function fileAnswer(key: string, home: string) {
   if (!file) return undefined;
   try {
     const answer = readFileSync(join(home, file), "utf8").split("\n")[0]!.trim();
-    return ["http:", "https:"].includes(URL.parse(answer)?.protocol ?? "") ? { answer, file } : undefined;
+    const url = URL.parse(answer);
+    return url && ["http:", "https:"].includes(url.protocol) && !url.search && !url.hash ? { answer, file } : undefined;
   } catch {
     return undefined;
   }

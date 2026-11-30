@@ -211,7 +211,7 @@ describe("the hub's Coder address", () => {
   test("is still asked without a url file that holds a web address", async () => {
     const unreadable = temp.make("home-");
     mkdirSync(join(unreadable, ".config/coderv2/url"), { recursive: true });
-    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), unreadable]) {
+    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), signedIn("https://coder.example.com/?source=cli\n"), unreadable]) {
       const result = await askCoderUrl(home);
       expect(result.asked).toEqual(["Type a value: "]);
       expect(result.draft.settings).toEqual({ "hub.coderUrl": "https://typed.example.com" });
