@@ -6,6 +6,7 @@ import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import type { ExecResult, Machine } from "./commands.ts";
 import { quote } from "../hub/ssh.ts";
 import { gitEnv, spawnGit } from "../testing/git.ts";
+import { defaultSources } from "./defaults.ts";
 import { profilePath } from "./profile.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
@@ -759,6 +760,20 @@ export async function setUpToAdd(home: string, host: string, setupArgs: string[]
   const io = scripted([]);
   const add = (box: ReturnType<typeof fakeMachine>) => main(["devbox", "add", host], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box.machine } });
   return { io, add };
+}
+
+export const teamSourceRef: SourceRef = { name: "posthog", repo: "acme-corp/team-pack", ref: "main" };
+
+export function savedTeamDraft(home: string, source = teamSourceRef, role = "linux") {
+  const path = join(home, ".config/hedge/machine.json");
+  if (existsSync(path)) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ schema: 1, role, setup: { done: [], draft: { sources: [...defaultSources, source] } } }, null, 2) + "\n");
+}
+
+export function teamMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: Parameters<typeof fakeMachine>[2] = {}, source = teamSourceRef) {
+  savedTeamDraft(home, source);
+  return fakeMachine(home, polls, options);
 }
 
 export const machineFile = (home: string) => JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"));

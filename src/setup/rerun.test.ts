@@ -426,7 +426,8 @@ async function withTeamSwitch() {
   mkdirSync(join(team, "packs/posthog"), { recursive: true });
   writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules.", workflows: [{ id: "team-reviews", name: "Team reviews", default: true, sentence: "Agents ask the team for reviews." }] }));
   const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
-  expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--workflows", "team-reviews=off", "--plan", "claude", "--devbox", "skip", "--source", "posthog=acme-corp/team-pack@main"], [], fakeMachine(home), fetched)).code).toBe(0);
+  expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+  expect((await hedgeSetup(home, ["--non-interactive", "--workflows", "team-reviews=off", "--source", "posthog=acme-corp/team-pack@main"], [], fakeMachine(home), fetched)).code).toBe(0);
   expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog"], workflows: { "team-reviews": false } });
   return home;
 }

@@ -30,8 +30,6 @@ export type ProfileContext = {
   draft: Draft;
   current?: string;
   packs(): PackManifest[];
-  /** Called before anything is written when the lookup finds a profile that already holds answers, or when GitHub answers that the profile repo already exists. */
-  foundSaved?(repo: string): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
 };
@@ -180,7 +178,6 @@ export async function existingProfile(machine: Machine, home: string, packs: Pac
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
-  if (found && existsSync(profileFile(dir))) await context.foundSaved?.(found);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const chosen = namedMemory({ ...saved, ...draft.settings });
@@ -198,7 +195,6 @@ async function makeProfile(context: ProfileContext) {
   let profileRepo = found ?? team ?? typed ?? own;
   if (!found) {
     const made = await create(profileRepo);
-    if (made.code !== 0 && /already exists/i.test(made.output)) await context.foundSaved?.(profileRepo);
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
       terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
       profileRepo = own;

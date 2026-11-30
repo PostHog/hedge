@@ -516,11 +516,16 @@ Every command in this step runs on the hub over SSH. Wait until
    they did not pick it, and add `--add <pack>` once per other pack they
    picked.
 
-   When the prompt the person pasted names a pack source for their team, add
-   it as it stands: `--source <name>=<owner/repo>@<ref>`. It counts only when
-   setup makes a new profile. With a profile, setup keeps the profile's
-   sources and prints one line that it ignored the flag. A source that cannot
-   be fetched after the GitHub sign-in stops setup before it saves anything.
+   When the prompt the person pasted names a pack source for their team, run
+   this command first, without the source. Once it ends with code `0`, run
+   the same SSH command again with `hedge setup --chat --source
+   <name>=<owner/repo>@<ref>`, the source as it stands, in place of the
+   setup command.
+
+   The source counts only on a machine with a profile. Without one, setup
+   stops after the GitHub sign-in with code `2`, says to run `hedge setup`
+   first, and saves nothing. A source that cannot be fetched after the GitHub sign-in stops
+   setup before it saves or pushes anything.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
@@ -704,8 +709,8 @@ and cleans a node's disk before it fills. The node is where threads do the
 work. Each node keeps working when the hub is down.
 
 Read the setup note of each team pack on the hub first. A team pack comes
-from `--source` on a new profile, or from a profile that already lists its
-source, and only the first prints a line in step 7. The first command lists
+from `--source` in the second setup run of step 7, or from a profile that
+already lists its source, and only the first prints a line. The first command lists
 each pack and marks it, and the second lists every note the hub keeps:
 
 ```sh

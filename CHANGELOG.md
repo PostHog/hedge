@@ -5,17 +5,20 @@
 ### A team's pack comes from `--source`, not from your GitHub orgs
 
 - `hedge setup --source <name>=<owner/repo>@<ref>` adds a team's pack
-  source to a new profile. Setup fetches it after the GitHub sign-in, ticks
-  its packs, and saves the source in the profile. A team puts this flag in
-  its own start prompt.
-- The flag counts only in the run that makes a new profile. When you have a
-  profile, on this machine or in your account, setup uses its sources and
-  prints one line that it ignored the flag. When setup finds the profile
-  only later, such as one in a team's org or one GitHub says already
-  exists, it stops before it writes, and the next run uses that profile.
-- Setup saves nothing of the flag on the machine. A run that stops before it
-  makes the profile prints the command to run again, and a source that
-  cannot be fetched stops setup before it saves or pushes anything.
+  source to the profile you have. Setup fetches it after the GitHub
+  sign-in, ticks its packs, takes `--set` and `--workflows` for them, and
+  saves the source in the profile. Another ref replaces a source of the
+  same name.
+- A team's start prompt is two commands: `hedge setup`, then
+  `hedge setup --source <name>=<owner/repo>@<ref>`. On a machine with no
+  profile, the second stops at once with code 2 and says to run
+  `hedge setup` first. It saves no setup progress, fetches no source, and
+  changes nothing on GitHub. To look for a profile it needs GitHub, so on a
+  new machine it installs Git and gh and signs in to GitHub first.
+- A source that cannot be fetched stops setup before it saves or pushes
+  anything.
+- `hedge setup --source=…` is refused as an unknown option, and the error
+  and the setup log name only the option, never the repository.
 - Setup no longer asks GitHub which orgs you are in, and the engine names no
   team's repository. On a new machine, setup fetches the team sources that
   your profile lists.

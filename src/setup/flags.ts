@@ -52,7 +52,7 @@ export function parseSetupFlags(args: string[]): SetupFlags {
     }
     else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;
-    else throw new FlagError(`unknown option ${arg}`);
+    else throw new FlagError(`unknown option ${arg.split("=")[0]}`);
   }
   if (quiet && flags.chat) throw new FlagError("use --chat or --non-interactive, not both: --non-interactive never waits for a sign-in, and --chat does");
   return flags;

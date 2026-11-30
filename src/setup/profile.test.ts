@@ -6,7 +6,7 @@ import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "./defaults.ts";
 import { profileGuide, profilePath } from "./profile.ts";
-import { fakeMachine, hedgeSetup, fakeGitHubHostKeys, githubRepo, machineFile, markRepo, ownedRepos, pushedAnswers, repoTopics } from "./testing.ts";
+import { fakeMachine, hedgeSetup, fakeGitHubHostKeys, githubRepo, machineFile, markRepo, ownedRepos, pushedAnswers, repoTopics, savedTeamDraft } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -22,16 +22,10 @@ function teamSource(): (ref: SourceRef) => Promise<FetchedSource> {
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, [...args, "--source", "posthog=acme/team-pack@main"], replies, fakeMachine(home, {}, options), teamSource());
-
-async function addTeamByHand(home: string) {
-  const other = temp.make("other-");
-  await spawnGit(other, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
-  const file = JSON.parse(readFileSync(join(other, "hedge.json"), "utf8"));
-  writeFileSync(join(other, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "posthog", repo: "acme/team-pack", ref: "main" }], packs: [...file.packs, "posthog"] }, null, 2) + "\n");
-  await spawnGit(other, "commit", "-q", "-am", "Add the team source");
-  await spawnGit(other, "push", "-q");
-}
+const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => {
+  savedTeamDraft(home, { name: "posthog", repo: "acme/team-pack", ref: "main" });
+  return hedgeSetup(home, args, replies, fakeMachine(home, {}, options), teamSource());
+};
 
 describe("hedge setup profile", () => {
   test("asks once, creates the private profile repo, and pushes the answers, the shim, about me, and the guide", async () => {
@@ -70,13 +64,9 @@ describe("hedge setup profile", () => {
 
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
-    const head = await spawnGit(githubRepo(home, "acme/nora-hedge"), "rev-parse", "main");
     const second = await teamSetup(home, starter, [""]);
-    expect([second.code, second.output]).toEqual([1, expect.stringContaining("hedge: acme/nora-hedge is your profile, but setup found it only after it fetched --source.")]);
-    expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "rev-parse", "main")).toBe(head);
-    const third = await teamSetup(home, starter, [""]);
-    expect(third.code).toBe(0);
-    expect(third.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
+    expect(second.code).toBe(0);
+    expect(second.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
   });
 
   test("reuses a profile repo with the name from before the rename", async () => {
@@ -96,7 +86,6 @@ describe("hedge setup profile", () => {
   test("with a team pack, keeps an existing personal profile and says how to move it to the org", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, starter, ["", ""])).code).toBe(0);
-    await addTeamByHand(home);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
 
@@ -114,7 +103,6 @@ describe("hedge setup profile", () => {
   test("with a team pack and a personal profile shared as context.repo, also prints hedge set context.repo in the move hint", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "memory", "--plan", "claude"])).code).toBe(0);
-    await addTeamByHand(home);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
 
@@ -576,7 +564,7 @@ describe("hedge setup finds the profile before it makes one", () => {
     { name: "an old personal profile with a team pack", repos: ["nora/hedge-profile"], team: true, uses: "nora/hedge-profile" },
     { name: "the new and an old name: the new name", repos: ["nora/hedge-profile", "nora/nora-hedge"], uses: "nora/nora-hedge" },
     { name: "the new and an old name, the old one in use here: the one in use", repos: ["nora/hedge-profile", "nora/nora-hedge"], inUse: "nora/hedge-profile", uses: "nora/hedge-profile" },
-    { name: "the new name in the account before an org profile the lookup does not try", repos: ["nora/nora-hedge", "acme/hedge-profile-nora"], team: true, uses: "nora/nora-hedge" },
+    { name: "the org profile before the new name in the account", repos: ["nora/nora-hedge", "acme/hedge-profile-nora"], team: true, uses: "acme/hedge-profile-nora" },
     { name: "the new name in the account with a team pack", repos: ["nora/nora-hedge"], team: true, uses: "nora/nora-hedge" },
     { name: "a typed name in the account with a team pack", repos: ["nora/my-setup"], marked: { "nora/my-setup": "nora" }, team: true, uses: "nora/my-setup" },
     { name: "a typed name in the account", repos: ["nora/my-setup"], marked: { "nora/my-setup": "nora" }, uses: "nora/my-setup" },
