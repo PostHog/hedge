@@ -108,6 +108,40 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(await spawnGit(githubRepo(home, "nora/hedge-profile"), "branch", "--list")).toBe("");
   });
 
+  test("own reuses the person's profile with a typed name, found by its topic, even when an old copy sits in the org", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, [...starter, "--devbox", "skip"], ["", "2", "my-hedge", ""])).code).toBe(0);
+    await bareRepo(home, "acme/nora-hedge");
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
+    expect(rerun.code).toBe(0);
+    expect(rerun.output).toContain("  ✓ Reusing your repo nora/my-hedge");
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "branch", "--list")).toBe("");
+  });
+
+  test("own with the team pack removed ignores the org, and creates the profile in the person's account", async () => {
+    const home = temp.make("home-");
+    await bareRepo(home, "acme/nora-hedge");
+    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=own"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Created the private repo nora/nora-hedge");
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "branch", "--list")).toBe("");
+  });
+
+  test("tells how to rename a profile that moved to the person's account under another name", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    mkdirSync(join(githubRepo(home, "nora/my-hedge"), ".."), { recursive: true });
+    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "nora/my-hedge"));
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip"], [], { renamed: { "acme/nora-hedge": "nora/my-hedge" } });
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain("which GitHub now redirects to nora/my-hedge, so Hedge writes nothing to it. Rename nora/my-hedge to nora/nora-hedge on GitHub. Then run hedge setup again.");
+  });
+
   test("own reuses the person's private profile, even when an old copy sits in the org", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"])).code).toBe(0);
@@ -132,7 +166,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     const moved = { renamed: { "nora/nora-hedge": "acme/nora-hedge" } };
     const stopped = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"], [], moved);
     expect(stopped.code).toBe(1);
-    expect(stopped.output).toContain(`${profilePath(home)} is a clone of nora/nora-hedge, which GitHub now redirects to acme/nora-hedge, so Hedge writes nothing to it. If acme/nora-hedge is your profile, run git -C ${profilePath(home)} config --unset-all remote.origin.pushurl; git -C ${profilePath(home)} remote set-url origin https://github.com/acme/nora-hedge.git. If it is not, rename it back to nora/nora-hedge on GitHub. Then run hedge setup again.`);
+    expect(stopped.output).toContain(`${profilePath(home)} is a clone of nora/nora-hedge, which GitHub now redirects to acme/nora-hedge, so Hedge writes nothing to it. If acme/nora-hedge is your profile, run git -C ${profilePath(home)} config --unset-all remote.origin.pushurl; git -C ${profilePath(home)} remote set-url origin https://github.com/acme/nora-hedge.git. If it is not, rename acme/nora-hedge back to nora/nora-hedge on GitHub. Then run hedge setup again.`);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
     expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "rev-parse", "main")).toBe(before);
 
