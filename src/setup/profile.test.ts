@@ -368,13 +368,13 @@ describe("hedge setup profile", () => {
     expect(inOrg.code).toBe(0);
     expect(inOrg.output).toContain("  Hedge creates the private repo acme/nora-hedge in the acme GitHub org, private to the org, and pushes your answers, memory, and context there.");
     expect(existsSync(githubRepo(orgHome, "nora/hedge-memory"))).toBe(false);
-    expect((await pushedAnswers(orgHome, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org", "context.repo": "acme/nora-hedge" });
+    expect((await pushedAnswers(orgHome, "acme/nora-hedge")).settings).toEqual({ "base.profileOrg": "acme", "base.profileOwner": "org", "context.repo": "acme/nora-hedge" });
 
     const fallbackHome = temp.make("home-");
     const fallback = await teamSetup(fallbackHome, ["--preset", "starter", "--add", "memory", "--plan", "claude"], ["", "", ""], { createFails: "acme" });
     expect(fallback.code).toBe(0);
     expect(existsSync(githubRepo(fallbackHome, "nora/hedge-memory"))).toBe(false);
-    expect((await pushedAnswers(fallbackHome, "nora/nora-hedge")).settings).toEqual({ "base.profileOwner": "org", "context.repo": "nora/nora-hedge" });
+    expect((await pushedAnswers(fallbackHome, "nora/nora-hedge")).settings).toEqual({ "base.profileOrg": "acme", "base.profileOwner": "org", "context.repo": "nora/nora-hedge" });
   });
 
   test("adding Memory to an existing org profile confirms before storing memory and context where teammates can read them", async () => {
@@ -385,12 +385,12 @@ describe("hedge setup profile", () => {
     expect(declined.code).toBe(130);
     expect(declined.output).toContain("  Hedge stores your memory and context in acme/nora-hedge, where teammates in acme can read them.");
     expect(declined.output).toContain("  Nothing was changed.");
-    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org" });
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOrg": "acme", "base.profileOwner": "org" });
 
     const accepted = await teamSetup(home, ["--add", "memory"], ["", ""]);
     expect(accepted.code).toBe(0);
     expect(accepted.output).toContain("  Hedge stores your memory and context in acme/nora-hedge, where teammates in acme can read them.");
-    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org", "context.repo": "acme/nora-hedge" });
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOrg": "acme", "base.profileOwner": "org", "context.repo": "acme/nora-hedge" });
 
     const rerun = await teamSetup(home, ["--plan", "claude"], []);
     expect(rerun.code).toBe(0);
