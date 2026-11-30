@@ -1,13 +1,19 @@
 # Set up Hedge with the person
 
 You are an agent in T3 Code. The person pasted the prompt from the Hedge
-README or the Hedge page. Set up Hedge with them, from nothing to a passing
-`hedge doctor` on a **hub** and one or more **nodes**: Linux boxes in the
-cloud, such as Coder workspaces. Agents run only there.
+README or the Hedge page. Set up Hedge with them. Pick the path first:
 
-The machine you run on, usually their Mac, keeps only the T3 Code app and the
-Coder CLI. Install nothing from Hedge here: run every `hedge` command, and the
-Hedge install, on the hub over SSH.
+- **This Mac**, a preview: when the prompt has the line
+  `Where Hedge runs: this Mac`, follow
+  [Hedge on this Mac](#hedge-on-this-mac-preview) at the end of this guide,
+  and skip steps 1 to 11.
+- **Cloud boxes**: every other prompt. Follow steps 1 to 11.
+
+On the cloud path, setup goes from nothing to a passing `hedge doctor` on a
+**hub** and one or more **nodes**: Linux boxes in the cloud, such as Coder
+workspaces. Agents run only there. The machine you run on, usually their
+Mac, keeps only the T3 Code app and the Coder CLI. Install nothing from Hedge
+here: run every `hedge` command, and the Hedge install, on the hub over SSH.
 
 ## How you work
 
@@ -78,7 +84,8 @@ workflows to turn on and which settings it needs. On a rerun of setup (step
 
 A prompt from an earlier page can carry more lines. Use them too:
 
-- `Where Hedge runs`: ignore it. Hedge now always runs on a hub and nodes.
+- `Where Hedge runs`: ignore it, unless it says `this Mac` (see the top of
+  this guide).
 - `Workflows on the first setup` and `Workflows once the hub runs`: add the
   list to the command of that step as `--workflows`, without the spaces. Such
   a line wins over a workflow flag from a setup note.
@@ -883,3 +890,162 @@ Then give them these habits, one line each:
 
 Leave out a habit whose pack they did not pick: **Side fix** and **Build**
 need the Orchestration pack.
+
+## Hedge on this Mac (preview)
+
+Follow this part only when the prompt has the line
+`Where Hedge runs: this Mac`. Hedge installs on the Mac you run on, and its
+agents run here. There is no hub, no node, no Coder, and no T3 Connect. The
+Mac install is a preview: it has not run on a real Mac yet. Tell the person
+so in one line before you start, and say that `hedge triage` reports what
+breaks.
+
+"How you work" at the top holds here too. Run every command here, not over
+SSH, and begin each one with the `PATH` line of "One PATH".
+
+### Mac 1. Check this Mac
+
+Run `uname -s` and `id -u`. Go on when `uname -s` prints `Darwin` and the
+user ID is not `0`. On another system, tell the person that this path is for
+a Mac, and follow steps 1 to 11.
+
+When `~/.local/bin/hedge` exists, Hedge is set up here already. Then leave
+out the Packs question in Mac 2, and in Mac 4 leave out `--preset`: setup
+starts from the packs in their profile, and `--add` and `--remove` name only
+what changes.
+
+### Mac 2. Ask everything in one call
+
+Ask these questions in one call of your question tool. Leave out each
+question that the picks from the page already answer.
+
+1. **Learn about.** A multi-select question: "What parts of Hedge do you
+   want to learn about?" with the options T3 Code, Hedge, Your profile, and
+   The packs. Each pick adds its explainer under "Mac: while something runs".
+2. **Packs**, with the options of step 6.
+3. **AI plan**, with the options of step 6. Setup's own default is Claude
+   when Codex is not installed here.
+
+For each pack they pick whose row in step 6 names a setup note, read that
+note, and ask its questions in a second call right after this one. Run its
+`hedge` commands here, without SSH. When the packs are "One by one", ask the
+multi-select of step 6 right after.
+
+### Mac 3. Install Hedge on this Mac
+
+Download the install script and read it. Keep it in view, because a pipe
+into `sh` hides what runs:
+
+```sh
+mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh
+```
+
+Tell the person in two lines what it adds when missing: Bun, the engine in
+`~/.local/share/hedge/engine`, `hedge` in `~/.local/bin`, and one `PATH`
+line in their login file. It needs the GitHub CLI, `gh`. When the script
+does more than this, tell them what, and ask before you start it.
+
+`HEDGE_MAC_PREVIEW=1` lets the script past the stop that keeps it off a Mac
+until the preview ends. Set it on the command, never in a login file. Start
+it in the background:
+
+```sh
+HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only
+```
+
+On a Mac without Apple's Command Line Tools, macOS asks to install them the
+first time `git` runs. Ask the person to choose Install, and run the script
+again once it is done. It is done when `~/.local/bin/hedge help` prints the
+list of commands. When
+it stops with an error, explain its last lines, fix what they name, and run
+it again. When it stops because `gh` is missing, give the person the GitHub
+CLI's install page, `https://cli.github.com`, and run it again once
+`gh --version` works. Use the wait (see "Mac: while something runs").
+
+### Mac 4. Set up Hedge
+
+Build the command from the answers, so setup asks nothing twice:
+
+```sh
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>
+```
+
+For one by one, change the preset and the packs as item 3 of step 7 says.
+Start it in the background and read its output as it comes. It waits for
+each sign-in that ends in the browser:
+
+- **GitHub.** Setup prints a link and a one-time code. Give both to the
+  person: they type the code at the GitHub page. Hedge needs this sign-in
+  once, to make their private profile repo and add this Mac's keys.
+- **Claude.** Setup checks for a Claude sign-in with a real request. When it
+  finds none, it stops with code `2` and `claude auth login`, which runs in
+  a Terminal window (see "Terminal only for a terminal screen").
+- **ChatGPT**, only with that plan: a code to type at a ChatGPT page.
+- **`✓ Ready to use.`** Hedge works on this Mac. The steps it names go on in
+  the background; say what each one does.
+
+When it ends with code `2`, handle the lines it lists as item 3 of step 7
+says, with each command here instead of over SSH, then run the same setup
+command again. Every step skips what is done. Use each wait (see "Mac:
+while something runs").
+
+Setup's last step, `Check everything`, runs `hedge doctor`. When it stops
+there, explain each line as step 8 says, with each command here.
+
+### Mac 5. Hand over
+
+Add their profile as a T3 Code project, with the command of step 11 run
+here, without SSH. When `t3` is not found, ask the person to add the folder
+that the command reads from `~/.config/hedge/machine.json` as a project in
+T3 Code.
+
+Then give them the first prompt. Setup ends with it under "Start a new thread in T3 Code in a
+project of yours, and paste this:". Give it to the person as it is. A
+project is a folder with a Git repo that they added in T3 Code. With the
+Orchestration pack the prompt starts with `/build`, and the agent in the new
+thread sizes the work and opens a draft pull request.
+
+Then give them the habits of step 11, one line each, with one change: this
+Mac runs `hedge update` itself, at the times the last screen of setup lists
+under "Runs by itself". Leave out a habit whose pack they did not pick.
+
+### Mac: while something runs
+
+Mac 3 and Mac 4 take minutes. Use each wait for the explainers that match
+the person's picks in the Learn about question, one or two at a time, in the
+order below. Give each one as it is written, under its title, and give none
+twice. With no pick, say only what the step does and whether it runs once.
+
+At the first wait, in Mac 3: **Hedge**, then **Packs**, then **Your
+profile**. At the later waits, in Mac 4: **T3 Code**.
+
+#### Hedge: the setup around your agents
+
+Hedge is the setup around your agents. It installs their rules, skills and
+workflows on this Mac. So every thread starts the same way. With what you
+picked. The three-minute lesson "What Hedge is" shows it on cloud boxes.
+On this Mac, it works the same way.
+
+After this explainer, offer the lesson as "While something runs" says, and
+show it only when they want it.
+
+#### Packs: ways of working you turn on
+
+A workflow is one way of working that agents follow. Such as a draft pull
+request for every fix. A pack is a set of workflows. You turn it on as a
+whole. Base is always on. The packs you picked add the rest. You can change
+them any time with `hedge packs`.
+
+#### Your profile: one private repo for your answers
+
+Your answers go to your profile. That is a private GitHub repo, named
+`<login>-hedge`. Setup makes it and pushes your answers there. This Mac
+reads it. So does every machine you add later. So they all get the same
+setup. To change something, open a thread in your profile and say what.
+
+#### T3 Code: threads, worktrees and the inbox
+
+A thread is one agent conversation with its own task. A worktree is a
+separate checkout of the same repo. So several threads change code at once.
+And none gets in the way of another. A thread that finishes, or waits for
+you, shows up in the inbox. You answer it there.

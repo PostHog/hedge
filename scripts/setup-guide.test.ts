@@ -51,9 +51,18 @@ const manifests = async () => (await loadPacks(root)).map((pack) => pack.manifes
 const words = (text: string) => text.replace(/\s+/g, " ");
 const step = (number: number) => {
   const from = guide().indexOf(`\n## ${number}. `);
-  const to = guide().indexOf(`\n## ${number + 1}. `);
+  const to = guide().indexOf("\n## ", from + 1);
   return guide().slice(from, to < 0 ? undefined : to);
 };
+const macHeading = "\n## Hedge on this Mac (preview)\n";
+const cloudPath = () => guide().slice(0, guide().indexOf(macHeading));
+const macPath = () => guide().slice(guide().indexOf(macHeading));
+const macStep = (title: string) => {
+  const from = macPath().indexOf(`\n### ${title}\n`);
+  const to = macPath().indexOf("\n### ", from + 1);
+  return macPath().slice(from, to < 0 ? undefined : to);
+};
+const macSetupArgs = () => macPath().match(/; hedge setup (--chat .+)$/m)![1]!;
 const hubStep = () => step(9);
 const beforeSteps = (heading: string) => guide().slice(guide().indexOf(heading), guide().indexOf("\n## 1. "));
 const onHubLine = (command: string) => `ssh coder.<hub> 'export PATH="${guidePath}"; ${command}'`;
@@ -447,8 +456,8 @@ describe("the agent setup guide", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  test("installs nothing from Hedge on the Mac: every hedge command runs over SSH on a cloud box", () => {
-    const local = blocksIn(guide()).flatMap((code) => code.split("\n")).filter((line) => /(^|[;&|] *)(hedge|sh [^ ]*get\.sh) /.test(line) && !line.includes("ssh "));
+  test("on the cloud path, installs nothing from Hedge on the Mac: every hedge command runs over SSH on a cloud box", () => {
+    const local = blocksIn(cloudPath()).flatMap((code) => code.split("\n")).filter((line) => /(^|[;&|] *)(hedge|sh [^ ]*get\.sh) /.test(line) && !line.includes("ssh "));
     expect(local).toEqual([]);
   });
 
@@ -575,5 +584,43 @@ describe("the agent setup guide", () => {
     const paths = [...guide().matchAll(/https:\/\/raw\.githubusercontent\.com\/PostHog\/hedge\/main\/(\S+?)[`)\s]/g)].map((match) => match[1]!);
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.filter((path) => !existsSync(join(root, path)))).toEqual([]);
+  });
+});
+
+describe("the Mac path of the agent setup guide", () => {
+  test("starts only from the prompt line that asks for it, and sends every other prompt to the cloud path", () => {
+    const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
+    expect(top).toContain("when the prompt has the line `Where Hedge runs: this Mac`, follow [Hedge on this Mac](#hedge-on-this-mac-preview)");
+    expect(top).toContain("**Cloud boxes**: every other prompt. Follow steps 1 to 11.");
+    expect(guide().indexOf(macHeading)).toBeGreaterThan(guide().indexOf("\n## 11. "));
+  });
+
+  test("passes the preview switch to the install script on its own command line, and runs everything here, without SSH or Coder", () => {
+    const code = codeIn(macPath());
+    expect(code).toContain("HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only\n");
+    expect(code.filter((line) => /HEDGE_MAC_PREVIEW/.test(line) && !line.startsWith("HEDGE_MAC_PREVIEW=1 sh "))).toEqual(["HEDGE_MAC_PREVIEW=1"]);
+    expect(code.filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
+  });
+
+  test("its hedge setup command sets up each preset on a Mac without a question, a devbox or a hub", async () => {
+    for (const preset of presets()) {
+      const home = temp.make("home-");
+      const args = macSetupArgs().replace("<id>", preset.id).replace("<claude|codex|both>", "claude").split(" ");
+      const result = await hedgeSetup(home, [...args, ...(preset.packs.includes("slack") ? ["--set", "slack.userId=U012ABCDEF"] : [])], [], fakeMachine(home), undefined, 0, "darwin");
+      const needs = [...result.output.matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => match[1]!.split(" for ")[0]);
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, devbox: result.output.includes("No devbox for now"), needs }).toEqual({ code: preset.packs.includes("slack") ? 2 : 0, prompts: [], packs: preset.packs, devbox: true, needs: preset.packs.includes("slack") ? ["Make your own Slack app"] : [] });
+    }
+  });
+
+  test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
+    const question = words(macStep("Mac 2. Ask everything in one call"));
+    const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
+    expect(options).toEqual(["T3 Code", "Hedge", "Your profile", "The packs"]);
+    const waits = macStep("Mac: while something runs");
+    const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
+    expect(titles.sort()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
+    const order = words(waits).match(/At the first wait, in Mac 3: (.+?)\. At the later waits, in Mac 4: (.+?)\. /)!;
+    expect([...`${order[1]} ${order[2]}`.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]).sort()).toEqual(titles.sort());
+    for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 });
