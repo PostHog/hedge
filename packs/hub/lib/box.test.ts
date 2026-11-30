@@ -430,8 +430,15 @@ test("hedge box grants runs on a hub with Boxes off and only the Coder address s
 test("hedge box grants gives no Coder token to an added machine that is not a Coder workspace", async () => {
   const { peers, ran } = await grantsFromProfile(["coder.devbox-1", "node-2"]);
   expect(ran.exitCode).toBe(0);
-  expect(ran.stderr).toContain(" node-2: skipped: its name does not start with coder., so it gets no Coder token\n");
+  expect(ran.stderr).toContain(' "node-2": skipped: its name does not start with coder., so it gets no Coder token\n');
   expect(readdirSync(peers)).toEqual(["coder.devbox-1"]);
+});
+
+test("hedge box grants prints a skipped name that holds a line break on one line", async () => {
+  const { ran } = await grantsFromProfile(["node-2\n2026-11-30T00:00:00.000Z grant coder.devbox-1"]);
+  expect(ran.exitCode).toBe(0);
+  expect(ran.stderr.split("\n").filter((line) => line.includes("skipped"))).toEqual([expect.stringContaining(String.raw`"node-2\n2026-11-30T00:00:00.000Z grant coder.devbox-1": skipped`)]);
+  expect(ran.stderr).not.toMatch(/^2026-11-30T00:00:00.000Z grant/m);
 });
 
 test("hedge box token saves the pasted token with mode 0600, and refuses an empty paste", async () => {

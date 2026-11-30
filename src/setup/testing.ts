@@ -492,7 +492,7 @@ const renewedUntil = "2099-01-01T00:00:00.000Z";
 
 const sshLostExit = 255;
 
-export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unknown user"; sudo?: boolean | "enable-linger" };
+export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unknown user"; sudo?: boolean | "enable-linger" | "lists" };
 
 const preflightLine = ["sh", "-c", preflightScript].map(quote).join(" ");
 
@@ -508,13 +508,19 @@ function targetBin(home: string, host: string, target: Target) {
   write("uname", `case "$1" in -s) echo ${quote(target.system ?? "Linux")} ;; -m) echo ${quote(target.arch ?? "x86_64")} ;; *) exec /usr/bin/uname "$@" ;; esac`);
   write("id", `case "$1" in -u) echo ${uid} ;; -un) echo ${user} ;; *) exec /usr/bin/id "$@" ;; esac`);
   const refused = 'echo "sudo: a password is required" >&2\nexit 1';
-  const lingerOnly = `[ "$*" = "-n -l loginctl enable-linger ${user}" ] && { echo "/usr/bin/loginctl enable-linger ${user}"; exit 0; }\n${refused}`;
-  write("sudo", target.sudo === "enable-linger" ? lingerOnly : target.sudo ? '[ "$1" != -n ] || shift\nif [ "$1" = -l ]; then shift; command -v "$1" >/dev/null || exit 1; echo "$@"; exit 0; fi\nPATH=/usr/bin:/bin exec "$@"' : refused);
+  const lists = (allowed: string) => `if [ "$1 $2" = "-n -l" ]; then shift 2; ${allowed} && { echo "$@"; exit 0; }; exit 1; fi`;
+  const lingerCommand = `"$*" = "loginctl enable-linger ${user}"`;
+  const sudo = {
+    all: `${lists("command -v \"$1\" >/dev/null")}\n[ "$1" != -n ] || shift\n[ "$1" != loginctl ] || exec "$@"\nPATH=/usr/bin:/bin exec "$@"`,
+    lingerOnly: `${lists(`[ ${lingerCommand} ]`)}\n[ "$1" != -n ] || shift\n[ ${lingerCommand} ] && exec "$@"\n${refused}`,
+    listsOnly: `${lists("true")}\n${refused}`,
+  };
+  write("sudo", target.sudo === "enable-linger" ? sudo.lingerOnly : target.sudo === "lists" ? sudo.listsOnly : target.sudo ? sudo.all : refused);
   if (state === "none") return bin;
   const manager = target.manager ?? true ? "echo HOME=$HOME" : 'echo "Failed to connect to bus: No medium found" >&2\nexit 1';
   write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);
   const linger = target.linger === "unknown user" ? `echo "Failed to get user: User ID ${uid} is not logged in or lingering." >&2\nexit 1` : `echo ${target.linger ?? "yes"}`;
-  write("loginctl", `[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n${linger}`);
+  write("loginctl", `[ "$1 $2" != "enable-linger ${user}" ] || exit 0\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n${linger}`);
   return bin;
 }
 

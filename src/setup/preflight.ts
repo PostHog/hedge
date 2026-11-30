@@ -17,7 +17,7 @@ export const preflightScript = [
   `printf 'systemd=%s\\n' "$(systemctl is-system-running 2>/dev/null)";`,
   `${userBus} systemctl --user show-environment >/dev/null 2>&1 && echo manager=yes;`,
   `printf 'linger=%s\\n' "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)";`,
-  `[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || { sudo -n -l loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo sudo=yes; };`,
+  `[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || { sudo -n loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo sudo=yes; };`,
   `[ ! -d "${boxProfile}/.git" ] || printf 'profile=%s\\n' "$(git -C "${boxProfile}" config --get remote.origin.url)";`,
   "exit 0",
 ].join(" ");

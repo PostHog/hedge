@@ -673,7 +673,7 @@ export function grantSteps(devboxes: string[], hub: { alias: string; self: strin
   return [
     { name: "check the Coder session", run: parts.session },
     ...targets.map((devbox) => ({ name: `grant ${devbox}`, run: () => parts.grant(devbox) })),
-    ...members.filter((devbox) => !isCoderName(devbox)).map((devbox) => ({ name: `${devbox}: skipped: its name does not start with coder., so it gets no Coder token`, run: () => 0 })),
+    ...members.filter((devbox) => !isCoderName(devbox)).map((devbox) => ({ name: `${JSON.stringify(devbox)}: skipped: its name does not start with coder., so it gets no Coder token`, run: () => 0 })),
   ];
 }
 
