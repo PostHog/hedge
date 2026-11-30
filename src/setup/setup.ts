@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
-import type { AvailableSource, FetchedSource, MachineFile, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
-import { divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
+import type { AvailableSource, FetchedSource, KnownMachine, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
+import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
@@ -49,7 +49,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };
   let flags: SetupFlags;
-  const machine: MachineFile = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
+  const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
@@ -235,7 +235,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       runsByItself: runsByItself(
         plan,
         catalog.packs.map((pack) => pack.manifest),
-        (machine.devboxes ?? []).map((host) => ({ host, plan: planFor(context, { ...machine, role: "devbox" }).plan })),
+        (machine.devboxes ?? []).map((host) => ({ host, plan: planFor(context, asDevbox(machine)).plan })),
       ),
       usableSeconds: usableSeconds(readTimings(options.home)),
     };
@@ -256,21 +256,21 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
 
 type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, plan: { ai: DevboxContext["plan"]; models: DevboxContext["models"] }): Step[] };
 
-function planFor(context: QuestionContext, machine: MachineFile) {
+function planFor(context: QuestionContext, machine: KnownMachine) {
   const draft = context.draft.packs ? context.draft : { ...context.draft, ...picksFrom(context.flags, context.catalog) };
   const profile = draftProfile(draft);
   const fetched = new Set(context.catalog.sources.map((source) => source.ref.name));
   return { profile, plan: resolve(profile, machine, [...context.catalog.sources, ...profile.sources.filter((ref) => !fetched.has(ref.name)).map(notFetched)]) };
 }
 
-function setupSteps(context: QuestionContext, machine: MachineFile, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
+function setupSteps(context: QuestionContext, machine: KnownMachine, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
   const { profile, plan } = planFor(context, machine);
   const box = human.machine;
   const sshDevbox = !makesOwnDevbox(profile.packs) && (machine.role === "mac" || machine.role === "linux");
   const waitsForSignIns = !human.nonInteractive || human.chat === true;
   const devboxAsked = !sshDevbox || machine.devboxes !== undefined || context.flags.devbox !== undefined;
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
-  const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, { ...machine, role: "devbox" }).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
+  const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, asDevbox(machine)).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
   return [
     bootstrapStep(context.terminal, box.has),
     humanStep(githubSignIn(box, signedIn), human),
