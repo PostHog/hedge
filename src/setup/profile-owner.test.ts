@@ -312,7 +312,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
-  test("own sends a renamed org profile to the person's account even with the team pack removed", async () => {
+  test("own stops at a clone of a renamed org profile even with the team pack removed", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
     renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/nora-hedge-archive"));
