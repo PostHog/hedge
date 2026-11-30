@@ -23,7 +23,12 @@ function teamSource(pack: { profileOrg?: string; settings?: PackSetting[] }): (r
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[] = [], options: { renamed?: Record<string, string> } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
+const teamSetup = (home: string, args: string[], replies: string[] = [], options: { renamed?: Record<string, string>; createFails?: string } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
+async function bareRepo(home: string, repo: string) {
+  mkdirSync(githubRepo(home, repo), { recursive: true });
+  await spawnGit(githubRepo(home, repo), "init", "-q", "--bare", "-b", "main");
+}
+
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
 describe("hedge setup asks where the profile repo goes when a team pack keeps profiles in its org", () => {
@@ -91,11 +96,10 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(chosen.output).toContain("  · Your team keeps profiles in the acme org. To move yours there, run:");
   });
 
-  test("own skips a profile repo that exists in the org, and creates the profile in the person's account", async () => {
+  test.each(["own", " own "])("own, given as %p, skips a profile repo that exists in the org, and creates the profile in the person's account", async (given) => {
     const home = temp.make("home-");
-    mkdirSync(githubRepo(home, "acme/nora-hedge"), { recursive: true });
-    await spawnGit(githubRepo(home, "acme/nora-hedge"), "init", "-q", "--bare", "-b", "main");
-    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
+    await bareRepo(home, "acme/nora-hedge");
+    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", `base.profileOwner=${given}`]);
     expect(result.code).toBe(0);
     expect(result.output).not.toContain("Reusing your repo acme/nora-hedge");
     expect(result.output).toContain("  ✓ Created the private repo nora/nora-hedge");
@@ -111,16 +115,39 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
 
     const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip"], [], { renamed: { "nora/nora-hedge": "acme/nora-hedge" } });
     expect(rerun.code).toBe(0);
-    expect(rerun.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
+    expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
     expect(rerun.output).not.toContain(ownerLine);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    expect(await spawnGit(profilePath(home), "config", "remote.origin.url")).toBe("https://github.com/acme/nora-hedge.git");
     expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "own" });
+  });
+
+  test("stops, and writes nothing, when the clone's repo was renamed to a name that is no profile name", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    const before = await spawnGit(githubRepo(home, "acme/nora-hedge"), "rev-parse", "main");
+    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/nora-hedge-archive"));
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip"], [], { renamed: { "acme/nora-hedge": "acme/nora-hedge-archive" } });
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain(`${profilePath(home)} is a clone of acme/nora-hedge, which GitHub now redirects to acme/nora-hedge-archive. If acme/nora-hedge-archive is your profile, run git -C ${profilePath(home)} remote set-url origin https://github.com/acme/nora-hedge-archive.git. If it is not, move ${profilePath(home)} away. Then run hedge setup again.`);
+    expect(existsSync(githubRepo(home, "acme/nora-hedge"))).toBe(false);
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge-archive"), "rev-parse", "main")).toBe(before);
+  });
+
+  test("falls back to the person's account when the org refuses a profile name that GitHub redirects to a renamed repo", async () => {
+    const home = temp.make("home-");
+    await bareRepo(home, "acme/nora-hedge-old");
+    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"], [], { renamed: { "acme/nora-hedge": "acme/nora-hedge-old" }, createFails: "acme" });
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Created the private repo nora/nora-hedge");
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge-old"), "branch", "--list")).toBe("");
   });
 
   test("counts a profile name that GitHub redirects to a renamed repo as free, and creates the profile under that name", async () => {
     const home = temp.make("home-");
-    mkdirSync(githubRepo(home, "acme/nora-hedge-old"), { recursive: true });
-    await spawnGit(githubRepo(home, "acme/nora-hedge-old"), "init", "-q", "--bare", "-b", "main");
+    await bareRepo(home, "acme/nora-hedge-old");
     const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"], [], { renamed: { "acme/nora-hedge": "acme/nora-hedge-old" } });
     expect(result.code).toBe(0);
     expect(result.output).not.toContain("Reusing your repo");

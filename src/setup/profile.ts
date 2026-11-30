@@ -79,13 +79,9 @@ function github(machine: Machine) {
     throw new Error(`could not look up ${repo}: ${lastLine(viewed.output)}`);
   };
   const visibility = async (repo: string) => (await view(repo))?.visibility;
-  const exists = async (repo: string) => same((await view(repo))?.nameWithOwner, repo);
-  const taken = async (repo: string) => (await view(repo)) !== undefined;
-  const renamedTo = async (repo: string) => {
-    const named = (await view(repo))?.nameWithOwner;
-    return named !== undefined && !same(named, repo) ? named : undefined;
-  };
-  return { gh, exists, taken, renamedTo, visibility, login: () => gh("api", "user", "--jq", ".login") };
+  const named = async (repo: string) => (await view(repo))?.nameWithOwner;
+  const exists = async (repo: string) => same(await named(repo), repo);
+  return { gh, exists, named, visibility, login: () => gh("api", "user", "--jq", ".login") };
 }
 
 const kinds = {
@@ -173,7 +169,7 @@ function githubSlug(named: string, key: string) {
 }
 
 async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
-  const { gh, exists, taken, renamedTo, login: signedIn } = github(machine);
+  const { gh, exists, named, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
   const personal = `${login}/${oldProfileRepoName}`;
@@ -184,17 +180,21 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const dir = own && current ? current : profilePath(home);
   const inUse = own ?? (await clonedProfile(machine, dir, login));
   const legacyTeam = org && `${org}/${legacyProfileRepoName}-${login}`;
+  const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const allowed = (repo: string) => owned !== "own" || !same(owner(repo), org);
-  let found = inUse && (await taken(inUse)) ? inUse : undefined;
-  for (const repo of [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && allowed(repo) && (await exists(repo))) found = repo;
+  const now = inUse && (await named(inUse));
+  if (inUse && now && !same(now, inUse) && !candidates.some((repo) => same(repo, now))) throw new Error(`${dir} is a clone of ${inUse}, which GitHub now redirects to ${now}. If ${now} is your profile, run git -C ${dir} remote set-url origin https://github.com/${now}.git. If it is not, move ${dir} away. Then run hedge setup again.`);
+  let found = now || undefined;
+  for (const repo of candidates) if (!found && allowed(repo) && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
-  return { gh, login, taken, renamedTo, name, org, team, dir, found, personal };
+  return { gh, login, exists, named, name, org, team, dir, found, personal, moved: inUse && found && !same(inUse, found) && same(now, found) };
 }
 
 async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
   const located = await locate(machine, home, packs, picked, current, owned);
   const { found, dir, personal, login } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
+  if (located.moved) await git(machine, dir, "remote", "set-url", "origin", `https://github.com/${found}.git`);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
   return { ...located, movable };
@@ -218,7 +218,7 @@ export async function existingProfile(machine: Machine, home: string, packs: Pac
 
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
-  const { gh, login, taken, renamedTo, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current, draft.settings?.[ownerSetting]);
+  const { gh, login, exists, named, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current, draft.settings?.[ownerSetting]);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -234,13 +234,13 @@ async function makeProfile(context: ProfileContext) {
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
-  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, taken, sharesAtConfirm, shareOrg);
+  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
   let profileRepo = found ?? inOrg ?? typed ?? own;
   if (!found) {
-    const renamed = await renamedTo(profileRepo);
-    if (renamed) terminal.print(`  · ${profileRepo} was renamed to ${renamed}. Hedge makes a new profile under the old name, so clones of the old name stop reaching ${renamed}.`);
+    const renamed = await named(profileRepo);
+    if (renamed && !same(renamed, profileRepo)) terminal.print(`  · ${profileRepo} was renamed to ${renamed}. Hedge makes a new profile under the old name, so clones of the old name stop reaching ${renamed}.`);
     const made = await create(profileRepo);
-    if (made.code !== 0 && same(profileRepo, team) && !(await taken(profileRepo))) {
+    if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
       terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
       profileRepo = own;
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
