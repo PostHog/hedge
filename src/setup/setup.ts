@@ -81,9 +81,10 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
       ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
     ];
+    if (!machine.profileDir && flags.sources.length) progress.done = progress.done.filter((id) => id !== "github");
     if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
-    if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog)) {
+    if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog) && (machine.profileDir || !flags.sources.length)) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
       await remember();
     }
@@ -106,14 +107,17 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
+  let passed: SourceRef[] = [];
   const addTeamSources = async () => {
     const found = machine.profileDir || (await startFromExisting(flags.sources.map((ref) => ref.repo.split("/")[0]!)));
     if (found && !machine.profileDir) ignoreSources();
     if (found) await loadTeams();
+    if (!found) passed = flags.sources;
     const fetched: AvailableSource[] = [];
     for (const ref of found ? [] : flags.sources.filter((passed) => !catalog.sources.some((source) => source.ref.name === passed.name))) {
       const source = await fetchTeam(ref);
-      if ("error" in source) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source, ${ref.repo}@${ref.ref}: ${source.error}. Check that this GitHub account can read ${ref.repo}, then run hedge setup again, or leave out --source ${ref.name}.`));
+      const failure = "error" in source ? source.error : source.stale;
+      if ("error" in source || failure !== undefined) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source: ${String(failure).split(ref.repo).join(`<${ref.name} source>`)}. Check that this GitHub account can read the repository of --source ${ref.name}, then run hedge setup again, or leave out --source ${ref.name}.`));
       fetched.push(source);
     }
     for (const source of fetched) {
@@ -145,6 +149,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     draft: progress.draft,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
+    async foundSaved(repo) {
+      if (!passed.length) return;
+      progress.draft.sources = progress.draft.sources?.filter((ref) => !passed.some((flag) => flag.name === ref.name));
+      progress.done = progress.done.filter((id) => id !== "github");
+      await remember();
+      throw new Error(`${repo} is your profile, but setup found it only after it fetched --source. It saved nothing there. Run hedge setup again: it uses ${repo} and ignores --source.`);
+    },
     async saved(dir) {
       machine.profileDir = dir;
       await remember();

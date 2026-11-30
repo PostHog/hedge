@@ -180,6 +180,7 @@ describe("hedge packs", () => {
       [["--remove", "base"], "hedge packs: the base pack is always on"],
       [["--workflows", "nope=on"], "hedge packs: --workflows: no workflow named nope"],
       [["--preset", "starter"], "hedge packs: usage: hedge packs"],
+      [["--source", "team=acme/packs@main"], "hedge packs: usage: hedge packs"],
     ] as const) {
       const result = await hedge(home, ["packs", ...args]);
       expect(result.code).toBe(2);

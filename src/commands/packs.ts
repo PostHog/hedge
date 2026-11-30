@@ -11,7 +11,7 @@ const usage = "hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <
 /** Lists the packs, or turns packs and workflows on and off. */
 export async function packsCommand(args: string[], context: ChangeContext): Promise<number> {
   const flags = parseSetupFlags(args);
-  if (flags.preset !== undefined || flags.plan !== undefined || flags.devbox !== undefined || flags.nonInteractive) throw new FlagError(`usage: ${usage}`);
+  if (flags.preset !== undefined || flags.plan !== undefined || flags.devbox !== undefined || flags.nonInteractive || flags.sources.length) throw new FlagError(`usage: ${usage}`);
   if (!flags.add.length && !flags.remove.length && !Object.keys(flags.workflows).length && !Object.keys(flags.set).length) return await listPacks(context), 0;
 
   const known = manifests(context);

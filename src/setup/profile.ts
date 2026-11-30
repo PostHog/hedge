@@ -30,6 +30,8 @@ export type ProfileContext = {
   draft: Draft;
   current?: string;
   packs(): PackManifest[];
+  /** Called before anything is written when the lookup finds a profile that already holds answers. */
+  foundSaved?(repo: string): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
 };
@@ -151,8 +153,9 @@ async function lookUp(machine: Machine, home: string, packs: PackManifest[], pic
   const inUse = own ?? (await clonedProfile(machine, dir, login));
   const legacyTeam = org && `${org}/${legacyProfileRepoName}-${login}`;
   let found: string | undefined;
-  for (const repo of [inUse, team, oldTeam, ...orgs.flatMap((other) => [`${other}/${name}`, `${other}/${oldProfileRepoName}-${login}`]), `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
+  for (const repo of [inUse, team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
+  for (const repo of orgs.flatMap((other) => [`${other}/${name}`, `${other}/${oldProfileRepoName}-${login}`, `${other}/${legacyProfileRepoName}-${login}`])) if (!found && (await exists(repo))) found = repo;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
@@ -178,6 +181,7 @@ export async function existingProfile(machine: Machine, home: string, packs: Pac
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  if (found && existsSync(profileFile(dir))) await context.foundSaved?.(found);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const chosen = namedMemory({ ...saved, ...draft.settings });

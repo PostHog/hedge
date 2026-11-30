@@ -698,9 +698,15 @@ looks after the others. It keeps an SSH tunnel and a T3 link to every node,
 and cleans a node's disk before it fills. The node is where threads do the
 work. Each node keeps working when the hub is down.
 
-When step 7 printed that a team pack is ticked, such as `✓ The <source>
-source brings the <pack> pack, so it is ticked`, read that pack's setup note
-on the hub first, when it has one:
+Read the setup note of each team pack on the hub first. A team pack comes
+from `--source` on a new profile, or from a profile that already lists its
+source, and only the first prints a line in step 7. This lists every note:
+
+```sh
+ssh coder.<hub> 'ls ~/.local/share/hedge/sources/*/packs/*/SETUP.md'
+```
+
+Read each one it lists:
 
 ```sh
 ssh coder.<hub> 'cat ~/.local/share/hedge/sources/<source>/packs/<pack>/SETUP.md'

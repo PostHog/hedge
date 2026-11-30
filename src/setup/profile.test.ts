@@ -572,7 +572,7 @@ describe("hedge setup finds the profile before it makes one", () => {
     { name: "an old personal profile with a team pack", repos: ["nora/hedge-profile"], team: true, uses: "nora/hedge-profile" },
     { name: "the new and an old name: the new name", repos: ["nora/hedge-profile", "nora/nora-hedge"], uses: "nora/nora-hedge" },
     { name: "the new and an old name, the old one in use here: the one in use", repos: ["nora/hedge-profile", "nora/nora-hedge"], inUse: "nora/hedge-profile", uses: "nora/hedge-profile" },
-    { name: "the org profile before the new name in the account", repos: ["nora/nora-hedge", "acme/hedge-profile-nora"], team: true, uses: "acme/hedge-profile-nora" },
+    { name: "the new name in the account before the org profile of the --source owner", repos: ["nora/nora-hedge", "acme/hedge-profile-nora"], team: true, uses: "nora/nora-hedge" },
     { name: "the new name in the account with a team pack", repos: ["nora/nora-hedge"], team: true, uses: "nora/nora-hedge" },
     { name: "a typed name in the account with a team pack", repos: ["nora/my-setup"], marked: { "nora/my-setup": "nora" }, team: true, uses: "nora/my-setup" },
     { name: "a typed name in the account", repos: ["nora/my-setup"], marked: { "nora/my-setup": "nora" }, uses: "nora/my-setup" },
