@@ -5,8 +5,8 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { decidesAll } from "./proof-autonomy.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, brakeDays, brakeOf, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, liftCounted, live, messageKey, namesKind, namesPr, prRef, refText, asksStandingOrder, isStandingOrderEntry, picksStandingOrder, standingOrder, standingOrderQuestionCap, standingOrderChoice, standingOrderDate, standingOrderEnd, standingOrderQuestion, standingOrderRuns, thisMachine, tierOf,
-  type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type Lift, type PrRef, type Reversal, type Ssh, type UsersMark,
+  answerUse, sameThread, askClasses, gateOverride, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
 export type DecisionContext = {
@@ -20,7 +20,6 @@ const usage = `Usage:
   hedge decision list [--pr <owner/repo#n>] [--class <class>] [--live]
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
-  hedge decision lift --class <class> --words '<date> "<the user's answer>"' --thread <id> [--message <id>]
   hedge decision report --pr <owner/repo#n>... [--thread <id>] [--lane <key>]
 
 The decision ledger holds every decision about a pull request's proof and process. It lives on the Hedge hub that
@@ -43,12 +42,7 @@ records it. With --class merge and --condition '<full head sha>: merge card', th
 on a merge card whose question names the PR and that head lifts the hold on each gap an agent accepted whose
 decision the question names as the hook's refusal does, its id with every proof kind it accepts, such as
 d-1a2b3c4d for live-run/prod-shape; any other choice is refused. It lifts the hold only in the T3 thread that asked it, so
-record it there, and merge or enqueue from there in the same turn. With --class merge --kind standing-order and the map's issue as the one --pr,
-the user's 👤 choice of "${standingOrderChoice}" on the question "${standingOrderQuestion("<map owner/repo#n>", "<YYYY-MM-DD>")}",
-with "its milestone" in place of the date when they named none, is their standing order: their merge word for every PR merged or enqueued from that T3 thread, a head with gaps an agent accepted
-included. A typed message is not one: when they type such an order, ask them on a card. With a date, --condition
-'until <YYYY-MM-DD>' passes it, and the order lapses after that day in UTC. It never stands in for a hedge proof gate pass. End it with void when
-the map reaches its milestone, and with reverse when they withdraw it.
+record it there, and merge or enqueue from there in the same turn.
 Each option other than --pr and --kind is taken once.
 record with 🤖 records the agent's own decision with the option it rejected. In mode supervised (hedge mode show) it
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
@@ -65,13 +59,7 @@ by its id. One answer reverses one decision. The user's words must be newer than
 takes the time they wrote them. The decision then prints as 👤 with their words, the replaced answer struck through,
 and counts no more at the gate or in list --live; decide or ask again. Once the reversal holds, reverse writes a void
 too, so an older Hedge stops counting the decision; when the hub drops that void, run the same command again. It
-refuses the user's keep-owed, as void does, and a voided decision. Two reversals of 🤖 decisions in one class within
-${brakeDays} days brake the class from the later of the two: record --mark 🤖 and hedge proof review --agent in it
-are refused until lift records the user's answer to your question tool. The question must name the brake and the
-class, and the answer must be given after the brake. An answer that starts with "Lift" lifts it; a "Yes" lifts it only
-when the question starts with "Lift the brake on <class>", such as "Lift the brake on design decisions?". One answer
-lifts one brake or records one decision, never both: record refuses an answer a lift used, lift refuses one a decision
-used, and each reads the ledger back and fails when the other used it first. A 🤖 decision that lands while its class is braked counts nowhere.
+refuses the user's keep-owed, as void does, and a voided decision.
 record --mark 🤖 --class scope takes --link with the T3 thread a side fix started in.
 report prints the lane's end-of-run report in Markdown, in five sections: still yours (unaccepted gaps on critical
 heads first, judge gaps too, a question card that waits in --thread, PRs whose proofs it cannot read, PRs that no
@@ -134,9 +122,8 @@ const newId = () => `d-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 const at = (context: DecisionContext) => (context.now?.() ?? new Date()).toISOString();
 export class AnswerTaken extends Error {}
 const alreadyRecorded = (id: string) => new AnswerTaken(`That answer is already recorded as decision ${id}. One answer records one decision; it covers the PRs its question named. Ask the user again`);
-const alreadyLifted = (lifted: Lift) => new AnswerTaken(`That answer already lifted the ${lifted.class} brake on ${lifted.at.slice(0, 10)}. One answer lifts one brake or records one decision; ask the user again`);
 const alreadyReversed = (id: string) => new AnswerTaken(`That answer already reversed decision ${id}. One answer reverses one decision; ask the user about this one`);
-const alreadyUsed = (use: AnswerUse) => "decision" in use ? alreadyRecorded(use.decision) : "lift" in use ? alreadyLifted(use.lift) : alreadyReversed(use.reversal);
+const alreadyUsed = (use: AnswerUse) => "decision" in use ? alreadyRecorded(use.decision) : alreadyReversed(use.reversal);
 
 export type Scope = { class: AskClass; prs: PrRef[]; kinds?: string[]; condition?: string };
 const scopeOf = ({ prs, kinds, condition }: Scope): Decision["scope"] => ({ prs: prs.map(refText), ...kinds?.length ? { kinds } : {}, ...condition ? { condition } : {} });
@@ -145,7 +132,7 @@ function checkScope({ class: decisionClass, prs, kinds }: Scope) {
   if (!prs.length) throw new Error("--pr is required. Run hedge decision --help");
   if (decisionClass === "merge" && kinds?.length) {
     const named = [...new Set(kinds)];
-    if (named.length > 1 || ![gateOverride, standingOrder].includes(named[0]!)) throw new Error(`A merge decision takes only --kind ${gateOverride} or --kind ${standingOrder}`);
+    if (named.length > 1 || named[0] !== gateOverride) throw new Error(`A merge decision takes only --kind ${gateOverride}`);
     return;
   }
   if (decisionClass === "proof-gap" && !kinds?.length) throw new Error("A proof-gap decision needs --kind with each gap kind it decides");
@@ -200,32 +187,6 @@ function checkOverride({ class: decisionClass, prs, kinds, condition }: Scope, m
   if (prs.length !== 1) throw new Error("A gate override covers one PR at one head: pass one --pr");
   if (!condition || !overrideCondition.test(condition)) throw new Error("A gate override needs --condition '<full 40-character head sha>: <the incident and why it cannot wait for the gate>'");
 }
-
-const isStandingOrder = ({ class: decisionClass, kinds }: Scope) => decisionClass === "merge" && kinds?.includes(standingOrder) === true;
-
-function checkStandingOrder(scope: Scope, mark: string, words: string | undefined, now: Date) {
-  if (!isStandingOrder(scope)) return;
-  if (words !== undefined) throw new Error("A standing order is a card answer: name it with --message <id>, or pass neither to take the user's latest answer that names the map and standing-order");
-  if (mark !== "👤") throw new Error("A standing order is the user's own choice on a question card: record it with --mark 👤. An agent never gives one");
-  if (scope.prs.length !== 1) throw new Error("A standing order covers one map: pass its issue once with --pr <owner/repo#n>");
-  const end = standingOrderEnd(scope.condition);
-  if (Number.isNaN(end)) throw new Error("A standing order takes --condition 'until <YYYY-MM-DD>' with a real date, and only when its question names that end date");
-  if (end <= now.getTime()) throw new Error(`The standing order would end ${scope.condition}, which has passed`);
-}
-
-function fitsStandingOrder(scope: Scope): ((heard: HeardAnswer) => void) | undefined {
-  if (!isStandingOrder(scope)) return undefined;
-  const map = refText(scope.prs[0]!);
-  const until = standingOrderDate(scope.condition);
-  return (heard) => {
-    if (!picksStandingOrder(heard.words)) throw new Error(`The user chose "${heard.words}", not "${standingOrderChoice}". No standing order is recorded`);
-    if (!asksStandingOrder(heard.answered, map, until)) throw new Error(`A standing order's question is exactly "${standingOrderQuestion(map, until)}", the map optionally as a Markdown link to its GitHub issue, in at most ${standingOrderQuestionCap} characters, and the user answered another. Ask them again with that question, and put no terms in the option's description: Hedge cannot read it. The question: ${heard.answered}`);
-  };
-}
-
-const standingOrderNote = (decision: Decision) => `This standing order is the user's merge word for every PR merged or enqueued from T3 thread ${decision.where.thread}, a head with gaps an agent accepted included, `
-  + `while it lives${decision.scope.condition ? ` and ${decision.scope.condition} (UTC)` : ""}. The merge gate still needs a hedge proof gate pass at each head. `
-  + `When the map reaches its milestone, end it with \`hedge decision void ${decision.id} --reason '<the milestone reached>'\`; when the user withdraws it, record their words with \`hedge decision reverse ${decision.id} --words '<date> "<their words>"' --thread ${decision.where.thread}\`.`;
 
 const quotes = (text: string) => [...text.matchAll(/["“]([^"”]*)["”]/g)].map((match) => normalized(match[1]!)).filter(Boolean);
 const isDatedQuote = (text: string) => /\b\d{4}-\d{2}-\d{2}\b/.test(text) && quotes(text).length > 0;
@@ -319,12 +280,7 @@ export async function appendDecision(ledger: Ledger, decision: Decision) {
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
   if (decisions.some((recorded) => recorded.id === decision.id)) return decision.id;
-  const lifted = answerUse(events, messageKey(decision.where));
-  if (lifted && "lift" in lifted) throw alreadyLifted(lifted.lift);
   if (unacknowledged) notRecorded(unacknowledged);
-  if (decision.mark === "🤖" && brakeOf(events, decision.class)) {
-    throw new Error(`The ${decision.class} class was braked while this decision was recorded, so it counts nowhere. An agent decides no ${decision.class} ask alone until the user lifts the brake; ask them`);
-  }
   throw new Error(`Not recorded: decision ${decision.id} is not in the decision ledger when Hedge reads it back. Run the same command again`);
 }
 
@@ -361,8 +317,6 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   const thread = input.thread ?? context.env.T3CODE_THREAD_ID;
   if (!thread) throw new Error("An agent decision needs --thread with this lane's T3 thread id");
   if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
-  const brake = brakeOf(await reachHub(() => ledger.read()), input.class);
-  if (brake) throw new Error(`The ${input.class} class is braked: the user reversed decisions ${brake.ids[0]} and ${brake.ids[1]} within ${brakeDays} days. An agent decides no ${input.class} ask alone until the user lifts it with hedge decision lift; ask them`);
   for (const ref of input.prs) {
     if (tierOf(await pullBody(ref, context).catch(() => "")) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
   }
@@ -380,20 +334,18 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   if (keepOwed && scope.class !== "proof-gap") throw new Error("--kind and --keep-owed belong to --class proof-gap");
   checkOverride(scope, mark);
   checkMergeCard(scope, mark);
-  checkStandingOrder(scope, mark, parsed.options.get("--words"), context.now?.() ?? new Date());
   let decision: Decision;
   if (mark === "🤖") {
     if (parsed.options.has("--words") || parsed.options.has("--message") || keepOwed) throw new Error("--words, --message and --keep-owed are the user's: an agent decision takes --question, --answer, --rejected and --reason");
     decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, context, ledger);
   } else if (mark === "👤" || mark === "👍") {
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
-    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) ?? fitsStandingOrder(scope) }, context, ledger);
+    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
   await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
   if (head) context.print(enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
-  if (isStandingOrder(scope)) context.print(standingOrderNote(decision));
   return 0;
 }
 
@@ -472,46 +424,6 @@ async function reverse(parsed: Parsed, context: DecisionContext, ledger: Ledger)
   return 0;
 }
 
-const namesBrake = (question: string, decisionClass: AskClass) => /\bbrake\b/i.test(question) && namesKind(question, decisionClass);
-const liftQuestion = (decisionClass: AskClass) => `Lift the brake on ${decisionClass}`;
-
-function refuseUnlifting(heard: ThreadWord, decisionClass: AskClass) {
-  if (!namesBrake(heard.answered, decisionClass)) throw new Error(`The question the user answered does not ask to lift the ${decisionClass} brake. The question: ${heard.answered}`);
-  const answer = normalized(heard.text);
-  if (/^lift\b/.test(answer)) return;
-  if (!/^yes\b/.test(answer)) throw new Error(`The user chose "${heard.text}", which does not lift the ${decisionClass} brake. It stays on`);
-  if (!normalized(heard.answered).startsWith(normalized(liftQuestion(decisionClass)))) throw new Error(`The user chose "${heard.text}" to a question that does not start with "${liftQuestion(decisionClass)}". A plain yes lifts only the question that asks it; the brake stays on. The question: ${heard.answered}`);
-}
-
-async function lift(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
-  const decisionClass = askClass(required(parsed, "--class"));
-  const words = required(parsed, "--words");
-  const thread = required(parsed, "--thread");
-  const events = await reachHub(() => ledger.read());
-  const brake = brakeOf(events, decisionClass);
-  if (!brake) throw new Error(`The ${decisionClass} class is not braked, so there is nothing to lift`);
-  const heard = await heardInThread(thread, words, parsed.options.get("--message"), context);
-  if (heard.source !== "question") throw new Error(`"${heard.text}" is a message the user typed. Only their answer to your question tool lifts a brake: ask them with it`);
-  refuseUnlifting(heard, decisionClass);
-  const decided = fold(events).find((decision) => messageKey(decision.where) === `${heard.thread}/${heard.id}`);
-  if (decided) throw alreadyRecorded(decided.id);
-  const usedOn = await usedAnswer(context.home, heardAnswer(heard));
-  if (usedOn) throw new Error(usedOn);
-  const earlier = events.find((event): event is Lift => event.type === "lift" && event.thread === heard.thread && event.message === heard.id);
-  if (earlier) throw new Error(`That message already lifted the ${earlier.class} brake on ${earlier.at.slice(0, 10)}. One message lifts one brake; ask the user about this one`);
-  const answered = answeredAt(heard);
-  if (Date.parse(answered) <= Date.parse(brake.at)) throw new Error(`The user wrote that before the brake, which the reversal of ${brake.ids[1]} set on ${brake.at.slice(0, 10)}. Only an answer after it lifts it; ask them`);
-  const event: Lift = { type: "lift", class: decisionClass, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answered };
-  const read = await appendHeard(ledger, event);
-  if (!liftCounted(read, event)) {
-    const use = answerUse(read, `${heard.thread}/${heard.id}`);
-    if (use && "decision" in use) throw new Error(`Not lifted: decision ${use.decision} used that answer first. One answer lifts one brake or records one decision; ask the user again`);
-    throw new Error("Not lifted: another lift used that answer first, or the brake changed while Hedge recorded it. One answer lifts one brake; ask the user again");
-  }
-  context.print(`Lifted the brake on ${decisionClass} (reversals of ${brake.ids[0]} and ${brake.ids[1]}): the agent decides its asks alone again. (the user, ${words}, thread ${thread})`);
-  return 0;
-}
-
 async function report(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   const prs = prsOf(parsed);
   if (!prs.length) throw new Error("--pr is required: name each PR of the lane. Run hedge decision --help");
@@ -526,7 +438,7 @@ async function list(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   const ref = parsed.options.has("--pr") ? prRef(parsed.options.get("--pr")!) : undefined;
   const decisionClass = parsed.options.has("--class") ? askClass(parsed.options.get("--class")!) : undefined;
   const shown = fold(await reachHub(() => ledger.read())).filter((decision) =>
-    (!ref || covers(decision, ref)) && (!decisionClass || decision.class === decisionClass) && (!parsed.flags.has("--live") || (live(decision) && (decision.scope.kinds?.includes(standingOrder) !== true || (isStandingOrderEntry(decision) && standingOrderRuns(decision, (context.now?.() ?? new Date()).getTime()))))));
+    (!ref || covers(decision, ref)) && (!decisionClass || decision.class === decisionClass) && (!parsed.flags.has("--live") || live(decision)));
   if (!shown.length) context.print("No decisions.");
   for (const decision of shown) context.print(decisionLine(decision));
   return 0;
@@ -544,7 +456,6 @@ export async function decisionCommand(args: string[], context: DecisionContext):
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);
   if (name === "void") return voidDecision(parse(args, ["--reason"], [], []), context, ledger);
   if (name === "reverse") return reverse(parse(args, ["--words", "--thread", "--message"], [], []), context, ledger);
-  if (name === "lift") return lift(parse(args, ["--class", "--words", "--thread", "--message"], [], []), context, ledger);
   if (name === "report") return report(parse(args, ["--thread", "--lane"], ["--pr"], []), context, ledger);
   throw new Error(`Unknown command ${name}. Run hedge decision --help`);
 }

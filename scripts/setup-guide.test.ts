@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
@@ -239,7 +239,7 @@ describe("the agent setup guide", () => {
     expect([printed.code, printed.output]).toEqual([1, "x instance_type is not the value you passed. In the Coder web app, set it under Settings, Parameters, and submit.\nok hedge-hub runs and stays on\n"]);
   });
 
-  test("reads the parameters of the template's active version with the engine's script, prints no free-text default, no default or option of a masked, password or secret-named field, and keeps the session token off every command line", async () => {
+  test("reads the parameters of the template's active version with the engine's script, prints no free-text default, no default or option of a masked, password or secret-named field, hides every field with auth in its words, a Git author name included, and keeps the session token off every command line", async () => {
     const fixtures = temp.make("coder-");
     writeFileSync(join(fixtures, "templates.json"), JSON.stringify([{ Template: { name: "other", active_version_id: "v-other" } }, { Template: { name: "dev", active_version_id: "v-active" } }]));
     const credential = ["ghp", "fixture", "default", "credential"].join("-");
@@ -248,6 +248,9 @@ describe("the agent setup guide", () => {
     const maskedOption = ["masked", "fixture", "option"].join("-");
     const password = String(Date.now() % 9000 + 1000);
     const namedOption = ["named", "fixture", "option"].join("-");
+    const authorized = ["authorized", "fixture", "default"].join("-");
+    const authorRole = ["author", "role", "default"].join("-");
+    const otherAuthorRole = ["author", "role", "option"].join("-");
     writeFileSync(join(fixtures, "parameters.json"), JSON.stringify([
       { name: "disk_size", display_name: "Disk size", type: "number", mutable: false, default_value: "100", options: [] },
       { name: "region", type: "string", default_value: "us-east-1", options: [{ value: "us-east-1" }, { value: "eu-central-1" }] },
@@ -259,6 +262,22 @@ describe("the agent setup guide", () => {
       { name: "pin", type: "number", form_type: "password", default_value: password },
       { name: "api_key", type: "string", default_value: namedOption, options: [{ value: namedOption }] },
       { name: "scratch", type: "string", ephemeral: true, default_value: "x" },
+      { name: "git_name", display_name: "Git author name", description: "The name on your commits", type: "string", mutable: true, default_value: "", options: [] },
+      { name: "git_email", display_name: "Git author email", type: "string", default_value: "", options: [] },
+      { name: "authorization", type: "string", default_value: authorized, options: [{ value: authorized }] },
+      { name: "authority", type: "string", default_value: authorized, options: [{ value: authorized }] },
+      { name: "commit_author_name", type: "string", default_value: "", options: [] },
+      { name: "gitAuthorName", display_name: "Git authorship", type: "string", default_value: "", options: [] },
+      { name: "authOrgPin", type: "number", default_value: password },
+      { name: "AUTHORIZATION", type: "string", default_value: authorized, options: [{ value: authorized }] },
+      { name: "AuthorIsationCode", type: "number", default_value: password, options: [{ value: password }] },
+      { name: "author_pin", type: "number", default_value: password },
+      { name: "author_role", display_name: "Author role", type: "string", default_value: authorRole, options: [{ value: authorRole }, { value: otherAuthorRole }] },
+      { name: "aUTH_PIN", type: "number", default_value: password },
+      { name: "author_name_pin", display_name: "Author name PIN", type: "string", default_value: authorRole, options: [{ value: authorRole }] },
+      { name: "pin_code", display_name: "Git author name", type: "string", default_value: authorRole, options: [{ value: authorRole }] },
+      { name: "author", type: "string", default_value: authorRole, options: [{ value: authorRole }] },
+      { name: "git_author_name", description: "Your auth code", type: "string", default_value: authorRole, options: [{ value: authorRole }] },
     ]));
     const bin = fakeTools({
       coder: `case "$*" in\n  "templates list -o json") cat "${fixtures}/templates.json" ;;\n  "whoami -o json") printf '[{"url":"https://coder.example.com"}]' ;;\n  "login token") echo stored-session ;;\n  *) exit 1 ;;\nesac`,
@@ -273,8 +292,8 @@ describe("the agent setup guide", () => {
     const fromEnvironment = await runShell(command, { ...env, CODER_SESSION_TOKEN: "environment-session", CODER_ACCEPTS: "environment-session" });
 
     expect([stored.code, stored.stderr]).toEqual([0, ""]);
-    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", ""].join("\n"));
-    for (const value of [credential, key, masked, maskedOption, password, namedOption]) expect(stored.stdout).not.toContain(value);
+    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", "git_name (Git author name): string, mutable, secret, no default", "git_email (Git author email): string, secret, no default", "authorization: string, secret, default hidden", "authority: string, secret, default hidden", "commit_author_name: string, secret, no default", "gitAuthorName (Git authorship): string, secret, no default", "authOrgPin: number, secret, default hidden", "AUTHORIZATION: string, secret, default hidden", "AuthorIsationCode: number, secret, default hidden", "author_pin: number, secret, default hidden", "author_role (Author role): string, secret, default hidden", "aUTH_PIN: number, secret, default hidden", "author_name_pin (Author name PIN): string, secret, default hidden", "pin_code (Git author name): string, secret, default hidden", "author: string, secret, default hidden", "git_author_name: string, secret, default hidden", ""].join("\n"));
+    for (const value of [credential, key, masked, maskedOption, password, namedOption, authorized, authorRole, otherAuthorRole]) expect(stored.stdout).not.toContain(value);
     expect([fromEnvironment.code, fromEnvironment.stdout]).toEqual([0, stored.stdout]);
     expect(readFileSync(join(fixtures, "curl-args"), "utf8")).not.toContain("session");
     expect(blocksIn(guide()).join("\n")).not.toContain("coder templates pull");
@@ -290,10 +309,53 @@ describe("the agent setup guide", () => {
 
   test("checks the hub's own Coder session before it makes a token, and when Coder forbids tokens, asks for one as a file", () => {
     const code = codeIn(step(7)).join("\n");
-    const whoami = code.indexOf(onHubLine("coder whoami && coder config-ssh --yes"));
+    const whoami = code.indexOf(blockWith(step(7), "ssh coder.<hub> '", "coder whoami"));
     expect(whoami).toBeGreaterThanOrEqual(0);
     expect(whoami).toBeLessThan(code.indexOf("coder tokens create | ssh coder.<hub>"));
     expect(words(step(7))).toContain("When `coder tokens create` prints `rbac: forbidden`, the Coder deployment forbids its members to make tokens");
+  });
+
+  test("signs the hub in with a new token only at the HTTPS Coder address, never at the workspace agent's plain HTTP address, and never downloads coder", async () => {
+    const step7 = step(7);
+    const code = codeIn(step7).join("\n");
+    for (const fallback of ["<hub coder address>", "coder.internal", "coderv2/url", "/bin/coder-linux"]) expect(step7).not.toContain(fallback);
+    const tokenLogin = blockWith(step7, "coder tokens create | ssh coder.<hub> '");
+    expect(tokenLogin).not.toMatch(/curl|http:\/\//);
+    expect(tokenLogin).toContain('"$c" login --use-token-as-session <coder address> &&');
+    expect(code.indexOf(blockWith(step7, "ssh coder.<hub> '", "/healthz"))).toBeLessThan(code.indexOf("coder tokens create | ssh coder.<hub>"));
+    expect(step7).not.toMatch(/http:\/\/|paste the token|unencrypted/);
+    expect(words(step7)).toContain("When it does not print `reachable`, make no token. Stop, and tell the person that the hub does not reach Coder over HTTPS, so this guide cannot sign it in.");
+
+    const probe = remotePart(blockWith(step7, "ssh coder.<hub> '", "/healthz"));
+    let requests = 0;
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => { requests += 1; return new URL(request.url).pathname.startsWith("/proxy") ? new Response(null, { status: 302, headers: { location: "/login" } }) : new Response("ok"); } });
+    const hermetic = (command: string) => command.replace("/opt/homebrew/bin:/usr/local/bin:", "");
+    const withCoder = fakeTools({ coder: "exit 0" });
+    try {
+      const local = `http://127.0.0.1:${server.port}`;
+      const plain = await runShell(probe.replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
+      const unguarded = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
+      const followingHome = temp.make("hub-");
+      writeFileSync(join(followingHome, ".curlrc"), "location\n");
+      const redirected = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", `${local}/proxy`), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: followingHome });
+      const withoutCoder = await runShell(hermetic(probe).replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
+      expect([plain.code === 0, plain.stdout, unguarded.stdout, redirected.code === 0, redirected.stdout, requests]).toEqual([false, "", "reachable\n", false, "", 2]);
+      expect([withoutCoder.code, withoutCoder.stdout, withoutCoder.stderr, requests]).toEqual([1, "", "The hub has no coder command.\n", 2]);
+    } finally {
+      server.stop(true);
+    }
+
+    const home = temp.make("hub-");
+    const tools = fakeTools({ curl: "exit 1" });
+    const noCoder = await runShell(remotePart(tokenLogin).replace("/opt/homebrew/bin:/usr/local/bin:", "").replaceAll("<coder address>", "https://coder.example.com"), { PATH: `${tools}:/usr/bin:/bin`, HOME: home }, ["fixture", "session", "token"].join("-"));
+    expect([noCoder.code, noCoder.stderr]).toEqual([1, "The hub has no coder command.\n"]);
+    expect(existsSync(join(home, ".local/bin/coder"))).toBe(false);
+
+    const plainHome = temp.make("hub-");
+    const coder = fakeTools({ coder: `printf '%s' "$*" > "${plainHome}/coder-called"` });
+    const plainLogin = await runShell(remotePart(tokenLogin).replaceAll("<coder address>", "http://coder.example.com"), { PATH: `${coder}:/usr/bin:/bin`, HOME: plainHome }, ["fixture", "session", "token"].join("-"));
+    expect([plainLogin.code, plainLogin.stderr]).toEqual([1, "The Coder address does not start with https://.\n"]);
+    expect(existsSync(join(plainHome, "coder-called"))).toBe(false);
   });
 
   test("the hub reads the whole Coder token from standard input, also without a final new line, and refuses an empty one", async () => {
@@ -313,6 +375,30 @@ describe("the agent setup guide", () => {
 
     const empty = await runShell(remote, { ...env, HOME: temp.make("coder-") }, "\n");
     expect([empty.code, empty.stderr]).toEqual([1, "No Coder token came in.\n"]);
+  });
+
+  test("writes the hub's SSH config with its own copy of coder in ~/.local/bin, never the workspace agent's copy, when the hub is signed in and when it signs in with a token", async () => {
+    const agent = fakeTools({ coder: `case "$1" in\n  whoami|login) ;;\n  config-ssh) readlink -f "$0" > "$HOME/proxy-command" ;;\n  *) exit 1 ;;\nesac` });
+    const env = (home: string) => ({ PATH: `${agent}:/usr/bin:/bin`, HOME: home });
+    const signedIn = temp.make("hub-");
+    const withToken = temp.make("hub-");
+    const linkedHome = (target: string) => {
+      const home = temp.make("hub-");
+      mkdirSync(join(home, ".local/bin"), { recursive: true });
+      symlinkSync(target, join(home, ".local/bin/coder"));
+      return home;
+    };
+    const [linkedSignedIn, linkedWithToken] = [linkedHome(join(agent, "coder")), linkedHome(join(agent, "coder"))];
+    const [folderSignedIn, folderWithToken] = [linkedHome(agent), linkedHome(agent)];
+    const check = remotePart(blockWith(step(7), "ssh coder.<hub> '", "coder whoami"));
+    const tokenLogin = remotePart(blockWith(step(7), "coder tokens create | ssh coder.<hub> '")).replaceAll("<coder address>", "https://coder.example.com");
+    const token = ["fixture", "session", "token"].join("-");
+
+    const results = [await runShell(check, env(signedIn)), await runShell(tokenLogin, env(withToken), token), await runShell(check, env(linkedSignedIn)), await runShell(tokenLogin, env(linkedWithToken), token), await runShell(check, env(folderSignedIn)), await runShell(tokenLogin, env(folderWithToken), token)];
+
+    expect(results.map((result) => result.code)).toEqual([0, 0, 0, 0, 0, 0]);
+    for (const home of [signedIn, withToken, linkedSignedIn, linkedWithToken, folderSignedIn, folderWithToken]) expect(readFileSync(join(home, "proxy-command"), "utf8").trim()).toBe(join(home, ".local/bin/coder"));
+    for (const home of [linkedSignedIn, linkedWithToken, folderSignedIn, folderWithToken]) expect(lstatSync(join(home, ".local/bin/coder")).isSymbolicLink()).toBe(false);
   });
 
   test("on a rerun, says the profile's packs win over the page's picks", () => {
