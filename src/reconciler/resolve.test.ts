@@ -744,6 +744,16 @@ describe("a step's undo", () => {
     expect(elsewhere.world.on).toBe(true);
   });
 
+  test("leaves a step alone when the hub does not serve its service, even with its workflow off", async () => {
+    const unserved = withPack({ schema: 1, name: "team", summary: "Team.", workflows: [{ id: "boxes", name: "Boxes", sentence: "Boxes.", default: true }], served: [{ id: "box-api", on: ["darwin"], roles: ["hub"], port: 4630, health: "/health" }], steps: [{ ...step, whenServed: "team/box-api" }] });
+    const off = plan({ packs: ["team"], workflows: { boxes: false } }, devbox, [engine, unserved]);
+    expect(off.dropped).toContainEqual({ pack: "team", item: "step auto-box", reason: "the hub does not serve team/box-api" });
+    const { world, run } = box(true);
+    const applied = await apply(off, { home: temp.make("home-"), run });
+    expect(world.on).toBe(true);
+    expect(applied.actions.filter((action) => action.target.startsWith("step "))).toEqual([]);
+  });
+
   test("an undo that fails is reported, and the next apply tries again", async () => {
     const { world, run } = box(true, 1);
     const report = await apply(planWith([step], { boxes: false }), { home: temp.make("home-"), run });

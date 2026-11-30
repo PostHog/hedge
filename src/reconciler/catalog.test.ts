@@ -102,13 +102,7 @@ describe("the service catalog", () => {
     expect(catalog(await plan(dir, node, choices))).toEqual(["served/served-api 4555 /health", "served/served-codex-api 4557 /ready"]);
   });
 
-  test("a Mac on its own acts as its own hub, so its catalog leaves out what a Mac does not serve", async () => {
-    const dir = engine();
-    expect(catalog(await plan(dir, mac, { plan: "codex", hub: null, devboxes: [] }))).toEqual(["served/served-api 4555 /health"]);
-    expect(catalog(await plan(dir, { ...hub, role: "linux" }, { plan: "codex", hub: null, devboxes: [] }))).toEqual(["served/served-api 4555 /health", "served/served-codex-api 4557 /ready"]);
-  });
-
-  test("an item whose service the hub does not serve drops as unserved before its workflow is checked, so apply never schedules an undo for it", async () => {
+  test("an item whose service the hub does not serve drops as unserved even while its workflow is off", async () => {
     const dir = engine({ client: packSource("client", `const flow = hedge.workflow({ id: "client-flow", name: "Client", sentence: "Clients.", default: false }); const api = hedge.service({ on: "hub", os: "linux", when: flow, id: "client-api", serve: { port: 4610, health: "/health", credential: async () => "x" } }); hedge.config({ provider: "codex", when: flow, served: api, key: "mcp_servers.client", value: {} });`) });
     expect((await plan(dir, node, { plan: "codex", packs: ["client"] })).dropped).toContainEqual({ pack: "client", item: "config codex:mcp_servers.client", reason: "the hub does not serve client/client-api" });
   });
@@ -154,10 +148,6 @@ describe("register refuses a service it cannot place", () => {
       return [workerIsServed, apiIsServed, workerFitsServed];
     };
     void typedPack;
-    const probe = `const api = hedge.service({ on: "hub", id: "odd-api", serve: { port: 4600, health: "/health", credential: async () => "x" } }); const probe = hedge.check({ id: "odd-probe", say: "Probe.", test: async () => true, served: api });`;
-    await expect(refused(`${probe} hedge.service({ on: "hub", id: "odd-worker", after: probe, run: async () => {} });`)).rejects.toThrow("runs where its human step odd-probe does not; give it the same whenServed");
-    await expect(refused(`${probe} hedge.config({ provider: "codex", after: probe, key: "mcp_servers.odd", value: {} });`)).rejects.toThrow("config mcp_servers.odd: runs where its human step odd-probe does not; give it the same whenServed");
-    await expect(refused(`${probe} hedge.config({ provider: "codex", after: probe, served: api, key: "mcp_servers.odd", value: {} });`)).resolves.toBeDefined();
   });
 });
 

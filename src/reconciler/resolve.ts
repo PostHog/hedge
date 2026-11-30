@@ -104,7 +104,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     return !reason;
   };
 
-  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, hubSystem(profile, machine, plan.onHub === true));
+  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const unfit: Plan["config"] = [];
   for (const { manifest, dir } of order) {
@@ -193,8 +193,8 @@ function serviceCatalog(order: Candidate[], profile: Profile, active: Set<string
   return served.filter(({ on }) => !on || on.includes(hubOs)).map(({ entry }) => entry);
 }
 
-function hubSystem(profile: Pick<Profile, "hub" | "systems">, machine: KnownMachine, onHub: boolean): Os {
-  if (onHub) return machine.os;
+function hubSystem(profile: Pick<Profile, "hub" | "systems">, machine: KnownMachine): Os {
+  if (machine.role === "hub") return machine.os;
   return profile.hub !== undefined && profile.systems && Object.hasOwn(profile.systems, profile.hub) ? profile.systems[profile.hub]! : "linux";
 }
 
