@@ -57,6 +57,27 @@ test("a hub that is a member takes new threads like any node, and keeps the weig
   expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-node-1. Quit and reopen T3 Code so it reads this.");
 });
 
+test("a member hub whose T3 Code Hedge cannot read keeps its default share and holds back no other node's weight", async () => {
+  const { home, io, add } = await macWithT3();
+  writeFileSync(clientSettings(home), "{}");
+  const profile = profilePath(home);
+  const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, devboxes: ["coder.hedge-hub"] }, null, 2) + "\n");
+  await spawnGit(profile, "commit", "-q", "-am", "List the hub");
+  await spawnGit(profile, "push", "-q");
+  expect(await add("coder.hedge-node-1", fakeMachine(home, {}, { withoutT3: ["coder.hedge-hub"] }))).toBe(0);
+  expect(readSettings(home)).toEqual({ loadBalancingEnabled: true, loadBalancingWeights: { "env-mac": 0, "env-coder.hedge-node-1": 50 } });
+  expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-hub and coder.hedge-node-1. Quit and reopen T3 Code so it reads this.");
+});
+
+test("a hub that is no member and that a person gave a share is named among the machines that take new threads", async () => {
+  const { home, io, add } = await macWithT3();
+  writeFileSync(clientSettings(home), JSON.stringify({ loadBalancingWeights: { "env-coder.hedge-hub": 30, "env-coder.hedge-node-1": 0 } }));
+  expect(await add("coder.hedge-node-1")).toBe(0);
+  expect(readSettings(home).loadBalancingWeights).toEqual({ "env-mac": 0, "env-coder.hedge-hub": 30, "env-coder.hedge-node-1": 0 });
+  expect(io.output()).toEndWith("✓ T3 Code on this Mac starts new threads on coder.hedge-hub. Quit and reopen T3 Code so it reads this.");
+});
+
 test("a Mac that is the hub balances new threads across the other members and asks no machine for its own id as the hub", async () => {
   const { home, io, add } = await macWithT3("my-mac", "darwin", "my-mac");
   writeFileSync(clientSettings(home), "{}");

@@ -30,8 +30,9 @@ const hub: KnownMachine = { schema: 1, role: "linux", os: "linux", name: "hub-1"
 const node: KnownMachine = { schema: 1, role: "devbox", os: "linux", coder: true, name: "node-2" };
 const mac: KnownMachine = { schema: 1, role: "mac", os: "darwin", name: "laptop" };
 
-async function plan(dir: string, machine: KnownMachine, fields: { plan?: AiPlan; workflows?: Record<string, boolean>; packs?: string[]; devboxes?: string[]; settings?: Profile["settings"]; systems?: Profile["systems"] } = {}): Promise<Plan> {
-  const profile: Profile = { schema: 1, dir: "/profile", engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: fields.packs ?? ["served"], plan: fields.plan ?? "claude", settings: fields.settings ?? {}, workflows: fields.workflows ?? {}, hub: "hub-1", devboxes: fields.devboxes ?? ["node-2"], ...(fields.systems ? { systems: fields.systems } : {}) };
+async function plan(dir: string, machine: KnownMachine, fields: { plan?: AiPlan; workflows?: Record<string, boolean>; packs?: string[]; devboxes?: string[]; settings?: Profile["settings"]; systems?: Profile["systems"]; hub?: string | null } = {}): Promise<Plan> {
+  const hubName = fields.hub === undefined ? "hub-1" : fields.hub;
+  const profile: Profile = { schema: 1, dir: "/profile", engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: fields.packs ?? ["served"], plan: fields.plan ?? "claude", settings: fields.settings ?? {}, workflows: fields.workflows ?? {}, ...(hubName === null ? {} : { hub: hubName }), devboxes: fields.devboxes ?? ["node-2"], ...(fields.systems ? { systems: fields.systems } : {}) };
   return resolve(profile, machine, [{ ref: { name: "engine", repo: "example/engine", ref: "main" }, dir, packs: await loadPacks(dir) }]);
 }
 
@@ -94,6 +95,23 @@ describe("the service catalog", () => {
     }
   });
 
+  test("a hub named like a property every object has, with no record of its own, still counts as Linux", async () => {
+    const dir = engine();
+    const choices = { plan: "codex" as const, hub: "constructor", systems: { "old-hub": "darwin" as const } };
+    expect(catalog(await plan(dir, node, choices))).toEqual(["served/served-api 4555 /health", "served/served-codex-api 4557 /ready"]);
+  });
+
+  test("a Mac on its own acts as its own hub, so its catalog leaves out what a Mac does not serve", async () => {
+    const dir = engine();
+    expect(catalog(await plan(dir, mac, { plan: "codex", hub: null, devboxes: [] }))).toEqual(["served/served-api 4555 /health"]);
+    expect(catalog(await plan(dir, { ...hub, role: "linux" }, { plan: "codex", hub: null, devboxes: [] }))).toEqual(["served/served-api 4555 /health", "served/served-codex-api 4557 /ready"]);
+  });
+
+  test("a config entry whose workflow is off says so, before it says the hub does not serve its service", async () => {
+    const dir = engine({ client: packSource("client", `const flow = hedge.workflow({ id: "client-flow", name: "Client", sentence: "Clients.", default: false }); const api = hedge.service({ on: "hub", os: "linux", when: flow, id: "client-api", serve: { port: 4610, health: "/health", credential: async () => "x" } }); hedge.config({ provider: "codex", when: flow, served: api, key: "mcp_servers.client", value: {} });`) });
+    expect((await plan(dir, node, { plan: "codex", packs: ["client"] })).dropped).toContainEqual({ pack: "client", item: "config codex:mcp_servers.client", reason: "workflow client-flow is off" });
+  });
+
   test("two services that claim one port fail on every system, so a move of the hub to another system finds no new clash", async () => {
     const dir = engine({ split: packSource("split", `hedge.service({ on: "hub", os: "linux", id: "split-linux", serve: { port: 4620, health: "/health", credential: async () => "x" } }); hedge.service({ on: "hub", os: "darwin", id: "split-mac", serve: { port: 4620, health: "/health", credential: async () => "x" } });`) });
     for (const systems of [undefined, { "hub-1": "darwin" as const }]) await expect(plan(dir, node, { packs: ["split"], ...(systems ? { systems } : {}) })).rejects.toThrow("port 4620 is claimed by both split/split-linux and split/split-mac");
@@ -118,6 +136,11 @@ describe("register refuses a service it cannot place", () => {
     await expect(refused(`hedge.service({ on: "hub", id: "odd_api", serve: { port: 4600, health: "/health", credential: async () => "x" } });`)).rejects.toThrow("service odd_api: a served service's id names its credential, so it is lowercase words joined by dashes or dots");
     await expect(refused(`hedge.service({ on: "hub", id: "odd-api", serve: { port: 70000, health: "/health", credential: async () => "x" } });`)).rejects.toThrow("service odd-api: serve.port must be a port from 1 to 65535");
     await expect(refused(`hedge.service({ on: "hub", id: "odd-api", serve: { port: 4600, health: "health", credential: async () => "x" } });`)).rejects.toThrow("service odd-api: serve.health must be a path that starts with /");
+  });
+
+  test("served on a service, and served that names a service with no port", async () => {
+    await expect(refused(`const api = hedge.service({ on: "hub", id: "odd-api", serve: { port: 4600, health: "/health", credential: async () => "x" } }); hedge.service({ on: "hub", id: "odd-two", served: api, run: async () => {} });`)).rejects.toThrow("service odd-two: served belongs on an item that uses a service, not on a service");
+    await expect(refused(`const worker = hedge.service({ id: "odd-worker", run: async () => {} }); hedge.config({ provider: "codex", served: worker, key: "mcp_servers.odd", value: {} });`)).rejects.toThrow("served names odd-worker, which serves no port");
   });
 });
 

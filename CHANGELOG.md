@@ -25,11 +25,14 @@
   beside its name. Every node builds the list of services the hub serves for
   that system, and the hub for its own. A Mac hub serves no gateway, so its
   `hedge-hub` client entries drop on every machine. A profile that records
-  no system for its hub still takes Linux.
+  no system for its hub still takes Linux. A hub that reuses a name the
+  profile records for another system must run this version of
+  `hedge hub here` before the nodes take the profile: an older engine writes
+  only `hub` and keeps the old record.
 - T3 Code's load balancing on a Mac treats a hub that the profile lists in
   `devboxes` as a node: it starts at the normal weight, and a weight already
   set stays. A Mac that is the hub balances too. A hub that is no member
-  stays Manual only.
+  starts at Manual only, and a weight a person gave it stays.
 
 ### Page you for an urgent Slack mention
 

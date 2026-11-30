@@ -1,4 +1,4 @@
-import type { Hedge, Pack, Scope as SdkScope, Setting } from "../sdk/index.ts";
+import type { Hedge, Pack, Scope as SdkScope, Service, Setting } from "../sdk/index.ts";
 import type { ConfigEntry, HumanStep, PackCode, PackJob, PackSetting, Scope, ServedService, Workflow } from "./types.ts";
 
 export const isSecretName = (name: string) => /^[a-z0-9][a-z0-9.-]*$/.test(name);
@@ -28,6 +28,11 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
     return found.id;
   };
   const code: PackCode = { settingKey: (handle) => own(handle, "setting", "ctx.get"), serviceId: (handle) => own(handle, "service", "ctx.use"), workflowId: (handle) => own(handle, "workflow", "ctx.isOn"), commands: Object.create(null), services: Object.create(null), checks: Object.create(null), credentials: Object.create(null), repairs: Object.create(null) };
+  const servedId = (handle: Service, label: string) => {
+    const id = own(handle, "service", label);
+    if (!served.some((service) => service.id === id)) throw new Error(`${label}: served names ${id}, which serves no port`);
+    return id;
+  };
   const place = (scope: SdkScope, label: string): Scope & { after?: string } => {
     if (scope.on !== undefined && scope.on !== "hub") throw new Error(`${label}: on takes only "hub"`);
     return {
@@ -36,7 +41,7 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
       ...(scope.plans ? { plans: scope.plans } : {}),
       ...(scope.when ? { workflow: own(scope.when, "workflow", label) } : {}),
       ...(scope.after ? { after: own(scope.after, "check", label) } : {}),
-      ...(scope.served ? { whenServed: `${fields.name}/${own(scope.served, "service", label)}` } : {}),
+      ...(scope.served ? { whenServed: `${fields.name}/${servedId(scope.served, label)}` } : {}),
     };
   };
   const runnable = (id: string, label: string) => {
@@ -62,6 +67,7 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
     service({ id, run, serve, ...scope }) {
       const label = `service ${id}`;
       if (!run && !serve) throw new Error(`${label} needs run, serve, or both`);
+      if (scope.served) throw new Error(`${label}: served belongs on an item that uses a service, not on a service`);
       const command = runnable(id, label);
       if (serve) {
         if (scope.on !== "hub") throw new Error(`${label}: serve needs on: "hub"`);

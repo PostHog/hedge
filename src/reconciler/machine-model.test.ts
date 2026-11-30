@@ -145,6 +145,11 @@ test.each(macsSavedAsLinuxRoles.filter((item) => !(item.role === "hub" && item.p
 test.each(grid.filter((item) => item.role === "hub" && item.placement !== "another hub").map((item) => [caseName({ ...item, platform: "darwin" }), item] as const))("%s gets the plan of the same hub on Linux, with each item that is not for macOS dropped, and the Mac's member items when it is listed", (_, item) => {
   const macPlan = planLines(planOf({ ...item, platform: "darwin" }));
   expect(macPlan).toEqual(onAMac(planLines(planOf(item)), macPlan, item.listed));
+  expect(macPlan.filter((line) => /mcpServers\.hedge-hub|mcp_servers\.hedge-hub|mcp-gateway-client|^catalog \{"pack":"mcp-gateway"/.test(line))).toEqual([
+    "dropped mcp-gateway config claude:mcpServers.hedge-hub: the hub does not serve mcp-gateway/mcp-gateway",
+    "dropped mcp-gateway config codex:mcp_servers.hedge-hub: the hub does not serve mcp-gateway/mcp-gateway",
+    "dropped mcp-gateway human mcp-gateway-client: the hub does not serve mcp-gateway/mcp-gateway",
+  ]);
 });
 
 const served = (plan: Plan) => (plan.catalog ?? []).map((entry) => `${entry.pack}/${entry.id}`);
@@ -159,8 +164,8 @@ test("a Mac that is the hub and the nodes that forward to it plan the same servi
   expect(node.reachesHub).toBe(true);
   expect(hub.catalog).toEqual(node.catalog);
   expect(served(node)).not.toContain(gateway);
-  expect(unservedGateway(node)).toEqual(["config claude:mcpServers.hedge-hub", "config codex:mcp_servers.hedge-hub"]);
-  expect(unservedGateway(hub)).toEqual(["config claude:mcpServers.hedge-hub", "config codex:mcp_servers.hedge-hub"]);
+  expect(unservedGateway(node)).toEqual(["config claude:mcpServers.hedge-hub", "config codex:mcp_servers.hedge-hub", "human mcp-gateway-client"]);
+  expect(unservedGateway(hub)).toEqual(["config claude:mcpServers.hedge-hub", "config codex:mcp_servers.hedge-hub", "human mcp-gateway-client"]);
 });
 
 test.each([

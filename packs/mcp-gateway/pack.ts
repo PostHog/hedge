@@ -187,6 +187,7 @@ export default {
     });
     hedge.check({
       when: flow,
+      served: service,
       id: "mcp-gateway-client",
       say: "This machine cannot reach the MCP gateway. Run hedge run mcp-gateway/mcp-gateway-client to see why.",
       test: async (ctx) => {

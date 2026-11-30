@@ -109,5 +109,5 @@ test("a node issues nothing in its own apply, and ctx.use fails fast with a sent
 
 test("ctx.use names a service that the catalog leaves out because its workflow is off", async () => {
   const hedge = machine(hub);
-  expect(await hedge("issued", "spare")).toEqual({ code: 1, output: "hedge: the service catalog has no issued/issued-spare: its workflow or plan is off in your profile." });
+  expect(await hedge("issued", "spare")).toEqual({ code: 1, output: "hedge: the service catalog has no issued/issued-spare: its workflow or plan is off in your profile, or the hub's system does not serve it." });
 });

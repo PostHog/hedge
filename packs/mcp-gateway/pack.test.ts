@@ -45,10 +45,11 @@ describe("the plan", () => {
     }
   });
 
-  test("gives each plan only its own provider's entry, owned by this pack", () => {
+  test("gives each plan only its own provider's entry, owned by this pack, and none on a Mac that is its own hub", () => {
     expect(keys({ plan: "claude" })).toEqual(["claude:mcpServers.hedge-hub"]);
     expect(keys({ plan: "codex" })).toEqual(["codex:mcp_servers.hedge-hub"]);
-    expect(keys({}, mac)).toEqual(gatewayKeys);
+    expect(keys({ hub: "hub-1" }, mac)).toEqual(gatewayKeys);
+    expect(keys({}, mac)).toEqual([]);
     const owners = resolveEngine(sources, { packs: ["mcp-gateway"] }, devbox).owners;
     for (const key of gatewayKeys) expect(owners[key]).toBe("mcp-gateway");
   });
