@@ -184,13 +184,12 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const now = inUse && (await named(inUse));
   const kept = (repo: string) => same(owner(repo), login) || (owned !== "own" && same(owner(repo), org));
-  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) && !same(now, `${login}/${name}`) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   let found = now || undefined;
-  const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login) && !same(repo, personal)) : [];
-  for (const repo of ownFirst) if (!found && (await exists(repo))) found = repo;
-  if (!found && owned === "own" && (await exists(personal)) && isPrivate(await visibility(personal))) found = personal;
+  const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login)) : [];
+  for (const repo of ownFirst) if (!found && (await exists(repo)) && (!same(repo, personal) || isPrivate(await visibility(repo)))) found = repo;
   for (const repo of candidates) if (!found && (await exists(repo))) found = repo;
-  if (found && owned === "own" && same(owner(found), org)) found = (!now && (await markedProfile(gh, login))) || stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${org} org is a Hedge profile of yours, so Hedge writes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${org} owner to move or delete ${found}, then run hedge setup again.`);
+  if (found && owned === "own" && !same(owner(found), login)) found = (!now && (await markedProfile(gh, login))) || stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${owner(found)} org is a Hedge profile of yours, so Hedge writes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${owner(found)} owner to move or delete ${found}, then run hedge setup again.`);
   found ??= await markedProfile(gh, login);
   return { gh, login, exists, named, name, org, team, dir, found, personal };
 }
@@ -202,7 +201,8 @@ const stop = (message: string): never => {
 function movedClone(dir: string, was: string, now: string, back: string, profileName: string, keptOwner: boolean, privateProfile: boolean) {
   const url = `https://github.com/${now}.git`;
   const toProfileName = keptOwner && !same(profileName, now) && !same(owner(now), owner(back));
-  const rename = toProfileName ? `rename ${now} to ${profileName} on GitHub` : `${same(owner(now), owner(back)) ? "rename" : "move"} ${now} ${same(back, was) ? "back " : ""}to ${back} on GitHub`;
+  const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : undefined;
+  const rename = arrived ?? (toProfileName ? `rename ${now} to ${profileName} on GitHub` : `${same(owner(now), owner(back)) ? "rename" : "move"} ${now} ${same(back, was) ? "back " : ""}to ${back} on GitHub`);
   const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
   return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge writes nothing to it. ${point} Then run hedge setup again.`;
 }
