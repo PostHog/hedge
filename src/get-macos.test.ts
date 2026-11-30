@@ -63,9 +63,14 @@ describe("get.sh on macOS", () => {
     const disabled = join(box.root, "disabled");
     const agents = join(box.home, "Library/LaunchAgents");
     writeFileSync(disabled, "");
-    box.stub("launchctl", `label=\${2##*/}
+    box.stub("launchctl", `domain="gui/$(id -u)"
+label=\${2##*/}
 case "$1" in
-  list) printf -- '-\\t0\\t%s\\n' $(cat "${loaded}") ;;
+  bootout|disable|print) case "$2" in "$domain"/*) ;; *) echo "Could not find domain for \${2%/*}" >&2; exit 125 ;; esac ;;
+  print-disabled) [ "$2" = "$domain" ] || { echo "Could not find domain for $2" >&2; exit 125; } ;;
+esac
+case "$1" in
+  list) printf 'PID\\tStatus\\tLabel\\n'; while IFS= read -r job; do printf -- '-\\t0\\t%s\\n' "$job"; done < "${loaded}" ;;
   bootout) case " ${(options.keepRunning ?? []).join(" ")} " in *" $label "*) exit 5 ;; esac; grep -vx "$label" "${loaded}" > "${loaded}.new"; mv "${loaded}.new" "${loaded}" ;;
   disable) case " ${(options.failDisable ?? []).join(" ")} " in *" $label "*) exit 1 ;; esac; echo "$label" >> "${disabled}" ;;
   print) grep -qx "$label" "${loaded}" || exit 113 ;;
@@ -201,6 +206,24 @@ esac`);
     expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
     expectJobs(jobs, { loaded: ["dev.hedge.update", "dev.hedge.worktree-prune"], off: [] }, ["dev.hedge.update", "dev.hedge.worktree-prune"]);
   });
+
+  for (const [why, args, options] of [
+    ["without the preview switch", [], {}],
+    ["with the preview switch at 1", ["--ref", "v0.1.0", "--install-only"], preview],
+  ] as const) {
+    onLinuxHost(`${why}, hands no Hedge label to launchctl when the file name of a Fleet plist holds a space`, () => {
+      const box = options === preview ? previewBox() : sandbox("Darwin");
+      const jobs = launchd(box);
+      mkdirSync(jobs.agents, { recursive: true });
+      for (const label of ["dev.fleet.nightly dev.hedge.update", "dev.hedge.update"]) writeFileSync(join(jobs.agents, `${label}.plist`), "<plist/>\n");
+      writeFileSync(jobs.loaded, "dev.hedge.update\n");
+      const result = getSh(box, [...args], options);
+      expect(result.code).toBe(options === preview ? 0 : 1);
+      expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
+      expect(result.output).not.toContain("launchd job");
+      expect(jobs.state()).toEqual({ loaded: ["dev.hedge.update"], off: [] });
+    });
+  }
 
   onLinuxHost("with the preview switch at 1, stops and turns off an earlier Fleet's jobs and leaves the current Hedge's jobs running", () => {
     const box = previewBox();

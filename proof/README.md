@@ -140,11 +140,19 @@ manages that home as the account's own.
 6. It checks that each LaunchAgent Hedge wrote is loaded in `gui/<uid>`,
    that a fresh `/bin/zsh -lc` without the installer's `PATH` runs
    `~/.local/bin/hedge`, and that launchd runs one Hedge job on
-   `launchctl kickstart` and the job writes its log, the marker. Then it
-   runs that job's launcher with the proof's home, which must exit 0.
+   `launchctl kickstart` and the job writes its log, the marker. Each
+   `launchctl print` of the job must succeed, the run count must grow, and
+   the run must end with exit 0, or with exit 1 and the job's "no profile
+   on this machine" line in the marker. A signal or any other exit fails.
+   `proof/launchd-run.sh` holds this check, and
+   `src/proof-launchd-run.test.ts` tests it with a stubbed `launchctl`.
+   Then it runs that job's launcher with the proof's home, which must exit
+   0.
 7. It runs the one-liner a third time. It must exit 2 with only sign-ins
    open and leave the managed files and LaunchAgents as they were. Then it
-   checks the LaunchAgents and the marker again.
+   checks the LaunchAgents and the marker again. Last, it runs the one-liner
+   without the switch. It must exit 1 with the cloud-boxes stop and change
+   no file, LaunchAgent, or launchd switch of Hedge.
 8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
    homes before it loaded. They hold no check yet.

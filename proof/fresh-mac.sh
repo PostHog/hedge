@@ -22,6 +22,7 @@ base_path=/usr/bin:/bin:/usr/sbin:/sbin
 say() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 die() { printf 'proof: %s\n' "$*" >&2; exit 2; }
+. "$here/launchd-run.sh"
 
 [ "$(uname -s)" = Darwin ] || die "this proof runs on macOS."
 [ "$uid" -ne 0 ] || die "run this as the logged-in user, without sudo."
@@ -188,8 +189,6 @@ snapshot() {
   done
 }
 
-job_runs() { launchctl print "$domain/$1" 2>/dev/null | sed -n 's/^[[:space:]]*runs = \([0-9]*\)$/\1/p' | head -n 1; }
-
 check_marker() {
   home=$1
   when=$2
@@ -203,30 +202,10 @@ check_marker() {
     return
   fi
   marker="$home/.local/state/hedge/jobs/${label#dev.hedge.}.log"
-  before=$(job_runs "$label")
-  rm -f "$marker"
-  if ! launchctl kickstart "$domain/$label" >/dev/null 2>&1; then
-    fail "launchd job $when" "launchctl kickstart $domain/$label failed"
-    return
-  fi
-  tries=0
-  until [ -e "$marker" ] && [ "$(job_runs "$label")" != "$before" ] && ! launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running'; do
-    [ "$tries" -lt 120 ] || break
-    sleep 1
-    tries=$((tries + 1))
-  done
-  after=$(job_runs "$label")
-  running=unknown
-  exit_line=
-  if job_status=$(launchctl print "$domain/$label" 2>/dev/null); then
-    running=no
-    ! printf '%s\n' "$job_status" | grep -q 'state = running' || running=yes
-    exit_line=$(printf '%s\n' "$job_status" | sed -n 's/^[[:space:]]*last exit code = //p' | head -n 1)
-  fi
-  if [ -e "$marker" ] && [ -n "$after" ] && [ "$after" != "$before" ] && [ "$running" = no ]; then
-    pass "launchd job $when" "launchd ran $label (runs ${before:-0} to $after, last exit ${exit_line:-unknown}) and it wrote its marker ~/${marker#"$home"/}"
+  if launchd_run "$label" "$marker"; then
+    pass "launchd job $when" "$run_said, and it wrote its marker ~/${marker#"$home"/}"
   else
-    fail "launchd job $when" "launchd did not run $label to its end within 120 seconds (runs ${before:-0} to ${after:-0}, marker $([ -e "$marker" ] && echo present || echo absent), still running: $running)"
+    fail "launchd job $when" "$run_said"
   fi
   [ ! -s "$marker" ] || { note "what the job wrote under launchd, with the runner's own home folder:"; tail -n 5 "$marker" | sed 's/^/     /'; }
   launcher="$home/.local/state/hedge/jobs/${label#dev.hedge.}.sh"
