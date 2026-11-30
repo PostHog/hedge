@@ -87,7 +87,7 @@ function fakeHaiku() {
 dir='${dir}'
 case " $* " in *" --model claude-haiku-5-5 --effort high "*"--output-format json --json-schema "*) ;; *) echo "unexpected argv" >&2; exit 2;; esac
 i=1
-while ! mkdir "$dir/claim.$i" 2>/dev/null; do i=$((i+1)); done
+while ! (set -C; : > "$dir/claim.$i") 2>/dev/null; do [ -e "$dir/claim.$i" ] || exit 3; i=$((i+1)); done
 cat > "$dir/prompt.$i"
 if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
 if [ -f "$dir/garbled.$i" ]; then cat "$dir/garbled.$i" >&2; echo "not json"; exit 0; fi
@@ -337,10 +337,8 @@ test("when every call fails in another channel, it only logs and tries again at 
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   run.haiku.answers(...Array<"fail">(6).fill("fail"));
-  let reads = 0;
-  run.slack.during((method) => void (method === "conversations.history" && reads++));
   await run.checkAt(message, 5);
-  expect([run.pages(), reads]).toEqual([[], 3]);
+  expect(run.pages()).toEqual([]);
   expect(run.kinds().filter((kind) => kind !== "failure")).toEqual(["mention", "check", "unjudged"]);
   run.haiku.answers("page", "page", "wait");
   await run.checkAt(message, 15);

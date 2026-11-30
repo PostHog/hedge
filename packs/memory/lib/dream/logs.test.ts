@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { logShown } from "../notes.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
+import { render } from "./analyze.ts";
 import { dreamCommand } from "./command.ts";
 import { hubWithSubtree, quietIo } from "./testing.ts";
 
@@ -16,20 +17,39 @@ function claudeSession(home: string, session: string, cwd: string, said: string,
   writeHome(home, { [`.claude/projects/-dev-app/${session}.jsonl`]: lines.map((line) => JSON.stringify(line)).join("\n") });
 }
 
-test("digest names the notes that the recall hook showed a session because a call named their trigger", async () => {
+test("digest names only the indexes that the memory-index hook logged for a session", async () => {
   const home = temp.make("hedge-dream-logs-");
   hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });
   claudeSession(home, "s-1", `${home}/dev/app`, "Prove the PR.", "Proved.");
   logShown(home, { session: "s-1", via: "index", note: "projects/app/INDEX.md" });
-  logShown(home, { session: "s-1", via: "trigger", note: "tech/proof-traps.md", trigger: "hedge proof" });
-  logShown(home, { session: "s-1", agent: "a-1", via: "trigger", note: "tech/proof-traps.md", trigger: "hedge proof" });
-  logShown(home, { session: "s-other", via: "trigger", note: "tech/other.md", trigger: "other" });
+  logShown(home, { session: "s-1", agent: "a-1", via: "index", note: "projects/app/INDEX.md" });
+  logShown(home, { session: "s-other", via: "index", note: "projects/other/INDEX.md" });
   const { io, printed } = quietIo(home);
 
   expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
 
   const [item] = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
-  expect([item.session, item.memoryShown]).toEqual(["s-1", ["tech/proof-traps.md"]]);
+  expect([item.session, item.indexesLoaded]).toEqual(["s-1", ["projects/app/INDEX.md"]]);
+});
+
+test("without a hook log of an index, the analyst reads that no index was recorded, for Claude as for Codex", async () => {
+  const home = temp.make("hedge-dream-logs-");
+  hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });
+  claudeSession(home, "s-1", `${home}/dev/app`, "Prove the PR.", "Proved.");
+  const codex = [
+    { type: "session_meta", payload: { id: "c-1", cwd: `${home}/dev/app` } },
+    { type: "response_item", timestamp: "2026-11-04T10:00:00Z", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Ship it." }] } },
+  ];
+  writeHome(home, {
+    ".codex/sessions/2026/11/04/rollout-c-1.jsonl": codex.map((line) => JSON.stringify(line)).join("\n"),
+    ".local/state/hedge/memory/shown/c-1.jsonl": `${JSON.stringify({ event: "memoryShown", session: "c-1", via: "trigger", note: "tech/old.md" })}\nnot json\n`,
+  });
+  const { io, printed } = quietIo(home);
+
+  expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
+
+  const items = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
+  expect(items.map((item) => [item.session, /Memory indexes the hook loaded: (.*)/.exec(render(item))![1]])).toEqual([["s-1", "none recorded"], ["c-1", "none recorded"]]);
 });
 
 test("logs prints the Dream's own sessions on this machine and leaves the other sessions out", async () => {
