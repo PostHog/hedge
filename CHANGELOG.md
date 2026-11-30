@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### An add redoes every step on the machine
+
+- `hedge devbox add` and `hedge setup --devbox` now redo every step on the
+  target on each run, and register the machine only after its checks pass.
+
 ### get.sh installs Hedge on a Mac, as a preview
 
 - On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
