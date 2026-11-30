@@ -924,7 +924,7 @@ changes.
 The preview does not cover two other cases yet: an earlier Fleet on this
 Mac, and a Hedge profile from cloud boxes or another Mac. Look for an
 earlier Fleet with
-`{ ls -d ~/.config/fleet ~/.local/state/fleet ~/.local/share/fleet* ~/.ssh/fleet*; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet|(dev|com)[.]fleet[.]'`.
+`{ ls -d ~/.config/fleet ~/.local/share/fleet ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet$|(dev|com)[.]fleet[.]'`.
 When Hedge is not set up here, look for their profile as item 3 of step 5
 does, when `gh auth status` passes. When that finds none, or
 `gh auth status` does not pass, ask one **Profile** question on its own,
