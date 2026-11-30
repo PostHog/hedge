@@ -62,8 +62,10 @@ function analyzeRun(run: string, args: string[], io: DreamIo): Promise<string> {
   return analyze(run, { home: io.home, env: io.env, limit, jobs: Number(option(args, "--jobs") ?? 6), analyst: io.analyst(), say: io.say });
 }
 
-function auditRun(run: string, args: string[], io: DreamIo): Promise<string> {
-  return audit(run, { home: io.home, env: io.env, now: io.now, limit: Number(option(args, "--limit") ?? 40), git: io.git, checker: io.checker(), say: io.say });
+async function auditRun(run: string, args: string[], io: DreamIo): Promise<string> {
+  const limit = args.includes("--limit") ? option(args, "--limit") ?? "" : "40";
+  if (!/^\d+$/.test(limit)) throw new Error(`--limit takes a whole number of notes, not ${limit || "nothing"}.`);
+  return audit(run, { home: io.home, env: io.env, now: io.now, limit: Number(limit), git: io.git, checker: io.checker(), say: io.say });
 }
 
 async function prepareRun(args: string[], io: DreamIo): Promise<string> {
@@ -194,7 +196,8 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
   }
   const root = positional(rest) ? memoryRootIn(checkout, settingsOf(io.env)["memory.subtree"]) : checkout;
   const usagePath = join(state, "usage.json");
-  const problems = budget(root, existsSync(usagePath) ? JSON.parse(readFileSync(usagePath, "utf8")) : {}, io.now(), homeCheckouts(io.home));
+  const reads = existsSync(usagePath) ? JSON.parse(readFileSync(usagePath, "utf8")) : {};
+  const problems = budget(root, { usage: reads, now: io.now(), checkouts: homeCheckouts(io.home), engine: io.env.HEDGE_ENGINE_DIR });
   if (rest.includes("--json")) io.print(JSON.stringify(problems, null, 2));
   else io.print(problems.length ? problems.map((item) => `${item.file}: ${item.problem}`).join("\n") : "Memory is within budget.");
   return problems.length ? 1 : 0;

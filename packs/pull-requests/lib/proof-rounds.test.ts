@@ -102,7 +102,7 @@ test("an override counts only when the user chose Run one more round in the ques
   const question = "Run one more review round? example/product#42: The arbiter escalates: Round 2 undoes the rename round 1 asked for.";
   const stop = await pr.hedge(...third).catch((error: Error) => error.message);
   expect(stop).toContain(`Question: "${question}" Options: "Run one more round", "Stop here".`);
-  expect(stop).toContain(`--override '<date> "Run one more round"'. Or decide the round yourself with --agent '<your reason>'`);
+  expect(stop).toEndWith(`run this command again with --override '<date> "Run one more round"'.`);
   const override = (words: string) => pr.hedge(...third, "--override", `2026-10-25 "${words}"`, "--thread", "thread-1");
 
   pr.choose("Stop here", question);

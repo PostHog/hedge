@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, test } from "bun:test";
-import type { AvailableSource, MachineFile, Profile } from "../../src/pack/types.ts";
+import type { AvailableSource, KnownMachine, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine } from "../../src/testing/packs.ts";
 import { hedgeMachine, runHedge } from "../orchestration/lib/testing.ts";
@@ -9,9 +9,9 @@ afterEach(() => temp.cleanup());
 let sources: AvailableSource[];
 beforeAll(async () => void (sources = [await engineSource()]));
 
-const hub: MachineFile = { schema: 1, role: "hub" };
-const linux: MachineFile = { schema: 1, role: "linux" };
-const linkedHubItems = (machine: MachineFile, fields: Partial<Profile> = {}) => {
+const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
+const linux: KnownMachine = { schema: 1, role: "linux", os: "linux" };
+const linkedHubItems = (machine: KnownMachine, fields: Partial<Profile> = {}) => {
   const result = resolveEngine(sources, { packs: ["hub"], settings: { "hub.alias": "my-hub" }, ...fields }, machine);
   const ours = <T extends { pack: string; workflow?: string }>(items: T[]) => items.filter((item) => item.pack === "hub" && item.workflow === "linked-hub");
   return {
