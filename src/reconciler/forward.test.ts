@@ -72,6 +72,12 @@ function machine(saved: MachineFile, extra: Record<string, string> = {}) {
   return { apply, forward, writeProfile };
 }
 
+test("a plain Linux node outside Coder also dials the hub under the profile's hub name when it applies", async () => {
+  const hedge = machine({ schema: 1, role: "devbox", name: "node-2" });
+  expect((await hedge.apply()).code).toBe(0);
+  expect(hedge.forward()).toMatchObject({ to: "hub-1", batch: true });
+});
+
 test("a node's apply starts one forward to the hub with the catalog's ports", async () => {
   const hedge = machine(node);
   expect((await hedge.apply()).code).toBe(0);

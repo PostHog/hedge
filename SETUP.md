@@ -812,15 +812,31 @@ next node name and a 500 GB disk, then run item 3 above for it, and its
 
 **A plain Linux machine.** A Linux machine outside Coder, such as a server
 or a machine at home, can be a node too. Give it an SSH host in the hub's
-`~/.ssh/config` that logs in as the person's own user, and run item 3 with
-that host:
+`~/.ssh/config` that logs in as the person's own user.
+
+Hedge on the machine reaches the hub over SSH under the hub's host in the
+profile, `coder.<hub>`. It uses that host for the hub's served ports, such
+as the MCP gateway and the proxy, for credentials the hub serves, and for
+commands that run on the hub. The add does not set that host up on a plain
+machine. Give the machine an SSH host named `coder.<hub>` in its own
+`~/.ssh/config` that reaches the hub in batch mode, for example with
+`coder login` and `coder config-ssh` there. Check it before the add; it
+prints nothing and exits 0 when it works:
+
+```sh
+ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> ssh -o BatchMode=yes coder.<hub> true'
+```
+
+Then run item 3 with that host:
 
 ```sh
 ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine add <ssh host>'
 ```
 
-Before it registers the machine, it checks the machine over SSH. When a
-check fails, it stops, changes nothing, and says what to fix:
+It checks the machine over SSH before it installs anything, and again right
+before it registers the machine. When the first check fails, it stops,
+changes nothing, and says what to fix. When the later check fails, it
+registers nothing. It checks:
 
 - The SSH host logs in as the person's own user, not as root.
 - The machine runs Linux on x86_64 or arm64.
@@ -834,15 +850,6 @@ check fails, it stops, changes nothing, and says what to fix:
 It does not sign the machine in to Coder, because its host does not start
 with `coder.`. The other steps are the same as for a Coder node. When a
 step stops, run the same command again: it starts again from the start.
-
-Hedge on the machine reaches the hub over SSH under the hub's host in the
-profile, `coder.<hub>`. It uses that host for the hub's served ports, such
-as the MCP gateway and the proxy, for credentials the hub serves, and for
-commands that run on the hub. The add does not set that host up on a plain
-machine. Give the machine an SSH host named `coder.<hub>` in its own
-`~/.ssh/config` that reaches the hub in batch mode, for example with
-`coder login` and `coder config-ssh` there. Without it, those parts fail on
-the machine.
 `hedge machine remove <ssh host>` takes the machine out again.
 
 **Clean up what you replace.** When a new hub or node replaces an old
@@ -879,7 +886,9 @@ ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/
 
 `<ssh host>` is the box's SSH host on the Mac: `coder.<name>` for a Coder
 workspace. For a plain Linux machine, give the Mac the same SSH host as the
-hub has for it in step 9. On an engine from before `hedge machine`, run
+hub has for it in step 9. When the Mac cannot reach the machine itself, add
+`ProxyJump coder.<hub>` to that SSH host on the Mac, with the `HostName` the
+hub uses. On an engine from before `hedge machine`, run
 `hedge devbox address` instead.
 
 It asks the T3 Code server that runs on that box, so it finds the address

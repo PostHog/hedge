@@ -8,7 +8,6 @@ import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
-import { hubForward } from "../src/hub/ssh.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
 import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
@@ -596,9 +595,17 @@ describe("the agent setup guide", () => {
     expect(io.output()).toContain("node-2 is your devbox now.");
   });
 
-  test("the guide says a plain Linux machine reaches the hub under the hub's name in the profile, as the node's forward does", () => {
-    expect(hubForward("coder.<hub>", []).command.at(-1)).toBe("coder.<hub>");
+  test("the guide has the person give a plain Linux machine its SSH host for the hub and check it before the add", () => {
     expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`.");
+    const code = codeIn(hubStep());
+    const check = code.indexOf("ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> ssh -o BatchMode=yes coder.<hub> true'\n");
+    const add = code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
+    expect([check >= 0, check < add]).toEqual([true, true]);
+  });
+
+  test("the guide promises no change only for the first check, and pairs a machine the Mac cannot reach through the hub", () => {
+    expect(words(hubStep())).toContain("It checks the machine over SSH before it installs anything, and again right before it registers the machine. When the first check fails, it stops, changes nothing, and says what to fix. When the later check fails, it registers nothing.");
+    expect(words(step(10))).toContain("When the Mac cannot reach the machine itself, add `ProxyJump coder.<hub>` to that SSH host on the Mac, with the `HostName` the hub uses.");
   });
 
   test("fetches only files that are in the repo", () => {
