@@ -224,23 +224,35 @@ test("a session from before the ledger named its indexes misses a line of the ME
   expect(text).toContain("|    Unlisted: covered, no line for it in what the session loaded, per 100 sessions | 33.3 |");
 });
 
-test("a link counts as a loaded line only within what the session got: the hook's clip of an index, and the first 200 lines and 25,000 bytes of MEMORY.md for Claude", async () => {
+test("a link counts as a loaded line only within what the session got: the hook's clip of an index, and the first 200 lines of MEMORY.md for Claude", async () => {
   const { checkout, commit } = await gitRepo();
   const lines = (count: number, text: string) => `- ${text}\n`.repeat(count);
-  const memoryIndex = `# Memory\n- [Early](early.md)\n${lines(100, "x".repeat(200))}- [Late](late.md)\n${lines(30, "y".repeat(200))}- [Heavy](heavy.md)\n${lines(100, "a short line")}- [Later](later.md)\n- [Early again](early.md)\n`;
+  const memoryIndex = `# Memory\n- [Early](early.md)\n${lines(100, "x".repeat(200))}- [Late](late.md)\n${lines(100, "a short line")}- [Later](later.md)\n- [Early again](early.md)\n`;
   await commit("Import the memory", "2026-10-01T00:00:00Z", index);
-  await commit("Add: four memories", "2026-10-05T00:00:00Z", { "MEMORY.md": memoryIndex, "early.md": "Early.\n", "late.md": "Late.\n", "heavy.md": "Heavy.\n", "later.md": "Later.\n" });
+  await commit("Add: three memories", "2026-10-05T00:00:00Z", { "MEMORY.md": memoryIndex, "early.md": "Early.\n", "late.md": "Late.\n", "later.md": "Later.\n" });
   const text = await card(checkout, [
     { id: "s-1", startedAt: "2026-10-27T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["late"] },
     { id: "s-2", startedAt: "2026-10-28T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["late"] },
     { id: "s-3", startedAt: "2026-10-29T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["later"] },
     { id: "s-4", startedAt: "2026-10-30T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: ["early"] },
-    { id: "s-5", startedAt: "2026-10-31T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["heavy"] },
   ]);
-  expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 40.0 |");
-  expect(text).toContain("|    Unlisted: covered, no line for it in what the session loaded, per 100 sessions | 60.0 |");
-  expect(text).toContain("`heavy.md`: recurs in sessions that got no index line for it (1)");
+  expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 50.0 |");
+  expect(text).toContain("|    Unlisted: covered, no line for it in what the session loaded, per 100 sessions | 50.0 |");
+  expect(text).toContain("`later.md`: recurs in sessions that got no index line for it (1)");
   expect(text).toContain("`early.md`: recurs although its index line was loaded, never opened (1)");
+});
+
+test("Claude gets the lines of MEMORY.md that end within its first 25,000 characters, and no line cut in two", async () => {
+  const { checkout, commit } = await gitRepo();
+  const memoryIndex = `# Memory\n${`- ${"é".repeat(242)}\n`.repeat(100)}- [Whole](whole.md)\n- [Cut](cut.md) ${"z".repeat(800)}\n`;
+  await commit("Import the memory", "2026-10-01T00:00:00Z", index);
+  await commit("Add: two memories", "2026-10-05T00:00:00Z", { "MEMORY.md": memoryIndex, "whole.md": "Whole.\n", "cut.md": "Cut.\n" });
+  const text = await card(checkout, [
+    { id: "s-1", startedAt: "2026-10-27T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["whole"] },
+    { id: "s-2", startedAt: "2026-10-28T10:00:00Z", provider: "claude", indexes: ["MEMORY.md"], mistakes: ["cut"] },
+  ]);
+  expect(text).toContain("`whole.md`: recurs although its index line was loaded, never opened (1)");
+  expect(text).toContain("`cut.md`: recurs in sessions that got no index line for it (1)");
 });
 
 test("the week that trigger recall ended in splits at 11-27, and the scorecard says the columns on each side are separate series", async () => {

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { logShown } from "../notes.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
+import { render } from "./analyze.ts";
 import { dreamCommand } from "./command.ts";
 import { hubWithSubtree, quietIo } from "./testing.ts";
 
@@ -31,7 +32,7 @@ test("digest names the indexes that the memory-index hook loaded for a session, 
   expect([item.session, item.indexesLoaded]).toEqual(["s-1", ["MEMORY.md", "projects/app/INDEX.md"]]);
 });
 
-test("without a hook log, digest names only MEMORY.md for a Claude session, which Claude loads itself, and leaves a Codex session's indexes unknown", async () => {
+test("without a hook log of an index, digest leaves a session's indexes unknown, and the analyst still reads that Claude loaded MEMORY.md", async () => {
   const home = temp.make("hedge-dream-logs-");
   hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });
   claudeSession(home, "s-1", `${home}/dev/app`, "Prove the PR.", "Proved.");
@@ -39,13 +40,16 @@ test("without a hook log, digest names only MEMORY.md for a Claude session, whic
     { type: "session_meta", payload: { id: "c-1", cwd: `${home}/dev/app` } },
     { type: "response_item", timestamp: "2026-11-04T10:00:00Z", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Ship it." }] } },
   ];
-  writeHome(home, { ".codex/sessions/2026/11/04/rollout-c-1.jsonl": codex.map((line) => JSON.stringify(line)).join("\n") });
+  writeHome(home, {
+    ".codex/sessions/2026/11/04/rollout-c-1.jsonl": codex.map((line) => JSON.stringify(line)).join("\n"),
+    ".local/state/hedge/memory/shown/c-1.jsonl": `${JSON.stringify({ event: "memoryShown", session: "c-1", via: "trigger", note: "tech/old.md" })}\nnot json\n`,
+  });
   const { io, printed } = quietIo(home);
 
   expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
 
   const items = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
-  expect(items.map((item) => [item.session, item.indexesLoaded ?? "unknown"])).toEqual([["s-1", ["MEMORY.md"]], ["c-1", "unknown"]]);
+  expect(items.map((item) => [item.session, /Memory indexes loaded: (.*)/.exec(render(item))![1]])).toEqual([["s-1", "MEMORY.md, the rest unknown"], ["c-1", "unknown"]]);
 });
 
 test("logs prints the Dream's own sessions on this machine and leaves the other sessions out", async () => {

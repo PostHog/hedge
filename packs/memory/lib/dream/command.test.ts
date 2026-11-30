@@ -203,8 +203,8 @@ test("render shortens a long session from the middle and keeps the opening and t
 test("render tells the analyst which memories the session opened and which indexes it loaded", () => {
   const text = render(digest({ memoryReads: ["tech/proof-traps.md"], indexesLoaded: ["MEMORY.md", "projects/app/INDEX.md"] }));
   expect(text).toContain("Memory opened: tech/proof-traps.md\nMemory indexes loaded: MEMORY.md, projects/app/INDEX.md\n");
-  expect(render(digest({}))).toContain("Memory indexes loaded: unknown\n");
-  expect(render(digest({ indexesLoaded: [] }))).toContain("Memory indexes loaded: none\n");
+  expect(render(digest({}))).toContain("Memory indexes loaded: MEMORY.md, the rest unknown\n");
+  expect(render(digest({ provider: "codex" }))).toContain("Memory indexes loaded: unknown\n");
 });
 
 test("the analyst comes from the model table's lookup row, for Claude and for Codex, and its prompt names no one", () => {

@@ -14,7 +14,7 @@ export type SessionRecord = {
 type Ledger = Record<string, SessionRecord>;
 export type Memory = { path: string; name: string; aliases: Set<string>; addedAt?: string; firstCommitAt: string; topics: Set<string> };
 export type Git = (args: string[]) => Promise<string>;
-type Line = { end: number; bytes: number; line: number };
+type Line = { end: number; lineEnd: number; line: number };
 type Exposure = "line" | "no line" | "unknown";
 type Listings = Map<string, Map<string, Line>>;
 
@@ -23,10 +23,10 @@ const keepWeeks = 26;
 const day = 86_400_000;
 const triggerRecallEnded = "2026-11-27";
 const claudeMemoryLines = 200;
-const claudeMemoryBytes = 25_000;
+const claudeMemoryChars = 25_000;
 const hookLoads = (index: string) => index === "MEMORY.md" || /^projects\/[^/]+\/INDEX\.md$/.test(index);
 const shownByHook = ({ end }: Line) => end <= indexLimit;
-const shownToClaude = ({ line, bytes }: Line) => line <= claudeMemoryLines && bytes <= claudeMemoryBytes;
+const shownToClaude = ({ line, lineEnd }: Line) => line <= claudeMemoryLines && lineEnd <= claudeMemoryChars;
 const slug = (value: string) => basename(value.trim(), ".md").toLowerCase();
 const isMemory = (path: string) => path.endsWith(".md") && !isIndex(path) && path !== "README.md" && !notMemory.has(path.split("/")[0]!);
 
@@ -167,8 +167,8 @@ function readListings(checkout: string): Listings {
     const text = readFileSync(join(checkout, index), "utf8").trim();
     for (const { target, end } of indexLinks(checkout, index, text)) {
       const lines = listings.get(target) ?? new Map<string, Line>();
-      const before = text.slice(0, end);
-      if (!lines.has(index)) lines.set(index, { end, bytes: Buffer.byteLength(before), line: before.split("\n").length });
+      const lineEnd = text.indexOf("\n", end) === -1 ? text.length : text.indexOf("\n", end);
+      if (!lines.has(index)) lines.set(index, { end, lineEnd, line: text.slice(0, end).split("\n").length });
       listings.set(target, lines);
     }
   }

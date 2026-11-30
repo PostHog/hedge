@@ -47,7 +47,7 @@ export function indexesShown(home: string, session: string): string[] | undefine
       return [];
     }
   });
-  return [...new Set(notes)];
+  return notes.length ? [...new Set(notes)] : undefined;
 }
 
 const shownKeepDays = 30;

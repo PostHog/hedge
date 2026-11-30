@@ -222,7 +222,7 @@ export function localDigests(home: string, machine: string, since: number, env: 
   for (const item of chosen) {
     item.entries = item.entries.filter((entry) => !entry.at || entry.at >= cutoff);
     const shown = indexesShown(home, item.session);
-    if (shown || item.provider === "claude") item.indexesLoaded = [...new Set([...(item.provider === "claude" ? loadedByClaude : []), ...shown ?? []])];
+    if (shown) item.indexesLoaded = [...new Set([...(item.provider === "claude" ? loadedByClaude : []), ...shown])];
   }
   return chosen.filter((digest) => digest.session && digest.entries.some((entry) => entry.role === "user"));
 }
