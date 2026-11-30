@@ -216,7 +216,7 @@ describe("the hub's Coder address", () => {
   test("is still asked without a url file that holds a bare web address, and prints nothing of the file", async () => {
     const unreadable = temp.make("home-");
     mkdirSync(join(unreadable, ".config/coderv2/url"), { recursive: true });
-    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), unreadable, ...["https://coder.example.com//", "https://coder.example.com/cli-auth", "https://coder.example.com/?source=cli", "https://coder.example.com#", "https://me:pretend@coder.example.com", "https://co\tder.example.com", "https:coder.example.com"].map((line) => signedIn(`${line}\n`))]) {
+    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), unreadable, ...["https://coder.example.com//", "https://coder.example.com/cli-auth", "https://coder.example.com/?source=cli", "https://coder.example.com#", "https://me:pretend@coder.example.com", "https://co\tder.example.com", "https:coder.example.com", "https://coder.example.com:65536"].map((line) => signedIn(`${line}\n`))]) {
       const result = await askCoderUrl(home);
       expect(result.asked).toEqual(["Type a value: "]);
       expect(result.output).not.toContain("pretend");
