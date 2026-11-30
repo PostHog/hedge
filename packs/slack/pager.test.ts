@@ -112,9 +112,11 @@ function fakeIncidentIo() {
   const received: Array<Record<string, unknown>> = [];
   const failing = { next: 0, message: "" };
   const hooks: { firing?: () => Promise<void> } = {};
+  const path = `/v2/alert_events/http/${crypto.randomUUID().replaceAll("-", "")}`;
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch: async (request) => {
+      if (new URL(request.url).pathname !== path) return new Response("not this test's source", { status: 404 });
       const event = await request.json();
       if (event.status === "firing" && hooks.firing) await hooks.firing();
       if (failing.next > 0) return failing.next--, Response.json({ status: "error", ...(failing.message ? { message: failing.message } : {}) }, { status: 500 });
@@ -123,7 +125,7 @@ function fakeIncidentIo() {
     },
   });
   stops.push(() => server.stop(true));
-  return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received, failing, hooks };
+  return { url: `http://127.0.0.1:${server.port}${path}`, received, failing, hooks };
 }
 
 async function pagerAt(start: number, channels: Record<string, string> = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CX: "team-quiet" }) {
