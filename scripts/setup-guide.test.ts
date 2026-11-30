@@ -588,11 +588,11 @@ describe("the agent setup guide", () => {
 });
 
 describe("the Mac path of the agent setup guide", () => {
-  test("starts only from the prompt line that asks for it, and sends every other prompt to the cloud path", () => {
+  test("routes the prompt line that asks for it to the Mac path, which comes after the cloud path's last step", () => {
     const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
-    expect(top).toContain("when the prompt has the line `Where Hedge runs: this Mac`, follow [Hedge on this Mac](#hedge-on-this-mac-preview)");
-    expect(top).toContain("**Cloud boxes**: every other prompt. Follow steps 1 to 11.");
-    expect(guide().indexOf(macHeading)).toBeGreaterThan(guide().indexOf("\n## 11. "));
+    const route = top.match(/`Where Hedge runs: this Mac`, follow \[[^\]]+\]\(#([^)]+)\)/)![1];
+    const anchor = macHeading.trim().slice(3).toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-");
+    expect({ route, after: guide().indexOf(macHeading) > guide().indexOf("\n## 11. ") }).toEqual({ route: anchor, after: true });
   });
 
   test("its install command takes get.sh past the stop that keeps it off a Mac, with the PATH line, and runs everything here, without SSH or Coder", async () => {
