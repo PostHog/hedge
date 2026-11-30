@@ -255,9 +255,50 @@ check_launch_agents() {
   fi
 }
 
+app_launcher() {
+  mkdir -p "$1/.t3/bin"
+  cat >"$1/.t3/bin/t3" <<'EOF'
+#!/bin/sh
+case "${1:-}" in
+  --version) echo "t3 0.0.0 (hedge-proof stand-in for the T3 Code app's launcher)" ;;
+  *) echo "hedge-proof stand-in launcher: $* is not part of the proof" >&2; exit 1 ;;
+esac
+EOF
+  chmod 755 "$1/.t3/bin/t3"
+}
+
+without_t3() {
+  rm -f "$home/.proof/bin/t3"
+  app_path="$home/.proof/bin:$installed/.bun/bin:$base_path"
+  on_path=$(in_home "$home" env PATH="$app_path" /bin/sh -c 'command -v t3' || true)
+  [ -z "$on_path" ] || fail "$1" "the check's PATH has a t3 at $on_path"
+  note "\$ hedge setup $setup_flags, with no t3 on PATH"
+}
+
+setup_here() { logged "$work/$1" in_home "$home" env PATH="$app_path" /bin/sh -c "'$installed/.local/bin/hedge' setup $setup_flags"; }
+
 check_t3_app() {
+  installed="$work/home-main"
   fresh_home t3-app
-  note "reserved for the T3 Code app check"
+  app_launcher "$home"
+  note "a stand-in for the T3 Code app's launcher at ~/.t3/bin/t3, off PATH"
+  without_t3 "t3 app launcher"
+  code=$(setup_here t3-app-launcher)
+  note "exit $code"
+  if [ "$code" = 2 ] && grep -q 'Git, gh, Bun and T3 Code are installed' "$work/t3-app-launcher" && ! grep -q 't3 command is missing' "$work/t3-app-launcher"; then
+    pass "t3 app launcher" "setup took ~/.t3/bin/t3 off PATH and passed its first step, then stopped at the GitHub sign-in (exit 2)"
+  else
+    fail "t3 app launcher" "expected setup to pass its first step with only ~/.t3/bin/t3 and stop at the GitHub sign-in with exit 2, got exit $code"
+  fi
+  fresh_home t3-app-none
+  without_t3 "no t3 app"
+  code=$(setup_here t3-app-none)
+  note "exit $code"
+  if [ "$code" != 0 ] && grep -q "T3 Code's t3 command is missing. Open the T3 Code app once" "$work/t3-app-none" && [ ! -e "$home/.local/bin/t3" ] && [ ! -e "$home/.t3" ]; then
+    pass "no t3 app" "setup stopped at its first step and said to open the T3 Code app once (exit $code), and installed no t3"
+  else
+    fail "no t3 app" "expected setup to stop with the line to open the T3 Code app once and install no t3, got exit $code"
+  fi
 }
 
 check_first_run() {
