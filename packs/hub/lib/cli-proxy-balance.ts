@@ -131,12 +131,12 @@ export async function balance(options: Balance): Promise<void> {
     if (paused.length !== pausedBefore.size) writeStateFile(options.pausedPath, paused);
   }
   const claude = credentials.filter((credential) => credential.provider === "claude");
-  if (!credentials.length) options.log("The proxy holds no enabled Claude or Codex subscription.");
+  if (!credentials.length && !(options.dryRun && pause.length)) options.log("The proxy holds no enabled Claude or Codex subscription.");
   const planned = new Map([...credentials.map((credential) => [credential.name, credential.priority] as const), ...priorities(claude)]);
   const changed = claude.filter((credential) => !fallbackResumes.has(credential) && planned.get(credential.name) !== credential.priority);
-  if (options.dryRun || changed.length || credentials.some((credential) => !credential.usage)) {
+  if (options.dryRun || changed.length || pause.length || credentials.some((credential) => !credential.usage)) {
     for (const credential of credentials) options.log(describe(credential, planned.get(credential.name)!, options.now));
-    for (const credential of all.filter((item) => !credentials.includes(item) && !pause.includes(item))) options.log(describe(credential, undefined, options.now));
+    for (const credential of all.filter((item) => !credentials.includes(item))) options.log(describe(credential, undefined, options.now));
   }
   for (const credential of credentials) {
     if (credential.blocked) options.log(`${label(credential)}: blocked (${credential.blocked}). The proxy skips it ${until(credential.blocked)}.`);
@@ -255,7 +255,7 @@ function usageWindow(raw: RawWindow): UsageWindow | undefined {
 }
 
 function describe(credential: Credential, priority: number | undefined, now: number): string {
-  const change = priority === undefined ? "paused" : credential.priority === priority ? `priority ${priority}` : `priority ${credential.priority} -> ${priority}`;
+  const change = priority === undefined ? (credential.paused ? `priority ${credential.priority}, paused` : `priority ${credential.priority} -> paused`) : credential.paused ? `priority ${credential.priority}, paused -> priority ${priority}` : credential.priority === priority ? `priority ${priority}` : `priority ${credential.priority} -> ${priority}`;
   if (!credential.usage) return `${label(credential)}: ${change}, usage unreadable${credential.loginExpired ? ": its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command" : ""}`;
   const window = (span: string, value?: UsageWindow) => (value ? `${span} ${value.utilization}% resets in ${value.resetsAt === undefined ? "unknown" : duration(value.resetsAt - now)}` : `${span} unknown`);
   return `${label(credential)}: ${change}, ${window("7d", credential.usage.sevenDay)}, ${window("5h", credential.usage.fiveHour)}`;
