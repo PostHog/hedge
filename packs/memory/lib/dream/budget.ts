@@ -99,12 +99,14 @@ function noteProblems(file: string, text: string, names: Set<string>, context: B
   return [...problems, ...pathProblems(file, text, context)];
 }
 
-const memoryFiles = (memory: string) => markdownFiles(memory).map((path) => relative(memory, path)).filter((file) => !isIndex(file) && file !== "README.md");
+const relativeFiles = (memory: string) => markdownFiles(memory).map((path) => relative(memory, path));
+const memoryFiles = (memory: string) => relativeFiles(memory).filter((file) => !isIndex(file) && file !== "README.md");
 
-export function sizeProblems(memory: string): Problem[] {
+export function limitProblems(memory: string): Problem[] {
   const memories = memoryFiles(memory);
   const total = memories.reduce((sum, file) => sum + bodyBytes(readFileSync(join(memory, file), "utf8")), 0);
   return [
+    ...relativeFiles(memory).filter(isIndex).flatMap((index) => indexProblems(index, readFileSync(join(memory, index), "utf8"))),
     ...(memories.length > memoryLimits.files ? [{ file: ".", problem: `${memories.length} memories; the limit is ${memoryLimits.files}. Merge or delete some` }] : []),
     ...(total > memoryLimits.bodyBytes ? [{ file: ".", problem: `${total} bytes of memory bodies; the limit is ${memoryLimits.bodyBytes}. Condense or delete some` }] : []),
   ];
@@ -114,13 +116,12 @@ export function budget(memory: string, context: BudgetContext): Problem[] {
   const { usage, now } = context;
   const problems: Problem[] = [];
   if (!existsSync(join(memory, "MEMORY.md"))) return [{ file: "MEMORY.md", problem: "missing" }];
-  const indexes = markdownFiles(memory).map((path) => relative(memory, path)).filter(isIndex);
+  const indexes = relativeFiles(memory).filter(isIndex);
   const memories = memoryFiles(memory);
   const names = new Set(memories.flatMap((file) => [basename(file, ".md"), withoutMd(file)]));
   const linked = new Set<string>();
   for (const index of indexes) {
     const text = readFileSync(join(memory, index), "utf8");
-    problems.push(...indexProblems(index, text));
     for (const match of text.matchAll(/\]\(([^)#\s]+\.md)\)/g)) {
       const target = relative(memory, resolve(join(memory, index, ".."), match[1]!));
       linked.add(target);
@@ -143,5 +144,5 @@ export function budget(memory: string, context: BudgetContext): Problem[] {
   for (const kept of existsSync(conflicts) ? readdirSync(conflicts) : []) {
     problems.push({ file: `.conflicts/${kept}`, problem: "a sync conflict replaced this version; merge what it has that the memory lacks, then delete it" });
   }
-  return [...problems, ...sizeProblems(memory)];
+  return [...limitProblems(memory), ...problems];
 }

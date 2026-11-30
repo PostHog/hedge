@@ -361,3 +361,23 @@ test("publish pushes, then exits 1 with the size problem when main's newer memor
   expect(mainOf(home, "log", "-1", "--format=%s", "main")).toBe("Condense: rule");
   expect(said).toEqual([`Hedge dream: pushed ${git(worktree, "rev-parse", "--short", "HEAD")} to main, but the merged memory is over budget: 185010 bytes of memory bodies; the limit is 185000. Condense or delete some. Run hedge dream budget, fix each line, commit, and publish again.`]);
 });
+
+test("publish names an index that main's newer lines put over its limit, and says so again when there is nothing more to publish", async () => {
+  const { home, laptop, worktree, prefix, io } = await dreamWorktree();
+  commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
+  const lines = Array.from({ length: 180 }, (_, index) => `- line ${index}`).join("\n");
+  commit(laptop, "memory: laptop", { [`${prefix}MEMORY.md`]: `# Memory index\n${lines}\n` });
+  git(laptop, "push", "-q", "origin", "HEAD:main");
+  const first = io();
+
+  expect(await dreamCommand(["publish", worktree], first.io)).toBe(1);
+
+  const over = "MEMORY.md: 181 lines; the limit is 180. Run hedge dream budget, fix each line, commit, and publish again.";
+  expect(first.said).toEqual([`Hedge dream: pushed ${git(worktree, "rev-parse", "--short", "HEAD")} to main, but the merged memory is over budget: ${over}`]);
+  expect(mainOf(home, "log", "-1", "--format=%s", "main")).toBe("Condense: rule");
+  const second = io();
+
+  expect(await dreamCommand(["publish", worktree], second.io)).toBe(1);
+
+  expect(second.said).toEqual([`Hedge dream: nothing to publish, but the merged memory is over budget: ${over}`]);
+});
