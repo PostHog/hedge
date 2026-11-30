@@ -76,9 +76,13 @@ _Avoid_: Local config, state file
 
 ## Machines
 
+**Mac**:
+A macOS machine that Hedge sets up, such as a MacBook. It is a full machine: Hedge installs there, and agents and T3 threads run there, as on a cloud box. It sleeps when its lid closes, and its agents stop with it.
+_Avoid_: Client, laptop setup, local setup
+
 **Cloud box**:
-A Linux machine in the cloud, such as a Coder workspace: the hub or a node. Hedge runs only on cloud boxes. The Mac and the phone run only the T3 Code app, and Hedge installs nothing on them.
-_Avoid_: Mac only, local setup
+A Linux machine in the cloud, such as a Coder workspace: the hub or a node. It stays on while the person's Mac sleeps.
+_Avoid_: Server, remote box
 
 **Devbox**:
 A cloud box that Hedge set up, where agents and T3 threads run. A Coder workspace is a devbox from its first `hedge apply`, and signs Git commits with its Coder key.
