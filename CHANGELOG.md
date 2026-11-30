@@ -5,8 +5,9 @@
 ### The setup guide covers what a Coder setup needs
 
 - `scripts/template-parameters.sh` no longer marks a Git author name or
-  email field as secret. Any other field with "auth" in its words, such as
-  `author_pin`, "authorization" or "authority", still counts as secret.
+  email field as secret, when its name and display name say only that.
+  Any other field with "auth" in its words, such as `author_pin`,
+  "authorization" or "authority", still counts as secret.
 - Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
   reaches Coder over HTTPS. Otherwise the person signs the hub in from
   inside the box. It runs `coder config-ssh` from a copy in `~/.local/bin`,

@@ -487,8 +487,11 @@ Every command in this step runs on the hub over SSH. Wait until
    When it does not print `reachable`, make no token. Stop, and tell the
    person that the hub does not reach Coder over HTTPS, so it needs its own
    sign-in from inside the box: they open a terminal on the hub in Coder
-   and run `coder login` there. Then run the first command of this item
-   again. A new token never goes to Coder over plain HTTP.
+   and run `coder login <address>` there, with the Coder address that the
+   box reaches. `coder login` with no address fails on a hub that has none
+   saved. Tell them that a token they paste for an `http://` address
+   travels to it unencrypted, so that choice is theirs. Then run the first
+   command of this item again. A new token never goes to Coder over plain HTTP.
 
    When it prints `reachable`, make a token here and send it on standard
    input, so it never shows in the chat:

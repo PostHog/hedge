@@ -273,6 +273,10 @@ describe("the agent setup guide", () => {
       { name: "AuthorIsationCode", type: "number", default_value: password, options: [{ value: password }] },
       { name: "author_pin", type: "number", default_value: password },
       { name: "author_role", display_name: "Author role", type: "string", default_value: authorRole, options: [{ value: authorRole }, { value: otherAuthorRole }] },
+      { name: "aUTH_PIN", type: "number", default_value: password },
+      { name: "author_name_pin", display_name: "Author name PIN", type: "string", default_value: authorRole, options: [{ value: authorRole }] },
+      { name: "pin_code", display_name: "Git author name", type: "string", default_value: authorRole, options: [{ value: authorRole }] },
+      { name: "git_author_name", description: "Your auth code", type: "string", default_value: authorRole, options: [{ value: authorRole }] },
     ]));
     const bin = fakeTools({
       coder: `case "$*" in\n  "templates list -o json") cat "${fixtures}/templates.json" ;;\n  "whoami -o json") printf '[{"url":"https://coder.example.com"}]' ;;\n  "login token") echo stored-session ;;\n  *) exit 1 ;;\nesac`,
@@ -287,7 +291,7 @@ describe("the agent setup guide", () => {
     const fromEnvironment = await runShell(command, { ...env, CODER_SESSION_TOKEN: "environment-session", CODER_ACCEPTS: "environment-session" });
 
     expect([stored.code, stored.stderr]).toEqual([0, ""]);
-    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", "git_name (Git author name): string, mutable, no default", "git_email (Git author email): string, no default", "authorization: string, secret, default hidden", "authority: string, secret, default hidden", "commit_author_name: string, no default", "gitAuthorName (Git authorship): string, no default", "authOrgPin: number, secret, default hidden", "AUTHORIZATION: string, secret, default hidden", "AuthorIsationCode: number, secret, default hidden", "author_pin: number, secret, default hidden", "author_role (Author role): string, secret, default hidden", ""].join("\n"));
+    expect(stored.stdout).toBe(["disk_size (Disk size): number, default 100", "region: string, default us-east-1, options us-east-1 | eu-central-1", "dotfiles_uri: string, mutable, no default", "jetbrains: bool, default false", "github_pat (GitHub): string, mutable, secret, default hidden", "ssh_key: string, default hidden", "agent_config: string, secret, default hidden", "pin: number, secret, default hidden", "api_key: string, secret, default hidden", "scratch: string, ephemeral, default hidden", "git_name (Git author name): string, mutable, no default", "git_email (Git author email): string, no default", "authorization: string, secret, default hidden", "authority: string, secret, default hidden", "commit_author_name: string, no default", "gitAuthorName (Git authorship): string, no default", "authOrgPin: number, secret, default hidden", "AUTHORIZATION: string, secret, default hidden", "AuthorIsationCode: number, secret, default hidden", "author_pin: number, secret, default hidden", "author_role (Author role): string, secret, default hidden", "aUTH_PIN: number, secret, default hidden", "author_name_pin (Author name PIN): string, secret, default hidden", "pin_code (Git author name): string, secret, default hidden", "git_author_name: string, secret, default hidden", ""].join("\n"));
     for (const value of [credential, key, masked, maskedOption, password, namedOption, authorized, authorRole, otherAuthorRole]) expect(stored.stdout).not.toContain(value);
     expect([fromEnvironment.code, fromEnvironment.stdout]).toEqual([0, stored.stdout]);
     expect(readFileSync(join(fixtures, "curl-args"), "utf8")).not.toContain("session");
@@ -312,15 +316,22 @@ describe("the agent setup guide", () => {
 
   test("signs the hub in with a new token only at the HTTPS Coder address, never at the workspace agent's plain HTTP address, and never downloads coder", async () => {
     const step7 = step(7);
-    for (const fallback of ["<hub coder address>", "coder.internal", "coderv2/url", "http://"]) expect(step7).not.toContain(fallback);
+    for (const fallback of ["<hub coder address>", "coder.internal", "coderv2/url", "/bin/coder-linux"]) expect(step7).not.toContain(fallback);
     const tokenLogin = blockWith(step7, "coder tokens create | ssh coder.<hub> '");
-    expect(tokenLogin).not.toContain("curl");
+    expect(tokenLogin).not.toMatch(/curl|http:\/\//);
     expect(tokenLogin).toContain('"$c" login --use-token-as-session <coder address> &&');
     expect(words(step7)).toContain("When it does not print `reachable`, make no token. Stop, and tell the person that the hub does not reach Coder over HTTPS, so it needs its own sign-in from inside the box");
 
     const probe = remotePart(blockWith(step7, "ssh coder.<hub> '", "/healthz"));
-    const plain = await runShell(probe.replaceAll("<coder address>", "http://127.0.0.1:9"), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
-    expect([plain.code === 0, plain.stdout]).toEqual([false, ""]);
+    let requests = 0;
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { requests += 1; return new Response("ok"); } });
+    try {
+      const plain = await runShell(probe.replaceAll("<coder address>", `http://127.0.0.1:${server.port}`), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
+      const unguarded = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", `http://127.0.0.1:${server.port}`), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
+      expect([plain.code === 0, plain.stdout, unguarded.stdout, requests]).toEqual([false, "", "reachable\n", 1]);
+    } finally {
+      server.stop(true);
+    }
 
     const home = temp.make("hub-");
     const tools = fakeTools({ curl: "exit 1" });
