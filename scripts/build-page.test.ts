@@ -95,7 +95,7 @@ describe("the site build", () => {
 
   test("a card marks each part that is not live yet, in plain words, and the first card has none", () => {
     const marks = [...page("index.html").matchAll(/<li class="grow-card">([\s\S]*?)<\/li>/g)].map((match) => [...match[1]!.matchAll(/<p class="not-yet">([\s\S]*?)<\/p>/g)].map((mark) => visibleText(mark[1]!).trim()));
-    expect(marks).toEqual([[], ["Not live yet: adding a Mac."], ["Not live yet: a Mac as the hub, and moving the hub to another machine."]]);
+    expect(marks).toEqual([[], ["Not live yet: adding a Mac, or a Linux machine over SSH."], ["Not live yet: a Mac as the hub, and moving the hub to another machine."]]);
   });
 
   test("step 3 of the start route links the cards on the first screen for how Hedge grows", () => {
