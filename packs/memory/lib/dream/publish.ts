@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { secretKinds } from "../../../base/hooks/secret-guard.ts";
 import type { Result } from "../../../hub/lib/coder.ts";
-import { limitProblems, memoryRootIn } from "./budget.ts";
+import { isMemoryPath, limitProblems, type MemoryFile } from "./budget.ts";
 import { onceMoreOnSigningTimeout, signingTimedOut } from "./signing.ts";
 
 type Git = (...args: string[]) => Promise<Result>;
@@ -58,8 +58,20 @@ const sameRepo = async (g: Git, memory: string, git: (args: string[]) => Promise
   return worktree !== undefined && worktree === await common(git(["-C", memory, "rev-parse", "--path-format=absolute", "--git-common-dir"]));
 };
 
-function withinLimits(worktree: string, subtree: string, done: string): Published {
-  const over = limitProblems(memoryRootIn(worktree, subtree)).map(({ file, problem }) => (file === "." ? problem : `${file}: ${problem}`));
+async function committedMemory(must: Must, subtree: string, commit: string): Promise<MemoryFile[]> {
+  const prefix = subtree ? `${subtree}/` : "";
+  const paths = (await must("ls-tree", "-r", "-z", "--name-only", commit, "--", prefix || ".")).split("\0").filter(Boolean);
+  const files = paths.map((path) => path.slice(prefix.length)).filter(isMemoryPath);
+  return Promise.all(files.map(async (file) => ({ file, text: await must("cat-file", "blob", `${commit}:${prefix}${file}`) })));
+}
+
+async function withinLimits(must: Must, subtree: string, commit: string, done: string): Promise<Published> {
+  let over: string[];
+  try {
+    over = limitProblems(await committedMemory(must, subtree, commit)).map(({ file, problem }) => (file === "." ? problem : `${file}: ${problem}`));
+  } catch (error) {
+    return { code: 1, message: `${done}, but cannot check the merged memory's budget: ${(error as Error).message}. Run hedge dream budget.` };
+  }
   if (!over.length) return { code: 0, message: `${done}.` };
   return { code: 1, message: `${done}, but the merged memory is over budget: ${over.join("; ")}. Run hedge dream budget, fix each line, commit, and publish again.` };
 }
@@ -97,13 +109,13 @@ export async function publish(worktree: string, subtree: string, memory: string,
     try {
       const base = (await must("rev-parse", "--verify", "origin/main^{commit}")).trim();
       head = (await must("rev-parse", "--verify", "HEAD^{commit}")).trim();
-      if (base === head) return withinLimits(worktree, subtree, "nothing to publish");
+      if (base === head) return await withinLimits(must, subtree, head, "nothing to publish");
       refused = await outgoingProblem(must, subtree, base, head);
     } catch (error) {
       refused = `cannot check the outgoing commits: ${(error as Error).message}.`;
     }
     if (refused) return { code: 1, message: refused };
-    if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return withinLimits(worktree, subtree, `pushed ${head.slice(0, 7)} to main`);
+    if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return withinLimits(must, subtree, head, `pushed ${head.slice(0, 7)} to main`);
   }
   return { code: 1, message: `the push failed ${attempts} times; another machine kept pushing first. Publish again.` };
 }

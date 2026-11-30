@@ -9,10 +9,13 @@ export const notMemory = new Set(["dreams", "node_modules"]);
 export type Problem = { file: string; problem: string };
 export type RepoCheckout = (repo: string) => string | undefined;
 export type BudgetContext = { usage: Record<string, string>; now: number; checkouts: RepoCheckout; engine?: string };
+export type MemoryFile = { file: string; text: string };
 
 const day = 86_400_000;
 
-export function markdownFiles(root: string, depth = 6): string[] {
+const folderDepth = 6;
+
+export function markdownFiles(root: string, depth = folderDepth): string[] {
   if (!existsSync(root) || depth < 0) return [];
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
     const path = join(root, entry.name);
@@ -22,6 +25,12 @@ export function markdownFiles(root: string, depth = 6): string[] {
 }
 
 export const isIndex = (file: string) => basename(file) === "MEMORY.md" || basename(file) === "INDEX.md";
+const isNote = (file: string) => !isIndex(file) && file !== "README.md";
+
+export function isMemoryPath(file: string): boolean {
+  const folders = file.split("/").slice(0, -1);
+  return file.endsWith(".md") && folders.length <= folderDepth && !folders.some((folder) => notMemory.has(folder) || folder.startsWith("."));
+}
 
 export function memoryRootIn(folder: string, subtree: unknown): string {
   if (typeof subtree !== "string" || !subtree) return folder;
@@ -101,15 +110,12 @@ function noteProblems(file: string, text: string, names: Set<string>, context: B
   return [...problems, ...pathProblems(file, text, context)];
 }
 
-const relativeFiles = (memory: string) => markdownFiles(memory).map((path) => relative(memory, path));
-const memoryFiles = (memory: string) => relativeFiles(memory).filter((file) => !isIndex(file) && file !== "README.md");
-
-export function limitProblems(memory: string): Problem[] {
-  const memories = memoryFiles(memory);
-  const total = memories.reduce((sum, file) => sum + bodyBytes(readFileSync(join(memory, file), "utf8")), 0);
+export function limitProblems(files: MemoryFile[]): Problem[] {
+  const notes = files.filter(({ file }) => isNote(file));
+  const total = notes.reduce((sum, { text }) => sum + bodyBytes(text), 0);
   return [
-    ...relativeFiles(memory).filter(isIndex).flatMap((index) => indexProblems(index, readFileSync(join(memory, index), "utf8"))),
-    ...(memories.length > memoryLimits.files ? [{ file: ".", problem: `${memories.length} memories; the limit is ${memoryLimits.files}. Merge or delete some` }] : []),
+    ...files.filter(({ file }) => isIndex(file)).flatMap(({ file, text }) => indexProblems(file, text)),
+    ...(notes.length > memoryLimits.files ? [{ file: ".", problem: `${notes.length} memories; the limit is ${memoryLimits.files}. Merge or delete some` }] : []),
     ...(total > memoryLimits.bodyBytes ? [{ file: ".", problem: `${total} bytes of memory bodies; the limit is ${memoryLimits.bodyBytes}. Condense or delete some` }] : []),
   ];
 }
@@ -118,20 +124,18 @@ export function budget(memory: string, context: BudgetContext): Problem[] {
   const { usage, now } = context;
   const problems: Problem[] = [];
   if (!existsSync(join(memory, "MEMORY.md"))) return [{ file: "MEMORY.md", problem: "missing" }];
-  const indexes = relativeFiles(memory).filter(isIndex);
-  const memories = memoryFiles(memory);
-  const names = new Set(memories.flatMap((file) => [basename(file, ".md"), withoutMd(file)]));
+  const files = markdownFiles(memory).map((path) => ({ file: relative(memory, path), text: readFileSync(path, "utf8") }));
+  const notes = files.filter(({ file }) => isNote(file));
+  const names = new Set(notes.flatMap(({ file }) => [basename(file, ".md"), withoutMd(file)]));
   const linked = new Set<string>();
-  for (const index of indexes) {
-    const text = readFileSync(join(memory, index), "utf8");
+  for (const { file: index, text } of files.filter(({ file }) => isIndex(file))) {
     for (const match of text.matchAll(/\]\(([^)#\s]+\.md)\)/g)) {
       const target = relative(memory, resolve(join(memory, index, ".."), match[1]!));
       linked.add(target);
       if (!existsSync(join(memory, target))) problems.push({ file: index, problem: `links ${match[1]}, which does not exist` });
     }
   }
-  for (const file of memories) {
-    const text = readFileSync(join(memory, file), "utf8");
+  for (const { file, text } of notes) {
     const bytes = Buffer.byteLength(text);
     if (!linked.has(file)) problems.push({ file, problem: "no index links it" });
     const lines = lineCount(text);
@@ -146,5 +150,5 @@ export function budget(memory: string, context: BudgetContext): Problem[] {
   for (const kept of existsSync(conflicts) ? readdirSync(conflicts) : []) {
     problems.push({ file: `.conflicts/${kept}`, problem: "a sync conflict replaced this version; merge what it has that the memory lacks, then delete it" });
   }
-  return [...limitProblems(memory), ...problems];
+  return [...limitProblems(files), ...problems];
 }

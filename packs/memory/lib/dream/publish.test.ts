@@ -381,3 +381,18 @@ test("publish names an index that main's newer lines put over its limit, and say
 
   expect(second.said).toEqual([`Hedge dream: nothing to publish, but the merged memory is over budget: ${over}`]);
 });
+
+test("publish measures the budget of the commit it pushed, not of a file the worktree gains after the check", async () => {
+  const { home, worktree, io } = await dreamWorktree();
+  commit(worktree, "Change: rule", { "memory/tech/rule.md": note("rule", {}, "Checked.") });
+  const checked = git(worktree, "rev-parse", "HEAD");
+  const { io: dream, printed } = io();
+  const lateFile = async (args: string[]) => {
+    if (args.includes("push")) writeHome(worktree, { "memory/tech/late.md": note("late", {}, "x".repeat(185_000)) });
+    return realGit(args);
+  };
+
+  expect(await dreamCommand(["publish", worktree], { ...dream, git: lateFile })).toBe(0);
+
+  expect(printed).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main.`]);
+});
