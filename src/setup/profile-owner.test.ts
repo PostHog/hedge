@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { identityAdapter } from "../adapters/identity/adapter.ts";
 import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
@@ -8,7 +8,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { engineRoot, fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers, scripted } from "./testing.ts";
+import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -85,6 +85,36 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.output).not.toContain(ownerLine);
     expect(rerun.output).toContain("  · Your team keeps profiles in the acme org. To move yours there, run:");
     expect(rerun.output).toContain("    To keep it in your account and stop this note, run: hedge set base.profileOwner=own");
+
+    const chosen = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"]);
+    expect(chosen.code).toBe(0);
+    expect(chosen.output).toContain("  · Your team keeps profiles in the acme org. To move yours there, run:");
+  });
+
+  test("own skips a profile repo that exists in the org, and creates the profile in the person's account", async () => {
+    const home = temp.make("home-");
+    mkdirSync(githubRepo(home, "acme/nora-hedge"), { recursive: true });
+    await spawnGit(githubRepo(home, "acme/nora-hedge"), "init", "-q", "--bare", "-b", "main");
+    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
+    expect(result.code).toBe(0);
+    expect(result.output).not.toContain("Reusing your repo acme/nora-hedge");
+    expect(result.output).toContain("  ✓ Created the private repo nora/nora-hedge");
+    expect((await pushedAnswers(home)).settings).toEqual({ "base.profileOwner": "own" });
+  });
+
+  test("reuses the clone of a profile that moved, through GitHub's redirect from its old name", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"])).code).toBe(0);
+    mkdirSync(join(githubRepo(home, "acme/nora-hedge"), ".."), { recursive: true });
+    renameSync(githubRepo(home, "nora/nora-hedge"), githubRepo(home, "acme/nora-hedge"));
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip"], [], { renamed: { "nora/nora-hedge": "acme/nora-hedge" } });
+    expect(rerun.code).toBe(0);
+    expect(rerun.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
+    expect(rerun.output).not.toContain(ownerLine);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "own" });
   });
 
   test("counts a profile name that GitHub redirects to a renamed repo as free, and creates the profile under that name", async () => {
@@ -94,6 +124,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"], [], { renamed: { "acme/nora-hedge": "acme/nora-hedge-old" } });
     expect(result.code).toBe(0);
     expect(result.output).not.toContain("Reusing your repo");
+    expect(result.output).toContain("  · acme/nora-hedge was renamed to acme/nora-hedge-old. Hedge makes a new profile under the old name, so clones of the old name stop reaching acme/nora-hedge-old.");
     expect(result.output).toContain("  ✓ Created the private repo acme/nora-hedge in the acme org");
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
   });
@@ -103,22 +134,32 @@ describe("hedge setup --chat with an optional setting that setup asks", () => {
   const slack = () => teamSource({ settings: [{ key: "posthog.slackUserId", question: "What is your Slack member ID?", type: "string", optional: true, ask: "setup" }] });
   const run = (home: string, args: string[]) => hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", ...args], [], fakeMachine(home, {}, { org: true }), slack());
 
-  test("lists it as a question that can be skipped, skips it on an empty answer, and saves a value", async () => {
+  const question = "  --set posthog.slackUserId=<value>   What is your Slack member ID? Optional: --set posthog.slackUserId= skips it.";
+
+  test("lists it as a question that names the empty answer that skips it", async () => {
     const home = temp.make("home-");
     const asked = await run(home, []);
     expect(asked.code).toBe(2);
-    expect(asked.output).toContain("  --set posthog.slackUserId=<value>   What is your Slack member ID? Optional: --set posthog.slackUserId= skips it.");
+    expect(asked.output).toContain(question);
+  });
 
+  test("skips it on an empty answer, saves nothing, and does not ask again on the next run", async () => {
+    const home = temp.make("home-");
     const skipped = await run(home, ["--set", "posthog.slackUserId="]);
     expect(skipped.code).toBe(0);
     expect(skipped.output).toContain("  ✓ Skipped. Set it later with hedge set posthog.slackUserId=<value>.");
     expect((await pushedAnswers(home)).settings).toEqual({});
-    expect(machineFile(home).setup.done).toContain("setting:posthog.slackUserId");
 
-    const other = temp.make("home-");
-    const saved = await run(other, ["--set", "posthog.slackUserId=U123"]);
+    const again = await run(home, []);
+    expect(again.code).toBe(0);
+    expect(again.output).not.toContain(question);
+  });
+
+  test("saves a value", async () => {
+    const home = temp.make("home-");
+    const saved = await run(home, ["--set", "posthog.slackUserId=U123"]);
     expect(saved.code).toBe(0);
-    expect((await pushedAnswers(other)).settings).toEqual({ "posthog.slackUserId": "U123" });
+    expect((await pushedAnswers(home)).settings).toEqual({ "posthog.slackUserId": "U123" });
   });
 
   test("a run with --non-interactive still skips it", async () => {
@@ -129,14 +170,18 @@ describe("hedge setup --chat with an optional setting that setup asks", () => {
   });
 });
 
-const agentOnlyKey = ["ssh-ed25519", ["AAAAC3NzaC1lZDI1NTE5AAAAI", "AgentOnlyAgentOnlyAgentOnlyAgentOnlyAgent"].join("")].join(" ");
+async function agentOnlyKey() {
+  const dir = temp.make("agent-key-");
+  const made = await spawnRunner(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "agent-only", "-f", join(dir, "key")]);
+  expect(made.code).toBe(0);
+  return readFileSync(join(dir, "key.pub"), "utf8").trim();
+}
 
 function github(): CommandRunner {
   const keys: Record<string, string[]> = { "user/keys": [], "user/ssh_signing_keys": [] };
   return async (command, options) => {
     const [tool, verb] = command;
-    if (tool === "ssh-keygen") return spawnRunner(command, options);
-    if (tool === "ssh-add") return { code: 2, stdout: "", stderr: "Could not open a connection to your authentication agent." };
+    if (tool === "ssh-keygen" || tool === "ssh-add") return spawnRunner(command, options);
     if (tool !== "gh") return { code: 127, stdout: "" };
     if (verb === "api" && command[2] === "user") return { code: 0, stdout: JSON.stringify({ login: "nora", id: 7, name: "Nora", email: null }) };
     if (verb === "api" && command[2] === "user/emails") return { code: 0, stdout: JSON.stringify([{ email: "nora@example.com", primary: true, verified: true, visibility: "private" }]) };
@@ -153,7 +198,7 @@ function github(): CommandRunner {
 describe("hedge setup signs the first profile commit with Hedge's key", () => {
   test("when ~/.gitconfig signs with a key that only an SSH agent holds and no agent runs", async () => {
     const home = temp.make("home-");
-    writeFileSync(join(home, ".gitconfig"), `[user]\n\tsigningkey = key::${agentOnlyKey}\n[gpg]\n\tformat = ssh\n[commit]\n\tgpgsign = true\n`);
+    writeFileSync(join(home, ".gitconfig"), `[user]\n\tsigningkey = key::${await agentOnlyKey()}\n[gpg]\n\tformat = ssh\n[commit]\n\tgpgsign = true\n`);
     const box = fakeMachine(home, {}, { homeGitconfig: true });
     const io = scripted([]);
     const { HOME: realHome, GIT_CONFIG_GLOBAL: global, SSH_AUTH_SOCK: agent } = process.env;

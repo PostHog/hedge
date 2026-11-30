@@ -80,7 +80,12 @@ function github(machine: Machine) {
   };
   const visibility = async (repo: string) => (await view(repo))?.visibility;
   const exists = async (repo: string) => same((await view(repo))?.nameWithOwner, repo);
-  return { gh, exists, visibility, login: () => gh("api", "user", "--jq", ".login") };
+  const taken = async (repo: string) => (await view(repo)) !== undefined;
+  const renamedTo = async (repo: string) => {
+    const named = (await view(repo))?.nameWithOwner;
+    return named !== undefined && !same(named, repo) ? named : undefined;
+  };
+  return { gh, exists, taken, renamedTo, visibility, login: () => gh("api", "user", "--jq", ".login") };
 }
 
 const kinds = {
@@ -167,8 +172,8 @@ function githubSlug(named: string, key: string) {
   return slug;
 }
 
-async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
-  const { gh, exists, login: signedIn } = github(machine);
+async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
+  const { gh, exists, taken, renamedTo, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
   const personal = `${login}/${oldProfileRepoName}`;
@@ -179,14 +184,15 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const dir = own && current ? current : profilePath(home);
   const inUse = own ?? (await clonedProfile(machine, dir, login));
   const legacyTeam = org && `${org}/${legacyProfileRepoName}-${login}`;
-  let found: string | undefined;
-  for (const repo of [inUse, team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
+  const allowed = (repo: string) => owned !== "own" || !same(owner(repo), org);
+  let found = inUse && (await taken(inUse)) ? inUse : undefined;
+  for (const repo of [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && allowed(repo) && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
-  return { gh, login, exists, name, org, team, dir, found, personal };
+  return { gh, login, taken, renamedTo, name, org, team, dir, found, personal };
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
-  const located = await locate(machine, home, packs, picked, current);
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
+  const located = await locate(machine, home, packs, picked, current, owned);
   const { found, dir, personal, login } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
@@ -205,14 +211,14 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
-  const { found, dir } = await lookUp(machine, home, packs, picked);
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], owned?: SettingValue): Promise<Profile | undefined> {
+  const { found, dir } = await lookUp(machine, home, packs, picked, undefined, owned);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
-  const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  const { gh, login, taken, renamedTo, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current, draft.settings?.[ownerSetting]);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -228,11 +234,13 @@ async function makeProfile(context: ProfileContext) {
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
-  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
+  const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, taken, sharesAtConfirm, shareOrg);
   let profileRepo = found ?? inOrg ?? typed ?? own;
   if (!found) {
+    const renamed = await renamedTo(profileRepo);
+    if (renamed) terminal.print(`  · ${profileRepo} was renamed to ${renamed}. Hedge makes a new profile under the old name, so clones of the old name stop reaching ${renamed}.`);
     const made = await create(profileRepo);
-    if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
+    if (made.code !== 0 && same(profileRepo, team) && !(await taken(profileRepo))) {
       terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
       profileRepo = own;
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
@@ -246,7 +254,7 @@ async function makeProfile(context: ProfileContext) {
   } else terminal.print(`  ✓ Reusing your repo ${found}`);
   if (shareProfile || (memory && same(memory.slug, profileRepo))) terminal.print(`  ✓ Using ${profileRepo} for memory and context`);
   else await memory?.make((line) => terminal.print(`  ${line}`));
-  if (team && movable && owned === undefined) {
+  if (team && movable && owned !== "own") {
     const movedKey = shareProfile ? "context.repo" : memory && same(memory.slug, found) ? memory.key : (["context.repo", "memory.repo"] as const).find((key) => typeof saved[key] === "string" && same(githubRepoOf(saved[key]) ?? saved[key], found));
     terminal.print(`  · Your team keeps profiles in the ${org} org. To move yours there, run:`);
     terminal.print(`      gh api -X POST repos/${found}/transfer -f new_owner=${org} -f new_name=${name}`);
