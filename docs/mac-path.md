@@ -45,21 +45,46 @@ Without the switch and with `-- --dry-run`, it changes nothing. It only
 names each job that it would stop and turn off.
 
 With `HEDGE_MAC_PREVIEW=1`, exactly, set on the shell side of the pipe,
-`get.sh` goes past the stop. It still stops the Fleet jobs, checks for
-`gh`, installs Bun when it is missing, installs the engine, and starts
-`hedge setup`. It installs no `t3`: setup takes the T3 Code app's own
-`t3`, on `PATH` or else at `~/.t3/bin/t3`. With neither, setup stops and
-says to open the T3 Code app once, so the app sets up its `t3`. This is a
-preview until the Mac install is rehearsed.
+`get.sh` goes past the stop. It still stops the Fleet jobs. Then it does
+the tools step:
 
-With the switch, `-- --dry-run` works as on Linux: it installs Bun, the
-engine and its packages, and the `PATH` line in the login file. Then it
-runs no setup. With `--profile <dir>` as well, it previews the apply.
+1. It checks Apple's Command Line Tools: `xcode-select -p` must name a
+   folder, and the `git` in that folder must run. It never runs
+   `/usr/bin/git` to check, because before the tools are installed that
+   file only opens Apple's install window. When the tools are missing, it
+   runs `xcode-select --install` and stops. The person finishes the window
+   and runs the same command again. When macOS refuses the install, as it
+   does when the tools are there but their `git` does not run, `get.sh`
+   shows macOS's message and says to repair the tools or to choose another
+   folder with `xcode-select --switch`.
+2. It picks the builds for the chip. On Apple silicon in a Rosetta shell,
+   `uname -m` says `x86_64` and `sysctl -n sysctl.proc_translated` says `1`,
+   so it takes the `arm64` builds.
+3. When `gh` is missing, it installs the pinned `gh` release zip for the
+   chip into `~/.local/bin`, after a checksum check. It uses no Homebrew,
+   no password, and no `sudo`.
+4. When Bun is missing, it installs the pinned Bun for the chip into
+   `~/.bun/bin`.
 
-**Code.** `get.sh`: `retire_mac_jobs` and the `uname -s` check after it.
+Then it installs the engine, puts `hedge` on the login shell's `PATH`, and
+starts `hedge setup`. With `SHELL` empty, a Mac takes zsh, the Mac default,
+so the `PATH` line goes into `~/.zprofile`. It installs no `t3`: setup takes
+the T3 Code app's own `t3`, on `PATH` or else at `~/.t3/bin/t3`. With
+neither, setup stops and says to open the T3 Code app once, so the app sets
+up its `t3`. This is a preview until the Mac install is rehearsed.
+
+With the switch, `-- --dry-run` works as on Linux: it does the tools step,
+installs the engine and its packages, and the `PATH` line in the login
+file. Then it runs no setup. With `--profile <dir>` as well, it previews
+the apply.
+
+**Code.** `get.sh`: `retire_mac_jobs` and the `uname -s` check after it,
+`chip`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
 
 **Tests.** `src/get-macos.test.ts`, in `get.sh on macOS` and
-`get.sh on Linux with the Mac preview switch`. `proof/fresh-mac.sh` runs
+`get.sh on Linux with the Mac preview switch`, and
+`src/get-macos-tools.test.ts`, in
+`get.sh tools step on macOS, behind the preview switch`. `proof/fresh-mac.sh` runs
 the preview on a fresh macOS runner in CI as `install-smoke-macos`.
 
 ## Mac code for the install
