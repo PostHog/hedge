@@ -5,9 +5,11 @@ import { isIndex, notMemory } from "./budget.ts";
 import type { Digest, Effort } from "./digest.ts";
 
 type Hit = Pick<Finding, "kind" | "reach" | "memory" | "importance"> & { topic: string };
+const legacyShown = (item: Digest) => (item as Digest & { memoryShown?: string[] }).memoryShown ?? [];
+
 export type SessionRecord = {
   machine: string; provider: string; repo: string; startedAt: string; endedAt: string;
-  taskType?: string; tokens?: number; effort?: Effort; memoryReads: string[];
+  taskType?: string; tokens?: number; effort?: Effort; memoryReads: string[]; memoryShown?: string[];
   parts: Record<string, Hit[]>;
 };
 type Ledger = Record<string, SessionRecord>;
@@ -49,6 +51,7 @@ export function recordRuns(state: string, now = Date.now()): number {
         } : {}),
         taskType: known?.taskType ?? answer.taskType,
         memoryReads: [...new Set([...(known?.memoryReads ?? []), ...item.memoryReads])],
+        ...(legacyShown(item).length ? { memoryShown: [...new Set([...(known?.memoryShown ?? []), ...legacyShown(item)])] } : {}),
         parts: {
           ...known?.parts,
           [file]: answer.findings.map((finding) => ({
