@@ -105,7 +105,7 @@ test("a judge that keeps failing fails the gate each time, and only the user's a
     writeFileSync(join(pr.repository, "responses.md"), response);
     await pr.hedge("respond", "--round", "1", "responses.md");
     const failed = await pr.hedge("gate");
-    expect([failed.code, failed.output.includes("judge owed: fail: feature.txt is code, not docs")]).toEqual([1, true]);
+    expect([failed.code, failed.output.includes("judge owed: fail: feature.txt is code, not docs"), /escalat/i.test(failed.output)]).toEqual([1, true, false]);
   }
   await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
   expect((await pr.hedge("gate")).code).toBe(3);

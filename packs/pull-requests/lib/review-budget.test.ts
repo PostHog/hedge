@@ -682,6 +682,24 @@ test("a review that another command starts and finishes between the weigh and th
   expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", sanityRuns: 0, reviews: ["1", "final-1"] });
 });
 
+test("a final read that another command drops and reserves again under the same name between the weigh and the reserve makes a fixes round stop and weigh again", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  const first = await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  await pr.commit("feature.txt", "greet the member\n");
+  const babysit = () => pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", first);
+  await babysit();
+
+  const weighed = await weighWhile(pr, { scope: "fixes", base: first }, 2, async () => {
+    rmSync(join(pr.pullRequest, "reviews", "final-1"), { recursive: true, force: true });
+    await babysit();
+  });
+
+  expect(weighed).toEqual({ outcome: "The reviews changed while this one weighed the budget. Run this command again to weigh it anew", sanityRuns: 1, reviews: ["1", "final-1"] });
+});
+
 test("a review while another command holds the budget lock stops before it reserves, and reserves once that command is done", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
