@@ -615,12 +615,11 @@ describe("the Mac path of the agent setup guide", () => {
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
     const question = words(macStep("Mac 2. Ask everything in one call"));
     const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
-    expect(options).toEqual(["T3 Code", "Hedge", "Your profile", "The packs"]);
     const waits = macStep("Mac: while something runs");
     const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
-    expect(titles.sort()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
-    const order = words(waits).match(/At the first wait, in Mac 3: (.+?)\. At the later waits, in Mac 4: (.+?)\. /)!;
-    expect([...`${order[1]} ${order[2]}`.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]).sort()).toEqual(titles.sort());
+    const order = words(waits).match(/one or two at each wait, in this order: (.+?)\. /)![1]!;
+    expect({ options: options.toSorted(), order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]).toSorted() }).toEqual({ options: titles.toSorted(), order: titles.toSorted() });
+    expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
     for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 });

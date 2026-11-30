@@ -901,7 +901,7 @@ so in one line before you start, and say that `hedge triage` reports what
 breaks.
 
 "How you work" at the top holds here too. Run every command here, not over
-SSH, and begin each one with the `PATH` line of "One PATH".
+SSH, and begin each `hedge` command with the `PATH` line of "One PATH".
 
 ### Mac 1. Check this Mac
 
@@ -921,8 +921,9 @@ question that the picks from the page already answer.
 
 1. **Learn about.** A multi-select question: "What parts of Hedge do you
    want to learn about?" with the options T3 Code, Hedge, Your profile, and
-   The packs. Each pick adds its explainer under "Mac: while something runs".
-2. **Packs**, with the options of step 6.
+   Packs. Recommend all four to a person new to Hedge. Each pick adds its
+   explainer under "Mac: while something runs".
+2. **Packs**, with the options of step 6. Recommend the Everyday preset.
 3. **AI plan**, with the options of step 6. Setup's own default is Claude
    when Codex is not installed here.
 
@@ -942,8 +943,14 @@ mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/Po
 
 Tell the person in two lines what it adds when missing: Bun, the engine in
 `~/.local/share/hedge/engine`, `hedge` in `~/.local/bin`, and one `PATH`
-line in their login file. It needs the GitHub CLI, `gh`. When the script
-does more than this, tell them what, and ask before you start it.
+line in their login file. It needs the GitHub CLI, `gh`. On a Mac, it also
+stops and turns off the launchd jobs of an earlier Fleet or Hedge. Look for
+them first, with `launchctl list | grep -E '(dev|com)[.]fleet[.]'`. When
+there are any, or the script does more than this, tell them what, and ask
+before you start it.
+
+Run `gh --version`. When it fails, give the person the GitHub CLI's install
+page, `https://cli.github.com`, and go on once `gh --version` works.
 
 `HEDGE_MAC_PREVIEW=1` lets the script past the stop that keeps it off a Mac
 until the preview ends. Set it on the command, never in a login file. Start
@@ -956,11 +963,10 @@ HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only
 On a Mac without Apple's Command Line Tools, macOS asks to install them the
 first time `git` runs. Ask the person to choose Install, and run the script
 again once it is done. It is done when `~/.local/bin/hedge help` prints the
-list of commands. When
-it stops with an error, explain its last lines, fix what they name, and run
-it again. When it stops because `gh` is missing, give the person the GitHub
-CLI's install page, `https://cli.github.com`, and run it again once
-`gh --version` works. Use the wait (see "Mac: while something runs").
+list of commands. Do not pass on its line "Open a new terminal": you run
+each command with the `PATH` line, so the person needs no terminal. When it
+stops with an error, explain its last lines, fix what they name, and run it
+again. Use the wait (see "Mac: while something runs").
 
 ### Mac 4. Set up Hedge
 
@@ -1011,13 +1017,12 @@ under "Runs by itself". Leave out a habit whose pack they did not pick.
 
 ### Mac: while something runs
 
-Mac 3 and Mac 4 take minutes. Use each wait for the explainers that match
-the person's picks in the Learn about question, one or two at a time, in the
-order below. Give each one as it is written, under its title, and give none
-twice. With no pick, say only what the step does and whether it runs once.
-
-At the first wait, in Mac 3: **Hedge**, then **Packs**, then **Your
-profile**. At the later waits, in Mac 4: **T3 Code**.
+Mac 3 and Mac 4 can take minutes, or a few seconds. Use each wait for the
+explainers that match the person's picks in the Learn about question, one
+or two at each wait, in this order: **Hedge**, **Packs**, **Your profile**,
+**T3 Code**. Give each one as it is written, under its title, and give none
+twice. When the waits end before the explainers do, give the rest before
+Mac 5. With no pick, say only what the step does and whether it runs once.
 
 #### Hedge: the setup around your agents
 
@@ -1026,8 +1031,9 @@ workflows on this Mac. So every thread starts the same way. With what you
 picked. The three-minute lesson "What Hedge is" shows it on cloud boxes.
 On this Mac, it works the same way.
 
-After this explainer, offer the lesson as "While something runs" says, and
-show it only when they want it.
+After this explainer, offer the lesson with your question tool: "Show me the
+lesson now" or "Not now" (recommended). When they want it, show it as
+"While something runs" says.
 
 #### Packs: ways of working you turn on
 
