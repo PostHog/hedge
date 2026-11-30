@@ -134,7 +134,7 @@ test("budget names each packs path outside a repo folder that the installed engi
   const home = subtreeHome({
     "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n",
     "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
-    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, and the folder in `packs/guards/lib/`."),
+    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.` and `packs/guards/lib//git.ts`, through a gone folder as `packs/guards/old/../lib/git.ts`, its doubled-slash `packs/guards//hooks/old.ts`, and the folder in `packs/guards/lib/`."),
     "projects/other/INDEX.md": "# other\n- [Own](own.md) — o\n",
     "projects/other/own.md": note("own", fresh, "Its own `packs/guards/lib/own.ts`."),
   });
@@ -144,11 +144,14 @@ test("budget names each packs path outside a repo folder that the installed engi
   expect(await dreamCommand(["budget"], io)).toBe(1);
 
   expect(printed.join("\n").split("\n").sort()).toEqual([
+    "tech/cli/hook.md: names `packs/guards//hooks/old.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/bin/mask`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/gone.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/hooks/exit-mask.ts`, which the installed engine lacks; check it, then fix or delete the memory",
+    "tech/cli/hook.md: names `packs/guards/lib/git.ts/.`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/lib/git.ts/`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/masks/`, which the installed engine lacks; check it, then fix or delete the memory",
+    "tech/cli/hook.md: names `packs/guards/old/../lib/git.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory",
   ]);
 });

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join, posix, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 
 export const memoryLimits = {
   indexLines: 180, indexBytes: 24_000, repoIndexLines: 100, repoIndexBytes: 12_000,
@@ -9,7 +9,6 @@ export const notMemory = new Set(["dreams", "node_modules"]);
 export type Problem = { file: string; problem: string };
 export type RepoCheckout = (repo: string) => string | undefined;
 export type BudgetContext = { usage: Record<string, string>; now: number; checkouts: RepoCheckout; engine?: string };
-type MemoryFile = { file: string; text: string };
 
 const day = 86_400_000;
 
@@ -23,11 +22,6 @@ export function markdownFiles(root: string, depth = 6): string[] {
 }
 
 export const isIndex = (file: string) => basename(file) === "MEMORY.md" || basename(file) === "INDEX.md";
-const isNote = (file: string) => !isIndex(file) && file !== "README.md";
-
-function readMemory(memory: string): MemoryFile[] {
-  return markdownFiles(memory).map((path) => relative(memory, path)).filter((file) => isIndex(file) || isNote(file)).map((file) => ({ file, text: readFileSync(join(memory, file), "utf8") }));
-}
 
 export function memoryRootIn(folder: string, subtree: unknown): string {
   if (typeof subtree !== "string" || !subtree) return folder;
@@ -64,9 +58,9 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
-const relativePaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => posix.normalize(match[1]!)).filter((path) => !path.startsWith("../") && !path.startsWith("/")))];
-const namedPaths = (text: string) => relativePaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => relativePaths(text, /`(?:\.\/)?(packs(?:\/[\w@.-]+){2,}\/?)`/g).filter((path) => path.startsWith("packs/"));
+const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!.replace(/^\.\//, "")).filter((path) => !path.startsWith("../") && !path.startsWith("/")))];
+const namedPaths = (text: string) => citedPaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
+const packPaths = (text: string) => citedPaths(text, /`(?:\.\/)?(packs(?:\/+[\w@.-]+){2,}\/*)`/g);
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 
@@ -84,8 +78,8 @@ function indexProblems(index: string, text: string): Problem[] {
 
 function missingPaths(paths: string[], checkout: string, anchorDepth: number): string[] {
   return paths.filter((path) => {
-    const anchor = path.split("/").slice(0, anchorDepth);
-    return anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(join(checkout, path));
+    const anchor = path.split("/").filter(Boolean).slice(0, anchorDepth);
+    return anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(`${checkout}/${path}`);
   });
 }
 
@@ -107,45 +101,49 @@ function noteProblems(file: string, text: string, names: Set<string>, context: B
   return [...problems, ...pathProblems(file, text, context)];
 }
 
-function limitProblems(files: MemoryFile[]): Problem[] {
-  const notes = files.filter(({ file }) => isNote(file));
-  const total = notes.reduce((sum, { text }) => sum + bodyBytes(text), 0);
-  return [
-    ...files.filter(({ file }) => isIndex(file)).flatMap(({ file, text }) => indexProblems(file, text)),
-    ...(notes.length > memoryLimits.files ? [{ file: ".", problem: `${notes.length} memories; the limit is ${memoryLimits.files}. Merge or delete some` }] : []),
-    ...(total > memoryLimits.bodyBytes ? [{ file: ".", problem: `${total} bytes of memory bodies; the limit is ${memoryLimits.bodyBytes}. Condense or delete some` }] : []),
-  ];
+function noteFileProblems(file: string, text: string, linked: Set<string>, names: Set<string>, context: BudgetContext): string[] {
+  const problems: string[] = [];
+  const bytes = Buffer.byteLength(text);
+  const lines = lineCount(text);
+  if (!linked.has(file)) problems.push("no index links it");
+  if (lines > memoryLimits.fileLines || bytes > memoryLimits.fileBytes) problems.push(`${lines} lines, ${bytes} bytes; condense it below ${memoryLimits.fileLines} lines and ${memoryLimits.fileBytes} bytes`);
+  for (const name of ["name", "description", "type"]) if (!frontmatterField(text, name)) problems.push(`frontmatter has no ${name}`);
+  problems.push(...noteProblems(file, text, names, context));
+  const touched = ["modified", "verified"].map((name) => Date.parse(frontmatterField(text, name) ?? "")).filter((at) => !Number.isNaN(at));
+  const last = Math.max(0, ...touched, Date.parse(context.usage[file] ?? "") || 0);
+  if (last && context.now - last > memoryLimits.staleDays * day) problems.push(`stale: not written, verified, or read since ${new Date(last).toISOString().slice(0, 10)}; delete it or set verified after checking it`);
+  return problems;
 }
 
 export function budget(memory: string, context: BudgetContext): Problem[] {
-  const { usage, now } = context;
-  const problems: Problem[] = [];
   if (!existsSync(join(memory, "MEMORY.md"))) return [{ file: "MEMORY.md", problem: "missing" }];
-  const files = readMemory(memory);
-  const notes = files.filter(({ file }) => isNote(file));
-  const names = new Set(notes.flatMap(({ file }) => [basename(file, ".md"), withoutMd(file)]));
+  const files = markdownFiles(memory).map((path) => relative(memory, path));
+  const indexes = files.filter(isIndex).map((file) => ({ file, text: readFileSync(join(memory, file), "utf8") }));
+  const notes = files.filter((file) => !isIndex(file) && file !== "README.md");
+  const names = new Set(notes.flatMap((file) => [basename(file, ".md"), withoutMd(file)]));
+  const problems: Problem[] = [];
   const linked = new Set<string>();
-  for (const { file: index, text } of files.filter(({ file }) => isIndex(file))) {
+  for (const { file: index, text } of indexes) {
     for (const match of text.matchAll(/\]\(([^)#\s]+\.md)\)/g)) {
       const target = relative(memory, resolve(join(memory, index, ".."), match[1]!));
       linked.add(target);
       if (!existsSync(join(memory, target))) problems.push({ file: index, problem: `links ${match[1]}, which does not exist` });
     }
   }
-  for (const { file, text } of notes) {
-    const bytes = Buffer.byteLength(text);
-    if (!linked.has(file)) problems.push({ file, problem: "no index links it" });
-    const lines = lineCount(text);
-    if (lines > memoryLimits.fileLines || bytes > memoryLimits.fileBytes) problems.push({ file, problem: `${lines} lines, ${bytes} bytes; condense it below ${memoryLimits.fileLines} lines and ${memoryLimits.fileBytes} bytes` });
-    for (const name of ["name", "description", "type"]) if (!frontmatterField(text, name)) problems.push({ file, problem: `frontmatter has no ${name}` });
-    problems.push(...noteProblems(file, text, names, context).map((problem) => ({ file, problem })));
-    const touched = ["modified", "verified"].map((name) => Date.parse(frontmatterField(text, name) ?? "")).filter((at) => !Number.isNaN(at));
-    const last = Math.max(0, ...touched, Date.parse(usage[file] ?? "") || 0);
-    if (last && now - last > memoryLimits.staleDays * day) problems.push({ file, problem: `stale: not written, verified, or read since ${new Date(last).toISOString().slice(0, 10)}; delete it or set verified after checking it` });
+  let total = 0;
+  for (const file of notes) {
+    const text = readFileSync(join(memory, file), "utf8");
+    total += bodyBytes(text);
+    problems.push(...noteFileProblems(file, text, linked, names, context).map((problem) => ({ file, problem })));
   }
   const conflicts = join(memory, ".conflicts");
   for (const kept of existsSync(conflicts) ? readdirSync(conflicts) : []) {
     problems.push({ file: `.conflicts/${kept}`, problem: "a sync conflict replaced this version; merge what it has that the memory lacks, then delete it" });
   }
-  return [...limitProblems(files), ...problems];
+  return [
+    ...indexes.flatMap(({ file, text }) => indexProblems(file, text)),
+    ...(notes.length > memoryLimits.files ? [{ file: ".", problem: `${notes.length} memories; the limit is ${memoryLimits.files}. Merge or delete some` }] : []),
+    ...(total > memoryLimits.bodyBytes ? [{ file: ".", problem: `${total} bytes of memory bodies; the limit is ${memoryLimits.bodyBytes}. Condense or delete some` }] : []),
+    ...problems,
+  ];
 }

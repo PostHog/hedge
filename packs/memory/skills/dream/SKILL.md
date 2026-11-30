@@ -104,6 +104,8 @@ the person reviews change by change and merges.
      when it is wrong or no longer matters; rewrite the path when the code
      moved, or drop its backticks when the memory records the removal; set
      `verified: <date>` in its frontmatter when a stale memory still holds.
+     When the path is on the engine's `main` but the installed engine is
+     older, run `hedge update` and run the budget again.
 
    Then read the whole index for what the budget cannot see: duplicates,
    contradictions, and one-offs. A one-off memory records a decision for one
