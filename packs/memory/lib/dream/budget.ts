@@ -58,9 +58,11 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
-const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!))];
-const namedPaths = (text: string) => citedPaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => citedPaths(text, /`((?:\.\/+)*packs(?:\/+[\w@.-]+){2,}\/*)`/g);
+const unpadded = (content: string) => /^ .*[^ ].* $/s.test(content) ? content.slice(1, -1) : content;
+const codeSpans = (text: string) => [...text.matchAll(/(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g)].map((match) => unpadded(match[2]!.replace(/\r?\n/g, " ")));
+const citedPaths = (text: string, pattern: RegExp) => [...new Set(codeSpans(text).filter((content) => pattern.test(content)))];
+const namedPaths = (text: string) => citedPaths(text, /^[\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5}$/);
+const packPaths = (text: string) => citedPaths(text, /^(?:\.\/+)*packs(?:\/+[\w@.-]+){2,}\/*$/);
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 

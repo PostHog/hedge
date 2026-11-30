@@ -138,7 +138,8 @@ test("budget never leaves the folder it was given for a memory.subtree that clim
 
 test("budget names each plain packs path outside a repo folder that the installed engine lacks or that leads out of it, asks to rewrite any other spelling, and skips paths outside the engine, packs it does not ship and another repo's packs", async () => {
   const home = subtreeHome({
-    "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n",
+    "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n- [Spans](spans.md) — s\n",
+    "spans.md": note("spans", fresh, "Run `cat `packs/guards/bin/retired` | head`; see ` packs/guards/bin/padded ` and ``packs/guards/bin/double``."),
     "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
     "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.`, `packs/guards/lib//git.ts`, `packs/guards/old/../lib/git.ts` and `.//packs/guards/lib/git.ts`, the outside `packs/guards/../../../outside.ts`, the bare `packs/gone/../`, a file as a pack `packs/catalog.ts/bin/old`, paths out of packs `packs/a/../../README.md/x/y` and `packs/a/../../scripts/lib/f.ts`, links out as `packs/guards/link/one.ts`, `packs/guards/link/../tool` and `packs/linked/one.ts`, and the folder in `packs/guards/lib/`."),
     "projects/other/INDEX.md": "# other\n- [Own](own.md) — o\n",
@@ -152,6 +153,8 @@ test("budget names each plain packs path outside a repo folder that the installe
   expect(await dreamCommand(["budget"], io)).toBe(1);
 
   expect(printed.join("\n").split("\n").sort()).toEqual([
+    "spans.md: names `packs/guards/bin/double`, which the installed engine lacks; check it, then fix or delete the memory",
+    "spans.md: names `packs/guards/bin/padded`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `.//packs/guards/lib/git.ts`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
     "tech/cli/hook.md: names `./packs/guards/gone.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/bin/mask`, which the installed engine lacks; check it, then fix or delete the memory",
