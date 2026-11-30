@@ -392,6 +392,17 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: granted for repository own/tools");
   });
 
+  test("the narrower grants a wider answer names are read without case, as the resolver reads them", async () => {
+    const printed: string[] = [];
+    const run = context([card("mode full", "Which mode should repository * run in?", "every", "2026-11-27T10:00:00.000Z")], threads, printed);
+    const file = join(run.home, ".local/state/hedge/decisions.jsonl");
+    mkdirSync(dirname(file), { recursive: true });
+    const row = (mode: string, repo: string, at: string) => JSON.stringify({ type: "mode", mode, repo, words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message: `m-${at}`, machine: "box", at });
+    writeFileSync(file, `${row("full", "Own/*", "2026-11-27T08:00:00.000Z")}\n${row("supervised", "own/*", "2026-11-27T09:00:00.000Z")}\n`);
+    expect(await setRepoIn(run)("full", "every", "*")).toBe(0);
+    expect(printed.at(-1)).toBe("Mode: Full for repository *. A thread's own or inherited grant still comes first, and so do the grants for own/* (supervised).");
+  });
+
   test("a ledger row that names both a thread and a repository, or a scope that is no repository, grants nothing", async () => {
     const env = settings({ "pull-requests.mode": "supervised" });
     const row = { type: "mode", mode: "full", words: '2026-11-27 "mode full"', thread: "conductor", message: "m", machine: "box", at: "2026-11-27T08:00:00.000Z" };

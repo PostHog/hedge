@@ -40,7 +40,7 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
   + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
-export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+export const githubSlug = (url: string) => url.match(/github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
 export const agentsPushToMain = (text = "") => text.split("\n").some((line) =>

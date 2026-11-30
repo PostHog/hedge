@@ -119,7 +119,7 @@ async function setRepo(mode: Mode, scope: string, words: string, thread: string,
   const ledger = ledgerOf(context);
   const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await readModeLedger(context.env, () => ledger.read());
-  const same = events.filter(isRepoGrant).some((event) => event.repo === scope && event.mode === mode && event.message === grant.message && sameThread(event.thread, grant.thread));
+  const same = events.filter(isRepoGrant).some((event) => event.repo.toLowerCase() === scope && event.mode === mode && event.message === grant.message && sameThread(event.thread, grant.thread));
   const newest = newestRepoGrants(events).find((event) => event.repo === scope);
   if (!same && newest && Date.parse(newest.at) > Date.parse(grant.at)) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   const recorded = newestRepoGrants(same ? events : await appendHeard(ledger, grant));
