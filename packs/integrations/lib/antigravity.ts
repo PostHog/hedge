@@ -12,7 +12,7 @@ export async function antigravitySignIn(client: Pick<T3Client, "call">): Promise
   const { providers } = await client.call<{ providers: ProviderSnapshot[] }>("server.getConfig", {});
   const instance = providers.find((provider) => provider.instanceId === antigravity && provider.driver === antigravity);
   if (!instance) return cannotTell;
-  return instance.installed && instance.auth.status === "authenticated" ? signedIn : waitsForPerson;
+  return instance.installed && instance.auth.status !== "unauthenticated" ? signedIn : waitsForPerson;
 }
 
 export async function antigravityCommand(args: string[], home: string, print: (line: string) => void): Promise<number> {

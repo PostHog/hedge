@@ -12,7 +12,8 @@
   install it and sign in under Settings → Providers → Antigravity, with a
   Google account that has Antigravity access. The new command
   `hedge antigravity status` asks the running T3 Code whether its
-  `antigravity` instance is installed and signed in.
+  `antigravity` instance is installed and signed in. An instance whose
+  sign-in T3 Code has not checked since it started counts as signed in.
 - An `antigravity` instance you set up yourself, such as one with a binary
   path, stays as it is. Remove it in T3 Code's settings, then run
   `hedge apply`. `hedge apply --adopt .t3/userdata/settings.json` also

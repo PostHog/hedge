@@ -145,7 +145,7 @@ describe("the Integrations pack", () => {
   describe("the antigravity workflow", () => {
     const stoppedT3: T3Server = { answering: async () => false, session: async () => Promise.reject(new Error("T3 Code is not running")) };
     const t3 = t3Adapter({ run: async () => ({ code: 1, stdout: "" }), server: stoppedT3, user: "octo", uid: 1000, env: {}, wait: async () => {} });
-    const signInFindings = (findings: Finding[]) => findings.filter((finding) => finding.id === "check:antigravity-sign-in").map(({ todo, say }) => ({ todo: todo ?? false, say }));
+    const signInFindings = (findings: Finding[]) => findings.filter((finding) => finding.id === "check:antigravity-sign-in").map(({ todo, say, repair }) => ({ todo: todo ?? false, say, repair }));
     type Snapshot = { instanceId: string; driver: string; installed: boolean; auth: { status: string } };
     const antigravity = (installed: boolean, status: string, driver = "antigravity"): Snapshot => ({ instanceId: "antigravity", driver, installed, auth: { status } });
     const codex: Snapshot = { instanceId: "codex", driver: "codex", installed: true, auth: { status: "authenticated" } };
@@ -179,8 +179,8 @@ describe("the Integrations pack", () => {
     }
 
     const signedOut = [codex, antigravity(true, "unauthenticated")];
-    const todo = { todo: true, say: expect.stringContaining("Settings → Providers → Antigravity") };
-    const cannotCheck = { todo: false, say: expect.stringContaining("Hedge cannot check whether Antigravity is signed in") };
+    const todo = { todo: true, say: expect.stringContaining("Settings → Providers → Antigravity"), repair: undefined };
+    const cannotCheck = { todo: false, say: expect.stringContaining("T3 Code does not answer here, so start it"), repair: "apply" as const };
 
     test("is off by default: apply writes no Antigravity instance, and doctor shows no Antigravity finding", async () => {
       expect(await instanceAfterApply(devbox, {})).toBeUndefined();
@@ -199,8 +199,11 @@ describe("the Integrations pack", () => {
     test("doctor asks the person to install and sign in until T3 Code reports the antigravity instance installed and signed in", async () => {
       expect(await doctorWhileT3Lists([codex, antigravity(false, "authenticated")])).toEqual([todo]);
       expect(await doctorWhileT3Lists(signedOut)).toEqual([todo]);
-      expect(await doctorWhileT3Lists([codex, antigravity(true, "unknown")])).toEqual([todo]);
       expect(await doctorWhileT3Lists([codex, antigravity(true, "authenticated")])).toEqual([]);
+    });
+
+    test("doctor trusts an installed instance whose sign-in T3 Code has not checked since it started", async () => {
+      expect(await doctorWhileT3Lists([codex, antigravity(true, "unknown")])).toEqual([]);
     });
 
     test("doctor says it cannot check when T3 Code does not run, or its antigravity instance is missing or uses another driver", async () => {
