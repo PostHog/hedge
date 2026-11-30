@@ -68,9 +68,9 @@ describe("hedge setup --source on a machine with no profile", () => {
   test("saves no --set answer of a run whose source cannot be fetched", async () => {
     const home = temp.make("home-");
     const unreachable = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
-    const result = await hedgeSetup(home, [...quiet, "--set", "pull-requests.freeReviews=5", ...passed], [], fakeMachine(home), unreachable);
+    const result = await hedgeSetup(home, [...quiet, "--set", "pull-requests.reviewCeiling=5", ...passed], [], fakeMachine(home), unreachable);
     expect(result.code).toBe(1);
-    expect(machineFile(home).setup.draft?.settings?.["pull-requests.freeReviews"]).toBeUndefined();
+    expect(machineFile(home).setup.draft?.settings?.["pull-requests.reviewCeiling"]).toBeUndefined();
   });
 
   test("keeps the source's repository and any password out of setup's log, its failure, and its timings", async () => {
