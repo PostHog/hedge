@@ -20,8 +20,9 @@ const recheckDays = 30;
 const verdictOrder = ["wrong", "unsupported", "no session", "confirmed"];
 
 export const checkerPrompt = `You check one note that an agent wrote into the person's shared agent memory during a session. Below are the
-note's change by sessions since the last check, its text as the last session left it, and the condensed session that wrote it.
-Later edits by the memory's own upkeep are left out, so judge only what the sessions wrote. Agents write memory
+note's change by sessions since the last check, newest first, its text as the last session left it, and the condensed
+session that wrote it. The text and the patch context can hold earlier edits by the memory's own upkeep: judge only
+the added and removed lines, which the sessions wrote. Agents write memory
 mid-task, so a note can be a guess, can overstate what happened, or can record the agent's own choice as the person's
 rule. Decide:
 
@@ -163,6 +164,8 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
   const results: Checked[] = [];
   const failed: string[] = [];
   const done = new Set<string>();
+  const failedAt = new Date(io.now()).toISOString();
+  const retried = new Set<string>();
   let next = 0;
   await Promise.all(Array.from({ length: jobs }, async () => {
     while (next < chosen.length) {
@@ -171,7 +174,7 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
       try {
         const text = (await git("show", `${note.commits.at(-1)}:./${memory}`)).stdout;
         const writer = writerOf(digests, note, frontmatterField(text, "originSessionId"));
-        const change = (await git("show", "--format=", "--no-renames", "--relative", ...note.commits, "--", memory)).stdout;
+        const change = (await git("show", "--format=", "--no-renames", "--relative", ...note.commits.toReversed(), "--", memory)).stdout;
         const verdict: Checked["verdict"] = writer
           ? redactValue(await io.checker(question(memory, change, text, writer), run)) as Verdict
           : { verdict: "no session", reason: "No digest of the writing session is on the hub: a Mac session, or one older than the runs.", evidence: "", correction: "" };
@@ -181,10 +184,11 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
         done.add(memory);
       } catch (error) {
         failed.push(`${memory}: ${failureOf(error)}`);
+        retried.add(memory);
       }
     }
   }));
-  const pending = list.filter((note) => !done.has(note.path));
+  const pending = list.filter((note) => !done.has(note.path)).map((note) => retried.has(note.path) ? { ...note, waitingSince: failedAt } : note);
   const tally = { fresh: list.filter((note) => freshPaths.has(note.path)).length, carried: list.filter((note) => !freshPaths.has(note.path)).length, left: pending.length };
   writeFileSync(statePath, JSON.stringify({ audited: head, pending }), { mode: 0o600 });
   writeFileSync(join(run, "audit.md"), report(run, since, tally, results, failed, recheck(state, checkout, io.now())), { mode: 0o600 });
