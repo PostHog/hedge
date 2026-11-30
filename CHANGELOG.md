@@ -5,7 +5,7 @@
 ### A grant for a repository
 
 - `hedge mode set <mode> --repo <scope>` records the user's answer to
-  "Which mode should repository <scope> run in?" as a repository grant.
+  "Which mode should repository `<scope>` run in?" as a repository grant.
   The scope is `owner/name`, `owner/*` or `*`, and the command reads it
   from the question, so an answer never reaches a wider scope. A Full
   grant for a repository is no approval for a pull request that its

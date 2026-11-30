@@ -23,7 +23,7 @@ export type Lift = { type: "lift"; class: AskClass; words: string; thread: strin
 type GrantRow = { type: "mode"; mode: "supervised" | "auto" | "full"; words: string; thread: string; message: string; machine: string; at: string };
 export type ModeGrant = GrantRow & { for: string };
 export type RepoGrant = GrantRow & { repo: string };
-export const isScope = (scope: string) => /^(?:\*|[\w.-]+\/(?:\*|[\w.-]+))$/.test(scope);
+export const isScope = (scope: string) => /^(?:\*|(?!\.+\/)[\w.-]+\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
 export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }

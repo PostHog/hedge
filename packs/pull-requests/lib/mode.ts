@@ -15,7 +15,7 @@ export const modeLabel = (mode: Mode) => `mode:${mode}`;
 const legacyAutonomy = "pull-requests.autonomy";
 
 export const modeQuestion = (thread: string) => `Which mode should thread ${thread} run in?`;
-export const repoModeQuestion = (scope: string) => `Which mode should repository ${scope} run in?`;
+export const repoModeQuestion = (scope: string) => `Which mode should repository \`${scope}\` run in?`;
 export const modeChoices = modes.map((mode) => `mode ${mode}`);
 
 export function grantedBy(choice: string): Mode | undefined {
@@ -173,7 +173,7 @@ export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a
 
 const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
 export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));
-export const repoAskedFor = (question: string) => asked("repository", question.replace(/^[\s`"“”‘’']+/, ""));
+export const repoAskedFor = (question: string) => /^which mode should repository `([^`\s]+)` run in\?/i.exec(question.replace(/^[\s"“”‘’']+/, ""))?.[1];
 
 const heldAtAuto = (settings: Record<string, unknown>) => ({
   ...settings,
