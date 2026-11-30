@@ -3,7 +3,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileS
 import { join } from "node:path";
 import { parse } from "smol-toml";
 import { providerConfigAdapter, type CommandRunner } from "../../src/adapters/provider-config/adapter.ts";
-import type { AiPlan, AvailableSource, Plan } from "../../src/pack/types.ts";
+import { t3Adapter } from "../../src/adapters/t3/adapter.ts";
+import type { T3Server } from "../../src/adapters/t3/port.ts";
+import type { AiPlan, AvailableSource, Finding, Plan } from "../../src/pack/types.ts";
 import { apply, check, type Runner } from "../../src/reconciler/apply.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
@@ -140,45 +142,53 @@ describe("the Integrations pack", () => {
   });
 
   describe("the antigravity workflow", () => {
-    const instance = (plan: Plan) => plan.config.filter((entry) => entry.provider === "t3" && entry.key === "providerInstances.antigravity").map(({ value }) => value);
-    const signIn = (plan: Plan) => plan.checks.filter((item) => item.id === "antigravity-sign-in");
-    const linux = (workflows: Record<string, boolean>) => resolve("both", workflows);
-    const signInPath = (home: string) => join(home, ".t3/userdata/providers/antigravity", new Bun.CryptoHasher("sha256").update("antigravity").digest("hex"), "antigravity-acp/antigravity-oauth-token");
+    const stoppedT3: T3Server = { answering: async () => false, session: async () => Promise.reject(new Error("T3 Code is not running")) };
+    const t3 = t3Adapter({ run: async () => ({ code: 1, stdout: "" }), server: stoppedT3, user: "octo", uid: 1000, env: {}, wait: async () => {} });
+    const signInToken = (home: string) => join(home, ".t3/userdata/providers/antigravity", new Bun.CryptoHasher("sha256").update("antigravity").digest("hex"), "antigravity-acp/antigravity-oauth-token");
+    const signInTodo = (findings: Finding[]) => findings.filter((finding) => finding.id === "check:antigravity-sign-in");
+    const signInCheck = (plan: Plan, home: string): Runner => {
+      const signIn = JSON.stringify(plan.checks.find((item) => item.id === "antigravity-sign-in")?.run);
+      return async (command) => (JSON.stringify(command) === signIn ? Bun.spawn(command, { stdout: "ignore", stderr: "ignore", env: { ...Bun.env, HOME: home } }).exited : 0);
+    };
 
-    test("is off by default: no T3 instance and no sign-in To do", () => {
-      const plan = linux({});
-      expect(plan.workflows.find((workflow) => workflow.id === "antigravity")?.active).toBe(false);
-      expect(instance(plan)).toEqual([]);
-      expect(signIn(plan)).toEqual([]);
+    async function applyOn(machine: typeof devbox, workflows: Record<string, boolean>) {
+      const home = temp.make("home-");
+      const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan: "both", workflows }, machine);
+      await apply(plan, { home, adapters: [t3], run: async () => 1 });
+      const settings = join(home, ".t3/userdata/settings.json");
+      const instances = existsSync(settings) ? (JSON.parse(readFileSync(settings, "utf8")) as { providerInstances?: Record<string, unknown> }).providerInstances : undefined;
+      const doctor = async () => signInTodo((await check(plan, { home, adapters: [], run: signInCheck(plan, home) })).findings);
+      return { home, antigravity: instances?.antigravity, doctor };
+    }
+
+    test("is off by default: apply writes no Antigravity instance, and doctor asks for no sign-in", async () => {
+      const machine = await applyOn(devbox, {});
+      expect(machine.antigravity).toBeUndefined();
+      expect(await machine.doctor()).toEqual([]);
     });
 
-    test("on Linux, turns on T3's antigravity instance with no binary path, so T3 Code installs and updates the runtime itself", () => {
-      const plan = linux({ antigravity: true });
-      expect(instance(plan)).toEqual([{ driver: "antigravity", enabled: true }]);
-      expect(plan.steps.filter((step) => step.pack === "integrations")).toEqual([]);
+    test("on Linux, apply writes T3's antigravity instance with no binary path, so T3 Code installs and updates the runtime itself", async () => {
+      expect((await applyOn(devbox, { antigravity: true })).antigravity).toEqual({ driver: "antigravity", enabled: true });
     });
 
-    test("leaves a Mac alone, where the T3 Code app offers Antigravity already", () => {
-      const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan: "both", workflows: { antigravity: true } }, mac);
-      expect(instance(plan)).toEqual([]);
-      expect(signIn(plan)).toEqual([]);
+    test("leaves a Mac alone, where the T3 Code app offers Antigravity already", async () => {
+      const machine = await applyOn(mac, { antigravity: true });
+      expect(machine.antigravity).toBeUndefined();
+      expect(await machine.doctor()).toEqual([]);
     });
 
     test("doctor shows the install and sign-in To do until T3's antigravity instance holds a Google sign-in", async () => {
-      const plan = linux({ antigravity: true });
-      const home = temp.make("home-");
-      const doctor = async () => (await check(plan, { home, adapters: [], run: async (command) => (signIn(plan).some((item) => JSON.stringify(item.run) === JSON.stringify(command)) ? Bun.spawn(command, { env: { ...Bun.env, HOME: home } }).exited : 0) })).findings.filter((finding) => finding.id === "check:antigravity-sign-in");
-
-      const [waiting] = await doctor();
+      const machine = await applyOn(devbox, { antigravity: true });
+      const [waiting] = await machine.doctor();
       expect(waiting?.todo).toBe(true);
       expect(waiting?.say).toContain("Settings → Providers → Antigravity");
 
-      mkdirSync(join(signInPath(home), ".."), { recursive: true });
-      writeFileSync(signInPath(home), "");
-      expect(await doctor()).toHaveLength(1);
+      mkdirSync(join(signInToken(machine.home), ".."), { recursive: true });
+      writeFileSync(signInToken(machine.home), "");
+      expect(await machine.doctor()).toHaveLength(1);
 
-      writeFileSync(signInPath(home), "signed in");
-      expect(await doctor()).toEqual([]);
+      writeFileSync(signInToken(machine.home), "signed in");
+      expect(await machine.doctor()).toEqual([]);
     });
   });
 
