@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { isolateGit, tempDirs } from "../testing/git.ts";
-import { fakeMachine, hedgeSetup, pushedAnswers } from "./testing.ts";
+import { fakeMachine, githubRepo, hedgeSetup, pushedAnswers } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -36,17 +37,17 @@ describe("the AI plan setup takes when nobody names one", () => {
     expect(await pushedAnswers(home)).toMatchObject({ plan: "both" });
   });
 
-  test("stays the one setup started with, though Codex comes onto PATH before the profile is made", async () => {
+  test("stays the one setup started with, though Codex comes onto PATH once the profile repo exists on GitHub", async () => {
     const home = temp.make("home-");
     const options = { missing: ["codex"] };
     const box = fakeMachine(home, {}, options);
     const exec = box.machine.exec;
     box.machine.exec = (command, execOptions) => {
-      if (command.join(" ").startsWith("gh repo create")) options.missing = [];
+      if (existsSync(githubRepo(home, "nora/nora-hedge"))) options.missing = [];
       return exec(command, execOptions);
     };
     const result = await hedgeSetup(home, unattended, [], box);
-    expect({ code: result.code, codexArrived: options.missing.length === 0 }).toEqual({ code: 0, codexArrived: true });
+    expect({ code: result.code, codexOnPath: box.machine.has("codex") }).toEqual({ code: 0, codexOnPath: true });
     expect(result.output).not.toContain("Sign in to ChatGPT");
     expect(await pushedAnswers(home)).toMatchObject({ plan: "claude" });
   });
