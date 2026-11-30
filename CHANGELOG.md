@@ -13,6 +13,14 @@
   Nothing reads what it holds, and the gate and the end table show what
   they would without it.
 
+### See your subscription usage without the proxy panel
+
+- `hedge cli-proxy usage` on the hub prints each enabled subscription in the
+  own-account proxy, and each one the balancer paused, with its weekly and
+  five-hour windows, when they reset, and its priority. It leaves out a
+  subscription you turned off by hand. It changes nothing on the proxy, and
+  it needs no panel.
+
 ### The review ceiling alone ends the review loop
 
 - No model weighs a review round anymore. The review arbiter, the judge's
