@@ -492,7 +492,7 @@ const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --rep
 const overrideHint = (person: string) => `For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record the answer `
   + `with \`hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 
-const heldReason = (held: string[], person: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head, or under a standing order they chose on a question card in this T3 thread, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
+const heldReason = (held: string[], person: string, supervised: boolean) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head${supervised ? "" : ", or under a standing order they chose on a question card in this T3 thread"}, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
   + `Show it on a merge card: ask ${person} with the question tool, naming the PR, its full head sha, and each held decision as this message names it, such as \`d-1a2b3c4d for live-run/prod-shape\`, with the options "${mergeCardChoice}" and "Keep it open". When they choose "${mergeCardChoice}", record the answer with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, then merge again. The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
 
 const decidedBy = (events: LedgerEvent[]) => JSON.stringify(events.filter((event) => event.type === "gate" || event.type === "mode"));
@@ -554,7 +554,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     decisions = fold(fresh);
     if (order()) return undefined;
   }
-  if (!missing.length) return held.length ? heldReason(held, person) + (heldSupervised ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
+  if (!missing.length) return held.length ? heldReason(held, person, heldSupervised) + (heldSupervised ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
   const hub = hubError ? ` The decision ledger could not be read (${hubError}), so only this machine's gate records counted.` : "";
   const covering = order();
   const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";

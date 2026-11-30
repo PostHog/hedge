@@ -75,7 +75,7 @@ const unreadText = (repositories: string) => `Hedge blocked this merge: the deci
 const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
 const changedText = "Hedge blocked this merge: the gate results or a thread's mode changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
 
-const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
+const heldAt = (target: Target, head: string, supervised = false) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`, supervised);
 const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
 
 async function hookSays({ pr, head, threads, words }: At, command = merge(product)) {
@@ -242,7 +242,7 @@ describe("an unread decision ledger in the merge hook", () => {
   test("on the standing-order path, mode supervised holds a gap an agent accepted in mode auto, and only a merge card lifts it", async () => {
     const place = await machine({ session: supervised, passes: [], events: [agentGap(product), order] });
     appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
-    expect(await hookSays(place)).toBe(`${heldAt(product, place.head)} A standing order lifts no hold in mode supervised: only a merge card that names the decision does.`);
+    expect(await hookSays(place)).toBe(heldAt(product, place.head, true));
   });
 
   test("on the standing-order path, a ledger that turns unreadable while the hook reads T3 refuses the merge", async () => {
