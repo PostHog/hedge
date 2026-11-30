@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import type { PackJob, PackManifest, Plan } from "../pack/types.ts";
@@ -77,7 +77,7 @@ describe("the done screen", () => {
     const home = temp.make("home-");
     const result = await setUp(home, "everyday", "claude", await skillsSource(temp.make("skills-")));
     expect(result.code).toBe(0);
-    expect(lstatSync(join(home, ".claude/skills/build")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(home, ".claude/skills/build/SKILL.md"), "utf8")).toBe("# skill\n");
     expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
   });
 
