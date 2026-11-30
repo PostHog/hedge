@@ -217,13 +217,12 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toBe("Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised");
   });
 
-  test("show prints supervised without asking Git for the checkout's repository while the decision ledger cannot be read", async () => {
+  test("show prints supervised and exits 0 while the decision ledger cannot be read, even when the checkout's repository cannot be found", async () => {
     const printed: string[] = [];
-    const asked: string[] = [];
-    const run = { ...context([], threads, printed), repository: () => { asked.push("origin"); return "own/tools"; } };
+    const run = { ...context([], threads, printed), repository: () => { throw new Error("git remote get-url origin failed"); } };
     mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
-    await modeCommand(["show", "--thread", "lane"], run);
-    expect([printed.at(-1), asked]).toEqual(["Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised", []]);
+    expect(await modeCommand(["show", "--thread", "lane"], run)).toBe(0);
+    expect(printed.at(-1)).toBe("Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised");
   });
 
   test("show takes --repo over the checkout's repository", async () => {
