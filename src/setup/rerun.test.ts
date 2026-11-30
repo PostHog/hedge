@@ -505,9 +505,10 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards"], plan: "claude" });
   });
 
-  test("keeps a workflow switch of a team source the person is no longer a member of", async () => {
+  test("keeps a workflow switch of a team source that a new machine cannot fetch", async () => {
     const home = forgetMachine(await withTeamSwitch());
-    expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication", "--devbox", "skip"])).code).toBe(0);
+    const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
+    expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication", "--devbox", "skip"], [], fakeMachine(home), offline)).code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
   });
 });

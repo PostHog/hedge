@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { profilePath } from "./profile.ts";
 import { fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers, savedAnswers } from "./testing.ts";
 
 isolateGit();
@@ -13,11 +14,19 @@ afterEach(() => temp.cleanup());
 const teamRef: SourceRef = { name: "acme", repo: "acme-corp/hedge-pack", ref: "main" };
 const passed = ["--source", "acme=acme-corp/hedge-pack@main"];
 
-function teamSource(fetched: SourceRef[] = []): (ref: SourceRef) => Promise<FetchedSource> {
+function teamSource(fetched: SourceRef[] = [], manifest: Record<string, unknown> = { name: "acme" }): (ref: SourceRef) => Promise<FetchedSource> {
   const dir = temp.make("team-");
-  mkdirSync(join(dir, "packs/acme"), { recursive: true });
-  writeFileSync(join(dir, "packs/acme/pack.json"), JSON.stringify({ schema: 1, name: "acme", summary: "Team rules." }));
+  const name = String(manifest.name);
+  mkdirSync(join(dir, "packs", name), { recursive: true });
+  writeFileSync(join(dir, "packs", name, "pack.json"), JSON.stringify({ schema: 1, summary: "Team rules.", ...manifest }));
   return async (ref) => (fetched.push(ref), { ref, dir, packs: await loadPacks(dir) });
+}
+
+const teamReviews = { id: "team-reviews", name: "Reviews", sentence: "Pull requests get a team review.", default: true };
+
+function forgetMachine(home: string) {
+  rmSync(join(home, ".config/hedge"), { recursive: true });
+  rmSync(profilePath(home), { recursive: true });
 }
 
 async function editPushedProfile(home: string, edit: (file: Record<string, unknown> & { packs: string[]; sources: SourceRef[] }) => void) {
@@ -100,11 +109,35 @@ describe("hedge setup --source", () => {
     expect(refused.output).toContain("hedge setup: --workflows: no workflow named team-reviews");
   });
 
-  test("--remove takes the passed source's pack before it is fetched", async () => {
+  test("--remove takes the passed source's pack before it is fetched, and setup does not call it ticked", async () => {
     const home = temp.make("home-");
     const result = await hedgeSetup(home, [...passed, "--remove", "acme", "--plan", "claude"], ["", ""], fakeMachine(home), teamSource());
     expect(result.code).toBe(0);
     expect(savedAnswers(home).packs).not.toContain("acme");
+    expect(result.output).toContain("  ✓ Added the acme source");
+    expect(result.output).not.toContain("so it is ticked");
+  });
+
+  test("--add, --set and --workflows wait for the passed source also when its pack has another name than the source", async () => {
+    const home = temp.make("home-");
+    const manifest = { name: "team-rules", workflows: [teamReviews], settings: [{ key: "team-rules.region", question: "Which region?", type: "string", default: "us", ask: "never" }] };
+    const args = [...passed, "--preset", "starter", "--add", "team-rules", "--set", "team-rules.region=eu", "--workflows", "team-reviews=off", "--plan", "claude"];
+    const result = await hedgeSetup(home, args, ["", ""], fakeMachine(home), teamSource([], manifest));
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect(savedAnswers(home)).toMatchObject({ packs: ["pull-requests", "team-rules"], settings: { "team-rules.region": "eu" }, workflows: { "team-reviews": false } });
+
+    const typo = temp.make("home-");
+    const refused = await hedgeSetup(typo, [...passed, "--add", "team-rulez", "--plan", "claude"], ["", ""], fakeMachine(typo), teamSource([], manifest));
+    expect(refused.code).toBe(2);
+    expect(refused.output).toContain("hedge setup: no pack named team-rulez.");
+  });
+
+  test("a rerun with a new --source takes --workflows for the pack it brings", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    const result = await hedgeSetup(home, ["--non-interactive", ...passed, "--workflows", "team-reviews=off"], [], fakeMachine(home), teamSource([], { name: "acme", workflows: [teamReviews] }));
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme"], workflows: { "team-reviews": false } });
   });
 
   test.each([
@@ -137,6 +170,19 @@ describe("hedge setup --source", () => {
 });
 
 describe("a profile that already lists a team source", () => {
+  test("is fetched on a new machine that finds the profile, so setup asks the questions of its pack", async () => {
+    const home = temp.make("home-");
+    const manifest = { name: "acme", settings: [{ key: "acme.region", question: "Which region?", type: "string", default: "us", ask: "setup" }] };
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource([], manifest))).code).toBe(0);
+    forgetMachine(home);
+    const fetched: SourceRef[] = [];
+    const result = await hedgeSetup(home, ["--devbox", "skip"], Array(8).fill(""), fakeMachine(home), teamSource(fetched, manifest));
+    expect(result.code).toBe(0);
+    expect(fetched).toEqual([teamRef]);
+    expect(result.output).toContain("? Which region?");
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme"], settings: { "acme.region": "us" } });
+  });
+
   test("keeps resolving it in a rerun without --source", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);

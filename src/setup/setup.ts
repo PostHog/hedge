@@ -56,14 +56,17 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
-  if (progress.done.includes("github")) {
-    catalog.teamsKnown = true;
+  const fetchListed = async () => {
     for (const ref of teamRefs(progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
       else catalog.add(fetched);
     }
+  };
+  if (progress.done.includes("github")) {
+    catalog.teamsKnown = true;
+    await fetchListed();
   }
   try {
     flags = parseSetupFlags(args);
@@ -114,11 +117,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
-      terminal.print(`  ✓ The ${ref.name} source brings the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack, so it is ticked`);
+      terminal.print(ticked.length ? `  ✓ The ${ref.name} source brings the ${packList(ticked, catalog)} pack, so it is ticked` : `  ✓ Added the ${ref.name} source`);
     }
     catalog.teamsKnown = true;
     if (!machine.profileDir) await startFromExisting();
-    picksFrom(flags, catalog, progress.draft);
+    await fetchListed();
+    const picks = picksFrom(flags, catalog, progress.draft);
+    if (progress.draft.packs && hasPicks(flags)) await context.answer(picks);
     const fromFlags = settingsFrom(flags, catalog);
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
@@ -127,7 +132,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
-    await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
+    await context.answer({ ...saved, plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
   };
   const profile = profileStep({
     terminal,

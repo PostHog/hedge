@@ -192,11 +192,11 @@ describe("hedge setup sign-ins", () => {
     const home = temp.make("home-");
     const box = fakeMachine(home);
     const fetch = teamSource();
-    let callsBeforeFetch = -1;
-    expect((await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], box, async (ref) => ((callsBeforeFetch = box.calls.length), fetch(ref)))).code).toBe(0);
-    const lines = box.calls.map((call) => call.command.join(" "));
-    expect(lines).toContain("gh auth status --active --hostname github.com");
-    expect(lines.slice(0, callsBeforeFetch)).toContain("gh auth setup-git");
+    const credentialed = () => box.calls.some((call) => call.command.join(" ") === "gh auth setup-git");
+    const privateRepo = async (ref: SourceRef): Promise<FetchedSource> => (credentialed() ? fetch(ref) : { ref, error: "could not read Username for 'https://github.com'" });
+    const result = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], box, privateRepo);
+    expect(result.output).toContain("  ✓ The posthog source brings the Posthog pack, so it is ticked");
+    expect(box.calls.map((call) => call.command.join(" "))).toContain("gh auth status --active --hostname github.com");
   });
 
   test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack before it is found", async () => {
