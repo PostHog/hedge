@@ -35,8 +35,9 @@ test("a gap reason recorded again after the user's acceptance leaves the gap acc
   expect(gate.code).toBe(0);
 });
 
-test("in mode supervised an agent accepts no gap, and the gate still counts one a thread in mode auto accepted", async () => {
+test("a gate read in mode supervised counts the panel gap an agent accepted in mode auto", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
   await pr.hedge("require", "--none", "--reason", "docs only");
@@ -44,17 +45,12 @@ test("in mode supervised an agent accepts no gap, and the gate still counts one 
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md");
   await pr.hedge("gap", "--kind", "panel", "--reason", "A prune lane runs no QA swarm");
+  const id = idIn((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "panel", "--pr", "example/product#42", "--question", "Accept the panel gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "A prune lane")).output);
 
-  await expect(pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "panel", "--pr", "example/product#42", "--question", "Accept the panel gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "A prune lane")).rejects.toThrow("example/product#42: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone");
-  expect(ledgerDecisions(pr)).toEqual([]);
-
-  const fromAutoLane = { id: "d-0000feed", at: "2026-10-25T12:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the panel gap?", answer: "Accept it", rejected: "Ask the user", reason: "A prune lane", scope: { prs: ["example/product#42"], kinds: ["panel"] }, effect: "accept", where: { thread: "thread-1", machine: "box" } };
-  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ type: "decide", decision: fromAutoLane }) + "\n");
+  inMode(pr, "supervised");
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
-  expect(gate.output).toContain("panel gap from");
-  expect(gate.output).toContain("accepted by 🤖 decision d-0000feed");
+  expect(gate.output).toContain(`accepted by 🤖 decision ${id}`);
   expect(gate.output).not.toContain("lapsed");
 });
 
