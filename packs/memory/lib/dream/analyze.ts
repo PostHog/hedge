@@ -120,15 +120,15 @@ const errorTail = 400;
 
 function resultOf(stdout: string) {
   try {
-    const parsed = JSON.parse(stdout) as { result?: unknown };
-    return typeof parsed.result === "string" ? parsed.result : undefined;
+    const parsed = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
+    return parsed.is_error === true && typeof parsed.result === "string" ? parsed.result.trim() : "";
   } catch {
-    return undefined;
+    return "";
   }
 }
 
 function checked(answer: Answer) {
-  const said = resultOf(answer.stdout) ?? answer.stderr ?? "";
+  const said = resultOf(answer.stdout) || answer.stderr || "";
   const detail = redactCredentials(said).trim().slice(-errorTail).trim();
   if (answer.timedOut) throw new AnalystFailure("timed out", detail);
   if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);

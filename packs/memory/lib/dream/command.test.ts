@@ -311,9 +311,11 @@ test("a model that fails keeps the redacted tail of its error, from Claude's JSO
     expect(detail).not.toContain(token);
     expect(detail.length).toBeLessThanOrEqual(400);
   }
-  const quiet: Spawn = async () => ({ code: 1, stdout: "partial answer from the note", stderr: "" });
-  const silent = await modelAsk(lookup("codex"), home, {}, quiet, analystPrompt, {})("input", home).catch((error: unknown) => error);
-  expect((silent as AnalystFailure).detail).toBe("");
+  const detailOf = async (provider: "claude" | "codex", answer: Awaited<ReturnType<Spawn>>) =>
+    ((await modelAsk(lookup(provider), home, {}, async () => answer, analystPrompt, {})("input", home).catch((error: unknown) => error)) as AnalystFailure).detail;
+  expect(await detailOf("codex", { code: 1, stdout: "partial answer from the note", stderr: "" })).toBe("");
+  expect(await detailOf("claude", { code: 1, stdout: JSON.stringify({ is_error: false, result: "the model's answer" }), stderr: "" })).toBe("");
+  expect(await detailOf("claude", { code: 1, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" })).toBe("Error: not signed in");
 });
 
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {
