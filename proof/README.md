@@ -129,7 +129,7 @@ manages that home as the account's own.
 3. Each run starts from a controlled `PATH`: the home's `~/.proof/bin`, then
    `/usr/bin:/bin:/usr/sbin:/sbin`. `~/.proof/bin` holds a link to the
    runner's real `gh`, signed out, and a stand-in `t3`, because setup checks
-   for `t3` before the GitHub sign-in.
+   for `t3` before the GitHub sign-in. `check_t3_app` removes that stand-in.
 4. The newcomer runs
    `curl -fsSL <get.sh> | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday --plan both`.
    Setup stops at the GitHub sign-in with its instruction. The installed
@@ -146,7 +146,13 @@ manages that home as the account's own.
    checks the LaunchAgents and the marker again.
 8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
-   homes before it loaded. They hold no check yet.
+   homes before it loaded. `check_t3_app` takes the stand-in `t3` off
+   `PATH` and runs the installed `hedge setup` twice. With a stand-in for
+   the T3 Code app's launcher at `~/.t3/bin/t3`, setup must pass its first
+   step and stop at the GitHub sign-in with exit 2. With no launcher, it
+   must stop at its first step with the line to open the T3 Code app once,
+   and leave no `~/.local/bin/t3` and no `~/.t3`. `check_first_run` holds
+   no check yet.
 9. On exit it prints a failure report when a check failed, boots out each
    launchd job it loaded, and removes its work folder. When launchd still
    runs a Hedge job, it keeps the folder and exits non-zero.
