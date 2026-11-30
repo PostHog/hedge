@@ -12,10 +12,12 @@
 - Setup no longer reuses a profile name that GitHub redirects to a renamed
   repo. It makes a new profile under the old name and says which redirect
   that ends. A profile clone whose repo GitHub now redirects stops setup
-  before any write, with the command that fixes the clone.
+  before any write, with the command that fixes the clone, or with where to
+  move the repo back to.
 - With `base.profileOwner=own`, setup reuses a profile in your own account
-  first. When it finds only a profile repo of yours in the team org, it stops
-  before any write and says how to go on.
+  first, a private legacy one included. When it finds only a profile repo of
+  yours in the team org, or the machine's clone is of one, it stops before
+  any write and says how to go on.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
 - Setup puts Hedge's Git commit signer in place before its first profile
