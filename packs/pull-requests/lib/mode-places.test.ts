@@ -70,7 +70,6 @@ async function machine(given: Machine) {
 
 type At = Awaited<ReturnType<typeof machine>>;
 
-const unreadHub = " The decision ledger could not be read (EISDIR: illegal operation on a directory, read), so only this machine's gate records counted.";
 const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the hub answers.`;
 const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
 const changedText = "Hedge blocked this merge: the gate results, a thread's mode, or a gap an agent accepted changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
@@ -153,7 +152,7 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
     ["a profile default", { session: auto }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["the profile default of mode supervised", { session: supervised }, { show: ["supervised", "the profile default"], commands: "supervised", hook: "supervised" }],
     ["legacy autonomy end", { session: { "pull-requests.autonomy": "end" } }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
-    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised", hook: (head) => missingAt(product, head, unreadHub) }],
+    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised", hook: () => unreadText("example/product") }],
     ["unread T3 with the thread's own full grant: the commands and show count it, the hook drops it", { session: auto, threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "supervised" }],
     ["unread T3 without a grant", { session: full, threads: "unreadable" }, { show: ["supervised", "the thread's lineage could not be read in full, so it has no grant of its own to go by"], commands: "supervised", hook: "supervised" }],
     ["the thread words fail to read while the lineage reads: the commands and show count the full grant, the hook drops it", { session: auto, grants: [grant("full")], cards: "unreadable" }, { show: ["full", granted()], commands: "full", hook: "auto" }],
@@ -206,18 +205,12 @@ describe("the merge hook resolves a mode for each repository of one call", () =>
 });
 
 describe("an unread decision ledger in the merge hook", () => {
-  const localPass = async ({ pr, head }: At) => (await startGateRun(pr.home, { ...product, commit: head }, new Date(at)))({ code: 0, reason: "every proof is in", onEnd: true });
-
-  test("on the target path, a local pass that counts under the defaults is refused for the unread ledger", async () => {
-    const at = await machine({ session: full, ledger: "unreadable" });
-    await localPass(at);
-    expect(await hookSays(at)).toBe(unreadText("example/product"));
-  });
-
-  test("on the target path, a local onEnd pass that the supervised default does not count is refused as missing, with the unread ledger named", async () => {
-    const at = await machine({ session: supervised, ledger: "unreadable" });
-    await localPass(at);
-    expect(await hookSays(at)).toBe(missingAt(product, at.head, unreadHub));
+  test("on the target path, the unread ledger refuses the merge whatever the mode, and a pass on this machine changes nothing", async () => {
+    for (const session of [full, supervised]) {
+      const place = await machine({ session, ledger: "unreadable" });
+      await (await startGateRun(place.pr.home, { ...product, commit: place.head }, new Date(at)))({ code: 0, reason: "every proof is in" });
+      expect(await hookSays(place)).toBe(unreadText("example/product"));
+    }
   });
 
   test("on the exempt path, the unread ledger refuses the merge whatever the mode", async () => {

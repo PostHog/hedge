@@ -72,16 +72,6 @@ export const isTextList = (value: unknown): value is string[] => Array.isArray(v
 
 export const latestGateResult = (results: GateResult[]) => results.toSorted((a, b) => a.at - b.at || Number(b.passed) - Number(a.passed)).at(-1);
 
-export async function lastGateResult(home: string, identity: ProofIdentity): Promise<GateResult | undefined> {
-  const directory = gateRunDirectory(home, identity);
-  const results = await Promise.all((await gateRunNames(directory)).map(async (name) => {
-    const { code, startedAt, onEnd, agentGaps, seenGaps } = (await readJson<{ code?: unknown; startedAt?: unknown; onEnd?: unknown; agentGaps?: unknown; seenGaps?: unknown } | null>(join(directory, name), null)) ?? {};
-    const at = typeof startedAt === "string" ? Date.parse(startedAt) : Number.NaN;
-    return Number.isNaN(at) ? { passed: false, at: -Infinity } : { passed: code === 0, at, ...onEnd === true ? { onEnd: true as const } : {}, ...isTextList(agentGaps) ? { agentGaps } : {}, ...isTextList(seenGaps) ? { seenGaps } : {} };
-  }));
-  return latestGateResult(results);
-}
-
 export async function lastGateRun(home: string, identity: ProofIdentity): Promise<GateRecord | undefined> {
   const directory = gateRunDirectory(home, identity);
   const last = await lastRunNumber(directory);
