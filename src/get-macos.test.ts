@@ -223,6 +223,17 @@ esac`);
       expect(result.output).not.toContain("launchd job");
       expect(jobs.state()).toEqual({ loaded: ["dev.hedge.update"], off: [] });
     });
+
+    onLinuxHost(`${why}, hands no cut Fleet label to launchctl when a loaded label holds a tab`, () => {
+      const box = options === preview ? previewBox() : sandbox("Darwin");
+      const jobs = launchd(box);
+      writeFileSync(jobs.loaded, "dev.fleet.phantom\tactual-suffix\ndev.hedge.update\n");
+      const result = getSh(box, [...args], options);
+      expect(result.code).toBe(options === preview ? 0 : 1);
+      expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
+      expect(result.output).not.toContain("launchd job");
+      expect(jobs.state()).toEqual({ loaded: ["dev.fleet.phantom\tactual-suffix", "dev.hedge.update"], off: [] });
+    });
   }
 
   onLinuxHost("with the preview switch at 1, stops and turns off an earlier Fleet's jobs and leaves the current Hedge's jobs running", () => {

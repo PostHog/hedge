@@ -40,7 +40,7 @@ retire_mac_jobs() {
   uid=$(id -u)
   old_jobs=$({
     for plist in "$HOME"/Library/LaunchAgents/*.plist; do [ -e "$plist" ] && basename "$plist" .plist; done
-    launchctl list 2>/dev/null | cut -f 3
+    launchctl list 2>/dev/null | cut -f 3-
   } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
   if [ -n "$preview" ]; then
     while IFS= read -r label; do
