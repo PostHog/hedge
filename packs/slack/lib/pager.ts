@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mergedPrs } from "./pager-facts.ts";
+import { prFacts } from "./pager-facts.ts";
 import { haikuJudge, isFailure, type Call, type Judge } from "./pager-judge.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { Names, renderMention, type SlackMessage } from "./pager-render.ts";
@@ -179,8 +179,8 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (mention.paged || checkpoint === answerLastAt || posted !== undefined) return posted === undefined ? "next" : "finished";
     if (deps.now() > Number(mention.ts) * 1000 + checkpoint * minute + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
     const { githubLogin: login, githubRepo: repo } = deps.settings;
-    const facts = login && repo ? await mergedPrs({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }) : undefined;
-    const { prompt, excerpt } = await renderMention(deps.slack, mention, checkpoint, names, facts);
+    const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
+    const { prompt, excerpt } = await renderMention(deps.slack, mention, checkpoint, names, factsFor);
     const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure }));
     const pages = calls.filter((call) => !isFailure(call) && call.page);
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, calls });

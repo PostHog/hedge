@@ -1,4 +1,6 @@
 import { prFactLines, type PrFacts } from "./pager-facts.ts";
+
+export type FactsFor = (visible: string) => Promise<PrFacts>;
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import type { SlackApi } from "./slack.ts";
 import { readMessages } from "./trigger.ts";
@@ -157,7 +159,6 @@ function render(talk: Conversation, checkpoint: number, names: Names, facts?: Pr
   const { recipient, ts } = talk;
   const beforeTs = new Set(talk.before.map((message) => message.ts));
   const head = talk.head.filter((message) => !beforeTs.has(message.ts));
-  const visible = [...talk.head, ...talk.before, ...talk.after].map((message) => message.text).join("\n");
   const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${message.author}: ${clean(message.text, names)}`;
   const mine = [...(talk.threadReply ? [] : head), ...talk.before].filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
   return [
@@ -176,11 +177,12 @@ function render(talk: Conversation, checkpoint: number, names: Names, facts?: Pr
     mine.length
       ? `Fact: the recipient last posted in this conversation ${((Number(ts) - Math.max(...mine)) / 60).toFixed(0)} minutes before the mention.`
       : "Fact: the recipient has not posted in this conversation before the mention.",
-    ...(facts ? prFactLines(visible, facts, Number(ts) + checkpoint * 60) : []),
+    ...(facts ? prFactLines(facts, Number(ts) + checkpoint * 60) : []),
   ].join("\n");
 }
 
-export async function renderMention(slack: SlackApi, mention: Mentioned, checkpoint: number, names: Names, facts?: PrFacts): Promise<{ prompt: string; excerpt: string }> {
+export async function renderMention(slack: SlackApi, mention: Mentioned, checkpoint: number, names: Names, factsFor?: FactsFor): Promise<{ prompt: string; excerpt: string }> {
   const talk = await conversation(slack, mention, checkpoint, names);
+  const facts = await factsFor?.([...talk.head, ...talk.before, ...talk.after].map((message) => message.text).join("\n"));
   return { prompt: render(talk, checkpoint, names, facts), excerpt: clean(talk.mentionText, names).replace(/\s+/g, " ").trim() };
 }

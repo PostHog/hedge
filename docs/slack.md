@@ -155,9 +155,11 @@ Haiku sees more in two cases:
 - With `slack.pagerGithubLogin` and `slack.pagerGithubRepo` set, such as
   `PostHog/posthog`, it learns which pull requests named in the conversation
   you wrote and merged in the last 180 days. The pager reads them with
-  `gh api search/issues` and keeps them for 10 minutes. When the search
-  fails, or GitHub says its result is incomplete or over 1,000 pull
-  requests, it judges without the facts it cannot confirm.
+  `gh api search/issues` and keeps them for 10 minutes. It reads each named
+  pull request that the search does not show, such as one merged a minute
+  ago, with `gh api repos/<owner>/<repo>/pulls/<number>`, at most 5 per
+  check. It tells Haiku that none of them are yours only when it could read
+  every one.
 
 When fewer than 2 calls of a check answer in an alert channel, it pages
 "Pager could not judge a mention in #<channel>", with the same limits. That

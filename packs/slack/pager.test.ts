@@ -135,17 +135,27 @@ function fakeIncidentIo() {
 
 const defaultChannels = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CX: "team-quiet", CI: "inc-2026-11-24-checkout-down" };
 
-function fakeGh(rows: unknown[], login = "nora-example", org = "octo-org") {
+type FakePr = { repo: string; number: number; title: string; author: string; mergedAt: string | null; indexed?: false; readable?: false };
+
+function fakeGh(prs: FakePr[], login = "nora-example", org = "octo-org") {
   const dir = temp.make("gh-");
   const bin = join(dir, "gh");
-  writeFileSync(join(dir, "rows"), rows.map((row) => JSON.stringify(row)).join("\n"));
+  const found = prs.filter((pr) => pr.author === login && pr.mergedAt && pr.indexed !== false);
+  writeFileSync(join(dir, "search.json"), JSON.stringify({ total_count: found.length, incomplete_results: false, items: found.map((pr) => ({ repository_url: `https://api.github.com/repos/${org}/${pr.repo}`, number: pr.number, title: pr.title, pull_request: { merged_at: pr.mergedAt } })) }));
+  for (const pr of prs.filter((each) => each.readable !== false)) writeFileSync(join(dir, `pull.repos_${org}_${pr.repo}_pulls_${pr.number}.json`), JSON.stringify({ number: pr.number, title: pr.title, user: { login: pr.author }, merged_at: pr.mergedAt }));
   writeFileSync(bin, `#!/bin/sh
-echo call >> '${dir}/calls'
-case " $* " in *" api -X GET search/issues -f q=author:${login} is:pr is:merged org:${org} merged:>="*" --paginate --jq "*"incomplete_results or .total_count > 1000"*) ;; *) echo "unexpected argv: $*" >&2; exit 2;; esac
-cat '${dir}/rows'
+filter=""; previous=""
+for arg in "$@"; do [ "$previous" = "--jq" ] && filter="$arg"; previous="$arg"; done
+case " $* " in
+  *" api -X GET search/issues -f q=author:${login} is:pr is:merged org:${org} merged:>="*" -f per_page=100 --paginate --jq "*) page=search.json ;;
+  *" api repos/${org}/"*"/pulls/"*" --jq "*) page="pull.$(echo "$2" | tr / _).json" ;;
+  *) echo "unexpected argv: $*" >&2; exit 2 ;;
+esac
+[ -f '${dir}/'"$page" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+exec jq -r "$filter" '${dir}/'"$page"
 `);
   chmodSync(bin, 0o755);
-  return { bin, calls: () => (existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").trim().split("\n").length : 0) };
+  return bin;
 }
 
 async function pagerAt(start: number, { channels = defaultChannels, github }: { channels?: Record<string, string>; github?: { login: string; repo: string; gh: string } } = {}) {
@@ -499,7 +509,7 @@ test("an incident opener by the owner counts as their post in the channel", asyn
 
 test("tells Haiku which PRs in view the owner wrote and merged", async () => {
   const merged = new Date(tuesday - 2 * 86_400_000).toISOString();
-  const gh = fakeGh([["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged], ["https://api.github.com/repos/octo-org/octo-docs", 77, "Fix a typo", null]]).bin;
+  const gh = fakeGh([{ repo: "octo-repo", number: 12345, title: "Speed up checkout", author: "nora-example", mergedAt: merged, readable: false }, { repo: "octo-repo", number: 23456, title: "Tune the cache", author: "sam-example", mergedAt: merged }]);
   const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
   const message = await run.mention("C1", `<@${ownerId}> did https://github.com/octo-org/octo-repo/pull/12345 break checkout? or #23456?`);
   run.haiku.answers("wait", "wait", "wait");
@@ -665,20 +675,19 @@ test("redacts a token that stands alone on its line before Slack text reaches Ha
   expect([run.haiku.prompt(1).includes(token), run.haiku.prompt(1).includes("[redacted Coder session token]")]).toEqual([false, true]);
 });
 
-test("an incomplete PR search gives the PRs it found and claims nothing about the rest", async () => {
-  const merged = new Date(tuesday - 2 * 86_400_000).toISOString();
-  const gh = fakeGh(["incomplete", ["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged]]);
-  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: gh.bin } });
-  const first = await run.mention("C1", `<@${ownerId}> did #23456 break checkout?`);
+test("looks up a named PR the search does not show yet, and claims nothing about a PR it cannot read", async () => {
+  const merged = new Date(tuesday - 3 * 60_000).toISOString();
+  const gh = fakeGh([{ repo: "octo-repo", number: 34567, title: "Move checkout to the new queue", author: "nora-example", mergedAt: merged, indexed: false }]);
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
+  const first = await run.mention("C1", `<@${ownerId}> did #34567 just break checkout?`);
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(first, 5);
-  const second = await run.mention("C1", `<@${ownerId}> or was it #12345?`);
+  expect(run.haiku.prompt(1)).toEndWith('Fact: PR octo-repo#34567 ("Move checkout to the new queue") was written by the recipient and merged 0.0 days ago.');
+  const second = await run.mention("C2", `<@${ownerId}> or was it #45678?`);
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(second, 5);
-  expect(run.haiku.prompt(1)).not.toContain("none of the PRs");
-  expect(run.haiku.prompt(4)).toContain('Fact: PR octo-repo#12345 ("Speed up checkout") was written by the recipient');
+  expect(run.haiku.prompt(4)).not.toContain("Fact: PR");
   expect(run.haiku.prompt(4)).not.toContain("none of the PRs");
-  expect(gh.calls()).toBe(1);
 });
 
 test("judges without PR facts when gh is missing, and claims nothing about the PRs", async () => {
@@ -691,14 +700,13 @@ test("judges without PR facts when gh is missing, and claims nothing about the P
 
 test("reads the PRs again for another GitHub login, and does not trust a link's label", async () => {
   const merged = new Date(tuesday - 86_400_000).toISOString();
-  const gh = fakeGh([["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged]]);
-  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: gh.bin } });
+  const gh = fakeGh([{ repo: "octo-repo", number: 12345, title: "Speed up checkout", author: "nora-example", mergedAt: merged }, { repo: "octo-repo", number: 23456, title: "Not Nora's", author: "sam-example", mergedAt: merged }, { repo: "octo-docs", number: 12345, title: "Fix a typo", author: "sam-example", mergedAt: merged }]);
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
   mkdirSync(run.stateDir, { recursive: true });
   writeFileSync(join(run.stateDir, "mention-pager-prs.json"), JSON.stringify({ login: "someone-else", org: "octo-org", fetchedAt: tuesday, prs: { "octo-repo#23456": { title: "Not Nora's", mergedAt: merged } } }));
   const message = await run.mention("C1", `<@${ownerId}> did <https://github.com/octo-org/octo-docs/pull/12345|#12345> or #23456 break checkout?`);
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(message, 5);
-  expect(gh.calls()).toBe(1);
   expect(run.haiku.prompt(1)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
 });
 
