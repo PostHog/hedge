@@ -66,7 +66,7 @@ export const lineCount = (text: string) => text.split("\n").length - (text.endsW
 
 const relativePaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => posix.normalize(match[1]!)).filter((path) => !path.startsWith("../") && !path.startsWith("/")))];
 const namedPaths = (text: string) => relativePaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => relativePaths(text, /`(packs(?:\/[\w@.-]+){2,})\/?`/g).filter((path) => path.startsWith("packs/"));
+const packPaths = (text: string) => relativePaths(text, /`(?:\.\/)?(packs(?:\/[\w@.-]+){2,}\/?)`/g).filter((path) => path.startsWith("packs/"));
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 
