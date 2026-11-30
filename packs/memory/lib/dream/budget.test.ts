@@ -196,7 +196,7 @@ test("budget skips the memory folder's README, even a dangling link, before it r
 });
 
 test("budget on a Bun without Bun.markdown reads one-line code spans as main did, and still names a gone engine path", async () => {
-  const home = subtreeHome({ "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n", "wait.md": note("wait", fresh, "Read \\`x `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`.") });
+  const home = subtreeHome({ "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n", "wait.md": note("wait", fresh, "Read \\`x `packs/guards/lib/wait.ts`, \\`then`packs/guards/lib/gone.ts` and `packs/guards/lib/git.ts`.") });
   writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n" });
   const { io, printed } = quietIo(home, { env: { HEDGE_SETTINGS: JSON.stringify(dreamSettings), HEDGE_ENGINE_DIR: join(home, "engine") } });
   const markdown = Bun.markdown;
@@ -207,5 +207,8 @@ test("budget on a Bun without Bun.markdown reads one-line code spans as main did
     Object.assign(Bun, { markdown });
   }
 
-  expect(printed).toEqual(["wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory"]);
+  expect(printed.join("\n").split("\n")).toEqual([
+    "wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory",
+    "wait.md: names `packs/guards/lib/gone.ts`, which the installed engine lacks; check it, then fix or delete the memory",
+  ]);
 });

@@ -106,7 +106,7 @@ the person reviews change by change and merges.
      the memory records the removal; set `verified: <date>` in its
      frontmatter when a stale memory still holds. Keep a path that is on the
      engine's `main` but not yet in the installed engine, and list the
-     memory in the report.
+     memory in the report, or in your reply when no step made a change.
 
    Then read the whole index for what the budget cannot see: duplicates,
    contradictions, and one-offs. A one-off memory records a decision for one

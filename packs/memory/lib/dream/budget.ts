@@ -59,7 +59,7 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
 function codeSpans(text: string): string[] {
-  if (typeof Bun.markdown?.render !== "function") return [...text.matchAll(/`([^`\s]+)`/g)].map((match) => match[1]!);
+  if (typeof Bun.markdown?.render !== "function") return [...text.matchAll(/`(?=([^`\s]+)`)/g)].map((match) => match[1]!);
   const spans: string[] = [];
   Bun.markdown.render(text, { codespan: (content: string) => (spans.push(content), "") });
   return spans;
