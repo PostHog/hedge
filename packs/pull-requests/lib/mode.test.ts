@@ -138,7 +138,7 @@ describe("the mode of a proof or decision command", () => {
     const env = settings({ "pull-requests.mode": "auto", "pull-requests.threadMode": "full" });
     expect((await modesIn(ledgerHome([grant("supervised", "lane")]), env, async () => [thread("lane")])()).mode).toBe("supervised");
     expect((await modesIn(ledgerHome([]), env, async () => [thread("lane")])()).mode).toBe("auto");
-    expect((await commandModes(env, async () => { throw new Error("unread"); }, async () => [])()).mode).toBe("auto");
+    await expect(commandModes(env, async () => { throw new Error("unread"); }, async () => [])()).rejects.toThrow("No mode: the decision ledger could not be read (unread)");
   });
 
   test("is read at the first call that asks, kept for the run, and needs no T3 for a thread with its own grant", async () => {
@@ -178,7 +178,7 @@ describe("hedge mode", () => {
     expect(recorded).toHaveLength(1);
     expect(JSON.parse(recorded[0]!)).toEqual(expect.objectContaining({ type: "mode", mode: "full", for: "conductor", thread: "conductor", message: "m1" }));
     await modeCommand(["show", "--thread", "lane"], run);
-    expect(printed.at(-1)).toBe("Mode: Full\nfrom: inherited from thread conductor, granted 2026-11-27 in thread conductor\nlabel: mode:full");
+    expect(printed.at(-1)).toBe("Mode: Full\nfrom: inherited from thread conductor, granted 2026-11-27 in thread conductor\nrepository: own/tools\nlabel: mode:full");
     await modeCommand(["show", "--thread", "side-fix"], run);
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
   });
@@ -261,6 +261,55 @@ describe("hedge mode", () => {
     await expect(set(orphaned, "supervised", "mode supervised", "late", "lane")).rejects.toThrow(refused("other", "full"));
     expect(await set(orphaned, "full", "mode full", "own", "lane")).toBe(0);
     await expect(set(orphaned, "supervised", "mode supervised", "under-own", "lane")).rejects.toThrow(refused("lane", "full"));
+  });
+
+  test("set --repo records the answer for the exact scope its question names, so a thread's answer or a narrower card never widens to a repository", async () => {
+    const printed: string[] = [];
+    const run = context([
+      card("mode full", "Which mode should repository own/* run in? Every repository of own.", "owner"),
+      card("mode full", "Which mode should thread conductor run in?", "thread-card"),
+      card("mode full", "Which mode should repository own/tools run in?", "narrow"),
+      typed("mode full"),
+    ], threads, printed);
+    const setRepo = (scope: string, message: string) => modeCommand(["set", "full", "--thread", "conductor", "--message", message, "--words", '2026-11-27 "mode full"', "--repo", scope], run);
+    await expect(setRepo("own/*", "thread-card")).rejects.toThrow('does not start with "Which mode should repository own/* run in?"');
+    await expect(setRepo("own/*", "narrow")).rejects.toThrow('does not start with "Which mode should repository own/* run in?"');
+    await expect(setRepo("*", "owner")).rejects.toThrow('does not start with "Which mode should repository * run in?"');
+    await expect(setRepo("own", "owner")).rejects.toThrow("--repo takes owner/name, owner/* or *, not own");
+    await expect(setRepo("own/*", "t-mode full")).rejects.toThrow("is a typed message");
+    await expect(modeCommand(["set", "full", "--thread", "conductor", "--message", "owner", "--words", '2026-11-27 "mode full"', "--repo", "own/*", "--for", "lane"], run)).rejects.toThrow("Pass --for or --repo, not both");
+    expect(await setRepo("own/*", "owner")).toBe(0);
+    expect(await setRepo("OWN/*", "owner")).toBe(0);
+    expect(printed.at(-1)).toContain("already recorded");
+    const recorded = readFileSync(join(run.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(recorded).toEqual([{ type: "mode", mode: "full", repo: "own/*", words: '2026-11-27 "mode full"', thread: "conductor", message: "owner", machine: expect.any(String), at: "2026-11-27T08:00:00.000Z" }]);
+    for (const repository of ["own/tools", "own/strict"]) {
+      await modeCommand(["show", "--thread", "side-fix", "--repo", repository], run);
+      expect(printed.at(-1)).toBe(`Mode: Full\nfrom: granted for repository own/* 2026-11-27 in thread conductor\nrepository: ${repository}\nlabel: mode:full`);
+    }
+    await modeCommand(["show", "--thread", "side-fix", "--repo", "other/tools"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
+  });
+
+  test("an older answer for a repository scope never replaces a newer one", async () => {
+    const run = context([
+      card("mode supervised", "Which mode should repository own/tools run in?", "late", "2026-11-27T09:00:00.000Z"),
+      card("mode full", "Which mode should repository own/tools run in?", "early", "2026-11-27T08:00:00.000Z"),
+    ], threads, []);
+    const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/tools"], run);
+    expect(await setRepo("supervised", "late")).toBe(0);
+    await expect(setRepo("full", "early")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one");
+  });
+
+  test("a ledger row that names both a thread and a repository, or a scope that is no repository, grants nothing", async () => {
+    const env = settings({ "pull-requests.mode": "supervised" });
+    const row = { type: "mode", mode: "full", words: '2026-11-27 "mode full"', thread: "conductor", message: "m", machine: "box", at: "2026-11-27T08:00:00.000Z" };
+    for (const bad of [{ ...row, for: "lane", repo: "own/tools" }, { ...row, repo: "own" }, { ...row, repo: "own/tools/x" }]) {
+      const home = temp.make("bad-row-");
+      mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+      writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(bad)}\n`);
+      expect((await commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), async () => [thread("lane")])("own/tools")).mode).toBe("supervised");
+    }
   });
 
   test("a card names its thread in either T3 id form", async () => {

@@ -1,6 +1,6 @@
 import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
 import { matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
-import { sameThread, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
+import { sameThread, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
 
 export const modes = ["supervised", "auto", "full"] as const;
@@ -15,6 +15,7 @@ export const modeLabel = (mode: Mode) => `mode:${mode}`;
 const legacyAutonomy = "pull-requests.autonomy";
 
 export const modeQuestion = (thread: string) => `Which mode should thread ${thread} run in?`;
+export const repoModeQuestion = (scope: string) => `Which mode should repository ${scope} run in?`;
 export const modeChoices = modes.map((mode) => `mode ${mode}`);
 
 export function grantedBy(choice: string): Mode | undefined {
@@ -102,7 +103,15 @@ export async function chainOf(thread: string, threads: ReadThreads): Promise<str
   return lineage(listed, thread);
 }
 
-const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode" && grantedBy(event.words) === event.mode;
+const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode" && "for" in event && grantedBy(event.words) === event.mode;
+const isRepoGrant = (event: LedgerEvent): event is RepoGrant => event.type === "mode" && "repo" in event && grantedBy(event.words) === event.mode;
+const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 2;
+
+export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
+  const grant = events.filter(isRepoGrant).filter(({ repo }) => repo === "*" || (repository !== undefined && covers(repo.toLowerCase(), repository)))
+    .sort((a, b) => reach(a.repo) - reach(b.repo) || Date.parse(a.at) - Date.parse(b.at)).at(-1);
+  return grant && { mode: grant.mode, from: `granted for repository ${grant.repo} ${grant.at.slice(0, 10)} in thread ${grant.thread}` };
+}
 
 export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & { inherited: boolean }) | undefined {
   const grants = events.filter(isGrant);
@@ -127,9 +136,10 @@ export type ThreadMode = { of: (repository?: string) => ResolvedMode };
 
 const unreadSession: ResolvedMode = { mode: "supervised", from: "the session's settings could not be read" };
 
-export function threadMode(env: Env, own: ResolvedMode | undefined, { session }: { session?: string } = {}): ThreadMode {
+export function threadMode(env: Env, own: ResolvedMode | undefined, { session, events = [] }: { session?: string; events?: LedgerEvent[] } = {}): ThreadMode {
   const of = (repository?: string) => {
-    const configured = (settings: string | undefined) => own ?? configuredMode({ ...env, HEDGE_SETTINGS: settings }, repository);
+    const granted = own ?? repoGrantOf(events, repository);
+    const configured = (settings: string | undefined) => granted ?? configuredMode({ ...env, HEDGE_SETTINGS: settings }, repository);
     const applied = configured(env.HEDGE_SETTINGS);
     if (session === undefined) return applied;
     const held = (settings: string) => { try { return configured(settings); } catch { return unreadSession; } };
@@ -144,9 +154,9 @@ export type Modes = (repository?: string) => Promise<ResolvedMode>;
 
 export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads): Modes {
   const thread = env.T3CODE_THREAD_ID || undefined;
-  let own: Promise<ResolvedMode | undefined> | undefined;
-  const ownMode = () => own ??= thread ? readModeLedger(env, ledger).then((events) => grantOf(events, thread, threads)) : Promise.resolve(undefined);
-  return async (repository) => threadMode(env, await ownMode()).of(repository);
+  let read: Promise<{ events: LedgerEvent[]; own?: ResolvedMode }> | undefined;
+  const grants = () => read ??= readModeLedger(env, ledger).then(async (events) => ({ events, own: await grantOf(events, thread, threads) }));
+  return async (repository) => { const { events, own } = await grants(); return threadMode(env, own, { events }).of(repository); };
 }
 
 export function fullHeldAtAuto(text: string | undefined): string {
@@ -159,7 +169,9 @@ export function fullHeldAtAuto(text: string | undefined): string {
 const strictness = (mode: Mode) => modes.indexOf(mode);
 export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a : b;
 
-export const askedFor = (question: string) => /^which mode should thread (\S+) run in\?/i.exec(question.replace(/[`*"“”‘’']/g, "").trim())?.[1];
+const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
+export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));
+export const repoAskedFor = (question: string) => asked("repository", question.replace(/\*\*/g, ""));
 
 const heldAtAuto = (settings: Record<string, unknown>) => ({
   ...settings,

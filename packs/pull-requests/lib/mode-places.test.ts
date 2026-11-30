@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
+import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { modeCommand } from "./mode-cli.ts";
 import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
@@ -95,7 +95,7 @@ async function showReads({ pr, threads, words }: At, ...args: string[]) {
   const printed: string[] = [];
   try { await modeCommand(["show", ...args], { home: pr.home, cwd: pr.repository, env: pr.env, print: (text) => printed.push(text), threads, threadWords: words }); }
   catch (error) { return (error as Error).message; }
-  const [, name, from, label] = /^Mode: (\w+)\nfrom: (.*)\nlabel: mode:(\w+)$/.exec(printed.join("\n")) ?? [];
+  const [, name, from, label] = /^Mode: (\w+)\nfrom: (.*)\nrepository: .*\nlabel: mode:(\w+)$/.exec(printed.join("\n")) ?? [];
   return name?.toLowerCase() === label ? [label, from] : printed.join("\n");
 }
 
@@ -171,6 +171,33 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
   ])("%s", async (_name, given, expected) => {
     const { head, answers } = await threePlaces(given);
     expect(answers).toEqual({ ...expected, hook: typeof expected.hook === "function" ? expected.hook(head) : expected.hook });
+  });
+});
+
+const later = "2026-10-26T08:00:00.000Z";
+const repoGrant = (mode: Mode, repo: string, when = at): RepoGrant => ({ type: "mode", mode, repo, words: `2026-10-25 "mode ${mode}"`, thread: "conductor", message: `r-${mode}-${repo}-${when}`, machine: "box", at: when });
+const forRepo = (scope: string, when = at) => `granted for repository ${scope} ${when.slice(0, 10)} in thread conductor`;
+const noThread = "An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset, so Hedge cannot tell whose mode lets the agent decide. Run it in the lane's T3 thread";
+
+describe("a repository grant gives the same mode in show, the commands and the hook", () => {
+  test.each<[string, Machine, { show: string[]; commands: string; hook: string }]>([
+    ["a grant for the repository counts over its default", { session: { ...supervised, "pull-requests.repoModes": "example/product=supervised" }, events: [repoGrant("full", "example/product")] }, { show: ["full", forRepo("example/product")], commands: "full", hook: "full" }],
+    ["a grant for the owner's repositories counts", { session: supervised, events: [repoGrant("auto", "example/*")] }, { show: ["auto", forRepo("example/*")], commands: "auto", hook: "auto" }],
+    ["a grant for every repository counts", { session: supervised, events: [repoGrant("auto", "*")] }, { show: ["auto", forRepo("*")], commands: "auto", hook: "auto" }],
+    ["a grant for another repository or owner gives none", { session: supervised, events: [repoGrant("full", "example/other"), repoGrant("full", "other/*")] }, { show: ["supervised", "the profile default"], commands: "supervised", hook: "supervised" }],
+    ["a wider scope gives no authority over the repository's own grant, even when newer", { session: supervised, events: [repoGrant("supervised", "example/product"), repoGrant("full", "example/*", later), repoGrant("full", "*", later)] }, { show: ["supervised", forRepo("example/product")], commands: "supervised", hook: "supervised" }],
+    ["an older grant for the same scope gives no authority under a newer one", { session: supervised, events: [repoGrant("full", "example/product"), repoGrant("supervised", "example/product", later)] }, { show: ["supervised", forRepo("example/product", later)], commands: "supervised", hook: "supervised" }],
+    ["the thread's own grant comes before the repository's", { session: supervised, grants: [grant("auto")], events: [repoGrant("full", "example/product", later)] }, { show: ["auto", granted()], commands: "auto", hook: "auto" }],
+    ["without a thread id, the repository's grant counts and an agent decides nothing", { session: supervised, thread: null, events: [repoGrant("auto", "example/product")] }, { show: ["auto", forRepo("example/product")], commands: `auto | ${noThread}`, hook: "auto" }],
+  ])("%s", async (_name, given, expected) => {
+    expect((await threePlaces(given)).answers).toEqual(expected);
+  });
+
+  test("show names the repository it answered for", async () => {
+    const at = await machine({ session: supervised, events: [repoGrant("full", "other/*")] });
+    const printed: string[] = [];
+    await modeCommand(["show", "--repo", "other/tools"], { home: at.pr.home, cwd: at.pr.repository, env: at.pr.env, print: (text) => printed.push(text), threads: at.threads, threadWords: at.words });
+    expect(printed).toEqual([`Mode: Full\nfrom: ${forRepo("other/*")}\nrepository: other/tools\nlabel: mode:full`]);
   });
 });
 
@@ -330,6 +357,6 @@ describe("the repository each place resolves the default for", () => {
     expect(await showReads(at)).toEqual(["full", "the default of example/product"]);
     const printed: string[] = [];
     await modeCommand(["show"], { home: at.pr.home, cwd: at.pr.home, env: at.pr.env, print: (text) => printed.push(text), threads: at.threads, threadWords: at.words });
-    expect(printed).toEqual(["Mode: Auto\nfrom: the profile default\nlabel: mode:auto"]);
+    expect(printed).toEqual(["Mode: Auto\nfrom: the profile default\nrepository: unknown\nlabel: mode:auto"]);
   });
 });

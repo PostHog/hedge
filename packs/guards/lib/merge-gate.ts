@@ -616,7 +616,7 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
     ledger: () => hubLedger(home, env).read(),
     mode: async (repository, events) => {
       const granted = await (own ??= grantOf(events, thread, threads));
-      return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, granted, { session: processSettings }).of(repository).mode;
+      return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, granted, { session: processSettings, events }).of(repository).mode;
     },
     thread,
     now: () => Date.now(),

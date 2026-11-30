@@ -20,7 +20,10 @@ export type Decision = {
 };
 export type Reversal = { type: "reverse"; id: string; words: string; thread?: string; message?: string; comment?: string; machine: string; at: string };
 export type Lift = { type: "lift"; class: AskClass; words: string; thread: string; message: string; machine: string; at: string };
-export type ModeGrant = { type: "mode"; mode: "supervised" | "auto" | "full"; for: string; words: string; thread: string; message: string; machine: string; at: string };
+type GrantRow = { type: "mode"; mode: "supervised" | "auto" | "full"; words: string; thread: string; message: string; machine: string; at: string };
+export type ModeGrant = GrantRow & { for: string };
+export type RepoGrant = GrantRow & { repo: string };
+export const isScope = (scope: string) => /^(?:\*|[\w.-]+\/(?:\*|[\w.-]+))$/.test(scope);
 export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }
@@ -28,6 +31,7 @@ export type LedgerEvent =
   | Reversal
   | Lift
   | ModeGrant
+  | RepoGrant
   | GateResult;
 
 export const gateOverride = "gate-override";
@@ -80,7 +84,7 @@ const isRef = (value: string) => refPattern.test(value);
 const isFilled = (value: unknown): value is string => isText(value) && value.trim() !== "";
 const isTime = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 
-type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
+type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repo?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
 const inThread = (event: NonNullable<RawEvent>) => isFilled(event.words) && isTime(event.at) && isFilled(event.thread) && isFilled(event.message);
 const heardEvent = (event: NonNullable<RawEvent>) => inThread(event) || (isFilled(event.words) && isTime(event.at) && isFilled(event.comment));
 
@@ -88,7 +92,7 @@ function validEvent(value: unknown): value is LedgerEvent {
   const event = value as RawEvent;
   if (event?.type === "void") return isText(event.id) && isText(event.reason);
   if (event?.type === "reverse") return isFilled(event.id) && heardEvent(event);
-  if (event?.type === "mode") return ["supervised", "auto", "full"].includes(event.mode as string) && isFilled(event.for) && isFilled(event.machine) && inThread(event);
+  if (event?.type === "mode") return ["supervised", "auto", "full"].includes(event.mode as string) && (isFilled(event.for) !== (isText(event.repo) && isScope(event.repo))) && isFilled(event.machine) && inThread(event);
   if (event?.type === "lift") return (askClasses as readonly unknown[]).includes(event.class) && inThread(event);
   if (event?.type === "gate") {
     return isText(event.repository) && /^[\w.-]+\/[\w.-]+$/.test(event.repository) && Number.isInteger(event.pr) && (event.pr as number) > 0

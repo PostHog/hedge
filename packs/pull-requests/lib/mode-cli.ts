@@ -1,21 +1,22 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
-import { sameThread, thisMachine, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
+import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, repoAskedFor, repoModeQuestion, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
 const usage = `hedge mode: the autonomy mode of a thread.
 
   hedge mode show [--thread <id>] [--repo <owner/name>]
-  hedge mode set <${modes.join("|")}> --thread <id> --words '<date> "<the option the user chose>"' [--message <id>] [--for <thread>]
+  hedge mode set <${modes.join("|")}> --thread <id> --words '<date> "<the option the user chose>"' [--message <id>] [--for <thread> | --repo <scope>]
 
 A thread runs in one of three modes. supervised: the agent decides nothing alone and asks the user. auto: the
 agent decides review rounds, proof gaps and routine asks alone, and brings each PR to the user's merge card. full:
 the agent decides everything, merges, and reports once at the end.
 
-show prints the thread's mode and where it comes from: the thread's own grant, a grant it inherits from the thread
-that started it, the default of --repo in pull-requests.repoModes, or the profile default in pull-requests.mode.
+show prints the thread's mode, where it comes from, and the repository it answered for: the thread's own grant, a
+grant it inherits from the thread that started it, the most specific grant for the repository, the default of --repo
+in pull-requests.repoModes, or the profile default in pull-requests.mode.
 --thread defaults to this thread, and --repo to the GitHub repository of this checkout's origin. A thread without a
 grant of its own needs its lineage from T3. While the decision ledger or that lineage cannot be read, the thread has
 no mode: show stops and names the source.
@@ -26,7 +27,12 @@ is the thread the mode is for. Then quote their choice with the date they gave i
 Words they type, such as "mode full", start the mode's skill, which asks this question; they switch nothing alone.
 --for applies the answer to a thread that thread --thread started, such as a lane, and the question must name that
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
-own, such as a side fix, takes the defaults. An older answer never replaces a newer grant.`;
+own, such as a side fix, takes the defaults. An older answer never replaces a newer grant.
+
+--repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
+<scope> run in?" with the same options; the scope must be the one the question names. A thread without a grant of its
+own or from the thread that started it runs in the mode of the most specific scope that covers its repository, and
+for one scope the newest answer counts.`;
 
 type Parsed = { options: Map<string, string>; positional: string[] };
 
@@ -57,8 +63,9 @@ async function show(parsed: Parsed, context: ModeContext) {
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
   const events = await readModeLedger(context.env, () => ledgerOf(context).read());
   const own = await grantOf(events, thread, threadsOf(context));
-  const resolved = threadMode(context.env, own).of(parsed.options.get("--repo") ?? checkoutRepository(context));
-  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nlabel: ${modeLabel(resolved.mode)}`);
+  const repository = parsed.options.get("--repo") ?? checkoutRepository(context);
+  const resolved = threadMode(context.env, own, { events }).of(repository);
+  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}`);
   return 0;
 }
 
@@ -68,6 +75,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   const words = parsed.options.get("--words");
   const thread = parsed.options.get("--thread");
   if (!words || !thread) throw new Error("Pass --thread and --words: only the user's answer switches a mode. Run hedge mode --help");
+  if (parsed.options.has("--repo")) return setRepo(mode, parsed.options.get("--repo")!.toLowerCase(), words, thread, parsed, context);
   const target = parsed.options.get("--for") ?? thread;
   const ask = `ask them with your question tool: "${modeQuestion(target)}", with the options ${modeChoices.map((choice) => `"${choice}"`).join(", ")}, in thread ${thread}`;
   const heard = await heardInThread(thread, words, parsed.options.get("--message"), context);
@@ -84,7 +92,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   const ledger = ledgerOf(context);
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await ledger.read();
-  const same = events.find((event): event is ModeGrant => event.type === "mode" && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
+  const same = events.find((event): event is ModeGrant => event.type === "mode" && "for" in event && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
   const newer = lost ? newestGrant(events) : grantFor(events, chain);
   const behind = newer && !same ? Date.parse(newer.at) - Date.parse(grant.at) : -1;
   if (newer && (behind > 0 || (lost && behind === 0))) {
@@ -97,11 +105,31 @@ async function set(parsed: Parsed, context: ModeContext) {
   return 0;
 }
 
+async function setRepo(mode: Mode, scope: string, words: string, thread: string, parsed: Parsed, context: ModeContext) {
+  if (parsed.options.has("--for")) throw new Error("Pass --for or --repo, not both. Run hedge mode --help");
+  if (!isScope(scope)) throw new Error(`--repo takes owner/name, owner/* or *, not ${scope}`);
+  const ask = `ask them with your question tool: "${repoModeQuestion(scope)}", with the options ${modeChoices.map((choice) => `"${choice}"`).join(", ")}, in thread ${thread}`;
+  const heard = await heardInThread(thread, words, parsed.options.get("--message"), context);
+  if (heard.source !== "question") throw new Error(`"${heard.text}" is a typed message. A mode switches only on the user's answer to your question tool; ${ask}`);
+  if (repoAskedFor(heard.answered)?.toLowerCase() !== scope) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${repoModeQuestion(scope)}"; ${ask}`);
+  if (grantedBy(heard.text) !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
+  const ledger = ledgerOf(context);
+  const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
+  const grants = (await readModeLedger(context.env, () => ledger.read())).filter((event): event is RepoGrant => event.type === "mode" && "repo" in event && event.repo === scope);
+  const same = grants.some((event) => event.message === grant.message && sameThread(event.thread, grant.thread));
+  const newer = grants.find((event) => Date.parse(event.at) > Date.parse(grant.at));
+  if (!same && newer) throw new Error(`Repository ${scope} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
+  if (!same) await appendHeard(ledger, grant);
+  const now = same ? grants.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1)!.mode : mode;
+  context.print(`${modeLine(now)} for repository ${scope}${same ? `, the answer for mode ${mode} already recorded` : ""}. A thread's own or inherited grant still comes first.`);
+  return 0;
+}
+
 export async function modeCommand(args: string[], context: ModeContext): Promise<number> {
   const name = args.shift();
   if (name === undefined || ["help", "--help", "-h"].includes(name) || args.includes("--help")) { context.print(usage); return name === undefined ? 1 : 0; }
   if (name === "show") return show(parse(args, ["--thread", "--repo"]), context);
-  if (name === "set") return set(parse(args, ["--thread", "--words", "--message", "--for"]), context);
+  if (name === "set") return set(parse(args, ["--thread", "--words", "--message", "--for", "--repo"]), context);
   throw new Error(`Unknown command ${name}. Run hedge mode --help`);
 }
 
