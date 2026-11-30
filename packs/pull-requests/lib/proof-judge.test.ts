@@ -419,7 +419,7 @@ test("while one gate asks the judge of a PR, a second gate of that PR with other
   const [started, go, answer, held, asked] = ["started", "go", "answer", "held", "asked"].map((name) => join(pr.home, name));
   await spawnAsync(["mkfifo", started, go]);
   writeFileSync(answer, verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: [] } }));
-  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo asked >> "${asked}"; if mkdir "${held}" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; cat "${answer}"`;
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo asked >> "${asked}"; if (set -C; : > "${held}") 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; cat "${answer}"`;
   const gate = () => pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }));
 
   const first = gate();
@@ -441,7 +441,7 @@ test("a second gate stopped by the judge lock leaves no failure at HEAD, so the 
   await pr.hedge("require", "--none", "--reason", "Docs only");
   const [started, go, held] = ["started", "go", "held"].map((name) => join(pr.home, name));
   await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if mkdir "${held}" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if (set -C; : > "${held}") 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
   const ledger = join(pr.home, ".local/state/hedge/decisions.jsonl");
   const gates = async () => (await readFile(ledger, "utf8")).trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "gate");
 
@@ -465,7 +465,7 @@ test("a gate run with --wait that meets the judge lock of a second gate after it
   await pr.hedge("require", "--none", "--reason", "Docs only");
   const [started, go, held] = ["started", "go", "held"].map((name) => join(pr.home, name));
   await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if mkdir "${held}" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if (set -C; : > "${held}") 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
@@ -497,7 +497,7 @@ test("a gate run with --wait that the judge lock of an earlier gate stops after 
   await pr.hedge("require", "--none", "--reason", "Docs only");
   const [started, go, held] = ["started", "go", "held"].map((name) => join(pr.home, name));
   await spawnAsync(["mkfifo", started, go]);
-  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if mkdir "${held}" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if (set -C; : > "${held}") 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
@@ -526,7 +526,7 @@ test("a gate killed while it held the judge lock leaves the lock to the next gat
   const [started, go, answer, held] = ["started", "go", "answer", "held"].map((name) => join(pr.home, name));
   await spawnAsync(["mkfifo", started, go]);
   writeFileSync(answer, verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: [] } }));
-  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if mkdir "${held}" 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; cat "${answer}"`;
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if (set -C; : > "${held}") 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; cat "${answer}"`;
 
   const killed = Bun.spawn([process.execPath, join(import.meta.dir, "..", "commands", "proof.ts"), "gate"], { cwd: pr.repository, env: { ...pr.env, HOME: pr.home }, stdout: "pipe", stderr: "pipe" });
   const output = new Response(killed.stdout).text();
