@@ -198,7 +198,7 @@ const stop = (message: string): never => {
 
 function movedClone(dir: string, was: string, now: string, profileName: string, privateProfile: boolean) {
   const url = `https://github.com/${now}.git`;
-  const rename = same(owner(now), owner(was)) || same(profileName, now) ? `rename ${now} back to ${was} on GitHub` : `rename ${now} to ${profileName} on GitHub`;
+  const rename = same(owner(now), owner(was)) ? `rename ${now} back to ${was} on GitHub` : same(profileName, now) ? `move ${now} back to ${was} on GitHub` : `rename ${now} to ${profileName} on GitHub`;
   const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
   return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge writes nothing to it. ${point} Then run hedge setup again.`;
 }
