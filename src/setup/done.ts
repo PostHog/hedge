@@ -9,7 +9,9 @@ import type { Step } from "./runner.ts";
 import { duration } from "../commands/triage-record.ts";
 import type { Terminal } from "./terminal.ts";
 
-export const firstPrompt = "Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.";
+const firstWork = "Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.";
+
+export const firstPrompt = (packs: string[]) => (packs.includes("orchestration") ? `/build ${firstWork}` : firstWork);
 
 const signingCheck = 'd=$(mktemp -d) && cd "$d" && git init -q && git commit -q -S --allow-empty -m "Hedge signing check" && git verify-commit HEAD >/dev/null 2>&1; s=$?; cd / && rm -rf "$d"; exit $s';
 
@@ -116,6 +118,7 @@ export type DoneSummary = {
   devboxes: string[];
   profileRepo: string;
   runsByItself: string[];
+  firstPrompt: string;
   /** Seconds from the start of setup until the user could start a first thread, when the timings reached it. */
   usableSeconds?: number;
 };
@@ -137,9 +140,9 @@ export function doneScreen(summary: DoneSummary): string[] {
     ...(summary.usableSeconds === undefined ? [] : [row("Ready after", duration(summary.usableSeconds))]),
     row("Report", "hedge triage sends a report of this setup to the Hedge maintainer."),
     "",
-    "Paste this into a new thread in T3 Code to start:",
+    "Start a new thread in T3 Code in a project of yours, and paste this:",
     "",
-    `  ${firstPrompt}`,
+    `  ${summary.firstPrompt}`,
   ];
 }
 

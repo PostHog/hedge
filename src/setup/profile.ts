@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { PackManifest, Profile, ProfileFile, SettingValue } from "../pack/types.ts";
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
-import { defaultSources, engineRepo } from "./defaults.ts";
+import { defaultPlan, defaultSources, engineRepo } from "./defaults.ts";
 import { profileFile } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
@@ -228,7 +228,7 @@ async function makeProfile(context: ProfileContext) {
   const { inferred: _inferred, ...picked } = draft;
   const memorySetting = shareProfile ? { "context.repo": profileRepo } : memory && memory.repo !== shared?.named ? { [memory.key]: memory.repo } : undefined;
   const answers: Partial<ProfileFile> = {
-    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: await enginePin(context), sources: defaultSources, plan: "both", settings: {}, workflows: {} }),
+    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: await enginePin(context), sources: defaultSources, plan: defaultPlan(machine), settings: {}, workflows: {} }),
     ...picked,
     ...(memorySetting ? { settings: { ...draft.settings, ...memorySetting } } : {}),
   };

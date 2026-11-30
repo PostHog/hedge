@@ -1,16 +1,16 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
-import type { AvailableSource, FetchedSource, MachineFile, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, FetchedSource, MachineFile, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
-import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
+import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, profileForBox, type DevboxContext } from "./devbox.ts";
-import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
+import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileStep, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
@@ -91,6 +91,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     flags,
     catalog,
     draft: progress.draft,
+    defaultPlan: defaultPlan(box),
     timeZone: options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     draftMayBeBehind: Boolean(machine.profileDir),
     async answer(fields) {
@@ -224,7 +225,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
     });
     if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered), 2;
-    const { plan } = planFor(context, machine);
+    const { profile, plan } = planFor(context, machine);
     const summary = {
       role: machine.role,
       packs: plan.packs.filter((pack) => pack.available && pack.name !== "base").map((pack) => title(pack.name, catalog.packs)),
@@ -235,6 +236,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         catalog.packs.map((pack) => pack.manifest),
         (machine.devboxes ?? []).map((host) => ({ host, plan: planFor(context, { ...machine, role: "devbox" }).plan })),
       ),
+      firstPrompt: firstPrompt(profile.packs),
       usableSeconds: usableSeconds(readTimings(options.home)),
     };
     for (const line of doneScreen(summary)) terminal.print(line);
@@ -256,7 +258,7 @@ type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, pl
 
 function planFor(context: QuestionContext, machine: MachineFile) {
   const draft = context.draft.packs ? context.draft : { ...context.draft, ...picksFrom(context.flags, context.catalog) };
-  const profile = draftProfile(draft);
+  const profile = draftProfile(draft, context.defaultPlan);
   const fetched = new Set(context.catalog.sources.map((source) => source.ref.name));
   return { profile, plan: resolve(profile, machine, [...context.catalog.sources, ...profile.sources.filter((ref) => !fetched.has(ref.name)).map(notFetched)]) };
 }
@@ -336,14 +338,14 @@ function bootstrapStep(terminal: Terminal, has: Machine["has"]): Step {
   };
 }
 
-export function draftProfile(draft: Draft, dir = ""): Profile {
+export function draftProfile(draft: Draft, plan: AiPlan): Profile {
   return {
     schema: 1,
-    dir,
+    dir: "",
     engine: { repo: engineRepo, ref: "main", channel: "release" },
     sources: draft.sources ?? defaultSources,
     packs: draft.packs ?? [],
-    plan: draft.plan ?? "both",
+    plan: draft.plan ?? plan,
     settings: draft.settings ?? {},
     workflows: draft.workflows ?? {},
   };

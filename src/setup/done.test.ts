@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import type { PackJob, PackManifest, Plan } from "../pack/types.ts";
-import { doneScreen, firstPrompt, here, repoName, runsByItself, standaloneProblems } from "./done.ts";
+import { doneScreen, here, repoName, runsByItself, standaloneProblems } from "./done.ts";
 import { fakeMachine, hedgeSetup, onBox } from "./testing.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
 
@@ -11,7 +11,7 @@ isolateGit();
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
-const summary = { role: "mac" as const, packs: ["Pull requests", "Memory"], devboxes: [], profileRepo: "nora/hedge-profile", runsByItself: ["Nightly updates, every day at 03:17", "Shared memory, every 5 minutes"] };
+const summary = { role: "mac" as const, packs: ["Pull requests", "Memory"], devboxes: [], profileRepo: "nora/hedge-profile", runsByItself: ["Nightly updates, every day at 03:17", "Shared memory, every 5 minutes"], firstPrompt: "/build a first change" };
 
 describe("the done screen", () => {
   test("sums up this Mac, the profile, and what runs by itself, then gives a first prompt", () => {
@@ -26,9 +26,9 @@ describe("the done screen", () => {
       "                  Shared memory, every 5 minutes",
       "  Report          hedge triage sends a report of this setup to the Hedge maintainer.",
       "",
-      "Paste this into a new thread in T3 Code to start:",
+      "Start a new thread in T3 Code in a project of yours, and paste this:",
       "",
-      `  ${firstPrompt}`,
+      "  /build a first change",
     ]);
   });
 
@@ -47,6 +47,20 @@ describe("the done screen", () => {
   test("lists a service as running all the time", () => {
     const plan = { jobs: [{ id: "slack-trigger", schedule: { every: "always" }, workflow: "slack-thread" }] } as unknown as Plan;
     expect(runsByItself(plan, [{ workflows: [{ id: "slack-thread", name: "Start a thread from Slack" }] } as unknown as PackManifest])).toEqual(["Start a thread from Slack, all the time"]);
+  });
+
+  test("with Orchestration, gives a /build prompt to start", async () => {
+    const home = temp.make("home-");
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everyday", "--plan", "claude", "--devbox", "skip"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
+  });
+
+  test("without Orchestration, which brings /build, gives the same work as a plain prompt", async () => {
+    const home = temp.make("home-");
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
   });
 
   test("names the profile repo from its clone URL", () => {

@@ -1,10 +1,13 @@
-import type { SourceRef } from "../pack/types.ts";
+import type { AiPlan, SourceRef } from "../pack/types.ts";
+import type { Machine } from "./commands.ts";
 
 export const engineRepo = "PostHog/hedge";
 
 export const ownDevboxPacks = ["posthog"];
 
 export const needsHubPacks = ["hub", "mcp-gateway", "security"];
+
+export const defaultPlan = (machine: Pick<Machine, "has">): AiPlan => (machine.has("codex") ? "both" : "claude");
 
 export const makesOwnDevbox = (packs: string[]) => packs.some((pack) => ownDevboxPacks.includes(pack));
 
