@@ -192,3 +192,18 @@ test("budget skips the memory folder's README, even a dangling link, before it r
 
   expect(await run(home, [])).toEqual({ code: 0, lines: ["Memory is within budget."] });
 });
+
+test("budget on a Bun without Bun.markdown reads one-line code spans as main did, and still names a gone engine path", async () => {
+  const home = subtreeHome({ "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n", "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`.") });
+  writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n" });
+  const { io, printed } = quietIo(home, { env: { HEDGE_SETTINGS: JSON.stringify(dreamSettings), HEDGE_ENGINE_DIR: join(home, "engine") } });
+  const markdown = Bun.markdown;
+  Object.assign(Bun, { markdown: undefined });
+  try {
+    expect(await dreamCommand(["budget"], io)).toBe(1);
+  } finally {
+    Object.assign(Bun, { markdown });
+  }
+
+  expect(printed).toEqual(["wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory"]);
+});
