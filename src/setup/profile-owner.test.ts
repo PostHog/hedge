@@ -156,6 +156,30 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(await spawnGit(githubRepo(home, "acme/nora-hedge-old"), "branch", "--list")).toBe("");
   });
 
+  test("offers no command that points a clone at a public repo under a profile name", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"])).code).toBe(0);
+    mkdirSync(join(githubRepo(home, "acme/nora-hedge"), ".."), { recursive: true });
+    renameSync(githubRepo(home, "nora/nora-hedge"), githubRepo(home, "acme/nora-hedge"));
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip"], [], fakeMachine(home, {}, { org: true, renamed: { "nora/nora-hedge": "acme/nora-hedge" }, publicRepos: ["acme/nora-hedge"] }), teamSource({ profileOrg: "acme" }));
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain("which GitHub now redirects to acme/nora-hedge, so Hedge writes nothing to it. Rename acme/nora-hedge back to nora/nora-hedge on GitHub. Then run hedge setup again.");
+  });
+
+  test("quotes a profile folder with a space in the command it prints", async () => {
+    const home = temp.make("home with space-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"])).code).toBe(0);
+    mkdirSync(join(githubRepo(home, "acme/nora-hedge"), ".."), { recursive: true });
+    renameSync(githubRepo(home, "nora/nora-hedge"), githubRepo(home, "acme/nora-hedge"));
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip"], [], { renamed: { "nora/nora-hedge": "acme/nora-hedge" } });
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain(`run git -C '${profilePath(home)}' remote set-url origin https://github.com/acme/nora-hedge.git && git -C '${profilePath(home)}' remote set-url --push origin`);
+  });
+
   test("never offers to point a clone at the legacy personal profile, which may be public", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"])).code).toBe(0);

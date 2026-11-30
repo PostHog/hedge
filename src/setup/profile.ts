@@ -7,6 +7,7 @@ import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
 import { profileFile } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
+import { quote } from "../hub/ssh.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
 import { answered, chooseFrom, type Draft } from "./questions.ts";
@@ -169,7 +170,7 @@ function githubSlug(named: string, key: string) {
 }
 
 async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
-  const { gh, exists, named, login: signedIn } = github(machine);
+  const { gh, exists, named, visibility, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
   const personal = `${login}/${oldProfileRepoName}`;
@@ -183,16 +184,16 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const allowed = (repo: string) => owned !== "own" || !same(owner(repo), org);
   const now = inUse && (await named(inUse));
-  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, candidates.filter((repo) => !same(repo, personal))));
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   let found = now || undefined;
   for (const repo of candidates) if (!found && allowed(repo) && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
   return { gh, login, exists, named, name, org, team, dir, found, personal };
 }
 
-function movedClone(dir: string, was: string, now: string, privateNames: string[]) {
+function movedClone(dir: string, was: string, now: string, privateProfile: boolean) {
   const url = `https://github.com/${now}.git`;
-  const point = privateNames.some((repo) => same(repo, now)) ? `If ${now} is your profile, run git -C ${dir} remote set-url origin ${url} && git -C ${dir} remote set-url --push origin ${url}. If it is not, rename it back to ${was} on GitHub.` : `Rename ${now} back to ${was} on GitHub.`;
+  const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} remote set-url origin ${url} && git -C ${quote(dir)} remote set-url --push origin ${url}. If it is not, rename it back to ${was} on GitHub.` : `Rename ${now} back to ${was} on GitHub.`;
   return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge writes nothing to it. ${point} Then run hedge setup again.`;
 }
 
