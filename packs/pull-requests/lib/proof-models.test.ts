@@ -14,7 +14,7 @@ test("a row of a T3 provider that has no CLI here fails with a cause that names 
   });
 });
 
-test.each<[Role, string]>([["judge", "HEDGE_PROOF_JUDGE"], ["reviewer", "HEDGE_PROOF_REVIEWER"], ["arbiter", "HEDGE_REVIEW_ARBITER"], ["eval-judge", "HEDGE_PROOF_EVAL_JUDGE"]])(
+test.each<[Role, string]>([["judge", "HEDGE_PROOF_JUDGE"], ["reviewer", "HEDGE_PROOF_REVIEWER"], ["eval-judge", "HEDGE_PROOF_EVAL_JUDGE"]])(
   "a %s session starts without the lane's T3 thread id, and the lane keeps it",
   async (role, command) => {
     const env = { PATH: process.env.PATH, T3CODE_THREAD_ID: "mcp:lane", [command]: 'cat >/dev/null; echo "thread=${T3CODE_THREAD_ID:-none}"' };
@@ -23,8 +23,8 @@ test.each<[Role, string]>([["judge", "HEDGE_PROOF_JUDGE"], ["reviewer", "HEDGE_P
   },
 );
 
-test("a lean Claude arbiter gets the key helper of the user's settings, and runs today's command when the settings have none", async () => {
-  const root = mkdtempSync(join(tmpdir(), "hedge-arbiter-key-"));
+test("a lean Claude eval judge gets the key helper of the user's settings, and runs today's command when the settings have none", async () => {
+  const root = mkdtempSync(join(tmpdir(), "hedge-eval-judge-key-"));
   try {
     const home = join(root, "home");
     const bin = join(root, "bin");
@@ -36,15 +36,15 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
 `, { mode: 0o755 });
     const env = { HOME: home, PATH: `${bin}:${process.env.PATH}` };
     const seen = async () => {
-      const answer = await askModel("arbiter", row, { prompt: "Reply with the single word ok.", cwd: root }, env, 10_000);
+      const answer = await askModel("eval-judge", row, { prompt: "Reply with the single word ok.", cwd: root }, env, 10_000);
       if (!answer.ok) throw new Error(answer.cause);
       return JSON.parse(answer.text) as { argv: string[]; base?: string };
     };
     const today = ["-p", "--model", "review-model", "--effort", "high", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-      "--disable-slash-commands", "--no-session-persistence", "--output-format", "json", "--tools", "", "--permission-mode", "dontAsk"];
+      "--disable-slash-commands", "--no-session-persistence", "--output-format", "json", "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"];
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "fake-proxy-key-helper", env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
     expect(await seen()).toEqual({ argv: ["--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...today], base: "https://hub.example" });
-    const replaced = await askModel("arbiter", row, { prompt: "Judge it", cwd: root }, { ...env, HEDGE_REVIEW_ARBITER: 'cat >/dev/null; echo "$0 $*"' }, 10_000);
+    const replaced = await askModel("eval-judge", row, { prompt: "Judge it", cwd: root }, { ...env, HEDGE_PROOF_EVAL_JUDGE: 'cat >/dev/null; echo "$0 $*"' }, 10_000);
     expect(replaced).toMatchObject({ ok: true, text: "sh" });
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
     expect(await seen()).toEqual({ argv: today, base: "https://hub.example" });
@@ -53,7 +53,7 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   }
 });
 
-test.each<[Role, string]>([["reviewer", "danger-full-access"], ["judge", "danger-full-access"], ["bloat-judge", "danger-full-access"], ["arbiter", "read-only"], ["eval-judge", "read-only"]])(
+test.each<[Role, string]>([["reviewer", "danger-full-access"], ["judge", "danger-full-access"], ["bloat-judge", "danger-full-access"], ["eval-judge", "read-only"]])(
   "a Codex %s runs with the %s sandbox",
   async (role, sandbox) => {
     const root = mkdtempSync(join(tmpdir(), "hedge-codex-sandbox-"));

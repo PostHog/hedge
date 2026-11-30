@@ -1,166 +1,78 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, recordingModel, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
 const decideAtEnd = (pr: Checkout) => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" }); };
 
-async function escalatedRound(pr: Checkout) {
-  const head = await pr.commit("feature.txt", "new\n");
-  for (const round of ["1", "2"]) {
-    await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
-    await finishRound(pr, round);
-  }
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 2 undoes the rename round 1 asked for.'";
-  return ["review-start", "--scope", "fixes", "--base", head];
-}
-
-test("on end, an escalated round tells the agent to decide it alone, even on a critical PR, and the decision runs the round", async () => {
-  const pr = await checkout();
-  decideAtEnd(pr);
-  pr.pullRequestState({ body: graded("critical", "medium") });
-  const third = await escalatedRound(pr);
-
-  await expect(pr.hedge(...third)).rejects.toThrow("The arbiter escalates: Round 2 undoes the rename round 1 asked for. Decide the round yourself: run this command again with --agent '<your reason>'");
-  await expect(pr.hedge(...third)).rejects.toThrow("the user reads it in hedge decision report, under Decisions");
-  await expect(pr.hedge(...third)).rejects.not.toThrow("Ask the user with your question tool");
-
-  expect((await pr.hedge(...third, "--agent", "Round 1 asked for the rename as a nit")).code).toBe(0);
-  expect((await pr.decide("list", "--class", "review")).output).toContain("🤖 ");
-});
-
-test("on end, an ungraded PR still sends an escalated round to the user", async () => {
-  const pr = await checkout();
-  decideAtEnd(pr);
-  const third = await escalatedRound(pr);
-
-  await expect(pr.hedge(...third)).rejects.toThrow("The arbiter escalates: Round 2 undoes the rename round 1 asked for. Ask the user with your question tool");
-  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-  await expect(pr.hedge("review-finish", "--round", "3", "--reviewer", "gpt-6.1-sol", "findings.md")).rejects.toThrow();
-});
-
 const oneWayDoor = () => graded("critical", "medium").replace("**Rollback cost:** low ✅", "**Rollback cost:** high ⚠️\n- one-way door: the stored senders change shape");
 
-test("on end, an escalated round on a one-way door goes to the agent like any other round", async () => {
-  const pr = await checkout();
-  decideAtEnd(pr);
-  pr.pullRequestState({ body: oneWayDoor() });
-  const third = await escalatedRound(pr);
-
-  await expect(pr.hedge(...third)).rejects.toThrow("The arbiter escalates: Round 2 undoes the rename round 1 asked for. Decide the round yourself: run this command again with --agent '<your reason>'");
-  expect((await pr.hedge(...third, "--agent", "Round 1 asked for the rename as a nit")).code).toBe(0);
-});
-
-test("on ask, a one-way door still asks the user about an escalated round, and a known answer waits for the budget", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: oneWayDoor() });
-  const third = await escalatedRound(pr);
-
-  await expect(pr.hedge(...third)).rejects.toThrow("Ask the user with your question tool");
-  writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n");
-  await expect(pr.hedge("respond", "--round", "2", "responses.md")).rejects.toThrow(`Answer a finding "known" only once`);
-});
-
-test("on ask, an escalated round asks the user as before", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("critical", "medium") });
-  const third = await escalatedRound(pr);
-
-  await expect(pr.hedge(...third)).rejects.toThrow("Ask the user with your question tool");
-});
-
-test("on end, fixes rounds and final reads past the budget share the agent's three reads, and then the arbiter decides each read", async () => {
-  const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.autonomy": "end" });
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  let reviewed = await pr.commit("feature.txt", "new\n");
-  await pr.hedge("review-start", "--scope", "full");
-  await finishRound(pr, "1");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
-  const fixesRound = async (round: number, ...args: string[]) => {
-    const head = await pr.commit("feature.txt", `fix ${round}\n`);
-    await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, ...args);
-    await finishRound(pr, String(round));
-    reviewed = head;
-  };
-  await fixesRound(2);
-
-  for (const round of [3, 4]) await fixesRound(round, "--agent", "The last fix changed the greeting.");
-  await pr.commit("feature.txt", "fix final\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--agent", "The last fix changed the greeting.")).code).toBe(0);
-  await finishRound(pr, "final-1");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 4 brings back the finding round 2 fixed.'";
-  const refused = await fixesRound(5, "--agent", "The last fix changed the greeting.").then(() => "", (error: Error) => error.message);
-  expect(refused).toContain("The agent's 3 reads past the budget are spent too, and the review arbiter lets no other run: Round 4 brings back the finding round 2 fixed.");
-  expect(refused).toContain("Ask the user nothing about another read.");
-  expect(refused).not.toContain("--override");
-
-  const unasked = await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed).then(() => "", (error: Error) => error.message);
-  expect(unasked).toContain("Your 3 reads past the budget are spent, so this read runs only when the review arbiter finds the loop converging.");
-
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "The arbiter sees the loop converging.")).code).toBe(0);
-  await finishRound(pr, "5");
-  await pr.hedge("gate");
-  expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 5 rounds, 1 final read, 4 past the budget |");
-});
-
-async function readsPastTheBudget(mode: string) {
+for (const mode of ["auto", "full"]) test(`in mode ${mode}, each read past the ceiling runs on the agent's own reason, and no model weighs it`, async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": mode });
   pr.pullRequestState({ body: graded("non-critical", "medium") });
+  recordingModel(pr, "claude", "ESCALATE: Round 5 brings back the finding round 3 fixed.");
   let reviewed = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
   await finishRound(pr, "1");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
-  for (const round of [2, 3, 4, 5]) {
+  for (const round of [2, 3, 4, 5, 6]) {
     const head = await pr.commit("feature.txt", `fix ${round}\n`);
-    await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, ...(round > 2 ? ["--agent", "The last fix changed the greeting."] : []));
+    expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, ...(round > 2 ? ["--agent", "The last fix changed the greeting."] : []))).code).toBe(0);
     await finishRound(pr, String(round));
     reviewed = head;
   }
-  await pr.commit("feature.txt", "fix 6\n");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 5 brings back the finding round 3 fixed.'";
-  const next = ["review-start", "--scope", "fixes", "--base", reviewed];
-  return { pr, next, refusal: (...args: string[]) => pr.hedge(...next, ...args).then(() => "", (error: Error) => error.message) };
+
+  expect(existsSync(join(pr.home, "claude-calls"))).toBe(false);
+  expect((await pr.decide("list", "--class", "review")).output.match(/🤖 /g)).toHaveLength(4);
+  await pr.hedge("gate");
+  expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 6 rounds, 4 past the budget |");
+});
+
+test("hedge proof review and review-start refuse --council as an unknown option", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.txt", "new\n");
+
+  for (const command of ["review", "review-start"]) await expect(pr.hedge(command, "--scope", "full", "--council", "9, 9, 9: run it")).rejects.toThrow("Unknown option --council");
+});
+
+async function ungradedAtCeiling(mode: string) {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": mode });
+  pr.pullRequestState({ body: "## Problem\n\nThe greeting drops the name.\n" });
+  const first = await pr.commit("feature.txt", "new\n");
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  const second = await pr.commit("feature.txt", "fix 2\n");
+  await pr.hedge("review-start", "--scope", "fixes", "--base", first);
+  await finishRound(pr, "2");
+  await pr.commit("feature.txt", "fix 3\n");
+  return { pr, second };
 }
 
-test("in mode full, the council decides a read the arbiter escalates past the agent's three, and the user is never asked", async () => {
-  const { pr, next, refusal } = await readsPastTheBudget("full");
+for (const mode of ["auto", "full"]) test(`in mode ${mode}, a PR with no Tier line at the ceiling is told to add one, and the user is not asked`, async () => {
+  const { pr, second } = await ungradedAtCeiling(mode);
 
-  const refused = await refusal("--agent", "The last fix changed the greeting.");
-  expect(refused).toContain("the review arbiter escalates: Round 5 brings back the finding round 3 fixed. In mode full the council takes this call, never the user.");
-  expect(refused).toContain(`Ask the council skill "Run one more review read? example/product#42 at`);
-  expect(refused).toContain("--agent '<your reason>' --council '<each round's scores and its answer>'");
+  const refused = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);
+  expect(refused).toContain("The review budget of 2 reviews is spent. hedge reads no Tier line in the merge-risk callout of the PR body, so the read is not yours to decide yet. Add the callout with its Tier line, then run this command again with --agent '<your reason>'. Ask the user nothing about it.");
+  expect(refused).not.toContain("question tool");
   expect(refused).not.toContain("--override");
-  expect(await refusal("--override", '2026-11-29 "Run one more round"')).toContain("In mode full the user is not asked about review rounds, so --override counts nothing here.");
-  expect(await refusal("--council", "9, 9, 9: run it")).toContain("--council takes the council's scores and answer, beside --agent with your reason");
-
-  expect((await pr.hedge(...next, "--agent", "Only the greeting changed since round 5.", "--council", "Round 1 scored 9, 9, 10: run one more read.")).code).toBe(0);
-  expect((await pr.decide("list", "--class", "review")).output).toContain("Council: Round 1 scored 9, 9, 10: run one more read.");
+  const finalRead = await pr.hedge("review-start", "--scope", "final", "--base", second).then(() => "", (error: Error) => error.message);
+  expect(finalRead).toContain("hedge reads no Tier line in the merge-risk callout of the PR body");
+  expect(finalRead).not.toContain("question tool");
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.")).code).toBe(0);
 });
 
-test("in mode full, the council counts only on the arbiter's escalation, and an ungraded PR still refuses the user's --override", async () => {
-  const { pr, refusal } = await readsPastTheBudget("full");
+test("in mode full, a PR whose body GitHub does not return at the ceiling is told to run again, not to add a Tier line", async () => {
+  const { pr, second } = await ungradedAtCeiling("full");
+  pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)" });
 
-  pr.env.HEDGE_REVIEW_ARBITER = "exit 1";
-  const unavailable = await refusal("--agent", "The last fix changed the greeting.", "--council", "Round 1 scored 9, 9, 9: run it.");
-  expect(unavailable).toContain("the review arbiter lets no other run: it gave no verdict");
-  expect(unavailable).not.toContain("council");
-
-  pr.pullRequestState({ body: "No callout." });
-  expect(await refusal("--override", '2026-11-29 "Run one more round"')).toContain("In mode full the user is not asked about review rounds, so --override counts nothing here.");
-});
-
-test("in mode auto, the council does not count, and an escalated read past the agent's three stays refused", async () => {
-  const { refusal } = await readsPastTheBudget("auto");
-
-  const refused = await refusal("--agent", "The last fix changed the greeting.");
-  expect(refused).toContain("the review arbiter lets no other run: Round 5 brings back the finding round 3 fixed. Ask the user nothing about another read.");
-  expect(refused).not.toContain("council");
-  expect(await refusal("--agent", "The last fix changed the greeting.", "--council", "9, 9, 9: run it")).toContain("--council counts only in mode full");
+  const unread = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);
+  expect(unread).toContain("The review budget of 2 reviews is spent. hedge cannot read the PR body from GitHub, so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR.");
+  expect(unread).not.toContain("Tier line");
 });
 
 test("on end, a gap prints the agent's own decision, and the ledger takes it", async () => {
@@ -259,27 +171,6 @@ test("on ask, the gate's first judge failure tells the agent to ask the user", a
   const gate = await pr.hedge("gate");
   expect(gate.output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and ask the user; in mode supervised an agent decides nothing alone");
   expect(gate.output).not.toContain("--mark 🤖");
-});
-
-test("on end, a judge the arbiter stops tells the agent to decide the judge gap alone", async () => {
-  const pr = await checkout();
-  decideAtEnd(pr);
-  pr.pullRequestState({ body: graded("non-critical") });
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: The judge failed the owed kinds three times.'";
-  for (const answer of ["First answer.", "Second answer.", "Third answer."]) {
-    writeFileSync(join(pr.repository, "responses.md"), `${answer}\n`);
-    await pr.hedge("respond", "--round", "1", "responses.md");
-    await pr.hedge("gate").catch(() => undefined);
-  }
-
-  const gate = (await pr.hedge("gate")).output;
-  expect(gate).toContain("judge: the arbiter stops the retries: The judge failed the owed kinds three times. First record hedge proof gap --kind judge --reason <why>, then do what it prints: decide the gap yourself with its hedge decision record --mark 🤖 command, or, on an ungraded PR or a gap the user keeps owed, ask the user its question");
-  expect(gate).not.toContain("escalate to the user");
-  expect(gate).not.toContain("or ask the user");
 });
 
 test("on end, the printed decision command quotes a gap reason so the shell passes it whole", async () => {
