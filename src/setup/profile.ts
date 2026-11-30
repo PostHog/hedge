@@ -7,7 +7,6 @@ import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
 import { profileFile } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
-import { quote } from "../hub/ssh.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
 import { answered, chooseFrom, type Draft } from "./questions.ts";
@@ -33,7 +32,6 @@ export type ProfileContext = {
   current?: string;
   packs(): PackManifest[];
   answer(fields: Draft): Promise<void>;
-  sign(): Promise<void>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
 };
@@ -183,12 +181,7 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const legacyTeam = org && `${org}/${legacyProfileRepoName}-${login}`;
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const now = inUse && (await named(inUse));
-  const kept = (repo: string) => same(owner(repo), login) || (owned !== "own" && same(owner(repo), org));
-  if (inUse && now && !same(now, inUse)) {
-    const back = owned === "own" && !same(owner(inUse), login) ? `${login}/${name}` : inUse;
-    const taken = !same(back, inUse) && !same(now, back) && (await exists(back));
-    throw new Error(movedClone(dir, inUse, now, back, taken && (isPrivate(await visibility(back)) ? "private" : "public"), `${owner(now)}/${name}`, kept(now) && !(await exists(`${owner(now)}/${name}`)), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
-  }
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now));
   let found = now || undefined;
   const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login)) : [];
   for (const repo of ownFirst) if (!found && (await exists(repo)) && (!same(repo, personal) || isPrivate(await visibility(repo)))) found = repo;
@@ -202,13 +195,8 @@ const stop = (message: string): never => {
   throw new Error(message);
 };
 
-function movedClone(dir: string, was: string, now: string, back: string, backTaken: false | "private" | "public", profileName: string, nameFree: boolean, privateProfile: boolean) {
-  const url = `https://github.com/${now}.git`;
-  const toProfileName = nameFree && !same(owner(now), owner(back));
-  const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : backTaken ? `${backTaken === "public" ? `make ${back} private on GitHub, ` : ""}move ${quote(dir)} away, then run git clone https://github.com/${back}.git ${quote(dir)}` : undefined;
-  const rename = arrived ?? (toProfileName ? `rename ${now} to ${profileName} on GitHub` : `${same(owner(now), owner(back)) ? "rename" : "move"} ${now} ${same(back, was) ? "back " : ""}to ${back} on GitHub`);
-  const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
-  return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge pushes nothing to it. ${point} Then run hedge setup again.`;
+function movedClone(dir: string, was: string, now: string) {
+  return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge pushes nothing to it. Point the clone's origin at your profile repo, or move the repo on GitHub, then run hedge setup again.`;
 }
 
 async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
@@ -298,7 +286,6 @@ async function makeProfile(context: ProfileContext) {
 
   if (!found) await checkout(machine, home, dir, profileRepo);
   const target = await saveTarget(machine, dir);
-  await context.sign();
   await git(machine, dir, "config", "user.name", login);
   await git(machine, dir, "config", "user.email", `${login}@users.noreply.github.com`);
   await startFiles(dir, context, same(profileRepo, team) ? org : undefined);

@@ -30,7 +30,6 @@ export type SetupOptions = {
   apply?: (profileDir: string, skip?: string[]) => Promise<number>;
   /** Runs hedge doctor with this profile and prints its report. */
   doctor?: (profileDir: string) => Promise<number>;
-  sign?: (plan: Plan) => Promise<void>;
   /** This machine's IANA time zone, which picks a setting's time-zone default. */
   timeZone?: string;
   /** The environment the standalone check reads, and that tells a Coder workspace apart. */
@@ -139,7 +138,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
     answer: context.answer,
-    sign: async () => options.sign?.(planFor(context, machine).plan),
     async saved(dir) {
       machine.profileDir = dir;
       await remember();
