@@ -13,5 +13,14 @@ export const gradeOf = (body: string | undefined): Grade =>
 
 export const decidesAll = (env: Env, repository?: string) => decidesAlone(env, repository);
 
+export type ReviewAutonomy = Autonomy | "ungraded" | "unread";
+
+export function reviewAutonomy(env: Env, bodyAt: () => string | undefined, repository?: string): ReviewAutonomy {
+  if (!decidesAll(env, repository)) return "ask";
+  const body = bodyAt();
+  if (body === undefined) return "unread";
+  return tierOf(body) === "ungraded" ? "ungraded" : "end";
+}
+
 export const autonomyOf = (env: Env, gradeAt: () => Grade, repository?: string): Autonomy =>
   decidesAll(env, repository) && gradeAt().tier !== "ungraded" ? "end" : "ask";

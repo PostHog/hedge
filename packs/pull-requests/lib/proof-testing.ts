@@ -18,7 +18,7 @@ export function fixture(prefix: string) {
   return directory;
 }
 
-export const settings = { "pull-requests.receiptHeading": "Testing", "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
+export const settings = { "pull-requests.receiptHeading": "Testing", "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
 export const lookup = { role: "lookup", work: "Find files", provider: "claude", model: "lookup-model", effort: "medium" };
 export const models = [lookup, { role: "review", work: "Review Claude's code", provider: "codex", model: "review-model", effort: "high" }, { role: "review-codex", work: "Review Codex's code", provider: "claude", model: "review-codex-model", effort: "high" }];
 
@@ -190,7 +190,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const env: Record<string, string | undefined> = {
     ...gitEnv, GIT_ALLOW_PROTOCOL: "file", PATH: `${bin}:${process.env.PATH}`,
     CLAUDE_CODE_SESSION_ID: "session-under-test", CODEX_THREAD_ID: undefined, HEDGE_SETTINGS: JSON.stringify(settings), HEDGE_MODELS: JSON.stringify(models),
-    HEDGE_PROOF_JUDGE: `cat >/dev/null; echo '${verdict()}'`, HEDGE_PROOF_JUDGE_MODEL: "judge-under-test", HEDGE_PROOF_BLOAT_JUDGE: `cat >/dev/null; echo '{"cuttable":0,"hunks":[]}'`, HEDGE_PROOF_BLOAT_JUDGE_MODEL: "bloat-judge-under-test", T3CODE_THREAD_ID: "thread-1", HEDGE_PROOF_RETRY_DELAY_MS: "0",
+    HEDGE_PROOF_JUDGE: `cat >/dev/null; echo '${verdict()}'`, HEDGE_PROOF_JUDGE_MODEL: "judge-under-test", T3CODE_THREAD_ID: "thread-1", HEDGE_PROOF_RETRY_DELAY_MS: "0",
   };
   const git = async (...args: string[]) => {
     const result = await spawnAsync(["git", ...args], { cwd: repository, env });
@@ -212,7 +212,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const words: ThreadWord[] = [];
   const thread = "mcp:thread-1";
   const say = (text: string, answered = "Shall I run one more round?", id = `message-${words.length + 1}`) => words.push({ thread, id, text, answered, at: clock.now.toISOString(), source: "typed" });
-  const choose = (option: string, question = "Run one more review round? example/product#42: the arbiter escalates.") => words.push({ thread, id: `request-${words.length + 1}:0`, text: option, answered: question, at: clock.now.toISOString(), source: "question" });
+  const choose = (option: string, question = "Run one more review round? example/product#42: the review budget is spent.") => words.push({ thread, id: `request-${words.length + 1}:0`, text: option, answered: question, at: clock.now.toISOString(), source: "question" });
   const chooseGap = (kind: string, reason: string, option = "Accept the gap", number = 42) => choose(option, `Accept the ${kind} gap? example/product#${number}: ${reason}`);
   const threadWords = async (name: string) => {
     if (name !== "thread-1" && name !== thread) throw new Error(`No thread ${name}`);
@@ -411,7 +411,7 @@ export function verdict(changes: { proof?: Question; owed?: Question; review?: Q
   });
 }
 
-export function fakeModel(pr: Checkout, role: "REVIEWER" | "JUDGE" | "BLOAT_JUDGE", answer: string) {
+export function fakeModel(pr: Checkout, role: "REVIEWER" | "JUDGE", answer: string) {
   const prompts = join(pr.home, `${role.toLowerCase()}-prompts`);
   mkdirSync(prompts, { recursive: true });
   const reply = join(pr.home, `${role.toLowerCase()}-answer`);
