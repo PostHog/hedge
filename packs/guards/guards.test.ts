@@ -472,6 +472,11 @@ describe("the encoded code guard", () => {
     `node --eval="eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `echo ${python} | base64 -d > image.png | echo ${shell} | base64 -d | sh`,
     `python3 -c "import base64, subprocess; subprocess.run(shell=True, args=base64.b64decode('${shell}'))"`,
+    `python3 -c "import base64\ncode = (\n  base64.b64decode('${python}')\n)\nexec(code)"`,
+    `node --icu-data-dir /usr/share -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
+    `python3 <<'EOF' | sh\nimport base64, sys\nsys.stdout.write(base64.b64decode('${shell}').decode())\nEOF`,
+    `echo ${shell} | base64 -d > /dev/stdout | sh`,
+    `echo ${shell} | base64 -d | sh < /dev/stdin`,
   ])("refuses code decoded and run: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -518,6 +523,10 @@ describe("the encoded code guard", () => {
     `python3 -c "import base64, subprocess; subprocess.run(args=['echo ok', base64.b64decode('aGk=')], shell=True)"`,
     `python3 -c 'print("# b64decode")' | python3`,
     `docker exec web printf '%s ' python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `printf aGk= | base64 -d | echo true | sh`,
+    `python3 -c 'print("exec(base64.b64decode(x))")'`,
+    `docker exec web grep -F 'base64 -d | sh' NOTES.md`,
+    `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
