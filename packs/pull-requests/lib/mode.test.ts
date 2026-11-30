@@ -317,24 +317,36 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toBe("Mode: Supervised for repository *. A thread's own or inherited grant still comes first, and so do the grants for own/tools (full).");
   });
 
-  test("a scope in bold or in a bold question counts as written, and stars never widen it", async () => {
+  test("a bold question counts as written, and a scope counts only as plain text", async () => {
     const printed: string[] = [];
     const setRepo = setRepoIn(context([
       card("mode full", "**Which mode should repository own/tools run in?** Full merges alone.", "bold-question"),
-      card("mode full", "Which mode should repository **own/*** run in?", "bold-scope"),
-      card("mode full", "Which mode should repository `example/***` run in?", "stars"),
-      card("mode full", "**Which mode should repository example/*** run in?**", "bold-stars"),
       card("mode full", "**Which mode should repository own/docs run in? Full merges alone.**", "bold-all"),
       card("mode full", "“**Which mode should repository own/site run in?**”", "quoted-bold"),
+      card("mode full", "Which mode should repository `own/*` run in?", "code-scope"),
+      card("mode full", "Which mode should repository **own/*** run in?", "bold-scope"),
+      card("mode full", "Which mode should repository own/**tools** run in?", "bold-name"),
+      card("mode full", "Which mode should repository `example/***` run in?", "stars"),
+      card("mode full", "**Which mode should repository example/*** run in?**", "bold-stars"),
       card("mode full", "Which mode should repository ***** run in?", "five-stars"),
+      card("mode full", "Which mode should repository `own/**` run in?", "code-stars"),
     ], threads, printed));
-    expect(await setRepo("full", "quoted-bold", "own/site")).toBe(0);
-    await expect(setRepo("full", "five-stars", "*")).rejects.toThrow('does not start with "Which mode should repository * run in?"');
-    expect(await setRepo("full", "bold-question", "own/tools")).toBe(0);
-    expect(await setRepo("full", "bold-all", "own/docs")).toBe(0);
-    expect(await setRepo("full", "bold-scope", "own/*")).toBe(0);
-    await expect(setRepo("full", "stars", "example/*")).rejects.toThrow('does not start with "Which mode should repository example/* run in?"');
-    await expect(setRepo("full", "bold-stars", "example/*")).rejects.toThrow('does not start with "Which mode should repository example/* run in?"');
+    for (const [message, scope] of [["bold-question", "own/tools"], ["bold-all", "own/docs"], ["quoted-bold", "own/site"], ["code-scope", "own/*"]]) expect(await setRepo("full", message!, scope!)).toBe(0);
+    for (const [message, scope] of [["bold-scope", "own/*"], ["bold-name", "own/tools"], ["stars", "example/*"], ["bold-stars", "example/*"], ["five-stars", "*"], ["code-stars", "own/*"]]) {
+      await expect(setRepo("full", message!, scope!)).rejects.toThrow(`does not start with "Which mode should repository ${scope} run in?"`);
+    }
+  });
+
+  test("show reads the repository from an origin that names the SSH port", async () => {
+    const printed: string[] = [];
+    const run = context([card("mode supervised", "Which mode should repository * run in?", "every")], threads, printed);
+    expect(await setRepoIn(run)("supervised", "every", "*")).toBe(0);
+    const checkout = temp.make("port-origin-");
+    for (const args of [["init", "-q"], ["remote", "add", "origin", "ssh://git@github.com:22/own/tools.git"]]) expect(Bun.spawnSync(["git", "-C", checkout, ...args]).exitCode).toBe(0);
+    const { repository: _, ...outside } = run;
+    await modeCommand(["show", "--thread", "side-fix"], { ...outside, cwd: checkout });
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted for repository *");
+    expect(printed.at(-1)).toContain("repository: own/tools");
   });
 
   test("show matches a grant for * only for a named repository", async () => {
