@@ -2,13 +2,13 @@ import { describe, expect } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
-import { bunUrl, expectJobs, ghUrl, launchd, previewBox, releases, serveRelease, standInBun, toolsStop } from "./testing/get-sh-mac.ts";
+import { bunUrl, expectJobs, ghUrl, launchd, previewBox, releases, serveRelease, standInBun, toolsRefused, toolsStop } from "./testing/get-sh-mac.ts";
 
 const { sandbox, getSh } = getShHarness();
 const preview = { env: { HEDGE_MAC_PREVIEW: "1" } };
 
 describe("get.sh tools step on macOS, behind the preview switch", () => {
-  const downloads = (calls: string) => [...calls.matchAll(/^curl .*? (https:\/\/\S+[.]zip) /gm)].map((match) => match[1]);
+  const downloads = (calls: string) => [...calls.matchAll(/^curl .*?(https:\/\/\S+[.]zip)(?: |$)/gm)].map((match) => match[1]);
 
   for (const [chip, why, release] of [["apple", "on Apple silicon", releases.arm64], ["intel", "on an Intel Mac", releases.x86_64], ["rosetta", "in a Rosetta shell on Apple silicon, where uname -m says x86_64", releases.arm64]] as const) {
     onLinuxHost(`with the preview switch at 1 ${why}, installs the ${release.gh} gh and the ${release.bun} Bun from their pinned releases, with no Homebrew and no sudo`, () => {
@@ -22,12 +22,15 @@ describe("get.sh tools step on macOS, behind the preview switch", () => {
     });
   }
 
-  for (const [tools, why] of [["missing", "without the Command Line Tools"], ["without git", "when xcode-select names a developer folder without git"]] as const) {
+  for (const [tools, why, stop] of [
+    ["missing", "without the Command Line Tools", toolsStop],
+    ["without git", "when xcode-select names a developer folder without git and macOS refuses to install the tools again", toolsRefused],
+  ] as const) {
     onLinuxHost(`with the preview switch at 1 ${why}, asks macOS to install them, stops with what to do, and never runs Apple's git shim`, () => {
       const box = previewBox(sandbox, { tools, gh: false, bun: false });
       const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
       expect(result.code).toBe(1);
-      expect(result.output).toBe(toolsStop);
+      expect(result.output).toBe(stop);
       expect(result.calls).toContain("xcode-select --install\n");
       expect(result.calls).not.toMatch(/^(git|curl|bun|sleep) /m);
       expect(existsSync(join(box.home, ".local/bin"))).toBe(false);
@@ -41,6 +44,24 @@ describe("get.sh tools step on macOS, behind the preview switch", () => {
     expect(downloads(result.calls)).toEqual([bunUrl(releases.arm64.bun)]);
     expect(existsSync(join(box.home, ".local/bin/gh"))).toBe(false);
   });
+
+  for (const [what, place] of [
+    ["a folder", (path: string) => mkdirSync(path, { recursive: true })],
+    ["a file that does not run", (path: string) => writeFileSync(path, "my own wrapper\n")],
+  ] as const) {
+    onLinuxHost(`with the preview switch at 1 and ${what} at ~/.local/bin/gh, stops before any download and leaves it as it was`, () => {
+      const box = previewBox(sandbox, { gh: false, bun: false });
+      const gh = join(box.home, ".local/bin/gh");
+      mkdirSync(join(box.home, ".local/bin"), { recursive: true });
+      place(gh);
+      const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
+      expect(result.code).toBe(1);
+      expect(result.output).toEndWith("Hedge: the file at ~/.local/bin/gh is in the way: it is not a gh that runs. Move it aside, then run the same command again.\n");
+      expect(result.calls).not.toMatch(/^curl /m);
+      if (what === "a folder") expect(readdirSync(gh)).toEqual([]);
+      else expect(readFileSync(gh, "utf8")).toBe("my own wrapper\n");
+    });
+  }
 
   onLinuxHost("with the preview switch at 1, stops on a gh download that does not match the pinned checksum, and installs no gh", () => {
     const box = previewBox(sandbox, { gh: false });

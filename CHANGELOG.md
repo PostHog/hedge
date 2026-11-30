@@ -13,7 +13,9 @@
 - Behind the switch, `get.sh` checks Apple's Command Line Tools through
   `xcode-select -p` and the `git` in that folder. When they are missing, it
   asks macOS to install them and stops: finish the window, then run the same
-  command again. It installs `gh` 2.106.0 into `~/.local/bin` from the pinned
+  command again. When macOS refuses, it shows why and says to repair the tools
+  or choose another folder. It stops when `~/.local/bin/gh` is in the way. It
+  installs `gh` 2.106.0 into `~/.local/bin` from the pinned
   release zip when `gh` is missing, with no Homebrew and no `sudo`. It picks
   the `gh` and Bun builds for the chip, also in a Rosetta shell on Apple
   silicon. With `SHELL` empty, the `PATH` line goes into `~/.zprofile`. Without the switch a Mac gets the stop it got before,

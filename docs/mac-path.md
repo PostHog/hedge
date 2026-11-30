@@ -53,7 +53,10 @@ the tools step:
    `/usr/bin/git` to check, because before the tools are installed that
    file only opens Apple's install window. When the tools are missing, it
    runs `xcode-select --install` and stops. The person finishes the window
-   and runs the same command again.
+   and runs the same command again. When macOS refuses the install, as it
+   does when the tools are there but their `git` does not run, `get.sh`
+   shows macOS's message and says to repair the tools or to choose another
+   folder with `xcode-select --switch`.
 2. It picks the builds for the chip. On Apple silicon in a Rosetta shell,
    `uname -m` says `x86_64` and `sysctl -n sysctl.proc_translated` says `1`,
    so it takes the `arm64` builds.
@@ -77,7 +80,7 @@ file. Then it runs no setup. With `--profile <dir>` as well, it previews
 the apply.
 
 **Code.** `get.sh`: `retire_mac_jobs` and the `uname -s` check after it,
-`machine`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
+`chip`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
 
 **Tests.** `src/get-macos.test.ts`, in `get.sh on macOS` and
 `get.sh on Linux with the Mac preview switch`, and
