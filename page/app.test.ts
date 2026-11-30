@@ -138,7 +138,7 @@ describe("the start route in a browser", () => {
     expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));
   });
 
-  test("the by-hand box leads on to step 3 without a copy", () => {
+  test("step 2 leads on to step 3 without a copy", () => {
     const window = route("#prompt");
     press(window, "prompt", "Watch how Hedge works");
     expect([window.location.hash, states(window)]).toEqual(["#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
@@ -160,10 +160,11 @@ describe("the start route in a browser", () => {
     let finish = () => {};
     window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
     press(window, "prompt", "Copy prompt");
-    press(window, "download", "Back to this step");
+    (window.document.querySelector("#download .step-back") as unknown as HTMLElement).click();
     finish();
     await settled(window);
-    expect([window.location.hash, states(window)]).toEqual(["#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+    const copy = [...window.document.querySelectorAll("#prompt button")].find((item) => item.textContent === "Copied");
+    expect([copy !== undefined, window.location.hash, states(window)]).toEqual([true, "#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
   });
 
   test("a step opens directly from its address, with the steps before it shrunk", () => {
