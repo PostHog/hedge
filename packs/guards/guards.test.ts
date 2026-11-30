@@ -480,6 +480,8 @@ describe("the encoded code guard", () => {
     `python manage.py shell --com="import base64; exec(base64.b64decode('${python}'))"`,
     `python3 < /dev/null - <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `docker exec git python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python manage.py shell --command "" <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `echo ${shell} | base64 -d | docker exec -i web sh -s "$(date)"`,
     `uv run python -c "$(echo ${python} | base64 -d)"`,
     `python -m django shell -c "import base64; exec(base64.b64decode('${python}'))"`,
     `python3 -mdjango shell --command="import base64; exec(base64.b64decode('${python}'))"`,
@@ -542,6 +544,7 @@ describe("the encoded code guard", () => {
     `echo ${python} | base64 -d | docker exec -i worker python3 count.py`,
     `python3 -c "import base64, platform; print(platform.system(), base64.b64decode('${python}'))"`,
     `python3 -c "import codecs, subprocess; print(codecs.encode('x', 'rot13')); subprocess.run(['ls'])"`,
+    `python3 -c "from codecs import encode; import subprocess; print(encode('x', 'rot13')); subprocess.run(['ls'])"`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();

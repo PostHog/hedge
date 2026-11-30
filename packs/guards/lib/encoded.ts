@@ -12,7 +12,7 @@ const decodeCall = new RegExp([
   String.raw`\bdecode(?:bytes|string)\b`,
   String.raw`\ba2b_(?:base64|hex|uu|qp)\b`,
   String.raw`\b(?:unhexlify|fromhex)\b`,
-  String.raw`\bcodecs\s*\.\s*(?:decode|getdecoder|lookup|iterdecode)\b|\bfrom\s+codecs\s+import\b`,
+  String.raw`\bcodecs\s*\.\s*(?:decode|getdecoder|lookup|iterdecode)\b|\bfrom\s+codecs\s+import\s+[^\n;]*(?:decode|getdecoder|lookup|\*)`,
   String.raw`\bdecode\(\s*['"](?:base64|hex|rot13|rot_13|zlib|bz2)`,
   String.raw`\bdecompress\b`,
 ].join("|"));
@@ -49,7 +49,7 @@ function djangoShellCommand(args: string[], from: number): Inline[] {
     if (command) return [{ index, text: value.join("=") }];
     const attached = arg.match(/^-c(.+)$/s);
     return attached ? [{ index, text: attached[1] }] : [];
-  }).slice(-1);
+  }).slice(-1).filter(({ text }) => text.trim() !== "");
 }
 
 function interpreterArgs({ args }: Command): InterpreterArgs {
@@ -138,8 +138,7 @@ function dispatchedReadsStdin(command: Command): boolean {
   const program = dispatchedProgram(command);
   if (program === undefined) return false;
   try {
-    const inner = pipelinesIn(program)[0]?.[0];
-    return inner !== undefined && !inner.stdin && !stdinFromFile(inner) && readsProgramFromStdin(inner);
+    return pipelinesIn(program).some(([inner]) => inner !== undefined && !inner.stdin && !stdinFromFile(inner) && readsProgramFromStdin(inner));
   } catch {
     return false;
   }
