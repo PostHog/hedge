@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
-import { earlierJobs, launchd, previewBox } from "./testing/get-sh-mac.ts";
+import { earlierJobs, expectJobs, launchd, previewBox } from "./testing/get-sh-mac.ts";
 
 const { sandbox, getSh } = getShHarness();
 
@@ -57,9 +57,9 @@ describe("get.sh on macOS", () => {
       ].join("\n"),
     );
     expect(result.calls).not.toMatch(/^(curl|xcode-select|brew|open|bun|git) /m);
-    expect(readdirSync(jobs.agents).sort()).toEqual(["com.apple.other.plist", "dev.fleet.nightly.plist", "dev.hedge.update.plist"]);
+    expect(readdirSync(jobs.agents).sort()).toEqual(["com.apple.other.plist", "com.fleet.mcphub.plist", "dev.fleet.nightly.plist", "dev.hedge.update.plist"]);
     expect(existsSync(join(box.home, ".local/state"))).toBe(false);
-    expect(jobs.login()).toEqual(["com.apple.other", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] }, ["com.apple.other", "dev.hedge.update"]);
   });
 
   onLinuxHost("with --dry-run, names each launchd job of an earlier Fleet it would stop and turn off, and leaves every job as it was", () => {
@@ -74,7 +74,7 @@ describe("get.sh on macOS", () => {
         "",
       ].join("\n"),
     );
-    expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
   });
 
   for (const [why, args, stub] of [
@@ -97,7 +97,7 @@ describe("get.sh on macOS", () => {
       expect(result.code).toBe(1);
       expect(result.output).not.toContain("launchd job");
       if (why.includes("after --")) expect(result.output).toContain("Hedge: on a Mac, get.sh takes only --dry-run after --, not --force.");
-      expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
+      expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
     });
   }
 
@@ -116,7 +116,7 @@ describe("get.sh on macOS", () => {
         "",
       ].join("\n"),
     );
-    expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
   });
 
   onLinuxHost("does not take a job as turned off when launchctl print-disabled lists it but fails", () => {
@@ -147,7 +147,7 @@ describe("get.sh on macOS", () => {
     expect(result.code).toBe(1);
     expect(result.output).toBe(stop);
     expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
-    expect(jobs.login()).toEqual(["dev.hedge.update", "dev.hedge.worktree-prune"]);
+    expectJobs(jobs, { loaded: ["dev.hedge.update", "dev.hedge.worktree-prune"], off: [] }, ["dev.hedge.update", "dev.hedge.worktree-prune"]);
   });
 
   onLinuxHost("with the preview switch at 1, when a job of an earlier Fleet does not stop, says to run the same command again, not get.sh, which stops without the switch", () => {
@@ -177,7 +177,7 @@ describe("get.sh on macOS", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.");
     expect(result.output).not.toContain("dev.hedge.update");
-    expect(jobs.login()).toEqual(["com.apple.other", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] }, ["com.apple.other", "dev.hedge.update"]);
   });
 });
 

@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
-import { bunUrl, ghUrl, launchd, previewBox, releases, serveRelease, standInBun, toolsStop } from "./testing/get-sh-mac.ts";
+import { bunUrl, expectJobs, ghUrl, launchd, previewBox, releases, serveRelease, standInBun, toolsStop } from "./testing/get-sh-mac.ts";
 
 const { sandbox, getSh } = getShHarness();
 const preview = { env: { HEDGE_MAC_PREVIEW: "1" } };
@@ -86,7 +86,7 @@ describe("get.sh tools step on macOS, behind the preview switch", () => {
     expect(result.code).toBe(0);
     expect(result.output).not.toContain("launchd job");
     expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
-    expect(jobs.login()).toEqual(["dev.hedge.update", "dev.hedge.worktree-prune"]);
+    expectJobs(jobs, { loaded: ["dev.hedge.update", "dev.hedge.worktree-prune"], off: [] }, ["dev.hedge.update", "dev.hedge.worktree-prune"]);
     expect(readdirSync(join(box.home, ".local/bin")).sort()).toEqual(["gh", "hedge"]);
   });
 });
