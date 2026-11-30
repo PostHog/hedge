@@ -375,6 +375,7 @@
   "workflow mail-watch on",
   "workflow maps on",
   "workflow mcp-gateway on",
+  "workflow mention-pager waits for setting slack.pagerTimeZone",
   "workflow merge-gate on",
   "workflow nightly-updates on",
   "workflow own-account-balancing on",
