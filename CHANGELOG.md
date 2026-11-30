@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A team's pack comes from `--source`, not from your GitHub orgs
+
+- `hedge setup --source <name>=<owner/repo>@<ref>` adds a team's pack
+  source. Setup fetches it after the GitHub sign-in, ticks its packs, and
+  saves the source in your profile. A team puts this flag in its own start
+  prompt.
+- Setup no longer asks GitHub which orgs you are in, and the engine names no
+  team's repository.
+- A profile that already lists a team source keeps it, and setup keeps
+  fetching it.
+
 ### The thread you write in conducts a map
 
 - The pinned `build` skill conducts a map itself, in the thread you wrote

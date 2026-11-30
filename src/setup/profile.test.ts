@@ -22,7 +22,7 @@ function teamSource(): (ref: SourceRef) => Promise<FetchedSource> {
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource());
+const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, [...args, "--source", "posthog=acme-corp/team-pack@main"], replies, fakeMachine(home, {}, options), teamSource());
 
 describe("hedge setup profile", () => {
   test("asks once, creates the private profile repo, and pushes the answers, the shim, about me, and the guide", async () => {

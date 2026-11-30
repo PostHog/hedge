@@ -14,7 +14,7 @@ import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileStep, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
-import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
+import { chatgptSignIn, claudeSignIn, githubSignIn } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
 
@@ -68,9 +68,12 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   try {
     flags = parseSetupFlags(args);
     const saved = progress.draft;
+    const added = newSources(flags, saved);
+    if (added.length) catalog.teamsKnown = false;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
     const reopened = [
+      ...(added.length ? ["github", ...answersChanged] : []),
       ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
       ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
     ];
@@ -100,18 +103,18 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
-    for (const ref of await memberSources(box)) {
+    for (const ref of newSources(flags, progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) {
-        terminal.print(`  · You are in the ${ref.repo.split("/")[0]} org, but its pack could not be fetched (${fetched.error}). Setup goes on without it.`);
+        terminal.print(`  · The ${ref.name} source from ${ref.repo} could not be fetched (${fetched.error}). Setup goes on without it.`);
         continue;
       }
       catalog.add(fetched);
       const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
-      terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
+      terminal.print(`  ✓ The ${ref.name} source brings the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack, so it is ticked`);
     }
     catalog.teamsKnown = true;
     if (!machine.profileDir) await startFromExisting();
@@ -315,6 +318,10 @@ function withoutInferred({ inferred, ...draft }: Draft): Pick<SetupProgress, "dr
 
 function profileDraft(profile: Profile): Draft {
   return { packs: profile.packs, plan: profile.plan, settings: profile.settings, workflows: profile.workflows, sources: profile.sources };
+}
+
+function newSources(flags: SetupFlags, draft: Draft) {
+  return flags.sources.filter((ref) => !(draft.sources ?? []).some((listed) => listed.name === ref.name));
 }
 
 function teamRefs(draft: Draft) {

@@ -56,7 +56,6 @@ api() {
     user/emails) printf '[{"email":"%s","primary":true,"verified":true,"visibility":"public"}]\n' "$email" ;;
     user/keys) keys authentication "$jq" ;;
     user/ssh_signing_keys) keys signing "$jq" ;;
-    user/memberships/orgs/*) refuse "HTTP 404: Not Found (https://api.github.com/$path)" ;;
     repos/PostHog/hedge/contents/*) contents "$path" ;;
     *) refuse "hedge-proof sandbox gh: api $path is not part of the proof" ;;
   esac
