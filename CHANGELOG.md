@@ -10,7 +10,9 @@
   them. `hedge devbox add`, `hedge devbox remove`, and `hedge devbox` are the
   same commands and keep working.
 - Hedge's advice to run an add or a removal again names `hedge machine`.
-- A pack command named `machine` is reserved by the engine.
+- A pack command named `machine` is reserved by the engine. A profile with
+  such a pack no longer resolves, not even for `hedge packs --remove`:
+  rename the command, or take the pack out of `hedge.json` by hand.
 
 ### An add redoes every step on the machine
 

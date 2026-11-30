@@ -25,6 +25,7 @@ https://github.com/user-attachments/assets/153cb394-af22-4096-8344-2c5487af3cfe
 You need a Coder deployment where you can create workspaces. The setup agent
 creates your boxes with the Coder CLI and reaches them over SSH. Once the hub
 runs, `hedge machine add` adds a plain Linux machine over SSH as a node.
+That machine also needs an SSH host for the hub; `SETUP.md` step 9 says how.
 
 1. **Download [T3 Code](https://t3.codes)** on your Mac, and open it. Its
    Welcome page sets up one agent, Claude Code or Codex, and signs you in.

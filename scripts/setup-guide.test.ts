@@ -8,7 +8,7 @@ import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
-import { neededTools } from "../src/setup/preflight.ts";
+import { hubForward } from "../src/hub/ssh.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
 import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
@@ -397,18 +397,20 @@ describe("the agent setup guide", () => {
   async function boxAddress(box: (home: string) => ReturnType<typeof fakeMachine>) {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
-    const command = codeIn(step(10)).map((line) => line.match(/^ssh coder\.<name> '[^']*; hedge (machine address)'\n$/)?.[1]).find(Boolean);
+    const [destination, command] = codeIn(step(10)).map((line) => line.match(/^ssh ([^']+?) '[^']*; hedge (machine address)'\n$/)?.slice(1)).find(Boolean) ?? [];
     const io = scripted([]);
     const code = await main(command!.split(" "), { home, engineRoot: root, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box(home).machine } });
-    return { code, output: io.output() };
+    return { destination, code, output: io.output() };
   }
 
   test("pairs a box that T3 Code does not list through the address its live T3 server gives, also when t3 connect status prints none, and never through the loopback pairing URL", async () => {
     const code = codeIn(step(10));
-    const address = code.indexOf(`ssh coder.<name> 'export PATH="${guidePath}"; hedge machine address'\n`);
-    const token = code.indexOf(`ssh coder.<name> 'export PATH="${guidePath}"; t3 pair --ttl 10m --label t3-app'\n`);
+    const address = code.indexOf(`ssh <ssh host> 'export PATH="${guidePath}"; hedge machine address'\n`);
+    const token = code.indexOf(`ssh <ssh host> 'export PATH="${guidePath}"; t3 pair --ttl 10m --label t3-app'\n`);
     expect([address >= 0, address < token]).toEqual([true, true]);
-    expect(await boxAddress((home) => fakeMachine(home, {}, { connectHere: true }))).toEqual({ code: 0, output: "https://here.relay.example" });
+    expect(await boxAddress((home) => fakeMachine(home, {}, { connectHere: true }))).toEqual({ destination: "<ssh host>", code: 0, output: "https://here.relay.example" });
+    expect(words(step(10))).toContain("`<ssh host>` is the box's SSH host on the Mac: `coder.<name>` for a Coder workspace. For a plain Linux machine, give the Mac the same SSH host as the hub has for it in step 9.");
+    expect(words(step(10))).toContain("On an engine from before `hedge machine`, run `hedge devbox address` instead.");
     expect(words(step(10))).toContain("Give the person the address and the token after `Token:`.");
     expect(words(step(10))).toContain("Never give the `Pairing URL` it prints");
   });
@@ -559,23 +561,44 @@ describe("the agent setup guide", () => {
     expect(savedAnswers(home).settings["orchestration.tracker"]).toBe("nora/maps");
   });
 
-  test("the guide's cleanup runs hedge machine remove, and a host it takes out of the profile leaves the hub's list of machines", () => {
-    expect(codeIn(hubStep())).toContain(onHubLine("hedge machine remove coder.<old name>") + "\n");
-    expect(words(hubStep())).toContain("It takes the old host out of their profile");
+  async function hubHome() {
     const home = temp.make("home-");
-    const profile = profilePath(home);
-    mkdirSync(profile, { recursive: true });
-    const save = (devboxes: string[]) => writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "coder.hub", devboxes }));
-    save(["coder.hub", "coder.old-node", "coder.node"]);
-    expect(devboxesOf({ HEDGE_PROFILE_DIR: profile }, home)).toContain("coder.old-node");
-    save(["coder.hub", "coder.node"]);
-    expect(devboxesOf({ HEDGE_PROFILE_DIR: profile }, home)).toEqual(["coder.hub", "coder.node"]);
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+    const io = scripted([]);
+    const hedge = (args: string[], box = fakeMachine(home, { "box:coder": 1 })) => main(args, { home, engineRoot: root, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box.machine } });
+    return { home, io, hedge };
+  }
+  const onHub = (text: string, pattern: string) => codeIn(text).map((line) => line.match(new RegExp(`^ssh (?:-t )?coder\\.<hub> '[^']*; (hedge machine ${pattern})'\\n$`))?.[1]).find(Boolean);
+
+  test("the guide's cleanup command, run on the hub, takes the old node out of the profile, so it leaves the hub's list of machines", async () => {
+    const remove = onHub(hubStep(), "remove [^']+");
+    expect(remove).toBe("hedge machine remove coder.<old name>");
+    expect(words(hubStep())).toContain("`hedge devbox add`, `hedge devbox remove`, and `hedge devbox address` are the same commands, and the only names on an engine from before `hedge machine`.");
+    const { home, hedge } = await hubHome();
+    expect(await hedge(["machine", "add", "coder.old-node"])).toBe(0);
+    const profile = { HEDGE_PROFILE_DIR: profilePath(home) };
+    expect(devboxesOf(profile, home)).toContain("coder.old-node");
+    expect(await hedge(remove!.replace("<old name>", "old-node").split(" ").slice(1))).toBe(0);
+    expect(devboxesOf(profile, home)).not.toContain("coder.old-node");
   });
 
-  test("the guide adds a plain Linux machine with hedge machine add on the hub, and names each tool the preflight checks", () => {
-    expect(codeIn(hubStep())).toContain(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
-    expect(words(hubStep())).toContain("It does not sign the machine in to Coder, because its host does not start with `coder.`.");
-    for (const tool of neededTools) expect(words(hubStep())).toContain(`\`${tool}\``);
+  test("the guide's plain Linux add, run on the hub, refuses a machine without the tools the guide names, and adds it once they are there", async () => {
+    const add = onHub(hubStep(), "add <ssh host>");
+    expect(add).toBe("hedge machine add <ssh host>");
+    expect(words(hubStep())).toContain("Its `~/.local/share/hedge/profile` holds no other Hedge profile. The check does not look for a profile in another folder.");
+    const named = [...(words(hubStep()).match(/It has ([^.]+)\./)?.[1] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+    const { home, io, hedge } = await hubHome();
+    const args = add!.replace("<ssh host>", "node-2").split(" ").slice(1);
+    expect(await hedge(args, fakeMachine(home, { "box:coder": 1 }, { target: { missing: named } }))).toBe(1);
+    const refused = io.output().match(/node-2 has no ([^.]+), which Hedge needs/)?.[1] ?? "";
+    expect(refused.split(/, or |, | or /).toSorted()).toEqual(named.toSorted());
+    expect(await hedge(args)).toBe(0);
+    expect(io.output()).toContain("node-2 is your devbox now.");
+  });
+
+  test("the guide says a plain Linux machine reaches the hub under the hub's name in the profile, as the node's forward does", () => {
+    expect(hubForward("coder.<hub>", []).command.at(-1)).toBe("coder.<hub>");
+    expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`.");
   });
 
   test("fetches only files that are in the repo", () => {

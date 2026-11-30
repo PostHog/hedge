@@ -749,7 +749,8 @@ creates no node ends at step 8 (see step 1).
    ```
 
 3. **Each node.** Run `hedge machine add` on the hub, for each node, one after
-   the other. `hedge devbox add` is the same command, and the only name on an
+   the other. `hedge devbox add`, `hedge devbox remove`, and
+   `hedge devbox address` are the same commands, and the only names on an
    engine from before `hedge machine`. It installs Hedge on the node, signs it in to Coder, GitHub,
    Claude, and ChatGPT, applies their profile, turns on T3 Connect there, and
    links T3 Code on the hub and the node. Its Claude sign-in draws its own
@@ -827,11 +828,21 @@ check fails, it stops, changes nothing, and says what to fix:
 - It runs systemd, and systemd's user manager for that user answers over
   SSH. When lingering is off, it says to run
   `sudo loginctl enable-linger <user>` on the machine.
-- It applies no other Hedge profile.
+- Its `~/.local/share/hedge/profile` holds no other Hedge profile. The
+  check does not look for a profile in another folder.
 
 It does not sign the machine in to Coder, because its host does not start
 with `coder.`. The other steps are the same as for a Coder node. When a
-step stops, run the same command again: it picks up where it stopped.
+step stops, run the same command again: it starts again from the start.
+
+Hedge on the machine reaches the hub over SSH under the hub's host in the
+profile, `coder.<hub>`. It uses that host for the hub's served ports, such
+as the MCP gateway and the proxy, for credentials the hub serves, and for
+commands that run on the hub. The add does not set that host up on a plain
+machine. Give the machine an SSH host named `coder.<hub>` in its own
+`~/.ssh/config` that reaches the hub in batch mode, for example with
+`coder login` and `coder config-ssh` there. Without it, those parts fail on
+the machine.
 `hedge machine remove <ssh host>` takes the machine out again.
 
 **Clean up what you replace.** When a new hub or node replaces an old
@@ -863,8 +874,13 @@ through its T3 Connect address, as `hedge machine add` links the boxes. Print
 the address on that box:
 
 ```sh
-ssh coder.<name> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine address'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine address'
 ```
+
+`<ssh host>` is the box's SSH host on the Mac: `coder.<name>` for a Coder
+workspace. For a plain Linux machine, give the Mac the same SSH host as the
+hub has for it in step 9. On an engine from before `hedge machine`, run
+`hedge devbox address` instead.
 
 It asks the T3 Code server that runs on that box, so it finds the address
 also when `t3 connect status` does not print it. When it says that T3
@@ -875,7 +891,7 @@ not report its address yet, and pair it later. Make a pairing token
 only once you have the address:
 
 ```sh
-ssh coder.<name> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; t3 pair --ttl 10m --label t3-app'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; t3 pair --ttl 10m --label t3-app'
 ```
 
 Give the person the address and the token after `Token:`. Never give the
