@@ -47,3 +47,11 @@ test("an analyst that fails returns what it wrote to its error output", async ()
   const spawn = boundedSpawn(() => () => {});
   expect(await spawn(["/bin/sh", "-c", "echo overloaded >&2; exit 3"], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, stdin: "", timeoutMs: 1000 })).toEqual({ code: 3, stdout: "", stderr: "overloaded\n", timedOut: false });
 });
+
+test("an analyst that floods its error output keeps only the end of it", async () => {
+  const dir = temp.make("hedge-dream-spawn-");
+  const spawn = boundedSpawn(() => () => {});
+  const { stderr = "" } = await spawn(["/bin/sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x >&2; echo last words >&2; exit 1"], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, stdin: "", timeoutMs: 1000 });
+  expect(stderr).toEndWith("xlast words\n");
+  expect(stderr.length).toBeLessThanOrEqual(65_536);
+});

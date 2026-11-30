@@ -331,6 +331,11 @@ test("a Claude error result that exits 0 is a bad answer with its message", asyn
   expect([reason, detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
 });
 
+test("a Claude error envelope that exits 0 with an empty result keeps its stderr", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" });
+  expect([reason, detail]).toEqual(["bad answer", "Error: not signed in"]);
+});
+
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {
   const off = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
     "in_app_browser", "computer_use", "image_generation", "view_image", "code_mode_host", "hooks", "shell_snapshot", "skill_mcp_dependency_install", "tool_suggest",

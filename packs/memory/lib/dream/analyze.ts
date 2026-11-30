@@ -121,19 +121,19 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
-function resultOf(stdout: string) {
+function errorOf(stdout: string) {
   try {
     const parsed = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
-    return parsed.is_error === true && typeof parsed.result === "string" ? parsed.result.trim() : "";
+    return parsed.is_error === true ? { result: typeof parsed.result === "string" ? parsed.result.trim() : "" } : undefined;
   } catch {
-    return "";
+    return undefined;
   }
 }
 
-const tailOf = (text: string) => redactCredentials(text).trim().slice(-errorTail).trim();
+const detailOf = (answer: Answer) => redactCredentials(errorOf(answer.stdout)?.result || answer.stderr || "").trim().slice(-errorTail).trim();
 
 function checked(answer: Answer) {
-  const detail = tailOf(resultOf(answer.stdout) || answer.stderr || "");
+  const detail = detailOf(answer);
   if (answer.timedOut) throw new AnalystFailure("timed out", detail);
   if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
 }
@@ -157,8 +157,7 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
       checked(answer);
-      const reported = resultOf(answer.stdout);
-      if (reported) throw new AnalystFailure("bad answer", tailOf(reported));
+      if (errorOf(answer.stdout)) throw new AnalystFailure("bad answer", detailOf(answer));
       return answerIn(() => {
         const parsed = JSON.parse(answer.stdout) as { is_error?: boolean; structured_output?: T };
         return parsed.is_error ? undefined : parsed.structured_output;
