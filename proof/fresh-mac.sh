@@ -206,6 +206,9 @@ check_marker() {
     pass "launchd job $when" "$run_said, and it wrote its marker ~/${marker#"$home"/}"
   else
     fail "launchd job $when" "$run_said"
+    note "launchd's last status of $label:"
+    printf '%s\n' "${run_status:-}" | grep -E '^[[:space:]]*(state|runs|pid|last exit code|last terminating signal) = ' | sed 's/^[[:space:]]*/     /' || true
+    note "its log ~/${marker#"$home"/}: $([ -e "$marker" ] && wc -c <"$marker" | tr -d ' ' || echo absent) bytes"
   fi
   [ ! -s "$marker" ] || { note "what the job wrote under launchd, with the runner's own home folder:"; tail -n 5 "$marker" | sed 's/^/     /'; }
   launcher="$home/.local/state/hedge/jobs/${label#dev.hedge.}.sh"
