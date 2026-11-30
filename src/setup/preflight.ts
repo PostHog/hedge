@@ -22,12 +22,14 @@ export const preflightScript = [
 ].join(" ");
 
 export const lingerScript = [
-  `sudo -n loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || { echo linger=refused; exit 0; };`,
-  `for i in 1 2 3 4 5 6 7 8 9 10; do ${userBus} systemctl --user show-environment >/dev/null 2>&1 && { echo manager=yes; exit 0; }; sleep 1; done;`,
+  `out=$(sudo -n loginctl enable-linger "$(id -un)" 2>&1) || { case "$out" in *password*) echo linger=refused ;; *) printf '%s\\n' "$out" | while IFS= read -r line; do printf 'failed=%s\\n' "$line"; break; done ;; esac; exit 0; };`,
+  `probe=; command -v timeout >/dev/null 2>&1 && probe="timeout 5";`,
+  `i=0; while :; do ${userBus} $probe systemctl --user show-environment >/dev/null 2>&1 && { echo manager=yes; exit 0; }; [ $i -ge 10 ] && break; i=$((i + 1)); sleep 1; done;`,
+  `sudo -n loginctl disable-linger "$(id -un)" >/dev/null 2>&1;`,
   "exit 0",
 ].join(" ");
 
-type Facts = { system: string; arch?: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; profile?: string };
+type Facts = { system: string; arch?: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; failed?: string; profile?: string };
 
 export class RefusedTarget extends Error {}
 
@@ -68,6 +70,7 @@ function factsFrom(stdout: string): Facts {
     systemd: one("systemd"),
     manager: one("manager") === "yes",
     linger: one("linger"),
+    failed: one("failed"),
     profile: one("profile"),
   };
 }
@@ -93,6 +96,7 @@ function sessionRefusal(host: string, facts: Facts): string | undefined {
 
 function lingerRefusal(host: string, facts: Facts, after: Facts) {
   const user = facts.user || "your user";
+  if (after.failed !== undefined) return `Hedge could not turn on lingering for ${user} on ${host}, so T3 Code there would stop when you log out: ${printable(after.failed)} Fix that on ${host}.`;
   if (after.linger === "refused") return `Lingering is off for ${user} on ${host}, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on ${host}: sudo loginctl enable-linger ${user}.`;
   return after.manager ? undefined : silentManager(host, user);
 }
@@ -111,3 +115,5 @@ const installableArchs = ["x86_64", "amd64", "aarch64", "arm64"];
 const plainWord = (word: string) => /^[A-Za-z0-9._-]{1,40}$/.test(word);
 
 const and = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+
+const printable = (text: string) => text.replace(/[^\x20-\x7e]/g, "").slice(0, 200);

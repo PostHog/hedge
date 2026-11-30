@@ -492,7 +492,7 @@ const renewedUntil = "2099-01-01T00:00:00.000Z";
 
 const sshLostExit = 255;
 
-export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean | "never"; linger?: "yes" | "no" | "unknown user"; sudo?: boolean | "enable-linger" | "lists" };
+export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean | "never" | number; lingerFails?: string; linger?: "yes" | "no" | "unknown user"; sudo?: boolean | "enable-linger" | "lists" };
 
 const preflightLine = ["sh", "-c", preflightScript].map(quote).join(" ");
 const lingerLine = ["sh", "-c", lingerScript].map(quote).join(" ");
@@ -522,12 +522,15 @@ function targetBin(home: string, host: string, target: Target) {
   if (state === "none") return bin;
   write("sleep", "exit 0");
   const lingered = lingerFile(home, host);
-  const answers = target.manager === true || target.manager === undefined ? "true" : target.manager === "never" ? "false" : `[ -f ${quote(lingered)} ]`;
+  const probes = join(dirname(lingered), "probes");
+  const counted = `n=0; [ ! -f ${quote(probes)} ] || read n < ${quote(probes)}; n=$((n + 1)); echo $n > ${quote(probes)};`;
+  const answers = target.manager === true || target.manager === undefined ? "true" : target.manager === "never" ? "false" : typeof target.manager === "number" ? `[ -f ${quote(lingered)} ] && [ $n -ge ${target.manager} ]` : `[ -f ${quote(lingered)} ]`;
   const manager = `if ${answers}; then echo HOME=$HOME; else echo "Failed to connect to bus: No medium found" >&2; exit 1; fi`;
-  write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);
+  write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${counted} ${manager}; exit; fi\nexit 1`);
   const linger = target.linger === "unknown user" ? `echo "Failed to get user: User ID ${uid} is not logged in or lingering." >&2\nexit 1` : `echo ${target.linger ?? "yes"}`;
   mkdirSync(dirname(lingered), { recursive: true });
-  write("loginctl", `[ "$1 $2" != "enable-linger ${user}" ] || { ${Bun.which("touch")} ${quote(lingered)}; exit 0; }\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n[ ! -f ${quote(lingered)} ] || { echo yes; exit 0; }\n${linger}`);
+  const enable = target.lingerFails ? `echo ${quote(target.lingerFails)} >&2; exit 1` : `${Bun.which("touch")} ${quote(lingered)}; exit 0`;
+  write("loginctl", `[ "$1 $2" != "enable-linger ${user}" ] || { ${enable}; }\n[ "$1 $2" != "disable-linger ${user}" ] || { ${Bun.which("rm")} -f ${quote(lingered)}; exit 0; }\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n[ ! -f ${quote(lingered)} ] || { echo yes; exit 0; }\n${linger}`);
   return bin;
 }
 

@@ -88,6 +88,24 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     expect(result.code).toBe(1);
     expect(result.output.split("\n").at(-1)).toBe("hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again.");
     await expectNothingRegistered(home);
+    expect(existsSync(lingerFile(home, "node-2"))).toBe(false);
+  });
+
+  test("a machine whose user manager answers 10 seconds after lingering is turned on is added", async () => {
+    const home = await setUp();
+
+    expect((await add(home, { linger: "no", manager: 12, sudo: true })).code).toBe(0);
+    expect(machineFile(home).devboxes).toEqual(["node-2"]);
+  });
+
+  test("a machine where sudo runs loginctl but turning lingering on fails says why, and nothing is registered", async () => {
+    const home = await setUp();
+
+    const result = await add(home, { linger: "no", manager: false, sudo: true, lingerFails: "Failed to enable linger: Could not activate remote peer." });
+
+    expect(result.code).toBe(1);
+    expect(result.output.split("\n").at(-1)).toBe("hedge: Hedge could not turn on lingering for nora on node-2, so T3 Code there would stop when you log out: Failed to enable linger: Could not activate remote peer. Fix that on node-2. Then run hedge devbox add node-2 again.");
+    await expectNothingRegistered(home);
   });
 
   test.each<[string, Target]>([
