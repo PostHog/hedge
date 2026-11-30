@@ -279,7 +279,7 @@ check_t3_app() {
   without_t3 "t3 app launcher"
   code=$(setup_here t3-app-launcher)
   note "exit $code"
-  if [ "$code" = 2 ] && grep -q 'Git, gh, Bun and T3 Code are installed' "$work/t3-app-launcher" && ! grep -q 't3 command is missing' "$work/t3-app-launcher"; then
+  if [ "$code" = 2 ] && grep -q 'Git, gh, Bun and T3 Code are installed' "$work/t3-app-launcher" && ! grep -q 't3 command is missing' "$work/t3-app-launcher" && grep -q '^  Sign in to GitHub: ' "$work/t3-app-launcher"; then
     pass "t3 app launcher" "setup took ~/.t3/bin/t3 off PATH and passed its first step, then stopped at the GitHub sign-in (exit 2)"
   else
     fail "t3 app launcher" "expected setup to pass its first step with only ~/.t3/bin/t3 and stop at the GitHub sign-in with exit 2, got exit $code"
