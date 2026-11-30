@@ -298,8 +298,8 @@ test("a model that fails keeps the redacted tail of its error, from Claude's JSO
   const token = `ghp_${"c3".repeat(18)}`;
   const error = `${"warming up\n".repeat(100)}auth ${token}\nAPI Error: 529 overloaded\n`;
   const answers = {
-    claude: { code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: error }), stderr: "" },
-    codex: { code: 1, stdout: "", stderr: error },
+    claude: { code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: error }), stderr: "Warning: the key helper took 2 s\n" },
+    codex: { code: 1, stdout: "partial answer from the note", stderr: error },
   };
   for (const provider of ["claude", "codex"] as const) {
     const spawn: Spawn = async () => answers[provider];
@@ -311,6 +311,9 @@ test("a model that fails keeps the redacted tail of its error, from Claude's JSO
     expect(detail).not.toContain(token);
     expect(detail.length).toBeLessThanOrEqual(400);
   }
+  const quiet: Spawn = async () => ({ code: 1, stdout: "partial answer from the note", stderr: "" });
+  const silent = await modelAsk(lookup("codex"), home, {}, quiet, analystPrompt, {})("input", home).catch((error: unknown) => error);
+  expect((silent as AnalystFailure).detail).toBe("");
 });
 
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {

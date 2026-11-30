@@ -121,14 +121,14 @@ const errorTail = 400;
 function resultOf(stdout: string) {
   try {
     const parsed = JSON.parse(stdout) as { result?: unknown };
-    return typeof parsed.result === "string" ? parsed.result : stdout;
+    return typeof parsed.result === "string" ? parsed.result : undefined;
   } catch {
-    return stdout;
+    return undefined;
   }
 }
 
 function checked(answer: Answer) {
-  const said = answer.stderr?.trim() || resultOf(answer.stdout);
+  const said = resultOf(answer.stdout) ?? answer.stderr ?? "";
   const detail = redactCredentials(said).trim().slice(-errorTail).trim();
   if (answer.timedOut) throw new AnalystFailure("timed out", detail);
   if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
