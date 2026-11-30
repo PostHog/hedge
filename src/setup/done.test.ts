@@ -49,11 +49,19 @@ describe("the done screen", () => {
     expect(runsByItself(plan, [{ workflows: [{ id: "slack-thread", name: "Start a thread from Slack" }] } as unknown as PackManifest])).toEqual(["Start a thread from Slack, all the time"]);
   });
 
-  test("with Orchestration, gives a /build prompt to start", async () => {
+  test("with Orchestration and the build skill installed, gives a /build prompt to start", async () => {
+    const home = temp.make("home-");
+    const installBuild = () => (mkdirSync(join(home, ".claude/skills/build"), { recursive: true }), writeFileSync(join(home, ".claude/skills/build/SKILL.md"), "# build\n"));
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everyday", "--plan", "claude", "--devbox", "skip"], [], undefined, undefined, 0, "linux", installBuild);
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
+  });
+
+  test("with Orchestration but no build skill after apply, such as when its source could not be fetched, gives the same work as a plain prompt", async () => {
     const home = temp.make("home-");
     const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everyday", "--plan", "claude", "--devbox", "skip"]);
     expect(result.code).toBe(0);
-    expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
+    expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
   });
 
   test("without Orchestration, which brings /build, gives the same work as a plain prompt", async () => {
