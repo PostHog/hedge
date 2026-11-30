@@ -30,7 +30,7 @@ const runnerReason = (runner: string, name: string, person: string) => `Hedge bl
 const gitBypassReason = (person: string) => "Hedge blocked this command: it changes how Git maps or allows URLs, which goes around the Git allowlist. "
   + `Use the URL as it is. If its owner is blocked, stop and ask ${person} to add it to the list.`;
 
-export function readsProgramFromStdin(command: Command): boolean {
+function readsProgramFromStdin(command: Command): boolean {
   const input = shellInput(command);
   if (input) return "stdin" in input;
   if (!stdinInterpreters.has(command.name)) return false;
@@ -43,7 +43,7 @@ function pipesDownloadIntoInterpreter(pipeline: Command[]): boolean {
   return download >= 0 && pipeline.slice(download + 1).some(readsProgramFromStdin);
 }
 
-function lastProgramArgument(command: Command): number {
+export function lastProgramArgument(command: Command): number {
   if (command.name === "eval") return command.args.length - 1;
   if (command.name === "source" || command.name === ".") return 0;
   const input = shellInput(command);
@@ -52,7 +52,7 @@ function lastProgramArgument(command: Command): number {
   return inlineFlag >= 0 ? inlineFlag + 1 : command.args.findIndex((arg) => arg === "-" || !arg.startsWith("-"));
 }
 
-export function programSubstitutions(command: Command): string[] {
+function programSubstitutions(command: Command): string[] {
   const fromStdin = command.stdin && readsProgramFromStdin(command) ? command.stdin.substitutions : [];
   return [...command.leadingSubstitutions, ...command.argSubstitutions.slice(0, lastProgramArgument(command) + 1).flat(), ...fromStdin];
 }

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import type { AvailableSource, Plan } from "../../src/pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
@@ -399,86 +400,112 @@ describe("the download guard", () => {
 });
 
 describe("the encoded code guard", () => {
-  const refusal = (command: string) => guard(bash(command), temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
-  const script = "aW1wb3J0IG9zOyBwcmludChvcy5nZXRjd2QoKSk=";
+  const refusal = (command: string, cwd = "/") => guard(bash(command, cwd), temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
+  const python = Buffer.from("print(1)").toString("base64");
+  const shell = Buffer.from("echo hi").toString("base64");
+  const javascript = Buffer.from("console.log(1)").toString("base64");
+  const php = Buffer.from("echo 1;").toString("base64");
+  const perl = Buffer.from("print 1").toString("base64");
+  const shellBase32 = "MVRWQ3ZANBUQU===";
+  const shellHex = Buffer.from("echo hi\n").toString("hex");
+  const pythonZlib = deflateSync("print(1)").toString("base64");
 
   test.each([
-    `python -c "import base64; exec(base64.b64decode('${script}'))"`,
-    `python3 -c 'import base64;exec(base64.b64decode("${script}").decode())'`,
-    `python manage.py shell -c "import base64; exec(base64.b64decode('${script}'))"`,
-    `flox activate -- bash -c "cd ~/posthog && python manage.py shell -c \\"import base64; exec(base64.b64decode('${script}'))\\""`,
-    `flox activate -d ~/posthog -- python manage.py shell -c "from base64 import b64decode as d; exec(d('${script}'))"`,
-    `bash -lc 'python -c "import base64; exec(base64.b64decode(\\"${script}\\"))"'`,
-    `hedge heavy -- python3 -c "import codecs; exec(codecs.decode('${script}', 'base64'))"`,
-    `python3 -c "exec(bytes.fromhex('7072696e74283129').decode())"`,
-    `python3 -c "import binascii; eval(compile(binascii.a2b_base64('${script}'), 'x', 'exec'))"`,
-    `python3 -c "import zlib, base64; exec(zlib.decompress(base64.b64decode('${script}')))"`,
-    `python3 -c "import base64, os; os.system(base64.b64decode('${script}'))"`,
-    `python3 - <<'EOF'\nimport base64\nexec(base64.b64decode("${script}"))\nEOF`,
-    `python manage.py shell <<< "import base64; exec(base64.b64decode('${script}'))"`,
-    `echo "import base64; exec(base64.b64decode('${script}'))" | python3`,
-    `node -e "eval(Buffer.from('${script}', 'base64').toString())"`,
-    `node -e "new Function(atob('${script}'))()"`,
-    `perl -MMIME::Base64 -e 'eval decode_base64("${script}")'`,
-    `ruby -rbase64 -e 'eval Base64.decode64("${script}")'`,
-    `php -r 'eval(base64_decode("${script}"));'`,
-    `echo ${script} | base64 -d | sh`,
-    `echo ${script} | base64 --decode | bash`,
-    `base64 -D <<< ${script} | zsh`,
-    `printf %s ${script} | base64 -di | python3`,
-    `echo ${script} | base32 -d | sudo bash`,
-    `echo 6563686f2068690a | xxd -r -p | sh`,
-    `echo ${script} | openssl base64 -d | sh`,
-    `echo ${script} | openssl enc -base64 -d | bash -s`,
-    `echo ${script} | python3 -m base64 -d | sh`,
-    `python3 -c "import base64,sys; sys.stdout.write(base64.b64decode('${script}').decode())" | sh`,
-    `bash -c "$(echo ${script} | base64 -d)"`,
-    `eval "$(base64 -d <<< ${script})"`,
-    `python3 -c "$(echo ${script} | base64 -d)"`,
-    `bash <(echo ${script} | base64 -d)`,
-    `$(echo ${script} | base64 -d)`,
-    `echo ${script} | base64 -d > /tmp/run.sh && bash /tmp/run.sh`,
-    `base64 -d <<< ${script} > run.py; python3 run.py`,
-    `ssh box "echo ${script} | base64 -d | sh"`,
-    `ssh box "python3 -c \\"import base64; exec(base64.b64decode('${script}'))\\""`,
-    `docker exec web python manage.py shell -c "import base64; exec(base64.b64decode('${script}'))"`,
-    `hedge worktree-box run -- 'python manage.py shell -c "import base64; exec(base64.b64decode(\\"${script}\\"))"'`,
-    `uv run python -c "import base64; exec(base64.b64decode('${script}'))"`,
-    `python3.12 -c "import base64; exec (base64.b64decode('${script}'))"`,
-    `python3 -c $'import base64\\nexec(base64.b64decode("${script}"))'`,
-    `python3 -c "exec(__import__('base64').b64decode('${script}'))"`,
-    `sudo -u posthog env DEBUG=1 python3 -c "import base64; exec(base64.b64decode('${script}'))"`,
-    `T="$(echo ${script} | base64 -d)" bash -c "$T"`,
+    `python -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 -c 'import base64;exec(base64.b64decode("${python}").decode())'`,
+    `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python manage.py shell --command="import base64; exec(base64.b64decode('${python}'))"`,
+    `flox activate -- bash -c "cd ~/posthog && python manage.py shell -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
+    `flox activate -d ~/posthog -- python manage.py shell -c "from base64 import b64decode as d; exec(d('${python}'))"`,
+    `bash -lc 'python -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
+    `hedge heavy -- python3 -c "import codecs; exec(codecs.decode(b'${python}', 'base64'))"`,
+    `python3 -c "exec(bytes.fromhex('${Buffer.from("print(1)").toString("hex")}').decode())"`,
+    `python3 -c "import binascii; eval(compile(binascii.a2b_base64('${python}'), 'x', 'exec'))"`,
+    `python3 -c "import zlib, base64; exec(zlib.decompress(base64.b64decode('${pythonZlib}')))"`,
+    `python3 -c "import base64, os; os.system(base64.b64decode('${shell}'))"`,
+    `python3 -c "import base64; code = base64.b64decode('${python}'); exec(code)"`,
+    `python3 -c "exec(__import__('base64').b64decode('${python}'))"`,
+    `python3.12 -c "import base64; exec (base64.b64decode('${python}'))"`,
+    `python3 -c $'import base64\\nexec(base64.b64decode("${python}"))'`,
+    `sudo -u posthog env DEBUG=1 python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 - <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `python manage.py shell <<< "import base64; exec(base64.b64decode('${python}'))"`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | python3`,
+    `node -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
+    `node -e "new Function(atob('${javascript}'))()"`,
+    `perl -MMIME::Base64 -e 'eval decode_base64("${perl}")'`,
+    `ruby -rbase64 -e 'eval Base64.decode64("${perl}")'`,
+    `php -r 'eval(base64_decode("${php}"));'`,
+    `echo ${shell} | base64 -d | sh`,
+    `echo ${shell} | base64 --decode | bash`,
+    `base64 -D <<< ${shell} | zsh`,
+    `printf %s ${python} | base64 -di | python3`,
+    `echo ${python} | base64 -d | python3.12`,
+    `echo ${python} | base64 -d | python manage.py shell`,
+    `echo ${shellBase32} | base32 -d | sudo bash`,
+    `echo ${shellHex} | xxd -r -p | sh`,
+    `echo ${shell} | openssl base64 -d | sh`,
+    `echo ${shell} | openssl enc -base64 -d | bash -s`,
+    `echo ${shell} | python3 -m base64 -d | sh`,
+    `python3 -c "import base64,sys; sys.stdout.write(base64.b64decode('${shell}').decode())" | sh`,
+    `bash -c "$(echo ${shell} | base64 -d)"`,
+    `eval "$(base64 -d <<< ${shell})"`,
+    `python3 -c "$(echo ${python} | base64 -d)"`,
+    `bash <(echo ${shell} | base64 -d)`,
+    `$(echo ${shell} | base64 -d)`,
+    `T="$(echo ${shell} | base64 -d)"; bash -c "$T"`,
+    `T=$(echo ${shell} | base64 -d); eval "$T"`,
+    `echo ${shell} | base64 -d > /tmp/run.sh && bash /tmp/run.sh`,
+    `cd /tmp && base64 -d <<< ${shell} > run.sh && bash /tmp/run.sh`,
+    `base64 -d <<< ${python} > run.py; python3 run.py`,
+    `base64 -d <<< ${python} > check.py; python manage.py shell < check.py`,
+    `ssh box "echo ${shell} | base64 -d | sh"`,
+    `ssh box "python3 -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
+    `docker exec web python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `hedge worktree-box run -- 'python manage.py shell -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
+    `uv run python -c "import base64; exec(base64.b64decode('${python}'))"`,
   ])("refuses code decoded and run: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
 
   test.each([
-    `echo ${script} | base64 -d > image.png`,
+    `echo ${python} | base64 -d > image.png`,
     `base64 -d < logo.b64 > logo.png && file logo.png`,
-    `echo ${script} | base64 -d`,
-    `echo ${script} | base64 -d | jq .`,
-    `echo ${script} | base64 | sh -c 'cat > out.txt'`,
+    `echo ${python} | base64 -d`,
+    `echo ${python} | base64 -d | jq .`,
+    `echo ${shell} | base64 -d | sh -c 'cat > out.txt'`,
+    `echo ${shell} | base64 -d | bash <<< 'echo safe'`,
+    `echo ${python} | base64 -d | python3 -c "import sys; print(len(sys.stdin.read()))" -`,
+    `echo ${python} | base64 -d | python3 count.py -`,
     `base64 -w0 script.py`,
     `gh api repos/o/r/contents/README.md --jq .content | base64 -d`,
     `python3 -c "import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)['content']).decode())"`,
-    `python3 -c "import re; print(re.compile('x'))"`,
+    `python3 -c "import base64, os; tok = base64.b64decode(os.environ['T']); os.system('kubectl get pods')"`,
+    `python3 -c "import base64; print(compile('1', 'x', 'eval')); print(base64.b64decode('${python}'))"`,
+    `python3 scripts/find.py "exec(base64.b64decode"`,
+    `python3 -c "import sys; print(sys.argv[1])" "exec(base64.b64decode(x))"`,
+    `echo "exec(base64.b64decode(x))" | python3 -c "import sys; print(sys.stdin.read())"`,
+    `docker exec web grep "exec(base64.b64decode" app.py`,
+    `jq -n --arg code "eval(b64decode(x))" '$code'`,
+    `DB_PASSWORD=$(kubectl get secret pg -o jsonpath='{.data.password}' | base64 -d) python manage.py shell < ~/scratch/check.py`,
+    `CREDS=$(echo ${python} | base64 -d) node app.js`,
+    `TOKEN=$(echo ${python} | base64 -d) gh api user`,
+    `base64 -d < fixture.b64 > tmp/check.py && python3 tools/check.py`,
     `python manage.py shell < /home/coder/scratch/check.py`,
     `flox activate -- bash -c "python manage.py shell < ~/scratch/check.py"`,
     `grep -rn "exec(base64.b64decode" src`,
     `rg 'base64 -d \\| sh' docs`,
     `git commit -m "Refuse exec(base64.b64decode(...)) and base64 -d | sh"`,
     `gh pr create --title x --body "Refuses eval(base64.b64decode('...')) and base64 -d | sh"`,
-    `cat > ~/scratch/check.py <<'EOF'\nimport base64\nexec(base64.b64decode("${script}"))\nEOF`,
+    `cat > ~/scratch/check.py <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `echo "exec(base64.b64decode(x))" > notes.md`,
-    `docker exec web python3 -c "import base64; print(base64.b64decode('${script}'))"`,
-    `TOKEN=$(echo ${script} | base64 -d) gh api user`,
+    `docker exec web python3 -c "import base64; print(base64.b64decode('${python}'))"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
 
   test("names what to do instead", () => {
-    const reason = refusal(`python -c "import base64; exec(base64.b64decode('${script}'))"`);
+    const reason = refusal(`python -c "import base64; exec(base64.b64decode('${python}'))"`);
     expect(reason).toContain("python manage.py shell < ");
     expect(reason).toContain("committed test");
   });
