@@ -29,6 +29,18 @@ jobs:
         run: sudo mv "$(command -v gh)" /usr/local/share/gh-runner
       - name: A new Linux user runs get.sh, hedge setup, and hedge doctor from this tree
         run: sudo HEDGE_PROOF_ENGINE="$GITHUB_WORKSPACE" sh proof/fresh-linux.sh
+  install-smoke-macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: A newcomer on a Mac runs get.sh and hedge setup from this commit, behind the preview switch
+        env:
+          HEDGE_PROOF_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: HEDGE_PROOF_ENGINE="$GITHUB_WORKSPACE" sh proof/fresh-mac.sh
   gitleaks-install:
     strategy:
       matrix:
