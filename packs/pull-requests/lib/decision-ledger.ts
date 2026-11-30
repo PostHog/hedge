@@ -92,7 +92,7 @@ function validEvent(value: unknown): value is LedgerEvent {
   const event = value as RawEvent;
   if (event?.type === "void") return isText(event.id) && isText(event.reason);
   if (event?.type === "reverse") return isFilled(event.id) && heardEvent(event);
-  if (event?.type === "mode") return ["supervised", "auto", "full"].includes(event.mode as string) && (isFilled(event.for) !== (isText(event.repo) && isScope(event.repo))) && isFilled(event.machine) && inThread(event);
+  if (event?.type === "mode") return ["supervised", "auto", "full"].includes(event.mode as string) && (("for" in event) !== ("repo" in event)) && ("for" in event ? isFilled(event.for) : isText(event.repo) && isScope(event.repo)) && isFilled(event.machine) && inThread(event);
   if (event?.type === "lift") return (askClasses as readonly unknown[]).includes(event.class) && inThread(event);
   if (event?.type === "gate") {
     return isText(event.repository) && /^[\w.-]+\/[\w.-]+$/.test(event.repository) && Number.isInteger(event.pr) && (event.pr as number) > 0

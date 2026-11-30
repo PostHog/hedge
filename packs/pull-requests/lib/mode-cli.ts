@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, repoAskedFor, repoModeQuestion, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoModeQuestion, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -69,6 +69,15 @@ async function show(parsed: Parsed, context: ModeContext) {
   return 0;
 }
 
+async function heardAnswer(mode: Mode, words: string, thread: string, question: string, answers: (answered: string) => boolean, parsed: Parsed, context: ModeContext) {
+  const ask = `ask them with your question tool: "${question}", with the options ${modeChoices.map((choice) => `"${choice}"`).join(", ")}, in thread ${thread}`;
+  const heard = await heardInThread(thread, words, parsed.options.get("--message"), context);
+  if (heard.source !== "question") throw new Error(`"${heard.text}" is a typed message. A mode switches only on the user's answer to your question tool; ${ask}`);
+  if (!answers(heard.answered)) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${question}"; ${ask}`);
+  if (grantedBy(heard.text) !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
+  return { heard, ask };
+}
+
 async function set(parsed: Parsed, context: ModeContext) {
   const [mode, ...rest] = parsed.positional;
   if (!isMode(mode) || rest.length) throw new Error(`Name one mode: ${modes.join(", ")}. Run hedge mode --help`);
@@ -77,13 +86,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   if (!words || !thread) throw new Error("Pass --thread and --words: only the user's answer switches a mode. Run hedge mode --help");
   if (parsed.options.has("--repo")) return setRepo(mode, parsed.options.get("--repo")!.toLowerCase(), words, thread, parsed, context);
   const target = parsed.options.get("--for") ?? thread;
-  const ask = `ask them with your question tool: "${modeQuestion(target)}", with the options ${modeChoices.map((choice) => `"${choice}"`).join(", ")}, in thread ${thread}`;
-  const heard = await heardInThread(thread, words, parsed.options.get("--message"), context);
-  if (heard.source !== "question") throw new Error(`"${heard.text}" is a typed message. A mode switches only on the user's answer to your question tool; ${ask}`);
-  const asked = askedFor(heard.answered);
-  if (!asked || !sameThread(asked, target)) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${modeQuestion(target)}"; ${ask}`);
-  const granted = grantedBy(heard.text);
-  if (granted !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
+  const { heard, ask } = await heardAnswer(mode, words, thread, modeQuestion(target), (answered) => { const asked = askedFor(answered); return asked !== undefined && sameThread(asked, target); }, parsed, context);
   let lost = false;
   const chain = await chainOf(target, threadsOf(context)).catch((error) => { if (!(error instanceof NoMode) || !sameThread(target, thread)) throw error; lost = true; return [target]; });
   if (!sameThread(target, thread) && !chain.some((link) => sameThread(link, thread))) {
@@ -108,20 +111,18 @@ async function set(parsed: Parsed, context: ModeContext) {
 async function setRepo(mode: Mode, scope: string, words: string, thread: string, parsed: Parsed, context: ModeContext) {
   if (parsed.options.has("--for")) throw new Error("Pass --for or --repo, not both. Run hedge mode --help");
   if (!isScope(scope)) throw new Error(`--repo takes owner/name, owner/* or *, not ${scope}`);
-  const ask = `ask them with your question tool: "${repoModeQuestion(scope)}", with the options ${modeChoices.map((choice) => `"${choice}"`).join(", ")}, in thread ${thread}`;
-  const heard = await heardInThread(thread, words, parsed.options.get("--message"), context);
-  if (heard.source !== "question") throw new Error(`"${heard.text}" is a typed message. A mode switches only on the user's answer to your question tool; ${ask}`);
-  if (repoAskedFor(heard.answered)?.toLowerCase() !== scope) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${repoModeQuestion(scope)}"; ${ask}`);
-  if (grantedBy(heard.text) !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
+  const { heard, ask } = await heardAnswer(mode, words, thread, repoModeQuestion(scope), (answered) => repoAskedFor(answered)?.toLowerCase() === scope, parsed, context);
   const ledger = ledgerOf(context);
   const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
-  const grants = (await readModeLedger(context.env, () => ledger.read())).filter((event): event is RepoGrant => event.type === "mode" && "repo" in event && event.repo === scope);
-  const same = grants.some((event) => event.message === grant.message && sameThread(event.thread, grant.thread));
-  const newer = grants.find((event) => Date.parse(event.at) > Date.parse(grant.at));
-  if (!same && newer) throw new Error(`Repository ${scope} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
+  const events = await readModeLedger(context.env, () => ledger.read());
+  const same = events.some((event) => event.type === "mode" && "repo" in event && event.repo === scope && event.message === grant.message && sameThread(event.thread, grant.thread));
+  const newest = newestRepoGrants(events).find((event) => event.repo === scope);
+  if (!same && newest && Date.parse(newest.at) > Date.parse(grant.at)) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   if (!same) await appendHeard(ledger, grant);
-  const now = same ? grants.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1)!.mode : mode;
-  context.print(`${modeLine(now)} for repository ${scope}${same ? `, the answer for mode ${mode} already recorded` : ""}. A thread's own or inherited grant still comes first.`);
+  const recorded = newestRepoGrants(await ledger.read());
+  const now = recorded.find((event) => event.repo === scope)?.mode ?? mode;
+  const narrower = recorded.filter((event) => event.repo !== scope && (scope === "*" || (scope.endsWith("/*") && covers(scope, event.repo))));
+  context.print(`${modeLine(now)} for repository ${scope}${same ? `, the answer for mode ${mode} already recorded` : ""}. A thread's own or inherited grant still comes first${narrower.length ? `, and so do the grants for ${narrower.map((event) => `${event.repo} (${event.mode})`).join(", ")}` : ""}.`);
   return 0;
 }
 

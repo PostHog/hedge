@@ -138,7 +138,8 @@ describe("the mode of a proof or decision command", () => {
     const env = settings({ "pull-requests.mode": "auto", "pull-requests.threadMode": "full" });
     expect((await modesIn(ledgerHome([grant("supervised", "lane")]), env, async () => [thread("lane")])()).mode).toBe("supervised");
     expect((await modesIn(ledgerHome([]), env, async () => [thread("lane")])()).mode).toBe("auto");
-    await expect(commandModes(env, async () => { throw new Error("unread"); }, async () => [])()).rejects.toThrow("No mode: the decision ledger could not be read (unread)");
+    const unreadable = ledgerHome("unreadable");
+    await expect(commandModes(env, () => localLedger(unreadable).read(), async () => [])()).rejects.toThrow("No mode: the decision ledger could not be read");
   });
 
   test("is read at the first call that asks, kept for the run, and needs no T3 for a thread with its own grant", async () => {
@@ -295,16 +296,35 @@ describe("hedge mode", () => {
     const run = context([
       card("mode supervised", "Which mode should repository own/tools run in?", "late", "2026-11-27T09:00:00.000Z"),
       card("mode full", "Which mode should repository own/tools run in?", "early", "2026-11-27T08:00:00.000Z"),
+      card("mode full", "Which mode should repository own/tools run in?", "oldest", "2026-11-27T07:00:00.000Z"),
     ], threads, []);
     const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/tools"], run);
+    expect(await setRepo("full", "early")).toBe(0);
     expect(await setRepo("supervised", "late")).toBe(0);
-    await expect(setRepo("full", "early")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one");
+    await expect(setRepo("full", "oldest")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one");
+  });
+
+  test("a wider repository answer names the narrower grants that still come first, and a grant for * needs a known repository", async () => {
+    const printed: string[] = [];
+    const run = context([
+      card("mode full", "Which mode should repository own/tools run in?", "narrow"),
+      card("mode supervised", "Which mode should repository * run in?", "every", "2026-11-27T09:00:00.000Z"),
+      card("mode full", "Which mode should repository `example/***` run in?", "stars", "2026-11-27T10:00:00.000Z"),
+    ], threads, printed);
+    const setRepo = (mode: string, message: string, scope: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", scope], run);
+    expect(await setRepo("full", "narrow", "own/tools")).toBe(0);
+    expect(await setRepo("supervised", "every", "*")).toBe(0);
+    expect(printed.at(-1)).toBe("Mode: Supervised for repository *. A thread's own or inherited grant still comes first, and so do the grants for own/tools (full).");
+    await expect(setRepo("full", "stars", "example/*")).rejects.toThrow('does not start with "Which mode should repository example/* run in?"');
+    const { repository: _, ...outside } = run;
+    await modeCommand(["show", "--thread", "side-fix"], outside);
+    expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
   });
 
   test("a ledger row that names both a thread and a repository, or a scope that is no repository, grants nothing", async () => {
     const env = settings({ "pull-requests.mode": "supervised" });
     const row = { type: "mode", mode: "full", words: '2026-11-27 "mode full"', thread: "conductor", message: "m", machine: "box", at: "2026-11-27T08:00:00.000Z" };
-    for (const bad of [{ ...row, for: "lane", repo: "own/tools" }, { ...row, repo: "own" }, { ...row, repo: "own/tools/x" }]) {
+    for (const bad of [{ ...row, for: "lane", repo: "own/tools" }, { ...row, repo: "own" }, { ...row, repo: "own/tools/x" }, { ...row, for: "lane", repo: null }, { ...row, for: null, repo: "own/tools" }]) {
       const home = temp.make("bad-row-");
       mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(bad)}\n`);

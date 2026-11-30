@@ -38,7 +38,7 @@ export function repositoryModes(env: Env): [string, Mode][] {
   });
 }
 
-const covers = (entry: string, repository: string) => entry === repository.toLowerCase() || (entry.endsWith("/*") && repository.toLowerCase().startsWith(entry.slice(0, -1)));
+export const covers = (entry: string, repository: string) => entry === repository.toLowerCase() || (entry.endsWith("/*") && repository.toLowerCase().startsWith(entry.slice(0, -1)));
 
 export function configuredMode(env: Env, repository?: string): ResolvedMode {
   const repo = repository ? repositoryModes(env).find(([entry]) => covers(entry, repository)) : undefined;
@@ -107,8 +107,10 @@ const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode
 const isRepoGrant = (event: LedgerEvent): event is RepoGrant => event.type === "mode" && "repo" in event && grantedBy(event.words) === event.mode;
 const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 2;
 
+export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.filter(isRepoGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map((grant) => [grant.repo, grant])).values()];
+
 export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
-  const grant = events.filter(isRepoGrant).filter(({ repo }) => repo === "*" || (repository !== undefined && covers(repo.toLowerCase(), repository)))
+  const grant = events.filter(isRepoGrant).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo.toLowerCase(), repository)))
     .sort((a, b) => reach(a.repo) - reach(b.repo) || Date.parse(a.at) - Date.parse(b.at)).at(-1);
   return grant && { mode: grant.mode, from: `granted for repository ${grant.repo} ${grant.at.slice(0, 10)} in thread ${grant.thread}` };
 }
@@ -171,7 +173,7 @@ export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a
 
 const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
 export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));
-export const repoAskedFor = (question: string) => asked("repository", question.replace(/\*\*/g, ""));
+export const repoAskedFor = (question: string) => asked("repository", question.replace(/\*\*(\S+?)\*\*/g, "$1"));
 
 const heldAtAuto = (settings: Record<string, unknown>) => ({
   ...settings,
