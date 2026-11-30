@@ -93,6 +93,25 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(chosen.output).toContain("  · Your team keeps profiles in the acme org. To move yours there, run:");
   });
 
+  test("own stops, and writes nothing, when the person's profile is in the org", async () => {
+    const home = temp.make("home-");
+    await bareRepo(home, "acme/nora-hedge");
+    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("You chose to keep your profile in your own GitHub account, but your profile is acme/nora-hedge, so Hedge writes nothing. To keep using it, run hedge setup again with --set base.profileOwner=org.");
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "branch", "--list")).toBe("");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("own stops at the machine's clone of the org profile, and the org profile keeps its answers", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain("but your profile is acme/nora-hedge, so Hedge writes nothing.");
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org" });
+  });
+
   test("with the team pack removed but org chosen, setup still finds the person's profile in the org on a fresh machine", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
@@ -103,47 +122,6 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.code).toBe(0);
     expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-  });
-});
-
-describe("hedge setup on a fresh machine that finds a profile of the person's in the org and one in the account", () => {
-  const twoProfiles = async () => {
-    const home = temp.make("home-");
-    await bareRepo(home, "acme/nora-hedge");
-    await bareRepo(home, "nora/nora-hedge");
-    return home;
-  };
-  const untouched = async (home: string, repo: string) => expect(await spawnGit(githubRepo(home, repo), "branch", "--list")).toBe("");
-
-  test("a run without a person writes to neither and lists the question", async () => {
-    for (const flag of ["--chat", "--non-interactive"]) {
-      const home = await twoProfiles();
-      const result = await teamSetup(home, [flag, ...starter, "--devbox", "skip"]);
-      expect(result.code).toBe(2);
-      expect(result.output).toContain(ownerLine);
-      await untouched(home, "acme/nora-hedge");
-      await untouched(home, "nora/nora-hedge");
-    }
-  });
-
-  test("in a terminal it names both and asks, and own reuses the account's profile", async () => {
-    const home = await twoProfiles();
-    const result = await teamSetup(home, [...starter, "--devbox", "skip"], ["2", ""]);
-    expect(result.code).toBe(0);
-    expect(result.output).toContain("  · You have two Hedge profiles: acme/nora-hedge in the acme org and nora/nora-hedge in your account.");
-    expect(result.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
-    await untouched(home, "acme/nora-hedge");
-  });
-
-  test.each([
-    ["own", "nora/nora-hedge", "acme/nora-hedge"],
-    ["org", "acme/nora-hedge", "nora/nora-hedge"],
-  ])("a given %p reuses %p and leaves %p alone", async (owned, used, left) => {
-    const home = await twoProfiles();
-    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", `base.profileOwner=${owned}`]);
-    expect(result.code).toBe(0);
-    expect(result.output).toContain(`  ✓ Reusing your repo ${used}`);
-    await untouched(home, left);
   });
 });
 

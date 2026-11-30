@@ -55,22 +55,15 @@ async function askOwner(context: ProfileContext, org: string): Promise<StepOutco
   const { terminal, machine, home, draft } = context;
   const chosen = owners(org).find((choice) => choice.value === draft.settings?.[ownerSetting]);
   if (chosen) return terminal.print(`  ✓ ${chosen.label}`);
-  const { found, two } = await locate(machine, home, context.packs(), draft.packs ?? [], context.current);
-  if (found && !two) return terminal.print(`  ✓ Your profile repo is ${found}`);
+  const { found } = await locate(machine, home, context.packs(), draft.packs ?? [], context.current);
+  if (found) return terminal.print(`  ✓ Your profile repo is ${found}`);
   if (context.nonInteractive) return "unanswered";
-  await context.answer(answered(draft, { [ownerSetting]: await chooseOwner(terminal, org, two) }));
-}
-
-export async function chooseOwner(terminal: Terminal, org: string, two?: TwoProfiles) {
-  if (two) terminal.print(`  · You have two Hedge profiles: ${two.org} in the ${org} org and ${two.own} in your account.`);
   terminal.print("? Where should your profile repo live?");
   const choices = owners(org);
   const picked = choices[await chooseFrom(terminal, choices.map((choice) => choice.label), 0, "the org")]!;
+  await context.answer(answered(draft, { [ownerSetting]: picked.value }));
   terminal.print(`  ✓ ${picked.label}`);
-  return picked.value;
 }
-
-type TwoProfiles = { org: string; own: string };
 
 function github(machine: Machine) {
   const gh = async (...args: string[]) => {
@@ -172,7 +165,7 @@ function githubSlug(named: string, key: string) {
   return slug;
 }
 
-async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
+async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
   const { gh, exists, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
@@ -184,23 +177,16 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const dir = own && current ? current : profilePath(home);
   const inUse = own ?? (await clonedProfile(machine, dir, login));
   const legacyTeam = org && `${org}/${legacyProfileRepoName}-${login}`;
-  const mine = `${login}/${name}`;
-  const order = owned === "own" ? [inUse, mine, team, oldTeam, personal, legacyTeam] : [inUse, team, oldTeam, mine, personal, legacyTeam];
   let found: string | undefined;
-  for (const repo of [...order, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
+  for (const repo of [inUse, team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`]) if (!found && repo && (await exists(repo))) found = repo;
   found ??= await markedProfile(gh, login);
-  const two: TwoProfiles | undefined = !inUse && owned === undefined && found && org && same(owner(found), org) && (await exists(mine)) ? { org: found, own: mine } : undefined;
-  return { gh, login, exists, name, org, team, dir, found, personal, two };
-}
-
-export async function twoProfiles(machine: Machine, home: string, packs: PackManifest[], picked: string[]) {
-  return (await locate(machine, home, packs, picked)).two;
+  return { gh, login, exists, name, org, team, dir, found, personal };
 }
 
 async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
-  const located = await locate(machine, home, packs, picked, current, owned);
-  const { found, personal, login, dir, two } = located;
-  if (two) throw new Error(`You have two Hedge profiles, ${two.org} and ${two.own}, so Hedge pushes nothing. Run hedge setup again with --set ${ownerSetting}=org or --set ${ownerSetting}=own.`);
+  const located = await locate(machine, home, packs, picked, current);
+  const { found, personal, login, dir } = located;
+  if (found && owned === "own" && !same(owner(found), login)) throw new Error(`You chose to keep your profile in your own GitHub account, but your profile is ${found}, so Hedge writes nothing. To keep using it, run hedge setup again with --set ${ownerSetting}=org.`);
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
@@ -218,8 +204,8 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], owned?: SettingValue): Promise<Profile | undefined> {
-  const { found, dir } = await lookUp(machine, home, packs, picked, undefined, owned);
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
+  const { found, dir } = await lookUp(machine, home, packs, picked);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
