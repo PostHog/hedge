@@ -50,7 +50,8 @@ With `HEDGE_MAC_PREVIEW=1`, exactly, set on the shell side of the pipe,
 `hedge setup`. It installs no `t3`. This is a preview until the Mac
 install is rehearsed. With the switch, `-- --dry-run` works as on Linux:
 it installs Bun, the engine and its packages, and the `PATH` line in the
-login file, and only previews the setup.
+login file. Then it runs no setup. With `--profile <dir>` as well, it
+previews the apply.
 
 **Code.** `get.sh`: `retire_mac_jobs` and the `uname -s` check after it.
 

@@ -28,14 +28,15 @@ die() { printf 'proof: %s\n' "$*" >&2; exit 2; }
 [ -n "$source_engine" ] || die "set HEDGE_PROOF_ENGINE to a Git repo of the engine."
 for tool in curl git shasum ditto launchctl; do command -v "$tool" >/dev/null 2>&1 || die "$tool is missing."; done
 hedge_labels() { launchctl print "$domain" 2>/dev/null | sed '/disabled services = {/,/^[[:space:]]*}/d' | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true; }
-turned_off_hedge_labels() { launchctl print-disabled "$domain" 2>/dev/null | grep -E '"dev[.]hedge[.][A-Za-z0-9._-]*" => (disabled|true)' | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true; }
+hedge_switches() { listed=$(launchctl print-disabled "$domain" 2>/dev/null) || return 1; printf '%s\n' "$listed" | grep -E '"dev[.]hedge[.][A-Za-z0-9._-]*" =>' | LC_ALL=C sort || true; }
 launchctl print "$domain" >/dev/null 2>&1 || die "launchd has no GUI domain $domain, so no LaunchAgent can load. Run this in a logged-in GUI session."
 commit=$(git -c safe.directory='*' -C "$source_engine" rev-parse HEAD)
 expected=${HEDGE_PROOF_COMMIT:-$commit}
 [ "$commit" = "$expected" ] || die "HEDGE_PROOF_ENGINE is at $commit, not at HEDGE_PROOF_COMMIT $expected."
 taken=$(hedge_labels)
 [ -z "$taken" ] || die "launchd runs Hedge jobs already ($(printf '%s' "$taken" | tr '\n' ' ')), so the proof could not tell its own jobs apart. Run it on a Mac without Hedge."
-turned_off=$(turned_off_hedge_labels)
+switches=$(hedge_switches) || die "launchctl print-disabled $domain failed, so the proof cannot tell whether launchd turned Hedge's labels off."
+turned_off=$(printf '%s\n' "$switches" | grep -E '=> (disabled|true)' | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true)
 [ -z "$turned_off" ] || die "launchd has Hedge jobs turned off ($(printf '%s' "$turned_off" | tr '\n' ' ')), so the proof's jobs under those labels could not load. Run it on a Mac without Hedge, or turn each one on with launchctl enable $domain/<label>."
 runner_gh=$(command -v gh || true)
 
@@ -218,7 +219,7 @@ check_marker() {
   exit_line=$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*last exit code = //p' | head -n 1)
   running=no
   ! launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running' || running=yes
-  if [ -e "$marker" ] && [ "$after" != "$before" ] && [ "$running" = no ]; then
+  if [ -e "$marker" ] && [ -n "$after" ] && [ "$after" != "$before" ] && [ "$running" = no ]; then
     pass "launchd job $when" "launchd ran $label (runs ${before:-0} to $after, last exit ${exit_line:-unknown}) and it wrote its marker ~/${marker#"$home"/}"
   else
     fail "launchd job $when" "launchd did not run $label to its end within 120 seconds (runs ${before:-0} to ${after:-0}, marker $([ -e "$marker" ] && echo present || echo absent), still running: $running)"
@@ -353,13 +354,16 @@ say "The one-liner without the switch, over Hedge's loaded jobs"
 plain="curl -fsSL file://$work/get.sh | sh"
 note "\$ $plain"
 snapshot "$home" >"$work/before-plain"
+hedge_switches >"$work/switches-before-plain" || die "launchctl print-disabled $domain failed before the run without the switch."
 code=$(logged "$work/run4" in_home "$home" sh -c "$plain")
 note "exit $code"
 snapshot "$home" >"$work/after-plain"
-if [ "$code" = 1 ] && grep -q 'Hedge runs on cloud boxes, not on a Mac' "$work/run4" && cmp -s "$work/before-plain" "$work/after-plain"; then
-  pass "stop without the switch" "exit 1 with the cloud-boxes stop, and Hedge's files and loaded LaunchAgents stayed as they were"
+hedge_switches >"$work/switches-after-plain" || die "launchctl print-disabled $domain failed after the run without the switch."
+if [ "$code" = 1 ] && grep -q 'Hedge runs on cloud boxes, not on a Mac' "$work/run4" && cmp -s "$work/before-plain" "$work/after-plain" && cmp -s "$work/switches-before-plain" "$work/switches-after-plain"; then
+  pass "stop without the switch" "exit 1 with the cloud-boxes stop, and Hedge's files, loaded LaunchAgents and launchd switches stayed as they were"
 else
   diff "$work/before-plain" "$work/after-plain" | sed 's/^/   diff: /' || true
+  diff "$work/switches-before-plain" "$work/switches-after-plain" | sed 's/^/   switch: /' || true
   fail "stop without the switch" "expected exit 1 with the cloud-boxes stop and nothing changed, got exit $code"
 fi
 check_launch_agents "$home"
