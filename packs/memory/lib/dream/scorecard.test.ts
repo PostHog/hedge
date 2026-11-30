@@ -193,17 +193,17 @@ test("a repeat on a memory that an index the session loaded lists is a miss of i
   expect(text).toContain("`projects/web/caching.md`: recurs in sessions that loaded no index listing it (1): list it in an index those sessions load");
 });
 
-test("a session from before the ledger named its indexes misses the line of a memory any index lists, whatever its repository is called", async () => {
+test("a session from before the ledger named its indexes misses the line of a memory that MEMORY.md or a repository index lists, whatever its repository is called", async () => {
   const { checkout, commit } = await gitRepo();
   await commit("Import the memory", "2026-10-01T00:00:00Z", index);
-  await commit("Add: two memories", "2026-10-05T00:00:00Z", { "projects/app/INDEX.md": "# app\n- [Deploys](deploys.md)\n", "projects/app/deploys.md": "Deploy on Tuesdays.\n", "projects/web/caching.md": "Clear the cache.\n" });
+  await commit("Add: two memories", "2026-10-05T00:00:00Z", { "projects/app/INDEX.md": "# app\n- [Deploys](deploys.md)\n", "projects/app/deploys.md": "Deploy on Tuesdays.\n", "tech/INDEX.md": "# tech\n- [Caching](caching.md)\n", "tech/caching.md": "Clear the cache.\n" });
   const state = temp.make("hedge-dream-state-");
   const repeats = (topic: string) => ({ "a.json": [{ kind: "repeated-failure", reach: "general", memory: "", importance: 2, topic }] });
   const before = { machine: "devbox-1", provider: "codex", repo: "local-name", startedAt: "2026-10-27T10:00:00Z", endedAt: "2026-10-27T10:00:00Z", memoryReads: [] };
   writeFileSync(join(state, "ledger.json"), JSON.stringify({ "codex:s-1": { ...before, parts: repeats("deploys") }, "codex:s-2": { ...before, parts: repeats("caching") } }));
   const text = await scorecardText(state, checkout, reader(checkout), now);
   expect(text).toContain("`projects/app/deploys.md`: recurs although its index line was loaded, never opened (1)");
-  expect(text).toContain("`projects/web/caching.md`: recurs in sessions that loaded no index listing it (1)");
+  expect(text).toContain("`tech/caching.md`: recurs in sessions that loaded no index listing it (1)");
 });
 
 test("a link counts as a loaded line only within what the session got: the hook's clip of an index, and the first 200 lines of MEMORY.md for Claude", async () => {

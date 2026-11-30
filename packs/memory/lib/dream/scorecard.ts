@@ -22,6 +22,7 @@ const keepWeeks = 26;
 const day = 86_400_000;
 const triggerRecallEnded = "2026-11-27";
 const claudeMemoryLines = 200;
+const hookLoads = (index: string) => index === "MEMORY.md" || /^projects\/[^/]+\/INDEX\.md$/.test(index);
 const slug = (value: string) => basename(value.trim(), ".md").toLowerCase();
 const isMemory = (path: string) => path.endsWith(".md") && !isIndex(path) && path !== "README.md" && !notMemory.has(path.split("/")[0]!);
 
@@ -191,12 +192,10 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   }));
   const reads = (session: Session) => new Set(session.memoryReads.filter((path) => !isIndex(path)));
   const readIt = (session: Session, memory: Memory) => pathsOf(memory).some((path) => reads(session).has(path));
+  const loadedIt = (session: Session, index: string) => session.indexesLoaded ? session.indexesLoaded.includes(index) : hookLoads(index);
   const got = (session: Session, index: string, { end, line }: Line) => session.memoryReads.includes(index)
-    || (session.provider === "claude" && index === "MEMORY.md" ? line <= claudeMemoryLines : !!session.indexesLoaded?.includes(index) && end <= indexLimit);
-  const listed = (session: Session, memory: Memory) => {
-    const lines = [...listings.get(memory.path) ?? []];
-    return session.indexesLoaded ? lines.some(([index, line]) => got(session, index, line)) : lines.length > 0;
-  };
+    || (session.provider === "claude" && index === "MEMORY.md" ? line <= claudeMemoryLines : loadedIt(session, index) && end <= indexLimit);
+  const listed = (session: Session, memory: Memory) => [...listings.get(memory.path) ?? []].some(([index, line]) => got(session, index, line));
   const repeats = (session: Session) => new Set(session.hits.filter((hit) => mistakes.has(hit.kind))
     .flatMap(covering).filter((memory) => existedAt(memory, session.startedAt)));
   const misses = (session: Session) => [...repeats(session)].filter((memory) => !readIt(session, memory));
