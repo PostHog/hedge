@@ -248,6 +248,14 @@ describe("loadPacks", () => {
     expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "start", run: ["start"], after: "coder" }] } }))).rejects.toThrow("steps start: runs where its human step coder does not; give it the same on");
   });
 
+  test("rejects a step that can run on the hub while its human step stays off the hub", async () => {
+    const human = [{ id: "trust", say: "Trust the hub", probe: ["trusted"], roles: ["devbox"], notOnHub: true }];
+    await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], notOnHub: true }] } }))).resolves.toHaveLength(1);
+    await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"] }] } }))).rejects.toThrow("steps tunnel: runs where its human step trust does not; give it the same notOnHub");
+    const anywhere = [{ ...human[0], notOnHub: false }];
+    for (const notOnHub of [undefined, false, true]) await expect(loadPacks(sourceWith({ base: { ...base, human: anywhere, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], ...(notOnHub === undefined ? {} : { notOnHub }) }] } }))).resolves.toHaveLength(1);
+  });
+
   test("rejects a job that waits for a human step the pack does not declare, or runs where that step does not", async () => {
     const human = [{ id: "token", say: "Save the token", probe: ["check-token"], roles: ["hub", "solo"] }];
     const job = { id: "listen", command: ["listen"], schedule: { every: "always" }, after: "token", roles: ["hub", "solo"] };
@@ -285,6 +293,8 @@ describe("loadPacks", () => {
       [{ guides: [{ guide: "../../escape", path: "g.md" }] }, "guide must be lowercase words joined by dashes"],
       [{ steps: [{ id: "cli", run: ["true"], plans: ["gemini"] }] }, "steps cli: plans must list claude, codex, or both"],
       [{ jobs: [{ ...base.jobs[0], oncePerHedge: "yes" }] }, "oncePerHedge must be true or false"],
+      [{ steps: [{ id: "cli", run: ["true"], notOnHub: "yes" }] }, "notOnHub must be true or false"],
+      [{ served: [{ id: "api", port: 4600, health: "/health", roles: ["hub"], notOnHub: true }] }, "a served service runs on the hub, so it takes no notOnHub"],
       [{ files: [{ path: "hook.ts" }] }, "files [0]: needs a path and a target"],
       [{ files: [{ path: "hook.ts", target: ".hook.ts", workflow: "nope" }] }, "files .hook.ts names unknown workflow nope"],
       [{ models: { gemini: [] } }, "models must map claude, codex, or both to rows"],

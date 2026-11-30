@@ -100,6 +100,19 @@ flowchart LR
   conjunction, so no global translation keeps behavior: `["hub", "devbox"]`
   in `packs/hub/pack.json` has no single v2 scope. Pack code reads the role
   directly (`packs/hub/lib/machine.ts:71-85`).
+  *Change, a hub that is a member:* any machine can become the hub, and the
+  old hub stays a member, so a hub that the profile lists in `devboxes`
+  matches the `roles` of the hub and of a member of its system: `devbox` on
+  Linux, `mac` on macOS. A `pack.json` item that reaches the hub from
+  another machine, such as a tunnel or a pull over SSH, says
+  `"notOnHub": true`, and the hub leaves it out. An item that waits for a
+  human step or a check with `notOnHub` says it too. A pack source that
+  uses `notOnHub` needs an engine that knows it: an older engine ignores the
+  field and plans the item on the hub wherever its other scopes let it, such
+  as an item with no `roles`, `roles` that name `hub`, or an elected
+  `oncePerHedge` item. `notOnHub` leaves out only the machine that is the
+  hub. A solo machine, which has no hub, still plans the item when its
+  other scopes match.
 - **Node facts for a `pack.ts`.** `MachineRole` mixes three questions. A
   `pack.ts` asks them apart: `os`, `isHub`, and `name`.
 

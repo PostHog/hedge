@@ -111,6 +111,18 @@
   the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
   again. Before, both got a Linux plan. The list of services the hub serves
   still takes the hub to run Linux, on the hub as on every node.
+- A hub that the profile also lists in `devboxes` gets the items of the hub
+  and the items of a member of its system. It plans nothing that reaches
+  itself: a pack item with `"notOnHub": true` stays off the hub, as the Mac's
+  `hub-tunnel` step does now.
+- A machine that stops being the hub becomes a devbox when the profile lists
+  it or it is a Coder workspace, a Mac on macOS, and a Linux machine
+  otherwise. Before, a listed Linux machine without Coder became a Linux
+  machine.
+- Commands that reach the hub, such as `hedge secret` and the decision
+  ledger, find the hub by the profile's `hub` and this machine's name. An
+  old hub reaches the new hub as soon as the profile names it, before its
+  next apply.
 
 ### Page you for an urgent Slack mention
 

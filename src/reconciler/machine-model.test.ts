@@ -5,6 +5,7 @@ import type { AvailableSource, MachineFile, MachineRole, Plan, Profile } from ".
 import { asDevbox, thisMachine } from "../profile/profile.ts";
 import { tempDirs } from "../testing/git.ts";
 import { engineSource, skillSources } from "../testing/packs.ts";
+import { forwardId } from "../hub/ssh.ts";
 import { resolve } from "./resolve.ts";
 
 const goldenPath = join(import.meta.dir, "fixtures", "machine-plans.json");
@@ -112,12 +113,14 @@ function keptLines(dropped: string): string[] {
   return [`${kind === "human" ? kind : `${kind}s`} ${pack} ${item}`];
 }
 
-function onAMac(linuxPlan: string[], macPlan: string[]): string[] {
+const macMemberLines = { lost: ["dropped hub human hub-https-trust: not on a hub", "dropped hub step hub-tunnel: not on a hub"], gained: ["dropped hub human hub-https-trust: it reaches the hub from another machine", "dropped hub step hub-tunnel: it reaches the hub from another machine"] };
+
+function onAMac(linuxPlan: string[], macPlan: string[], member: boolean): string[] {
   const offDarwin = macPlan.filter((line) => line.endsWith(notOnDarwin));
-  const gone = new Set(offDarwin.flatMap(keptLines));
+  const gone = new Set([...offDarwin.flatMap(keptLines), ...(member ? macMemberLines.lost : [])]);
   const droppedBefore = offDarwin.map((line) => `${line.slice(0, -notOnDarwin.length)}: `);
   const kept = linuxPlan.filter((line) => !gone.has(line) && !droppedBefore.some((prefix) => line.startsWith(prefix)) && !line.startsWith("os "));
-  return [...kept, ...offDarwin, 'os "darwin"'].sort();
+  return [...kept, ...offDarwin, ...(member ? macMemberLines.gained : []), 'os "darwin"'].sort();
 }
 
 const regenerate = `After a change to a pack, run UPDATE_GOLDEN=1 bun test ${import.meta.file}, and read the diff of the golden file before you commit it.`;
@@ -136,9 +139,9 @@ test.each(macsSavedAsLinuxRoles.filter((item) => !(item.role === "hub" && item.p
   expect(planLines(planOf(item))).toEqual(planLines(planOf({ ...item, role: "mac" })));
 });
 
-test.each(grid.filter((item) => item.role === "hub" && item.placement !== "another hub").map((item) => [caseName({ ...item, platform: "darwin" }), item] as const))("%s gets the plan of the same hub on Linux, with each item that is not for macOS dropped", (_, item) => {
+test.each(grid.filter((item) => item.role === "hub" && item.placement !== "another hub").map((item) => [caseName({ ...item, platform: "darwin" }), item] as const))("%s gets the plan of the same hub on Linux, with each item that is not for macOS dropped, and the Mac's member items when it is listed", (_, item) => {
   const macPlan = planLines(planOf({ ...item, platform: "darwin" }));
-  expect(macPlan).toEqual(onAMac(planLines(planOf(item)), macPlan));
+  expect(macPlan).toEqual(onAMac(planLines(planOf(item)), macPlan, item.listed));
 });
 
 test("a Mac that is the hub and the nodes that forward to it plan the same service list", () => {
@@ -153,4 +156,72 @@ test.each(["mac", "hub", "linux"] as const)("a Mac that the profile names as the
   expect({ os: plan.os, role: plan.machine.role }).toEqual({ os: "darwin", role: "hub" });
   expect(plan.steps.map((step) => step.id)).not.toContain("node-runtime");
   expect(plan.files.map((file) => file.target)).not.toContain(".config/systemd/user/hedge-heavy.slice");
+});
+
+type Named = { name: string; saved: MachineFile; platform: NodeJS.Platform };
+
+const machineNamed = (name: string, platform: NodeJS.Platform, fields: Partial<MachineFile> = {}): Named => ({ name, platform, saved: { schema: 1, role: platform === "darwin" ? "mac" : "devbox", name, ...(platform === "linux" ? { coder: true } : {}), ...fields } });
+
+const placedPlan = (profile: Profile, { saved, platform, name }: Named) => resolve(profile, thisMachine(saved, platform, {}, name), sources);
+
+const withHub = (hub: string | undefined, devboxes: string[] | undefined): Profile => {
+  const { hub: _, devboxes: __, ...rest } = profileFor({ role: "hub", coder: false, placement: "no hub", listed: false, platform: "linux" });
+  return { ...rest, ...(hub ? { hub } : {}), ...(devboxes ? { devboxes } : {}) };
+};
+
+test.each([
+  ["a Coder devbox", machineNamed("alpha", "linux")],
+  ["a Linux machine without Coder", machineNamed("alpha", "linux", { coder: undefined, role: "linux" })],
+  ["a Mac", machineNamed("alpha", "darwin")],
+] as const)("%s that is the hub and a member plans every item of the hub and none that reaches itself: no forward, no credential pull, no tunnel to the hub", (_, machine) => {
+  const plan = placedPlan(withHub("alpha", ["alpha", "beta"]), machine);
+  const hubOnly = placedPlan(withHub("alpha", ["beta"]), machine);
+  expect(plan.machine.role).toBe("hub");
+  expect({ reachesHub: plan.reachesHub, pullsFromHub: plan.pullsFromHub }).toEqual({ reachesHub: undefined, pullsFromHub: undefined });
+  expect(plan.jobs.map((job) => job.id)).not.toContain(forwardId);
+  expect(plan.steps.map((step) => step.id)).not.toContain("hub-tunnel");
+  expect(plan.jobs.map((job) => job.id)).toEqual(expect.arrayContaining(hubOnly.jobs.map((job) => job.id)));
+  expect(plan.steps.map((step) => step.id)).toEqual(expect.arrayContaining(hubOnly.steps.map((step) => step.id)));
+  if (machine.platform === "darwin") {
+    expect(plan.human.map((step) => step.id)).not.toContain("hub-https-trust");
+    expect(plan.dropped).toContainEqual({ pack: "hub", item: "human hub-https-trust", reason: "it reaches the hub from another machine" });
+    expect(plan.dropped).toContainEqual({ pack: "hub", item: "step hub-tunnel", reason: "it reaches the hub from another machine" });
+  }
+});
+
+test("the node the hub is listed beside forwards to the hub, so the check above would see a forward", () => {
+  const node = placedPlan(withHub("alpha", ["alpha", "beta"]), machineNamed("beta", "linux"));
+  expect(node.jobs.map((job) => job.id)).toContain(forwardId);
+});
+
+const onceItems = () => sources.flatMap((source) => source.packs.flatMap(({ manifest }) => [...(manifest.jobs ?? []), ...(manifest.steps ?? [])].filter((item) => item.oncePerHedge ?? item.oncePerFleet).map((item) => `${manifest.name} ${item.id}`)));
+
+const placedOnce = (plan: Plan) => [...plan.jobs, ...plan.steps].map((item) => `${item.pack} ${item.id}`);
+
+test.each([
+  ["the hub listed first", "alpha", ["alpha", "beta", "gamma"]],
+  ["the hub listed after a node", "alpha", ["beta", "alpha", "gamma"]],
+  ["the hub not listed", "alpha", ["beta", "gamma"]],
+  ["the hub as the only member", "alpha", ["alpha"]],
+  ["a hub and no members", "alpha", undefined],
+  ["members and no hub", undefined, ["beta", "gamma"]],
+] as const)("with %s, each once-per-Hedge item is in exactly one plan across all machines of the profile", (_, hub, devboxes) => {
+  const profile = withHub(hub, devboxes ? [...devboxes] : undefined);
+  const machines = [machineNamed("alpha", "linux", { role: "hub" }), machineNamed("beta", "linux"), machineNamed("gamma", "linux"), machineNamed("laptop", "darwin"), machineNamed("box-lane", "linux")];
+  const plans = machines.map((machine) => [machine.name, placedOnce(placedPlan(profile, machine))] as const);
+  const items = onceItems();
+  expect(items.length).toBeGreaterThan(0);
+  for (const item of items) expect({ item, plans: plans.filter(([, placed]) => placed.includes(item)).map(([name]) => name) }).toEqual({ item, plans: [expect.any(String)] });
+});
+
+test.each([
+  ["a Linux machine without Coder that the profile lists", "devbox", "linux", undefined, true],
+  ["a Linux machine without Coder that the profile does not list", "linux", "linux", undefined, false],
+  ["a Coder workspace that the profile does not list", "devbox", "linux", true, false],
+  ["a Mac that the profile lists", "mac", "darwin", undefined, true],
+  ["a Mac that the profile does not list", "mac", "darwin", undefined, false],
+] as const)("an old hub that is %s becomes a %s once the profile names another hub", (_, kind, platform, coder, listed) => {
+  const saved: MachineFile = { schema: 1, role: "hub", name: "alpha", ...(coder ? { coder } : {}) };
+  const plan = resolve(withHub("omega", listed ? ["alpha", "beta"] : ["beta"]), thisMachine(saved, platform, {}, "alpha"), sources);
+  expect(plan.machine.role).toBe(kind);
 });
