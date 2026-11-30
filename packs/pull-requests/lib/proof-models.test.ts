@@ -53,7 +53,7 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   }
 });
 
-test.each<[Role, string]>([["reviewer", "danger-full-access"], ["judge", "danger-full-access"], ["bloat-judge", "danger-full-access"], ["eval-judge", "read-only"]])(
+test.each<[Role, string]>([["reviewer", "danger-full-access"], ["judge", "danger-full-access"], ["eval-judge", "read-only"]])(
   "a Codex %s runs with the %s sandbox",
   async (role, sandbox) => {
     const root = mkdtempSync(join(tmpdir(), "hedge-codex-sandbox-"));

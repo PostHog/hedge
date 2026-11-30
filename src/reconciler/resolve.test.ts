@@ -1154,4 +1154,10 @@ describe("a hub that the profile lists", () => {
     expect(steps(reachHub, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, node)).toEqual(["reach-hub"]);
     expect(steps(reachHub, {}, { schema: 1, role: "linux", os: "linux" })).toEqual(["reach-hub"]);
   });
+
+  test("fails, naming both owners, when it matches a member-only and a hub-only entry for one config key", () => {
+    const memberSide = validPack({ schema: 1, name: "member-side", summary: "Member side.", config: [{ provider: "claude", key: "env.WHERE", value: "member", roles: ["devbox"] }] });
+    const hubSide = validPack({ schema: 1, name: "hub-side", summary: "Hub side.", config: [{ provider: "claude", key: "env.WHERE", value: "hub", roles: ["hub"] }] });
+    expect(() => plan({ packs: ["member-side", "hub-side"], hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub, [engine, memberSide, hubSide])).toThrow(new ResolveError("claude:env.WHERE is owned by both member-side and hub-side"));
+  });
 });
