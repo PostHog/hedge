@@ -898,11 +898,39 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
   const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
   await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
   const round = join(pr.pullRequest, "reviews/final-1");
-  expect(JSON.parse(readFileSync(join(round, "round.json"), "utf8")).decision.mark).toBe("🤖");
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
 
   hub.state.hub = "up";
   inMode(pr, "supervised");
   await expect(pr.hedge(...agentRead)).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone");
   expect(existsSync(round)).toBe(false);
   expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toEqual([]);
+});
+
+test("in mode supervised, an agent's round whose decision the hub already holds is taken as recorded, and the round stays while the hub is down", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
+  await pr.commit("feature.txt", "newer\n");
+  const hub = hubAt(pr, "drops appends");
+  const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
+  await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
+  const round = join(pr.pullRequest, "reviews/final-1");
+  const { decision } = JSON.parse(readFileSync(join(round, "round.json"), "utf8"));
+
+  inMode(pr, "supervised");
+  hub.state.hub = "down";
+  await expect(pr.hedge(...agentRead)).rejects.toThrow("unreachable");
+  expect(existsSync(round)).toBe(true);
+
+  hub.state.hub = "up";
+  mkdirSync(join(hub.remote, ".local/state/hedge"), { recursive: true });
+  appendFileSync(join(hub.remote, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision })}\n`);
+  expect((await pr.hedge(...agentRead)).code).toBe(0);
+  expect((await listedDecisions(pr)).filter((line) => line.includes(`[${decision.id}]`))).toHaveLength(1);
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
 });
