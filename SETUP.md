@@ -477,21 +477,26 @@ Every command in this step runs on the hub over SSH. Wait until
    and runs that copy.
 
    When it passes, the hub is signed in: go on with item 2. Otherwise check
-   that the hub reaches Coder over HTTPS. `--proto =https` makes `curl`
-   refuse any other protocol:
+   that the hub has `coder` and reaches Coder over HTTPS, before you make a
+   token. `--proto =https` makes `curl` refuse any other protocol:
 
    ```sh
-   ssh coder.<hub> 'curl -fsS --proto =https -m 10 -o /dev/null <coder address>/healthz && echo reachable'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; curl -fsS --proto =https -m 10 -o /dev/null <coder address>/healthz && echo reachable'
    ```
+
+   When the hub prints `The hub has no coder command.`, stop, and tell the
+   person to install `coder` on the hub from `<coder address>`.
 
    When it does not print `reachable`, make no token. Stop, and tell the
    person that the hub does not reach Coder over HTTPS, so it needs its own
-   sign-in from inside the box: they open a terminal on the hub in Coder
-   and run `coder login <address>` there, with the Coder address that the
-   box reaches. `coder login` with no address fails on a hub that has none
-   saved. Tell them that a token they paste for an `http://` address
-   travels to it unencrypted, so that choice is theirs. Then run the first
-   command of this item again. A new token never goes to Coder over plain HTTP.
+   sign-in from inside the box. They open `<coder address>/cli-auth` in
+   their own browser and copy the session token. Then they open a terminal
+   on the hub in Coder, run `coder login <address>` there, with the Coder
+   address that the box reaches, and paste the token at its prompt.
+   `coder login` with no address fails on a hub that has none saved. Tell
+   them that a token they paste for an `http://` address travels to it
+   unencrypted, so that choice is theirs. Then run the first command of
+   this item again. A new token never goes to Coder over plain HTTP.
 
    When it prints `reachable`, make a token here and send it on standard
    input, so it never shows in the chat:
@@ -499,9 +504,6 @@ Every command in this step runs on the hub over SSH. Wait until
    ```sh
    coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; case "<coder address>" in https://*) ;; *) echo "The Coder address does not start with https://." >&2; exit 1 ;; esac; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -fT "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <coder address> && "$c" config-ssh --yes'
    ```
-
-   When the hub prints `The hub has no coder command.`, stop, and tell the
-   person to install `coder` on the hub from `<coder address>`.
 
    When `coder tokens create` prints `rbac: forbidden`, the Coder deployment
    forbids its members to make tokens, and the hub prints

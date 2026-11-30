@@ -317,19 +317,26 @@ describe("the agent setup guide", () => {
 
   test("signs the hub in with a new token only at the HTTPS Coder address, never at the workspace agent's plain HTTP address, and never downloads coder", async () => {
     const step7 = step(7);
+    const code = codeIn(step7).join("\n");
     for (const fallback of ["<hub coder address>", "coder.internal", "coderv2/url", "/bin/coder-linux"]) expect(step7).not.toContain(fallback);
     const tokenLogin = blockWith(step7, "coder tokens create | ssh coder.<hub> '");
     expect(tokenLogin).not.toMatch(/curl|http:\/\//);
     expect(tokenLogin).toContain('"$c" login --use-token-as-session <coder address> &&');
+    expect(code.indexOf(blockWith(step7, "ssh coder.<hub> '", "/healthz"))).toBeLessThan(code.indexOf("coder tokens create | ssh coder.<hub>"));
+    expect(words(step7)).toContain("open `<coder address>/cli-auth` in their own browser and copy the session token");
     expect(words(step7)).toContain("When it does not print `reachable`, make no token. Stop, and tell the person that the hub does not reach Coder over HTTPS, so it needs its own sign-in from inside the box");
 
     const probe = remotePart(blockWith(step7, "ssh coder.<hub> '", "/healthz"));
     let requests = 0;
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { requests += 1; return new Response("ok"); } });
+    const withCoder = fakeTools({ coder: "exit 0" });
     try {
-      const plain = await runShell(probe.replaceAll("<coder address>", `http://127.0.0.1:${server.port}`), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
-      const unguarded = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", `http://127.0.0.1:${server.port}`), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
+      const local = `http://127.0.0.1:${server.port}`;
+      const plain = await runShell(probe.replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
+      const unguarded = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
+      const withoutCoder = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
       expect([plain.code === 0, plain.stdout, unguarded.stdout, requests]).toEqual([false, "", "reachable\n", 1]);
+      expect([withoutCoder.code, withoutCoder.stdout, withoutCoder.stderr, requests]).toEqual([1, "", "The hub has no coder command.\n", 1]);
     } finally {
       server.stop(true);
     }
