@@ -518,7 +518,7 @@ describe("the encoded code guard", () => {
     `echo ${python} | base64 -d > image.png`,
     `base64 -d < logo.b64 > logo.png && file logo.png`,
     `echo ${python} | base64 -d`,
-    `echo ${python} | base64 -d | jq .`,
+    `echo ${Buffer.from('{"a":1}').toString("base64")} | base64 -d | jq .`,
     `echo ${shell} | base64 -d | sh -c 'cat > out.txt'`,
     `echo ${shell} | base64 -d | bash <<< 'echo safe'`,
     `echo ${python} | base64 -d | python3 -c "import sys; print(len(sys.stdin.read()))" -`,

@@ -12,7 +12,7 @@ const decodeCall = new RegExp([
   String.raw`\bdecode(?:bytes|string)\b`,
   String.raw`\ba2b_(?:base64|hex|uu|qp)\b`,
   String.raw`\b(?:unhexlify|fromhex)\b`,
-  String.raw`\bcodecs\s*\.\s*(?:decode|getdecoder|lookup|iterdecode)\b|\bfrom\s+codecs\s+import\b[^\n;]*(?:decode|getdecoder|lookup|\*)`,
+  String.raw`\bcodecs\s*\.\s*(?:decode|getdecoder|lookup|iterdecode)\b|\bfrom\s+codecs\s+import\b[^\n;]{0,200}?(?:decode|getdecoder|lookup|\*)`,
   String.raw`\bdecode\(\s*['"](?:base64|hex|rot13|rot_13|zlib|bz2)`,
   String.raw`\bdecompress\b`,
 ].join("|"));
