@@ -28,7 +28,6 @@ export type ProfileContext = {
   engineRoot: string;
   nonInteractive: boolean;
   draft: Draft;
-  /** The plan a new profile gets when the draft names none. */
   defaultPlan: AiPlan;
   current?: string;
   packs(): PackManifest[];

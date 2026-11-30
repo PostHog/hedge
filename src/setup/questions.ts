@@ -49,7 +49,6 @@ export type QuestionContext = {
   draft: Draft;
   /** Saves answers to the machine file's draft before the step counts as done. */
   answer(fields: Draft): Promise<void>;
-  /** The plan when neither the person nor the profile names one. */
   defaultPlan: AiPlan;
   /** This machine's IANA time zone, such as Europe/Berlin, when it has one. */
   timeZone: string | undefined;
