@@ -4,6 +4,7 @@ import { cachedSource, fetchSource } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, MachineFile, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
+import { t3Command } from "../adapters/t3/command.ts";
 import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
@@ -270,7 +271,7 @@ function setupSteps(context: QuestionContext, machine: MachineFile, options: Set
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
   const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, { ...machine, role: "devbox" }).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
   return [
-    bootstrapStep(context.terminal, box.has),
+    bootstrapStep(context.terminal, box.has, options),
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
@@ -322,15 +323,22 @@ function teamRefs(draft: Draft) {
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
-function bootstrapStep(terminal: Terminal, has: Machine["has"]): Step {
+const openTheAppOnce = "T3 Code's t3 command is missing. Open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.";
+
+const installWithGetSh = (missing: string[]) => `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install ${missing.length === 1 ? "it" : "them"} with get.sh, then run hedge setup again.`;
+
+function bootstrapStep(terminal: Terminal, has: Machine["has"], { home, platform }: SetupOptions): Step {
   return {
     id: "bootstrap",
     title: "Install the basics",
     minutes: 4,
     kind: "auto",
     async run() {
-      const missing = ["git", "gh", "bun", "t3"].filter((tool) => !has(tool));
-      if (missing.length) throw new Error(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install them with get.sh, then run hedge setup again.`);
+      const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
+      const appMissing = platform === "darwin" && t3Command(home, platform, has) === undefined;
+      if (platform !== "darwin" && !has("t3")) missing.push("t3");
+      const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appMissing ? [openTheAppOnce] : [])];
+      if (problems.length) throw new Error(problems.join(" "));
       terminal.print("  ✓ Git, gh, Bun and T3 Code are installed");
     },
   };

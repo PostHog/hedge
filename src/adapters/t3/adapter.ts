@@ -6,6 +6,7 @@ import type { T3Tasks } from "../jobs/adapter.ts";
 import { sourceOutage } from "../provider-config/adapter.ts";
 import { withLock } from "../provider-config/store.ts";
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
+import { t3Command } from "./command.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
@@ -23,10 +24,12 @@ type Link = { environmentId: string; label: string; status: "reachable" | "unrea
 const finding = (id: string, say: string, repair?: Finding["repair"]): Finding => ({ id: `t3:${id}`, pack: "engine", say, ...(repair ? { repair } : {}) });
 
 export function t3Adapter(options: T3Options = {}): T3Adapter {
-  const run = onUserBus(options.run ?? spawnRunner, options.env ?? process.env, options.uid ?? process.getuid?.() ?? 0);
+  const env = options.env ?? process.env;
+  const run = onUserBus(options.run ?? spawnRunner, env, options.uid ?? process.getuid?.() ?? 0);
   const server = options.server ?? localT3Server;
   const user = options.user ?? userInfo().username;
   const wait = options.wait ?? Bun.sleep;
+  const onPath = (tool: string) => Bun.which(tool, { PATH: env.PATH ?? "" }) !== null;
   let live: { home: string; plan: Plan } | undefined;
   return {
     name: "t3",
@@ -42,7 +45,7 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         if (seeded) merge(result, await reconcileSettings(plan, home, settings));
         if (plan.os === "linux") await reconcileTimeZone(run, home, String(plan.settings[timeZoneSetting] ?? "").trim(), dryRun, result, options.zoneInfo);
         if (plan.os === "linux") await reconcileService(run, wait, user, dryRun, result);
-        if (plan.os === "linux") await reconcileClaudeToken(run, home, options.env ?? process.env, dryRun, result);
+        if (plan.os === "linux") await reconcileClaudeToken(run, home, env, dryRun, result);
         result.findings.push(...settingProblems(plan));
         if (!(await server.answering(home))) {
           if (!seeded) merge(result, await reconcileSettings(plan, home, settings));
@@ -54,7 +57,7 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
         try {
           await server.session(home, async (rpc) => {
             merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
-            await reconcileProjects(rpc, plan, home, run, dryRun, result);
+            await reconcileProjects(rpc, plan, home, t3Command(home, plan.os, onPath) ?? "t3", run, dryRun, result);
             await reconcileScripts(rpc, plan, home, dryRun, result);
             await checkLinks(rpc, result);
           });
@@ -106,7 +109,7 @@ function addedNote(path: string, owners: Owner[]) {
   return finding(`project:${path}`, `Hedge added the T3 project ${path}, because ${listed(who)} ${who.length === 1 ? "runs" : "run"} in it. To keep it removed, turn off ${listed(off)}.`);
 }
 
-async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: CommandRunner, dryRun: boolean, result: AdapterResult) {
+async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, t3: string, run: CommandRunner, dryRun: boolean, result: AdapterResult) {
   const wanted = wantedProjects(plan, home);
   if (!wanted.length) return;
   const active = new Set((await activeProjects(rpc)).map((project) => realPath(project.workspaceRoot)));
@@ -115,7 +118,7 @@ async function reconcileProjects(rpc: T3Rpc, plan: Plan, home: string, run: Comm
       result.findings.push(finding(`project:${path}`, `T3 Code needs the project ${path}.`, "apply"));
       continue;
     }
-    const added = await run(["t3", "project", "add", expandHome(home, path)]);
+    const added = await run([t3, "project", "add", expandHome(home, path)]);
     if (added.code === 0) {
       result.actions.push({ target: `t3 project ${path}`, operation: "create" });
       result.findings.push(addedNote(path, owners));
