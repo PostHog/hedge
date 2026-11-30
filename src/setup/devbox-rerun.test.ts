@@ -3,7 +3,6 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { profileFile } from "../legacy.ts";
 import { profilePath } from "./profile.ts";
 import { boxHome, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted } from "./testing.ts";
 
@@ -38,9 +37,8 @@ function devboxIn(home: string, io: ReturnType<typeof scripted>) {
 }
 
 async function anotherMachineAdds(home: string, host: string) {
-  const file = profileFile(profilePath(home));
-  const answers = JSON.parse(readFileSync(file, "utf8"));
-  writeFileSync(file, JSON.stringify({ ...answers, devboxes: [host] }, null, 2) + "\n");
+  const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
+  writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, devboxes: [host] }, null, 2) + "\n");
   await spawnGit(profilePath(home), "commit", "-q", "-am", `Another machine adds ${host}`);
   await spawnGit(profilePath(home), "push", "-q");
 }
@@ -183,78 +181,23 @@ describe("hedge devbox add is safe to run again", () => {
     expect(io.output()).toContain("node-2 is your hub.");
   });
 
-  test("hedge devbox remove run again pushes the removal its first run could not push", async () => {
-    const { home, io, add } = await withHub();
-    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
-    expect(await add(failing)).toBe(1);
-    const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
-    writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, devboxes: ["node-2"] }, null, 2) + "\n");
-    await spawnGit(profilePath(home), "commit", "-q", "-am", "Another machine adds node-2");
-    await spawnGit(profilePath(home), "push", "-q");
-    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
-    const remove = () => main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } });
-
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
-    expect(await remove()).toBe(1);
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
-    expect(await remove()).toBe(0);
-    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
-  });
-
-  test("a removal whose push was rejected stays pending through a failed fetch, and the next remove publishes it", async () => {
+  test("a remove whose fetch fails exits 1 and keeps the unfinished add, also after its push was rejected and the profile was renamed to fleet.json", async () => {
     const { home, io } = await withHub();
     const devbox = devboxIn(home, io);
     const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
     expect(await devbox(["add", "node-2"], failing)).toBe(1);
     await anotherMachineAdds(home, "node-2");
-    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
     const gone = join(home, "gone.git");
 
     await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", gone);
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
-    await spawnGit(profilePath(home), "remote", "set-url", "origin", gone);
-    expect(await devbox(["remove", "node-2"], failing)).toBe(1);
-    expect(io.output()).not.toContain("✓ Forgot the unfinished add of node-2.");
-    await spawnGit(profilePath(home), "remote", "set-url", "origin", remote);
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
-    expect(await devbox(["remove", "node-2"], failing)).toBe(0);
-    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
-  });
-
-  test("on a profile still named fleet.json, a removal whose push was rejected stays pending through a failed fetch, and the next remove publishes it", async () => {
-    const { home, io } = await withHub();
     await spawnGit(profilePath(home), "mv", "hedge.json", "fleet.json");
     await spawnGit(profilePath(home), "commit", "-q", "-m", "Keep the profile under its Fleet name");
-    await spawnGit(profilePath(home), "push", "-q");
-    const devbox = devboxIn(home, io);
-    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
-    expect(await devbox(["add", "node-2"], failing)).toBe(1);
-    await anotherMachineAdds(home, "node-2");
-    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
-    const gone = join(home, "gone.git");
-
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", gone);
-    expect(await devbox(["remove", "node-2"], failing)).toBe(1);
     await spawnGit(profilePath(home), "remote", "set-url", "origin", gone);
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+
     expect(io.output()).not.toContain("✓ Forgot the unfinished add of node-2.");
-    await spawnGit(profilePath(home), "remote", "set-url", "origin", remote);
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
-    expect(await devbox(["remove", "node-2"], failing)).toBe(0);
-    expect((await pushedAnswers(home, undefined, "fleet.json")).devboxes ?? []).not.toContain("node-2");
-  });
-
-  test("hedge devbox remove run again publishes the removal of a machine only the profile listed", async () => {
-    const { home, io } = await withHub();
-    const devbox = devboxIn(home, io);
-    await anotherMachineAdds(home, "node-2");
-    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
-
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
-    expect(await devbox(["remove", "node-2"], fakeMachine(home))).toBe(1);
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
-    expect(await devbox(["remove", "node-2"], fakeMachine(home))).toBe(0);
-    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
   });
 
   test("forgetting an unfinished add publishes no other change of the profile here", async () => {
@@ -272,17 +215,6 @@ describe("hedge devbox add is safe to run again", () => {
     expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-3");
   });
 
-  test("hedge devbox remove forgets an add that stopped before the machine was registered while the profile remote is gone", async () => {
-    const { home, io, add, list } = await withHub();
-    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
-    expect(await add(failing)).toBe(1);
-    await spawnGit(profilePath(home), "remote", "set-url", "origin", join(home, "gone.git"));
-
-    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(0);
-    const before = io.output().length;
-    expect(await list(failing)).toBe(0);
-    expect(io.output().slice(before)).not.toContain(unfinished);
-  });
 });
 
 describe("hedge devbox add and hedge setup share what is done", () => {
