@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, inMode, settings } from "./proof-testing.ts";
@@ -94,32 +94,43 @@ test("once the mechanical gate passes, the other family's judge weighs the evide
   expect(failed.output.split("\n").at(-1)).toBe("gate: fail (exit 1): judge review: fail: The findings ignore feature.txt");
 });
 
-test("a judge that keeps failing goes to the arbiter, and only the user's accepted judge gap on HEAD lets the gate pass", async () => {
+test("a judge that keeps failing fails the gate each time, and only the user's accepted judge gap on HEAD lets the gate pass", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: The judge failed the owed kinds three times.'";
-  const gateAfterResponse = async (response: string) => {
+
+  for (const response of ["First answer.\n", "Second answer.\n", "Third answer.\n"]) {
     writeFileSync(join(pr.repository, "responses.md"), response);
     await pr.hedge("respond", "--round", "1", "responses.md");
-    return pr.hedge("gate");
-  };
-
-  for (const response of ["First answer.\n", "Second answer.\n"]) expect((await gateAfterResponse(response)).output).not.toContain("escalate");
-  const third = await gateAfterResponse("Third answer.\n");
-  expect(third.code).toBe(1);
-  expect(third.output).toContain("judge: escalate to the user: The judge failed the owed kinds three times");
-
+    const failed = await pr.hedge("gate");
+    expect([failed.code, failed.output.includes("judge owed: fail: feature.txt is code, not docs"), /escalat/i.test(failed.output)]).toEqual([1, true, false]);
+  }
   await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
   expect((await pr.hedge("gate")).code).toBe(3);
-  expect((await pr.hedge("gate")).output).toContain("First record hedge proof gap --kind judge --reason <why>, then ask them the question it prints with the question tool. When they accept, record their answer with hedge decision record --mark 👤 --class proof-gap --kind judge --pr <owner/repo#n>");
   pr.chooseGap("judge", "The judge reads feature.txt as code");
   await acceptGap(pr, "judge");
   const accepted = await pr.hedge("gate");
   expect(accepted.code).toBe(0);
   expect(accepted.output.split("\n").at(-1)).toContain("judge: fail accepted by the user");
+});
+
+test("a judge record with an escalation stored by an older engine still loads, and the receipt page prints it", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  expect((await pr.hedge("gate")).code).toBe(1);
+  const judged = join(pr.pullRequest, "judge");
+  const [record] = readdirSync(judged).map((name) => join(judged, name));
+  writeFileSync(record!, JSON.stringify({ ...JSON.parse(readFileSync(record!, "utf8")), escalation: "The judge failed the owed kinds three times" }));
+
+  const gate = await pr.hedge("gate");
+  expect([gate.code, gate.output.includes("judge owed: fail: feature.txt is code, not docs")]).toEqual([1, true]);
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  expect(readFileSync(join(pr.pullRequest, "display", "receipt.md"), "utf8")).toContain("- Run 1 escalated: The judge failed the owed kinds three times");
 });
 
 test("in mode auto on a graded PR the agent's own judge decision accepts a judge gap on HEAD, never one made before the gap", async () => {
@@ -253,24 +264,6 @@ test("without a replacement command, the judge runs the reviewer's row of the mo
   expect(claude.prompt()).toContain("You judge it in a fresh session, apart from the session that wrote it");
 });
 
-test("after the free judge failures, only an exact CONTINUE from the arbiter keeps the agent trying; no verdict goes to the user", async () => {
-  for (const arbiter of ["cat >/dev/null; exit 97", "cat >/dev/null; echo 'CONTINUE is unsafe; ESCALATE instead.'"]) {
-    const pr = await checkout();
-    await pr.commit("feature.txt", "greet new members\n");
-    await reviewHead(pr);
-    await pr.hedge("require", "--none", "--reason", "Docs only");
-    fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: [] } }));
-    pr.env.HEDGE_REVIEW_ARBITER = arbiter;
-    for (const reason of ["first", "second", "third"]) {
-      writeFileSync(join(pr.repository, "responses.md"), `The ${reason} answer.\n`);
-      await pr.hedge("respond", "--round", "1", "responses.md");
-      const gate = await pr.hedge("gate");
-      expect(gate.output.includes("escalate to the user")).toBe(reason === "third");
-      if (reason === "third") expect(gate.output).toContain("judge: escalate to the user: the arbiter gave no verdict");
-    }
-  }
-});
-
 test("a refusal never waives the judge, typed or chosen in the question tool", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
@@ -316,7 +309,6 @@ test("a judge gap on a new commit needs a new answer", async () => {
 test("once the judge failed as often as the review ceiling allows on a PR, the gate runs it no more, and only an accepted judge gap on HEAD lets the gate pass", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -342,7 +334,6 @@ test("once the judge failed as often as the review ceiling allows on a PR, the g
 test("once the judge budget is spent, the gate names each accepted gap's condition that no judge checks now, before and after a judge gap, and how to end it", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "prod-shape");
@@ -373,7 +364,6 @@ test("once the judge budget is spent, the gate names each accepted gap's conditi
 test("once the judge budget is spent, a standing rule's condition that no judge checks now holds the gate, and the gate asks for no void of a decision it is not", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   const rule = "Until 2026-11-26, in example/product, accept a live-run gap that only a billable run from main can prove.";
   writeFileSync(join(pr.home, ".agents/guides/standing-rules.md"), `- \`hedge proof standing --kind live-run --until 2026-11-26 --repositories example/product --rule "${rule}"\`\n`);
   await pr.hedge("standing", "--kind", "live-run", "--until", "2026-11-26", "--repositories", "example/product", "--rule", rule);
@@ -412,7 +402,6 @@ test("after an upgrade, the failing verdicts the previous engine saved on a PR c
 test("while one gate asks the judge of a PR, a second gate of that PR with other judge inputs asks no judge and says which command holds the judge lock", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -435,7 +424,6 @@ test("while one gate asks the judge of a PR, a second gate of that PR with other
 
 test("a second gate stopped by the judge lock leaves no failure at HEAD, so the merge gate on this machine counts the pass of the gate that held the lock", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -571,34 +559,6 @@ const gateAfterResponse = async (pr: Checkout, response: string) => {
   return pr.hedge("gate");
 };
 
-test("an agent that follows the judge's escalation steps in order gets the judge gap accepted by one answer", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: The judge failed the owed kinds three times.'";
-  for (const response of ["First answer.\n", "Second answer.\n"]) await gateAfterResponse(pr, response);
-  const escalation = (await gateAfterResponse(pr, "Third answer.\n")).output.split("\n").find((line) => line.startsWith("judge: escalate to the user:"))!;
-  const reason = "The judge reads feature.txt as code";
-  const steps = {
-    gap: () => pr.hedge("gap", "--kind", "judge", "--reason", reason),
-    ask: async () => pr.chooseGap("judge", reason),
-    record: () => acceptGap(pr, "judge"),
-  };
-  const markers = { gap: "hedge proof gap", ask: /\bask\b/i, record: "hedge decision record" };
-  const order = (Object.keys(markers) as (keyof typeof markers)[]).sort((a, b) => escalation.search(markers[a]) - escalation.search(markers[b]));
-  for (const step of order) {
-    expect(escalation.search(markers[step])).toBeGreaterThanOrEqual(0);
-    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
-    await steps[step]();
-  }
-
-  const gate = await pr.hedge("gate");
-  expect(gate.output.split("\n").at(-1)).toContain("judge: fail accepted by the user");
-  expect(gate.code).toBe(0);
-});
-
 test("with the merge-risk skill but without its rules, the judge does not ask the risk question and names the missing rules", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
@@ -676,7 +636,6 @@ test("the shape question holds pr-description's body rules, and a gate that fail
 test("a judge run that fails only the shape question spends no judge budget, so a corrected body is always read", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
@@ -717,44 +676,6 @@ test("the judge reads a long body whole, and asks no shape question once GitHub 
   expect(judge.prompts().at(-1)).toContain("Answer five questions:");
   expect(judge.prompts().at(-1)).not.toContain("shape: Does the PR body keep the shape");
   expect([landed.code, landed.output.includes("judge shape")]).toEqual([0, false]);
-});
-
-test("a shape-only failure never goes to the arbiter, so it is never escalated as a judge dispute", async () => {
-  const pr = await checkout();
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: the same failure came back'";
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  const judge = fakeModel(pr, "JUDGE", verdict({ proof: { verdict: "fail", reason: "the evidence misses the greeting", citations: [] } }));
-  for (const draft of ["first", "second"]) {
-    pr.pullRequestState({ body: `The ${draft} draft.\n\n${graded("non-critical")}` });
-    await pr.hedge("gate");
-  }
-  judge.answer(verdict({ shape: { verdict: "fail", reason: "no picture", citations: [] } }));
-  pr.pullRequestState({ body: `The third draft.\n\n${graded("non-critical")}` });
-  const gate = await pr.hedge("gate");
-  expect([gate.output.includes("judge shape: fail: no picture"), gate.output.includes("escalate")]).toEqual([true, false]);
-});
-
-test("the arbiter reads no shape reason, so a shape failure that comes back beside new failures is never escalated", async () => {
-  const pr = await checkout();
-  const histories = join(pr.home, "arbiter-history");
-  pr.env.HEDGE_REVIEW_ARBITER = `cat > "${histories}"; echo CONTINUE`;
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  const shape = { verdict: "fail" as const, reason: "no picture", citations: [] };
-  const judge = fakeModel(pr, "JUDGE", verdict({ proof: { verdict: "fail", reason: "the evidence misses the greeting", citations: [] }, shape }));
-  pr.pullRequestState({ body: `The first draft.\n\n${graded("non-critical")}` });
-  await pr.hedge("gate");
-  judge.answer(verdict({ owed: { verdict: "fail", reason: "the diff owes a live run", citations: [] }, shape }));
-  pr.pullRequestState({ body: `The second draft.\n\n${graded("non-critical")}` });
-  await pr.hedge("gate");
-  judge.answer(verdict({ review: { verdict: "fail", reason: "a finding has no answer", citations: [] }, shape }));
-  pr.pullRequestState({ body: `The third draft.\n\n${graded("non-critical")}` });
-  await pr.hedge("gate");
-  const history = readFileSync(histories, "utf8");
-  expect([history.includes("a finding has no answer"), history.includes("no picture")]).toEqual([true, false]);
 });
 
 test("the shape question needs no merge-risk skill", async () => {
@@ -798,24 +719,6 @@ test("the judge reads the body the gate first read and saved its pass for, even 
   pr.whileGithubReadsPull(`printf '%s' '${JSON.stringify(`An edit during the gate.\n\n${graded("non-critical")}`)}' > "$(dirname "$0")/body"`);
   expect((await pr.hedge("gate")).code).toBe(0);
   expect([judge.prompts().at(-1)!.includes("the read the gate saved"), judge.prompts().at(-1)!.includes("An edit during the gate")]).toEqual([true, false]);
-});
-
-test("judge failures cached before the merge-risk skill was installed still count for the arbiter", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  const owed = { verdict: "fail" as const, reason: "feature.txt is code, not docs", citations: [] };
-  const judge = fakeModel(pr, "JUDGE", verdict({ owed }));
-  const history = join(pr.home, "arbiter-prompt");
-  pr.env.HEDGE_REVIEW_ARBITER = `cat > "${history}"; echo 'ESCALATE: The judge failed the owed kinds three times.'`;
-  for (const response of ["First answer.\n", "Second answer.\n"]) expect((await gateAfterResponse(pr, response)).code).toBe(1);
-
-  installRiskSkill(pr);
-  judge.answer(verdict({ owed, risk: { verdict: "pass", reason: "No callout", citations: [] } }));
-  const third = await gateAfterResponse(pr, "Third answer.\n");
-  expect(third.output).toContain("judge: escalate to the user: The judge failed the owed kinds three times");
-  expect(readFileSync(history, "utf8").match(/owed: feature\.txt is code, not docs/g)).toHaveLength(3);
 });
 
 test("the judge reads CI check names, which the PR's author writes, only inside untrusted tags", async () => {
