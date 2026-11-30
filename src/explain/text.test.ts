@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Explainer } from "./explainer.ts";
+import { repoRoot } from "../testing/cli.ts";
+import { explainerCard } from "./card.ts";
 import { explainerText } from "./text.ts";
 
 const explainer = (tick: string, items: Explainer["items"] = []): Explainer => ({
@@ -19,8 +21,12 @@ test("a command in backticks stays whole on one line of the terminal text", () =
   expect(text.split("\n")).toContain("hedge hub here.");
 });
 
-test("a pack title or line keeps its backticks, as the card shows them", () => {
-  const text = explainerText(explainer("A tick.", [{ title: "Review `git status` output", line: "Reads `git log`.", art: "list-hog.png", tone: "sky" }]), false);
+test("a pack title or line keeps its backticks in both forms", () => {
+  const withCode = explainer("A tick.", [{ title: "Review `git status` output", line: "Reads `git log`.", art: "list-hog.png", tone: "sky" }]);
+  const text = explainerText(withCode, false);
+  const card = explainerCard(withCode, repoRoot);
   expect(text).toContain("└─ Review `git status` output");
   expect(text).toContain("Reads `git log`.");
+  expect(card).toContain("<b>Review `git status` output</b>");
+  expect(card).toContain("<span>Reads `git log`.</span>");
 });

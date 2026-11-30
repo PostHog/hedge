@@ -32,7 +32,7 @@ function wrap(words: string[], first = "", rest = first) {
 
 function diagram(explainer: Explainer) {
   return [
-    ...wrap(plain(explainer.diagramRoot), "  "),
+    ...wrap(plain(explainer.diagramRoot), explainer.diagramRoot.length + 2 > textWidth ? "" : "  "),
     ...explainer.items.flatMap((item, index) => {
       const last = index === explainer.items.length - 1;
       const indent = last ? "     " : "  │  ";

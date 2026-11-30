@@ -3,8 +3,6 @@ import { packTitle } from "../setup/questions.ts";
 import type { PackManifest } from "../pack/types.ts";
 import type { Explainer } from "./explainer.ts";
 
-const firstSentence = (text: string) => text.match(/^.*?\.(?=\s|$)/)?.[0] ?? text;
-
 export function packsExplainer(picked: PackManifest[], profile: string): Explainer {
   return {
     moment: "while your packs install",
@@ -15,7 +13,7 @@ export function packsExplainer(picked: PackManifest[], profile: string): Explain
     diagramRoot: profile,
     items: picked.map((manifest) => {
       const role = packCast[manifest.name] ?? teamRole(manifest.summary);
-      return { title: packTitle(manifest), line: firstSentence(role.line), art: role.art.file, tone: role.tone };
+      return { title: packTitle(manifest), line: role.line, art: role.art.file, tone: role.tone };
     }),
     ticks: ["Base comes with every Hedge: safety rules, the model table, and nightly updates.", "Change your packs at any time: ask an agent, or run `hedge packs --add slack`."],
     link: { label: "All packs", url: "https://posthog.github.io/hedge/packs/" },

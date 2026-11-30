@@ -41,8 +41,8 @@ html, body { margin: 0; background: none; }
 .hx-stage > img { width: 130px; height: auto; display: block; }
 .hx-strip { align-self: center; margin-bottom: 14px; padding: 10px 12px; background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; box-shadow: 0 3px 0 var(--ink); font-size: 14px; line-height: 1.45; }
 .hx-strip code { font: 600 13px var(--font-mono, ui-monospace), monospace; padding: 2px 6px; border-radius: 6px; background: var(--yellow); color: var(--ink); }
-.hx-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.hx-item { display: grid; gap: 6px; align-content: start; padding: 7px 7px 9px; background: var(--card, ${look.paper}); border: 2px solid var(--edge); border-radius: 14px; box-shadow: 0 4px 0 var(--edge); }
+.hx-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
+.hx-item { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 6px; align-content: start; padding: 7px 7px 9px; background: var(--card, ${look.paper}); border: 2px solid var(--edge); border-radius: 14px; box-shadow: 0 4px 0 var(--edge); }
 .hx-mini { height: 64px; display: grid; place-items: end center; border: 1.5px solid var(--ink); border-radius: 9px; background-image: radial-gradient(rgb(21 21 21 / .16) 1.2px, transparent 1.4px); background-size: 14px 14px; overflow: hidden; }
 .hx-mini img { height: 60px; width: auto; display: block; }
 .hx-item b { font-size: 13px; line-height: 1.15; }
@@ -54,13 +54,13 @@ html, body { margin: 0; background: none; }
 .hx-ticks code { font: 600 12.5px var(--font-mono, ui-monospace), monospace; padding: 1px 5px; border-radius: 5px; background: rgb(127 127 127 / .22); }
 .hx-foot { font-size: 13px; }
 .hx-foot a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
-@media (max-width: 480px) { .hx-stage { grid-template-columns: 80px minmax(0, 1fr); } .hx-stage > img { width: 80px; } .hx-items { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 480px) { .hx-stage { grid-template-columns: 80px minmax(0, 1fr); } .hx-stage > img { width: 80px; } .hx-items { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 `;
 
 export function explainerCard(explainer: Explainer, engineRoot: string) {
   const look = siteLook(engineRoot);
   const art = (file: string) => `<img src="data:image/png;base64,${readFileSync(join(engineRoot, "page/art", file)).toString("base64")}" alt="">`;
-  const items = explainer.items.map((item) => `<div class="hx-item"><div class="hx-mini" style="background-color:${look.tone(item.tone)}">${art(item.art)}</div><b>${esc(item.title)}</b><span>${esc(item.line)}</span></div>`).join("");
+  const items = explainer.items.map((item) => `<li class="hx-item"><div class="hx-mini" style="background-color:${look.tone(item.tone)}">${art(item.art)}</div><b>${esc(item.title)}</b><span>${esc(item.line)}</span></li>`).join("");
   const ticks = explainer.ticks.map((line) => `<li><i>${tick}</i><span>${phrase(line)}</span></li>`).join("");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${esc(headline(explainer))}</title><style>${style(look)}</style></head>
@@ -68,7 +68,7 @@ export function explainerCard(explainer: Explainer, engineRoot: string) {
 <div class="hx-eyebrow"><span aria-hidden="true">${logoMark}</span><span>${esc(eyebrow(explainer))}</span></div>
 <h2>${esc(explainer.headline.lead)} <mark>${esc(explainer.headline.mark)}</mark></h2>
 <div class="hx-stage" style="background-color:${look.tone(explainer.tone)}">${art(explainer.art)}<div class="hx-strip">${phrase(explainer.strip)}</div></div>
-<div class="hx-items">${items}</div>
+${items ? `<ul class="hx-items" aria-label="Your packs">${items}</ul>` : ""}
 <ul class="hx-ticks">${ticks}</ul>
 <div class="hx-foot"><a href="${esc(explainer.link.url)}">${esc(explainer.link.label)}</a></div>
 </div></body></html>`;
