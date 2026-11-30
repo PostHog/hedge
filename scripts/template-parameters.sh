@@ -37,7 +37,7 @@ printf '%s' "$parameters" | json '
     push @facts, "mutable" if $parameter->{mutable};
     push @facts, "ephemeral" if $parameter->{ephemeral};
     my $authorless = lc($words =~ s/([a-z0-9])([A-Z])/$1 $2/gr =~ s/[_-]/ /gr) =~ s/\bauthor(?:s|ed|ship)?\b//gr;
-    my $hidden = $words =~ $secret || $authorless =~ /auth/ || grep({ lc(s/[^A-Za-z]//gr) =~ /authori[szt]/ } split /\s+/, $words) || ($parameter->{styling} && $parameter->{styling}{mask_input}) || ($parameter->{form_type} // "") eq "password";
+    my $hidden = $words =~ $secret || $authorless =~ /auth/ || lc($words =~ s/[^A-Za-z]//gr) =~ /authori[szt]/ || ($parameter->{styling} && $parameter->{styling}{mask_input}) || ($parameter->{form_type} // "") eq "password";
     push @facts, "secret" if $hidden;
     my $default = $parameter->{default_value} // "";
     if ($parameter->{required} || $default eq "") { push @facts, "no default" }

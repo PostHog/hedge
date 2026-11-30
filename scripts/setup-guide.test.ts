@@ -260,7 +260,7 @@ describe("the agent setup guide", () => {
       { name: "pin", type: "number", form_type: "password", default_value: password },
       { name: "api_key", type: "string", default_value: namedOption, options: [{ value: namedOption }] },
       { name: "scratch", type: "string", ephemeral: true, default_value: "x" },
-      { name: "git_name", display_name: "Git author name", description: "Author is shown on your commits", type: "string", mutable: true, default_value: "", options: [] },
+      { name: "git_name", display_name: "Git author name", description: "The name on your commits", type: "string", mutable: true, default_value: "", options: [] },
       { name: "git_email", display_name: "Git author email", type: "string", default_value: "", options: [] },
       { name: "authorization", type: "string", default_value: authorized, options: [{ value: authorized }] },
       { name: "authority", type: "string", default_value: authorized, options: [{ value: authorized }] },
@@ -360,7 +360,7 @@ describe("the agent setup guide", () => {
       '  *) exit 1 ;;',
       'esac',
     ].join("\n");
-    const t3 = 'case "$3" in --title=?*) ;; --title) case "$4" in ""|-*) echo "Missing value for flag --title" >&2; exit 1 ;; esac ;; *) exit 1 ;; esac; line=$(printf "[%s]" "$@"); grep -qxF "$line" "$HOME/projects" 2>/dev/null && { echo "Project already exists." >&2; exit 1; }; echo "$line" >> "$HOME/projects"';
+    const t3 = 'case "$3" in --title=?*) ;; *) echo "Missing value for flag --title" >&2; exit 1 ;; esac; line=$(printf "[%s]" "$@"); grep -qxF "$line" "$HOME/projects" 2>/dev/null && { echo "Project already exists." >&2; exit 1; }; echo "$line" >> "$HOME/projects"';
     const bin = fakeTools({ gh, t3 });
     const command = (repo: string, name: string) => remotePart(blockWith(step(10), "ssh coder.<node> '", "t3 project add")).replaceAll("<owner>/<repo>", repo).replaceAll("<name>", name);
     const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node, GH_REPO: "acme/widgets", GH_HOST: "ghe.example.com" };

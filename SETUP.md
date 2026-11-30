@@ -462,7 +462,7 @@ Every command in this step runs on the hub over SSH. Wait until
    already. Check first:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; coder whoami && { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && rm -f "$c" && mv -f "$n" "$c"; }; } && "$c" config-ssh --yes'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; coder whoami && { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -fT "$n" "$c"; }; } && "$c" config-ssh --yes'
    ```
 
    `coder config-ssh` writes the path of the `coder` that runs it into each
@@ -490,7 +490,7 @@ Every command in this step runs on the hub over SSH. Wait until
    chat:
 
    ```sh
-   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && if command -v coder >/dev/null; then cp "$(command -v coder)" "$n"; else case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; curl -fsSL "<hub coder address>/bin/coder-linux-$a" -o "$n"; fi && chmod +x "$n" && rm -f "$c" && mv -f "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <hub coder address> && "$c" config-ssh --yes'
+   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && if command -v coder >/dev/null; then cp "$(command -v coder)" "$n"; else case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; curl -fsSL "<hub coder address>/bin/coder-linux-$a" -o "$n"; fi && chmod +x "$n" && mv -fT "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <hub coder address> && "$c" config-ssh --yes'
    ```
 
    When `coder tokens create` prints `rbac: forbidden`, the Coder deployment
