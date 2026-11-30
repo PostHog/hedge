@@ -462,13 +462,14 @@ test("audit refuses a limit that is not a whole number of notes, and asks no mod
 test("a note that waits through many syncs keeps only its newest sync patches", async () => {
   const { home } = await hubWithSyncedNotes();
   const writer = join(home, "writer");
-  for (let index = 0; index < 25; index++) commitAt(writer, `2026-11-04T15:${String(index).padStart(2, "0")}:00Z`, "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, `Run the slow suite ${index + 2} times.`) });
-  const shown: string[][] = [];
-  const watching = async (args: string[]) => (args.includes("--format=") && shown.push(args), realGit(args));
+  for (let index = 1; index <= 25; index++) commitAt(writer, `2026-11-04T15:${String(index).padStart(2, "0")}:00Z`, "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, `Sync ${index}.`) });
   expect(await dreamCommand(["audit", "--limit", "0"], quietIo(home, { git: realGit, checker: () => checker().check }).io)).toBe(0);
+  const { asked, check } = checker();
 
-  expect(await dreamCommand(["audit"], quietIo(home, { git: watching, checker: () => checker().check }).io)).toBe(0);
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
 
-  const patches = shown.find((args) => args.at(-1) === "tech/trap.md")!;
-  expect(patches.slice(patches.indexOf("--relative") + 1, patches.indexOf("--"))).toEqual(git(writer, "rev-list", "-20", "main", "--", "memory/tech/trap.md").split("\n"));
+  const input = asked.find((text) => text.startsWith("Memory: tech/trap.md\n"))!;
+  const change = input.slice(input.indexOf("Change by sessions since the last check:"), input.indexOf("Text after the last session:"));
+  expect(change).not.toContain("more]");
+  expect([...change.matchAll(/^\+Sync (\d+)\.$/gm)].map((match) => Number(match[1]))).toEqual(Array.from({ length: 20 }, (_, index) => 25 - index));
 });
