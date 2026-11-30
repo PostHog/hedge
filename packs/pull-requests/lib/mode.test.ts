@@ -223,19 +223,19 @@ describe("hedge mode", () => {
     await expect(set(run, "full", "mode full", "for-grill", "lane", "grill")).rejects.toThrow("No mode: the T3 lineage of thread grill could not be read");
   });
 
-  test("without its lineage, an answer in the thread it names records only when it is newer than the grant of every thread that may have started it", async () => {
+  test("without its lineage, an answer in the thread it names records only when no grant as new holds a lower mode, also with a lost middle thread", async () => {
     const run = context([
       card("mode full", "Which mode should thread lane run in?", "stale", "2026-11-27T08:00:00.000Z", "lane"),
-      card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T09:00:00.000Z"),
+      card("mode supervised", "Which mode should thread root run in?", "parent", "2026-11-27T09:00:00.000Z", "root"),
       card("mode auto", "Which mode should thread lane run in?", "tie", "2026-11-27T09:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread lane run in?", "fresh", "2026-11-27T10:00:00.000Z", "lane"),
       card("mode full", "Which mode should thread other run in?", "unrelated", "2026-11-27T11:00:00.000Z", "other"),
-    ], [thread("conductor"), thread("lane", "conductor"), thread("other")], []);
-    expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
+    ], [thread("root"), thread("conductor", "root"), thread("lane", "conductor"), thread("other")], []);
+    expect(await set(run, "supervised", "mode supervised", "parent", "root")).toBe(0);
     expect(await set(run, "full", "mode full", "unrelated", "other")).toBe(0);
-    const orphaned = { ...run, threads: async () => [thread("lane", "conductor"), thread("other")] };
+    const orphaned = { ...run, threads: async () => [thread("root"), thread("lane", "conductor"), thread("other")] };
     for (const [mode, message] of [["full", "stale"], ["auto", "tie"]] as const) {
-      await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow("T3 gives no lineage for thread lane, and the ledger holds a grant for thread conductor as new as this answer or newer");
+      await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow("T3 gives no lineage for thread lane, and the ledger holds a grant for thread root in mode supervised, as new as this answer or newer");
     }
     expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
     expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);

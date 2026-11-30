@@ -109,14 +109,7 @@ export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & {
   return undefined;
 }
 
-export async function lostLineageGrant(events: LedgerEvent[], thread: string, threads: ReadThreads): Promise<ModeGrant | undefined> {
-  const listed = await threads(thread).then((all) => Array.isArray(all) ? all.filter((item) => typeof item?.id === "string") : [], () => []);
-  const known: string[] = [];
-  const up = (at: ShellThread) => { const parent = parentOf(at); return typeof parent === "string" && parent ? matchThread(listed, parent, (item) => item.id) : undefined; };
-  for (let at = matchThread(listed, thread, (item) => item.id); at && !known.includes(at.id); at = up(at)) known.push(at.id);
-  const mayStart = (event: ModeGrant) => known.some((id) => sameThread(id, event.for)) || !listed.some((item) => sameThread(item.id, event.for));
-  return events.filter(isGrant).filter(mayStart).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
-}
+export const lostLineageGrant = (events: LedgerEvent[], answer: ModeGrant) => events.filter(isGrant).filter((grant) => Date.parse(grant.at) >= Date.parse(answer.at) && modes.indexOf(grant.mode) < modes.indexOf(answer.mode)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;
