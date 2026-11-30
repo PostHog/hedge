@@ -916,20 +916,24 @@ user ID is not `0`. On another system, tell the person that this path is for
 a Mac, and follow steps 1 to 11.
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
-here already, with a profile.
+here already. Then leave out the Packs and AI plan questions in Mac 2, and
+in Mac 4 leave out `--preset` and `--plan`: setup starts from the packs and
+the plan in this Mac's profile, and `--add` and `--remove` name only what
+changes.
 
-A person can also have a profile from cloud boxes or another Mac, or in a
-team's GitHub org. When `gh auth status` passes, look for it as item 3 of
-step 5 does. When that finds none, or `gh auth status` does not pass, ask
-one **Profile** question on its own, before Mac 2: "Do you have a Hedge
-profile already, from cloud boxes or another Mac?", with No (recommended)
-and Yes.
+The preview does not cover two other cases yet: an earlier Fleet on this
+Mac, and a Hedge profile from cloud boxes or another Mac. Look for an
+earlier Fleet with
+`{ ls -d ~/.config/fleet ~/.local/share/fleet ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet$|(dev|com)[.]fleet[.]'`.
+When Hedge is not set up here, look for their profile as item 3 of step 5
+does, when `gh auth status` passes. When that finds none, or
+`gh auth status` does not pass, ask one **Profile** question on its own,
+before Mac 2: "Do you have a Hedge profile already, from cloud boxes or
+another Mac?", with No (recommended) and Yes.
 
-When this Mac has a profile or they have one, this Mac joins it: leave out
-the Packs and AI plan questions in Mac 2, and in Mac 4 leave out `--preset`
-and `--plan`. Setup then starts from the packs and the plan in their
-profile, which their other machines share, and `--add` and `--remove` name
-only what changes.
+When the Fleet check prints anything, or they have a profile, tell the
+person that the Mac preview does not cover it yet, offer the cloud path,
+steps 1 to 11, and stop here.
 
 ### Mac 2. Ask everything in one call
 
@@ -960,12 +964,8 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$P
 
 Tell the person in two lines what it adds when missing: Bun, the engine in
 `~/.local/share/hedge/engine`, `hedge` in `~/.local/bin`, and one `PATH`
-line in their login file. It needs the GitHub CLI, `gh`. On a Mac, it also
-stops and turns off the launchd jobs of an earlier Fleet, and moves an
-earlier Fleet's setup into Hedge. Look for
-them first, with `{ ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '(dev|com)[.]fleet[.]'`.
-It lists each job file and each loaded job. When there are any, or the
-script does more than this, tell them what, and ask before you start it.
+line in their login file. It needs the GitHub CLI, `gh`. When the script
+does more than this, tell them what, and ask before you start it.
 
 Run `gh --version`, with the `PATH` line. When it fails, give the person the GitHub CLI's install
 page, `https://cli.github.com`, and go on once `gh --version` works.
