@@ -1,13 +1,13 @@
 import { homedir } from "node:os";
 import type { Context, Pack, Setting, Workflow } from "../../src/sdk/index.ts";
 
-type PagerHandles = { flow: Workflow; timeZone: Setting<string>; from: Setting<number>; until: Setting<number>; ignoredUsers: Setting<string>; ignoredChannels: Setting<string> };
+type PagerHandles = { flow: Workflow; timeZone: Setting<string>; from: Setting<number>; until: Setting<number>; ignoredUsers: Setting<string>; ignoredChannels: Setting<string>; githubLogin: Setting<string>; githubRepo: Setting<string> };
 
 const words = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
 function pagerSettings(ctx: Context, pager?: PagerHandles) {
   if (!pager || !ctx.isOn(pager.flow)) return {};
-  return { pager: { timeZone: ctx.get(pager.timeZone), from: ctx.get(pager.from), until: ctx.get(pager.until), ignoredUsers: words(ctx.get(pager.ignoredUsers)), ignoredChannels: words(ctx.get(pager.ignoredChannels)).map((name) => name.replace(/^#/, "")) } };
+  return { pager: { timeZone: ctx.get(pager.timeZone), from: ctx.get(pager.from), until: ctx.get(pager.until), ignoredUsers: words(ctx.get(pager.ignoredUsers)), ignoredChannels: words(ctx.get(pager.ignoredChannels)).map((name) => name.replace(/^#/, "")), githubLogin: ctx.get(pager.githubLogin).trim(), githubRepo: ctx.get(pager.githubRepo).trim() } };
 }
 
 async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji?: Setting<string>, pager?: PagerHandles) {
@@ -82,17 +82,31 @@ export default {
       ask: "never",
       question: "In which Slack channels should an @-mention never page you, as names separated by spaces, such as github?",
     });
+    const pagerGithubLogin = hedge.setting({
+      key: "slack.pagerGithubLogin",
+      type: "string",
+      default: "",
+      ask: "never",
+      question: "What is your GitHub login, so the mention pager tells Haiku which PRs in a conversation you wrote and merged? Leave it empty to leave those facts out.",
+    });
+    const pagerGithubRepo = hedge.setting({
+      key: "slack.pagerGithubRepo",
+      type: "string",
+      default: "",
+      ask: "never",
+      question: "Which GitHub repository do people mean by a bare PR number such as #12345, as owner/repo? The mention pager looks for your merged PRs across its owner. Leave it empty to leave those facts out.",
+    });
     const pagerFlow = hedge.workflow({
       id: "mention-pager",
       name: "Page you for an urgent Slack mention",
       default: false,
       requires: ["slack-thread", "page-owner"],
       offUntilSet: ["slack.pagerTimeZone"],
-      settings: [userId, pagerTimeZone, pagerFrom, pagerUntil, pagerIgnoredUsers, pagerIgnoredChannels],
+      settings: [userId, pagerTimeZone, pagerFrom, pagerUntil, pagerIgnoredUsers, pagerIgnoredChannels, pagerGithubLogin, pagerGithubRepo],
       sentence: "When a person @-mentions you in Slack and you do not answer, Haiku reads the conversation at 5, 15, and 30 minutes, and when 2 of its 3 reads say it is urgent, you get a page through incident.io, at most once per channel in 3 hours and only on weekdays within your paging hours. Your answer in Slack withdraws the page.",
       risk: "The conversations around your mentions go to Haiku. A wrong judgement can page you for nothing or miss an urgent mention. The pager only reads Slack and never writes to it.",
     });
-    const pager = { flow: pagerFlow, timeZone: pagerTimeZone, from: pagerFrom, until: pagerUntil, ignoredUsers: pagerIgnoredUsers, ignoredChannels: pagerIgnoredChannels };
+    const pager = { flow: pagerFlow, timeZone: pagerTimeZone, from: pagerFrom, until: pagerUntil, ignoredUsers: pagerIgnoredUsers, ignoredChannels: pagerIgnoredChannels, githubLogin: pagerGithubLogin, githubRepo: pagerGithubRepo };
     const hub = { on: "hub", when: threads } as const;
     const app = hedge.check({
       ...hub,

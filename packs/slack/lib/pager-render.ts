@@ -1,3 +1,4 @@
+import { prFactLines, type PrFacts } from "./pager-facts.ts";
 import type { SlackApi } from "./slack.ts";
 import { readMessages } from "./trigger.ts";
 
@@ -6,11 +7,17 @@ export type SlackMessage = {
   bot_profile?: { name?: string }; username?: string;
   reactions?: Array<{ name: string; count: number }>;
   files?: Array<{ id?: string; name?: string; title?: string; mimetype?: string; size?: number }>;
+  blocks?: Block[];
+};
+type Block = { type: string; text?: { text?: string }; elements?: Inline[] };
+type Inline = {
+  type: string; text?: string | { text?: string }; url?: string; user_id?: string; usergroup_id?: string; channel_id?: string; name?: string; range?: string;
+  style?: { bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean }; elements?: Inline[]; style_type?: string;
 };
 export type Mentioned = { channel: string; ts: string; threadTs?: string; channelName: string };
 export type Recipient = { id: string; name: string; title: string };
 type Line = { author: string; authorId?: string; ts: string; text: string };
-type Conversation = { recipient: Recipient; channelName: string; ts: string; threadReply: boolean; before: Line[]; after: Line[]; mentionText: string };
+type Conversation = { recipient: Recipient; channelName: string; ts: string; threadReply: boolean; head: Line[]; before: Line[]; after: Line[]; mentionText: string };
 
 const byTs = (a: SlackMessage, b: SlackMessage) => Number(a.ts) - Number(b.ts);
 const shown = (messages: SlackMessage[]) => messages.filter((message) => message.subtype !== "channel_join" && message.subtype !== "channel_leave" && !(message.text ?? "").includes("has joined the channel"));
@@ -63,8 +70,56 @@ async function around(slack: SlackApi, mention: Mentioned, until: number): Promi
   return { before: earlier.slice(-25), after };
 }
 
+async function incidentHead(slack: SlackApi, mention: Mentioned): Promise<SlackMessage[]> {
+  if (!mention.channelName.startsWith("inc-")) return [];
+  const date = /^inc-(\d{4}-\d{2}-\d{2})/.exec(mention.channelName)?.[1];
+  const oldest = date ? String(Date.parse(`${date}T00:00:00Z`) / 1000 - 86_400) : undefined;
+  const messages: SlackMessage[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const result = await slack("conversations.history", { channel: mention.channel, oldest, latest: mention.ts, limit: "200", cursor });
+    messages.push(...(result.messages ?? []));
+    cursor = result.response_metadata?.next_cursor || undefined;
+    if (!cursor) break;
+  }
+  return shown(messages).sort(byTs).slice(0, 8).filter((message) => Number(message.ts) < Number(mention.ts));
+}
+
+function inline(element: Inline): string {
+  if (element.type === "link") return element.text ? `<${element.url}|${element.text}>` : `<${element.url}>`;
+  if (element.type === "user") return `<@${element.user_id}>`;
+  if (element.type === "usergroup") return `<!subteam^${element.usergroup_id}>`;
+  if (element.type === "channel") return `<#${element.channel_id}>`;
+  if (element.type === "emoji") return `:${element.name}:`;
+  if (element.type === "broadcast") return `<!${element.range}>`;
+  const text = typeof element.text === "string" ? element.text : "";
+  if (!text.trim()) return text;
+  const style = element.style ?? {};
+  const mark = (style.code ? "`" : "") + (style.bold ? "*" : "") + (style.italic ? "_" : "") + (style.strike ? "~" : "");
+  return `${mark}${text}${[...mark].reverse().join("")}`;
+}
+
+function richText(element: Inline): string {
+  const inner = (element.elements ?? []).map((child) => (child.type.startsWith("rich_text") ? richText(child) : inline(child))).join("");
+  if (element.type === "rich_text_list") return (element.elements ?? []).map((item, at) => `${element.style_type === "ordered" ? `${at + 1}.` : "•"} ${richText(item)}`).join("\n");
+  if (element.type === "rich_text_preformatted") return `\`\`\`\n${inner}\n\`\`\``;
+  if (element.type === "rich_text_quote") return `> ${inner}`;
+  return inner;
+}
+
+function shownText(message: SlackMessage): string {
+  const parts = (message.blocks ?? []).map((block) => {
+    if (block.type === "rich_text") return (block.elements ?? []).map(richText).join("\n");
+    if (block.type === "section") return block.text?.text ?? "";
+    if (block.type === "context") return (block.elements ?? []).map((element) => (typeof element.text === "string" ? element.text : "")).join(" ");
+    if (block.type === "actions") return (block.elements ?? []).filter((element) => element.type === "button").map((element) => `${typeof element.text === "object" ? element.text.text : ""} button`).join(" ");
+    return "";
+  }).filter(Boolean);
+  return parts.length ? parts.join("\n") : message.text ?? "";
+}
+
 function body(message: SlackMessage): string {
-  const parts = [message.text ?? ""];
+  const parts = [shownText(message)];
   if (message.reactions?.length) parts.push(`Reactions: ${message.reactions.map((reaction) => `${reaction.name} (${reaction.count})`).join(", ")}`);
   if (message.files?.length) parts.push(`Files: ${message.files.map((file) => `${file.name ?? file.title ?? "file"} (ID: ${file.id}, ${file.mimetype ?? "unknown"}, ${((file.size ?? 0) / 1024).toFixed(1)} KB)`).join(", ")}`);
   return parts.filter(Boolean).join("\n");
@@ -83,18 +138,22 @@ async function conversation(slack: SlackApi, mention: Mentioned, checkpoint: num
   const until = Number(mention.ts) + checkpoint * 60;
   const { before, after } = await around(slack, mention, until);
   const later = after.filter((message) => Number(message.ts) <= until).slice(0, 40);
-  const users = new Set([...before, ...later].flatMap((message) => [message.user, ...mentionedUsers(message.text ?? "")]).filter((user): user is string => !!user));
+  const head = await incidentHead(slack, mention);
+  const users = new Set([...head, ...before, ...later].flatMap((message) => [message.user, ...mentionedUsers(message.text ?? "")]).filter((user): user is string => !!user));
   await Promise.all([...users].map((user) => names.of(user)));
   const line = (message: SlackMessage): Line => ({ author: message.user ? names.shown(message.user)! : message.bot_profile?.name ?? message.username ?? "bot", authorId: message.user, ts: message.ts, text: body(message) });
-  return { recipient: await names.owner(), channelName: mention.channelName, ts: mention.ts, threadReply: !!mention.threadTs, before: before.map(line), after: later.map(line), mentionText: before.find((message) => message.ts === mention.ts)?.text ?? "" };
+  return { recipient: await names.owner(), channelName: mention.channelName, ts: mention.ts, threadReply: !!mention.threadTs, head: head.map(line), before: before.map(line), after: later.map(line), mentionText: before.find((message) => message.ts === mention.ts)?.text ?? "" };
 }
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const stamp = (ts: string) => `${new Date(Number(ts) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 const fullStamp = (ts: string) => `${weekdays[new Date(Number(ts) * 1000).getUTCDay()]} ${stamp(ts)}`;
 
-function render(talk: Conversation, checkpoint: number, names: Names): string {
+function render(talk: Conversation, checkpoint: number, names: Names, facts?: PrFacts): string {
   const { recipient, ts } = talk;
+  const beforeTs = new Set(talk.before.map((message) => message.ts));
+  const head = talk.head.filter((message) => !beforeTs.has(message.ts));
+  const visible = [...talk.head, ...talk.before, ...talk.after].map((message) => message.text).join("\n");
   const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${message.author}: ${clean(message.text, names)}`;
   const mine = talk.before.filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
   return [
@@ -103,6 +162,7 @@ function render(talk: Conversation, checkpoint: number, names: Names): string {
     `Mention time: ${fullStamp(ts)}`,
     `Context: ${talk.threadReply ? "a reply inside a thread" : "a channel message; earlier channel messages shown for context"}`,
     "",
+    ...(head.length ? ["--- Start of this incident channel ---", ...head.map((message) => line(message)), ""] : []),
     "--- Conversation up to and including the mention ---",
     ...talk.before.map((message) => line(message, message.ts === ts ? ">>> " : "")),
     `--- Messages in the ${checkpoint} minutes after the mention (the recipient has not replied yet) ---`,
@@ -112,10 +172,11 @@ function render(talk: Conversation, checkpoint: number, names: Names): string {
     mine.length
       ? `Fact: the recipient last posted in this conversation ${((Number(ts) - Math.max(...mine)) / 60).toFixed(0)} minutes before the mention.`
       : "Fact: the recipient has not posted in this conversation before the mention.",
+    ...(facts ? prFactLines(visible, facts, Number(ts) + checkpoint * 60) : []),
   ].join("\n");
 }
 
-export async function renderMention(slack: SlackApi, mention: Mentioned, checkpoint: number, names: Names): Promise<{ prompt: string; excerpt: string }> {
+export async function renderMention(slack: SlackApi, mention: Mentioned, checkpoint: number, names: Names, facts?: PrFacts): Promise<{ prompt: string; excerpt: string }> {
   const talk = await conversation(slack, mention, checkpoint, names);
-  return { prompt: render(talk, checkpoint, names), excerpt: clean(talk.mentionText, names).replace(/\s+/g, " ").trim() };
+  return { prompt: render(talk, checkpoint, names, facts), excerpt: clean(talk.mentionText, names).replace(/\s+/g, " ").trim() };
 }

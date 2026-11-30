@@ -5,7 +5,7 @@ import { tempDirs } from "../../src/testing/git.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import type { Context } from "../../src/sdk/index.ts";
 import { page } from "../incident-io/lib/page.ts";
-import { mentionPager, type PagerSettings } from "./lib/pager.ts";
+import { isAlertChannel, mentionPager, type PagerSettings } from "./lib/pager.ts";
 import type { SlackApi } from "./lib/slack.ts";
 
 const temp = tempDirs();
@@ -21,7 +21,7 @@ const sam = "U0SAM";
 const bot = "U0NOISYBOT";
 const tuesday = Date.UTC(2026, 10, 24, 10, 0);
 const saturday = Date.UTC(2026, 10, 28, 10, 0);
-const settings: PagerSettings = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [bot], ignoredChannels: ["github"] };
+const settings: PagerSettings = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [bot], ignoredChannels: ["github"], githubLogin: "", githubRepo: "" };
 
 type Posted = { channel: string; user: string; ts: string; text: string; thread_ts?: string; subtype?: string; bot_id?: string };
 
@@ -120,7 +120,17 @@ function fakeIncidentIo() {
   return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received, failing };
 }
 
-async function pagerAt(start: number, channels: Record<string, string> = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts" }) {
+const defaultChannels = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CI: "inc-2026-11-24-checkout-down" };
+
+function fakeGh(rows: unknown[][]) {
+  const dir = temp.make("gh-");
+  const bin = join(dir, "gh");
+  writeFileSync(bin, `#!/bin/sh\ncat <<'ROWS'\n${rows.map((row) => JSON.stringify(JSON.stringify(row)).slice(1, -1).replaceAll('\\"', '"')).join("\n")}\nROWS\n`);
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+async function pagerAt(start: number, { channels = defaultChannels, github }: { channels?: Record<string, string>; github?: { login: string; repo: string; gh: string } } = {}) {
   const home = temp.make("home-");
   const clock = { now: start };
   const slack = fakeSlack(clock, channels);
@@ -130,7 +140,7 @@ async function pagerAt(start: number, channels: Record<string, string> = { C1: "
   await pageSecrets.write("source", JSON.stringify({ url: incident.url, token: "page-token" }));
   const stateDir = join(home, ".local/state/hedge/slack");
   const pager = mentionPager({
-    ownerId, settings, stateDir, home, slack: slack.api, now: () => clock.now, log: () => {}, claude: haiku.bin,
+    ownerId, settings: { ...settings, githubLogin: github?.login ?? "", githubRepo: github?.repo ?? "" }, stateDir, home, slack: slack.api, now: () => clock.now, log: () => {}, claude: haiku.bin, gh: github?.gh,
     page: async (args) => {
       const output: string[] = [];
       const code = await page(args, { print: (line: string) => output.push(line), secrets: pageSecrets } as unknown as Context);
@@ -238,6 +248,42 @@ test("outside the paging hours a page is only logged", async () => {
   expect(run.kinds()).toEqual(["mention", "check", "quiet"]);
 });
 
+test("retries a failed call once and judges with the retries", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("fail", "fail", "fail", "page", "page", "wait");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ status: "firing", title: "Sam Example needs you in #team-checkout" }]);
+  expect(run.log().filter((entry) => entry.kind === "failure")).toMatchObject(Array(3).fill({ attempt: 1, error: "claude-haiku-5-5 exited with 1", stderr: "API Error: 529 overloaded" }));
+});
+
+test("when every call fails in an alert channel, it pages that it could not judge", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("CW", `<@${ownerId}> is this your devbox?`);
+  run.haiku.answers(...Array<"fail">(6).fill("fail"));
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{
+    title: "Pager could not judge a mention in #wiz-alerts",
+    status: "firing",
+    deduplication_key: `mention:CW:${message.ts}`,
+    source_url: permalinkOf(message),
+    description: expect.stringContaining('"@Nora Example is this your devbox?"'),
+  }]);
+  expect(run.log().filter((entry) => entry.kind === "failure").map((entry) => [entry.attempt, entry.stderr])).toEqual([...Array(3).fill([1, "API Error: 529 overloaded"]), ...Array(3).fill([2, "API Error: 529 overloaded"])]);
+});
+
+test("when every call fails in another channel, it only logs and tries again at the next checkpoint", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers(...Array<"fail">(6).fill("fail"));
+  await run.checkAt(message, 5);
+  expect(run.pages()).toEqual([]);
+  expect(run.kinds().filter((kind) => kind !== "failure")).toEqual(["mention", "check", "unjudged"]);
+  run.haiku.answers("page", "page", "wait");
+  await run.checkAt(message, 15);
+  expect(run.pages()).toHaveLength(1);
+});
+
 test("counts only people's @-mentions of the owner, outside the ignored channels", async () => {
   const run = await pagerAt(tuesday);
   const events = [
@@ -338,4 +384,49 @@ test("finds the mention in a thread longer than one page of replies", async () =
   await run.checkAt(message, 5);
   expect(run.haiku.prompt(1)).toContain(">>> [2026-11-24 10:00 UTC] Sam Example: @Nora Example need your call on the rollback");
   expect(run.pages()).toMatchObject([{ description: expect.stringContaining('"@Nora Example need your call on the rollback"') }]);
+});
+
+test("security, alert, and incident channels count as alert channels", () => {
+  const names = ["wiz-alerts", "alerts-payments", "inc-2026-01-05-checkout-down", "team-security", "prod_alert", "team-checkout", "incidentally", "general"];
+  expect(names.filter(isAlertChannel)).toEqual(["wiz-alerts", "alerts-payments", "inc-2026-01-05-checkout-down", "team-security", "prod_alert"]);
+});
+
+test("in an incident channel, Haiku also sees how the channel started", async () => {
+  const run = await pagerAt(tuesday - 5 * 3_600_000);
+  for (const text of ["Declared: checkout is down", "Lead: Sam", "Customers see 500s", "Rolled back the deploy", "Still failing", "Paging payments", "Payments looks fine", "Looking at the gateway", "Gateway logs attached"]) {
+    run.slack.post("CI", sam, text);
+    run.clock.now += 10 * minute;
+  }
+  run.clock.now = tuesday;
+  const message = await run.mention("CI", `<@${ownerId}> your feature flag change is in the timeline, can you check?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.haiku.prompt(1)).toContain("--- Start of this incident channel ---\n[2026-11-24 05:00 UTC] Sam Example: Declared: checkout is down\n[2026-11-24 05:10 UTC] Sam Example: Lead: Sam");
+  expect(run.haiku.prompt(1)).toContain("[2026-11-24 06:10 UTC] Sam Example: Looking at the gateway\n\n--- Conversation up to and including the mention ---");
+});
+
+test("tells Haiku which PRs in view the owner wrote and merged", async () => {
+  const merged = new Date(tuesday - 2 * 86_400_000).toISOString();
+  const gh = fakeGh([["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged], ["https://api.github.com/repos/octo-org/octo-docs", 77, "Fix a typo", null]]);
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
+  const message = await run.mention("C1", `<@${ownerId}> did https://github.com/octo-org/octo-repo/pull/12345 break checkout? or #23456?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.haiku.prompt(1)).toEndWith('Fact: PR octo-repo#12345 ("Speed up checkout") was written by the recipient and merged 2.0 days ago.');
+  const other = await run.mention("C2", `<@${ownerId}> did #23456 break invoices?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(other, 5);
+  expect(run.haiku.prompt(4)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
+});
+
+test("Haiku reads a message's rich text as Slack shows it", async () => {
+  const run = await pagerAt(tuesday);
+  const blocks = [{ type: "rich_text", elements: [
+    { type: "rich_text_section", elements: [{ type: "user", user_id: ownerId }, { type: "text", text: " the " }, { type: "text", text: "deploy", style: { bold: true } }, { type: "text", text: " failed: " }, { type: "link", url: "https://ci.example.com/run/9", text: "run 9" }] },
+    { type: "rich_text_list", style_type: "ordered", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "roll back" }] }, { type: "rich_text_section", elements: [{ type: "text", text: "tell support" }] }] },
+  ] }];
+  const message = await run.mention("C1", `<@${ownerId}> the deploy failed`, { blocks } as Partial<Posted>);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.haiku.prompt(1)).toContain(">>> [2026-11-24 10:00 UTC] Sam Example: @Nora Example the *deploy* failed: run 9 (https://ci.example.com/run/9)\n1. roll back\n2. tell support");
 });

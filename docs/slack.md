@@ -125,7 +125,8 @@ never writes to Slack.
    `hedge page` with the key `mention:<channel>:<ts>`. The title names the
    author and the channel. The description holds the message, Haiku's reason,
    the minutes without an answer, and the link to the message, which is also
-   the source URL. It then stops judging that mention.
+   the source URL. It then stops judging that mention. A call that fails is
+   tried once more.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours it only logs.
@@ -139,9 +140,28 @@ channel does not hold up another. The pager replaces secret-shaped text, such
 as tokens, before it sends text to Haiku or incident.io and before it writes
 its log.
 
+Haiku sees more in two cases:
+
+- In a channel whose name starts with `inc-`, it also sees the first 8
+  messages of the channel.
+- With `slack.pagerGithubLogin` and `slack.pagerGithubRepo` set, such as
+  `PostHog/posthog`, it learns which pull requests named in the conversation
+  you wrote and merged in the last 180 days. The pager reads them with
+  `gh api search/issues` and keeps them for 6 hours.
+
+When every call of a check fails in an alert channel, it pages
+"Pager could not judge a mention in #<channel>", with the same limits. An
+alert channel has a name that starts with `inc-`, or that has one of the words
+`alert`, `alerts`, `security`, `incident`, or `incidents`. In other channels it
+only logs the failure and judges again at the next checkpoint.
+
+When a pager setting is wrong, such as an unknown time zone, the Slack trigger
+runs without the pager and logs `mention pager off:` with the reason.
+
 Each mention, check, answer, and page is one JSON line in
 `~/.local/state/hedge/slack/mention-pager.jsonl`. A check line holds all
-three answers, with the error and standard error of each call that failed.
+three answers. Each failed call is a `failure` line with its error and its
+standard error.
 
 The pager names each channel with `conversations.info`, which needs the user
 scopes `channels:read` and `groups:read`. An app made from an older manifest
