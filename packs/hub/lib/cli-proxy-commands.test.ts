@@ -21,6 +21,8 @@ test("through hedge, the hub-only modes and the balancer refuse on a devbox, and
   expect([install.code, install.stderr]).toEqual([1, "hedge cli-proxy: hedge cli-proxy install runs only on the hub. This machine's role is linux. Run hedge hub here on the hub, or run this there.\n"]);
   const balance = await runHedge(["cli-proxy-balance"], { HOME: home });
   expect([balance.code, balance.stderr]).toEqual([1, "hedge cli-proxy-balance: hedge cli-proxy-balance runs only on the hub. This machine's role is linux. Run hedge hub here on the hub, or run this there.\n"]);
+  const readout = await runHedge(["cli-proxy", "usage"], { HOME: home });
+  expect([readout.code, readout.stderr]).toEqual([1, "hedge cli-proxy: hedge cli-proxy usage runs only on the hub. This machine's role is linux. Run hedge hub here on the hub, or run this there.\n"]);
   const usage = await runHedge(["cli-proxy", "connect", "extra"], { HOME: home });
   expect(usage.code).toBe(2);
   mkdirSync(join(home, ".claude"), { recursive: true });

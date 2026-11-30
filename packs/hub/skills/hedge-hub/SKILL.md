@@ -136,8 +136,10 @@ the person's own subscriptions, never for someone else's.
   in the management panel or the `auth_index` field from the authenticated
   `GET /v0/management/auth-files` response on the hub. Full subscriptions get
   priority 0 for routing new sessions. A session already bound to an exempt
-  subscription can still incur extra usage. `hedge cli-proxy-balance --dry-run` prints
-  the ranking and changes nothing. Unreadable usage does not fail the run. Its log lines name a
+  subscription can still incur extra usage. `hedge cli-proxy usage` on the hub
+  prints each subscription's windows, resets, and priority, and changes
+  nothing; it is the read-only view to give a person who asks about their
+  usage. `hedge cli-proxy-balance --dry-run` prints the same. Unreadable usage does not fail the run. Its log lines name a
   subscription by provider and short id, such as `Claude subscription
   aaaabbbb`, never by its file name, which holds the account's email. The
   short id is the first 8 characters of the subscription's Auth Index in the

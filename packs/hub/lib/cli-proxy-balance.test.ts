@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { balance, balanceCommand, priorities, quotaStatus, type Credential } from "./cli-proxy-balance.ts";
+import { cliProxy } from "./cli-proxy.ts";
+import { proxyMachine } from "./cli-proxy-testing.ts";
 import { roleHome } from "./run-testing.ts";
 
 const temp = tempDirs();
@@ -428,3 +430,38 @@ test("a pause stays owned by the balancer when a later status update fails", asy
   expect(await api.subscriptions()).toEqual({ files: files.map((file) => ({ ...file, disabled: true })) });
   expect(JSON.parse(readFileSync(pausedPath, "utf8"))).toEqual(["at-quota.json", "previously-paused.json"]);
 });
+
+test("hedge cli-proxy usage prints each subscription's windows, resets, and priority, and changes nothing on the proxy or the hub", async () => {
+  const { fetch, calls } = managementApi();
+  const home = roleHome(temp.make("hedge-usage-"), "hub");
+  mkdirSync(join(home, ".local/share/hedge-cli-proxy"), { recursive: true });
+  writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${managementKey}\n`);
+  const before = snapshot(home);
+  const printed: string[] = [];
+  const { machine, calls: commands } = proxyMachine(temp.make, { home, fetch, now: () => now, env: {}, print: (line) => printed.push(line) });
+  expect(await cliProxy("usage", machine)).toBe(0);
+  expect(printed).toEqual([
+    "Your subscriptions on the own-account proxy. An arrow shows the change the next balance run makes; this command changes nothing.",
+    "routing strategy round-robin -> fill-first",
+    "Claude subscription 1: priority 2 -> 1, 7d 20% resets in 5d 0h, 5h 5% resets in 2h",
+    "Claude subscription 2: priority 1 -> 2, 7d 70% resets in 1d 0h, 5h unknown",
+    "Claude subscription 3: priority 0, 7d 100% resets in 2d 0h, 5h unknown",
+    "Codex subscription 5: priority 7, 7d 10% resets in 3d 0h, 5h 30% resets in 2h",
+  ]);
+  expect(calls.filter((call) => call.method !== "GET" && call.path !== "api-call")).toEqual([]);
+  expect(calls.filter((call) => call.path === "api-call").every((call) => (call.body as { method: string }).method === "GET")).toBe(true);
+  expect(commands).toEqual([]);
+  expect(snapshot(home)).toEqual(before);
+});
+
+test("hedge cli-proxy usage runs only on the hub", async () => {
+  const { machine } = proxyMachine(temp.make, { env: {} }, {}, { role: "devbox" });
+  await expect(cliProxy("usage", machine)).rejects.toThrow("hedge cli-proxy usage runs only on the hub");
+});
+
+function snapshot(dir: string): Record<string, string> {
+  return Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
+    const path = join(entry.parentPath, entry.name);
+    return [path, `${statSync(path).mtimeMs} ${readFileSync(path, "utf8")}`];
+  }));
+}

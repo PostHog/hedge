@@ -4,7 +4,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { parse, stringify } from "smol-toml";
-import { codexCatalogPath, loginExpired, modelRegistryPath, management, managementFile, managementPattern, proxyDir, proxyUrl, readManagementKey, shortId } from "./cli-proxy-balance.ts";
+import { balanceCommand, codexCatalogPath, loginExpired, modelRegistryPath, management, managementFile, managementPattern, proxyDir, proxyUrl, readManagementKey, shortId } from "./cli-proxy-balance.ts";
 import { requireHubRole } from "./hub-job.ts";
 import { quote, readRole } from "./machine.ts";
 import { changedFiles, ownedFiles, readIfThere, removeUnits, requireInstalled, writeFiles, type Managed } from "./managed.ts";
@@ -17,12 +17,12 @@ import { refreshCodexCatalog } from "./codex-catalog.ts";
 import { must, proxyPort } from "./run.ts";
 
 export { codexProvider, codexProviderTable, keyHelper, proxyPort, proxyUrl };
-export type ProxyMode = "plan" | "install" | "doctor" | "accounts" | "catalog" | "connect" | "disconnect" | "check" | "remove" | "left";
+export type ProxyMode = "plan" | "install" | "doctor" | "accounts" | "usage" | "catalog" | "connect" | "disconnect" | "check" | "remove" | "left";
 export type Release = { version: string; url: string; sha256: string };
 export type Panel = { page: Release; plugin: Release; historyDays: number };
 export type AiPlan = "claude" | "codex" | "both";
 export type ProxyMachine = {
-  home: string; uid: number; user: string; plan?: AiPlan; accounts?: number; panel?: Panel; devboxes: string[]; release: Release; run: Run; fetch: Fetch;
+  home: string; env?: Record<string, string | undefined>; uid: number; user: string; plan?: AiPlan; accounts?: number; panel?: Panel; devboxes: string[]; release: Release; run: Run; fetch: Fetch;
   now(): number; sleep(ms: number): Promise<void>; readStdin(): Promise<string>; randomKey(): string; print(line: string): void;
 };
 
@@ -479,10 +479,16 @@ async function plan(machine: ProxyMachine, paths: Layout): Promise<void> {
   machine.print(`  Add at least ${machine.accounts ?? 2} of your own ${subscription[agent]} subscriptions with: ${loginCommand(paths, agent)}`);
 }
 
+function usage(machine: ProxyMachine): Promise<number> {
+  machine.print("Your subscriptions on the own-account proxy. An arrow shows the change the next balance run makes; this command changes nothing.");
+  return balanceCommand(["--dry-run"], { home: machine.home, env: machine.env, fetch: machine.fetch, now: machine.now, ledger: false, log: machine.print });
+}
+
 export async function cliProxy(mode: ProxyMode, machine: ProxyMachine, agent: Agent = "claude"): Promise<number> {
   if (machine.uid === 0) throw new Error("Run hedge cli-proxy as the person who runs Claude Code, not root.");
   const paths = layout(machine.home);
-  if (mode === "install" || mode === "doctor" || mode === "accounts" || mode === "catalog") requireHubRole(machine.home, `cli-proxy ${mode}`);
+  if (mode === "install" || mode === "doctor" || mode === "accounts" || mode === "usage" || mode === "catalog") requireHubRole(machine.home, `cli-proxy ${mode}`);
+  if (mode === "usage") return usage(machine);
   if (mode === "catalog") return catalog(machine, paths);
   if (mode === "accounts") return accounts(machine, paths);
   if (mode === "plan") await plan(machine, paths);
