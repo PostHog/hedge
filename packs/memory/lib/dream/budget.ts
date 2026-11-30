@@ -58,8 +58,12 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
-const unpadded = (content: string) => /^ .*[^ ].* $/s.test(content) ? content.slice(1, -1) : content;
-const codeSpans = (text: string) => text.replace(/\\`/g, "  ").split(/\r?\n[ \t]*\r?\n/).flatMap((paragraph) => [...paragraph.matchAll(/(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g)].map((match) => unpadded(match[2]!.replace(/\r?\n/g, " "))));
+function codeSpans(text: string): string[] {
+  const spans: string[] = [];
+  Bun.markdown.render(text, { codespan: (content: string) => (spans.push(content), "") });
+  return spans;
+}
+
 const citedPaths = (text: string, pattern: RegExp) => [...new Set(codeSpans(text).filter((content) => pattern.test(content)))];
 const namedPaths = (text: string) => citedPaths(text, /^[\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5}$/);
 const packPaths = (text: string) => citedPaths(text, /^(?:\.\/+)*packs(?:\/+[\w@.-]+){2,}\/*$/);
