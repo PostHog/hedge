@@ -86,9 +86,9 @@ async function searchMerged(source: PrSource, org: string): Promise<Record<strin
 async function lookUp(source: PrSource, ref: string): Promise<MergedPr | null | undefined> {
   const [repo, number] = ref.split("#");
   const rows = await ghRows(source, [`repos/${source.repo.split("/")[0]}/${repo}/pulls/${number}`, "--jq", "[.user.login, .merged_at, .title] | @json"]);
-  const [author, mergedAt, title] = (rows?.[0] ?? []) as [string?, (string | null)?, string?];
-  if (author === undefined) return undefined;
-  return author.toLowerCase() === source.login.toLowerCase() && mergedAt ? { title: (title ?? "").slice(0, 120), mergedAt } : null;
+  if (!rows?.length) return undefined;
+  const [author, mergedAt, title] = rows[0] as [string | null, string | null, string];
+  return author?.toLowerCase() === source.login.toLowerCase() && mergedAt ? { title: (title ?? "").slice(0, 120), mergedAt } : null;
 }
 
 export function prFactLines(facts: PrFacts, cutTs: number): string[] {

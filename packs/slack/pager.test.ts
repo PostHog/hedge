@@ -117,14 +117,14 @@ exit 1
 
 function fakeIncidentIo() {
   const received: Array<Record<string, unknown>> = [];
-  const failing = { next: 0 };
+  const failing = { next: 0, message: "" };
   const hooks: { firing?: () => Promise<void> } = {};
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch: async (request) => {
       const event = await request.json();
       if (event.status === "firing" && hooks.firing) await hooks.firing();
-      if (failing.next > 0) return failing.next--, Response.json({ status: "error" }, { status: 500 });
+      if (failing.next > 0) return failing.next--, Response.json({ status: "error", ...(failing.message ? { message: failing.message } : {}) }, { status: 500 });
       received.push(event);
       return Response.json({ status: "accepted" }, { status: 202 });
     },
@@ -135,14 +135,14 @@ function fakeIncidentIo() {
 
 const defaultChannels = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CX: "team-quiet", CI: "inc-2026-11-24-checkout-down" };
 
-type FakePr = { repo: string; number: number; title: string; author: string; mergedAt: string | null; indexed?: false; readable?: false };
+type FakePr = { repo: string; number: number; title: string; author: string | null; mergedAt: string | null; indexed?: false; readable?: false };
 
 function fakeGh(prs: FakePr[], login = "nora-example", org = "octo-org") {
   const dir = temp.make("gh-");
   const bin = join(dir, "gh");
   const found = prs.filter((pr) => pr.author === login && pr.mergedAt && pr.indexed !== false);
   writeFileSync(join(dir, "search.json"), JSON.stringify({ total_count: found.length, incomplete_results: false, items: found.map((pr) => ({ repository_url: `https://api.github.com/repos/${org}/${pr.repo}`, number: pr.number, title: pr.title, pull_request: { merged_at: pr.mergedAt } })) }));
-  for (const pr of prs.filter((each) => each.readable !== false)) writeFileSync(join(dir, `pull.repos_${org}_${pr.repo}_pulls_${pr.number}.json`), JSON.stringify({ number: pr.number, title: pr.title, user: { login: pr.author }, merged_at: pr.mergedAt }));
+  for (const pr of prs.filter((each) => each.readable !== false)) writeFileSync(join(dir, `pull.repos_${org}_${pr.repo}_pulls_${pr.number}.json`), JSON.stringify({ number: pr.number, title: pr.title, user: pr.author === null ? null : { login: pr.author }, merged_at: pr.mergedAt }));
   writeFileSync(bin, `#!/bin/sh
 filter=""; previous=""
 for arg in "$@"; do [ "$previous" = "--jq" ] && filter="$arg"; previous="$arg"; done
@@ -158,7 +158,7 @@ exec jq -r "$filter" '${dir}/'"$page"
   return bin;
 }
 
-async function pagerAt(start: number, { channels = defaultChannels, github }: { channels?: Record<string, string>; github?: { login: string; repo: string; gh: string } } = {}) {
+async function pagerAt(start: number, { channels = defaultChannels, github: firstGithub }: { channels?: Record<string, string>; github?: { login: string; repo: string; gh: string } } = {}) {
   const home = temp.make("home-");
   const clock = { now: start };
   const slack = fakeSlack(clock, channels);
@@ -167,8 +167,10 @@ async function pagerAt(start: number, { channels = defaultChannels, github }: { 
   const pageSecrets = secretStore(home, "incident-io");
   await pageSecrets.write("source", JSON.stringify({ url: incident.url, token: "page-token" }));
   const stateDir = join(home, ".local/state/hedge/slack");
+  const logs: string[] = [];
+  let github = firstGithub;
   const launch = () => mentionPager({
-    ownerId, settings: { ...settings, githubLogin: github?.login ?? "", githubRepo: github?.repo ?? "" }, stateDir, home, slack: slack.api, now: () => clock.now, log: () => {}, claude: haiku.bin, gh: github?.gh,
+    ownerId, settings: { ...settings, githubLogin: github?.login ?? "", githubRepo: github?.repo ?? "" }, stateDir, home, slack: slack.api, now: () => clock.now, log: (line) => void logs.push(line), claude: haiku.bin, gh: github?.gh,
     page: async (args) => {
       const output: string[] = [];
       const code = await page(args, { print: (line: string) => output.push(line), secrets: pageSecrets } as unknown as Context);
@@ -180,9 +182,9 @@ async function pagerAt(start: number, { channels = defaultChannels, github }: { 
   return {
     get pager() { return pager; },
     stateDir,
-    restart: () => void (pager = launch()),
-    slack, haiku, clock,
-    failPages: (count: number) => void (incident.failing.next = count),
+    restart: (next = github) => void ((github = next), (pager = launch())),
+    slack, haiku, clock, logs,
+    failPages: (count: number, message = "") => void Object.assign(incident.failing, { next: count, message }),
     whileFiring: (hook: () => Promise<void>) => void (incident.hooks.firing = hook),
     pages: () => incident.received,
     log: () => (existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>) : []),
@@ -434,6 +436,29 @@ test("keeps secret-shaped text out of Haiku, the page, and the log", async () =>
   await run.checkAt(message, 5);
   const seen = [run.haiku.prompt(1), JSON.stringify(run.pages()), JSON.stringify(run.log())];
   expect(seen.map((text) => [text.includes(token), text.includes("[redacted GitHub token]")])).toEqual([[false, true], [false, true], [false, true]]);
+});
+
+test("keeps a secret that incident.io echoes out of the trigger log", async () => {
+  const run = await pagerAt(tuesday);
+  const token = ["ghp", "_", "Z9y8X7w6".repeat(5)].join("");
+  const message = await run.mention("C1");
+  run.failPages(1, `rejected ${token}`);
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  const paged = run.logs.filter((line) => line.includes("paged (1)"));
+  expect(paged.map((line) => [line.includes(token), line.includes("[redacted GitHub token]")])).toEqual([[false, true]]);
+});
+
+test("pages under the owner's ID when Slack cannot read the owner's profile", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.slack.during((method, args) => {
+    if (method === "users.info" && args.user === ownerId) throw new Error("users.info: ratelimited");
+  });
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in #team-checkout" }]);
+  expect(run.haiku.prompt(1)).toContain(`Recipient: ${ownerId}`);
 });
 
 test("finds the mention in a thread longer than one page of replies", async () => {
@@ -700,14 +725,17 @@ test("judges without PR facts when gh is missing, and claims nothing about the P
 
 test("reads the PRs again for another GitHub login, and does not trust a link's label", async () => {
   const merged = new Date(tuesday - 86_400_000).toISOString();
-  const gh = fakeGh([{ repo: "octo-repo", number: 12345, title: "Speed up checkout", author: "nora-example", mergedAt: merged }, { repo: "octo-repo", number: 23456, title: "Not Nora's", author: "sam-example", mergedAt: merged }, { repo: "octo-docs", number: 12345, title: "Fix a typo", author: "sam-example", mergedAt: merged }]);
-  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
-  mkdirSync(run.stateDir, { recursive: true });
-  writeFileSync(join(run.stateDir, "mention-pager-prs.json"), JSON.stringify({ login: "someone-else", org: "octo-org", fetchedAt: tuesday, prs: { "octo-repo#23456": { title: "Not Nora's", mergedAt: merged } } }));
-  const message = await run.mention("C1", `<@${ownerId}> did <https://github.com/octo-org/octo-docs/pull/12345|#12345> or #23456 break checkout?`);
+  const prs = [{ repo: "octo-repo", number: 12345, title: "Speed up checkout", author: "nora-example", mergedAt: merged }, { repo: "octo-repo", number: 23456, title: "Not Nora's", author: "sam-example", mergedAt: merged }, { repo: "octo-docs", number: 12345, title: "Fix a typo", author: "sam-example", mergedAt: merged }];
+  const run = await pagerAt(tuesday, { github: { login: "sam-example", repo: "octo-org/octo-repo", gh: fakeGh(prs, "sam-example") } });
+  const asSam = await run.mention("C1", `<@${ownerId}> did #23456 break checkout?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(asSam, 5);
+  expect(run.haiku.prompt(1)).toContain('Fact: PR octo-repo#23456 ("Not Nora\'s") was written by the recipient');
+  run.restart({ login: "nora-example", repo: "octo-org/octo-repo", gh: fakeGh(prs) });
+  const message = await run.mention("C2", `<@${ownerId}> did <https://github.com/octo-org/octo-docs/pull/12345|#12345> or #23456 break checkout?`);
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(message, 5);
-  expect(run.haiku.prompt(1)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
+  expect(run.haiku.prompt(4)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
 });
 
 test("reads at most 5 named PRs, and then claims nothing about the rest", async () => {
@@ -726,22 +754,31 @@ test("reads at most 5 named PRs, and then claims nothing about the rest", async 
 
 test("searches again after 10 minutes, and keeps the old PRs while the search fails", async () => {
   const merged = new Date(tuesday - 86_400_000).toISOString();
-  const cache = (prs: Record<string, unknown>) => JSON.stringify({ login: "nora-example", org: "octo-org", fetchedAt: tuesday - 11 * minute, prs });
-  const gh = fakeGh([{ repo: "octo-repo", number: 23456, title: "Not Nora's", author: "sam-example", mergedAt: merged }]);
-  const fresh = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
-  mkdirSync(fresh.stateDir, { recursive: true });
-  writeFileSync(join(fresh.stateDir, "mention-pager-prs.json"), cache({ "octo-repo#23456": { title: "Not Nora's", mergedAt: merged } }));
-  const first = await fresh.mention("C1", `<@${ownerId}> did #23456 break checkout?`);
-  fresh.haiku.answers("wait", "wait", "wait");
-  await fresh.checkAt(first, 5);
-  expect(fresh.haiku.prompt(1)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
-  const failing = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: join(temp.make("no-gh-"), "gh") } });
-  mkdirSync(failing.stateDir, { recursive: true });
-  writeFileSync(join(failing.stateDir, "mention-pager-prs.json"), cache({ "octo-repo#12345": { title: "Speed up checkout", mergedAt: merged } }));
-  const second = await failing.mention("C1", `<@${ownerId}> did #12345 break checkout?`);
-  failing.haiku.answers("wait", "wait", "wait");
-  await failing.checkAt(second, 5);
-  expect(failing.haiku.prompt(1)).toEndWith('Fact: PR octo-repo#12345 ("Speed up checkout") was written by the recipient and merged 1.0 days ago.');
+  const github = (author: string, gh = fakeGh([{ repo: "octo-repo", number: 23456, title: "Checkout queue", author, mergedAt: merged }])) => ({ login: "nora-example", repo: "octo-org/octo-repo", gh });
+  const run = await pagerAt(tuesday, { github: github("nora-example") });
+  const asked = async (minutes: number) => {
+    run.clock.now = tuesday + minutes * minute;
+    const message = await run.mention("C1", `<@${ownerId}> did #23456 break checkout?`);
+    run.haiku.answers("wait", "wait", "wait");
+    await run.checkAt(message, 5);
+    return run.haiku.prompt(run.haiku.calls()).split("\n").at(-1);
+  };
+  const nora = 'Fact: PR octo-repo#23456 ("Checkout queue") was written by the recipient and merged';
+  expect(await asked(0)).toStartWith(nora);
+  run.restart(github("sam-example"));
+  expect(await asked(9)).toStartWith(nora);
+  run.restart(github("sam-example", join(temp.make("no-gh-"), "gh")));
+  expect(await asked(11)).toStartWith(nora);
+  run.restart(github("sam-example"));
+  expect(await asked(12)).toBe("Fact: none of the PRs referenced above were written and merged by the recipient.");
+});
+
+test("says a PR whose author's account is gone is not the owner's", async () => {
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: fakeGh([{ repo: "octo-repo", number: 34567, title: "Old change", author: null, mergedAt: new Date(tuesday - 86_400_000).toISOString() }]) } });
+  const message = await run.mention("C1", `<@${ownerId}> did #34567 break checkout?`);
+  run.haiku.answers("page", "page", "wait");
+  await run.checkAt(message, 5);
+  expect([run.pages().length, run.haiku.prompt(1).split("\n").at(-1)]).toEqual([1, "Fact: none of the PRs referenced above were written and merged by the recipient."]);
 });
 
 test("claims nothing about a PR the owner merged after the checkpoint", async () => {
