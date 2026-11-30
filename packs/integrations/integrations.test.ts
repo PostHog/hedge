@@ -146,9 +146,9 @@ describe("the Integrations pack", () => {
     const stoppedT3: T3Server = { answering: async () => false, session: async () => Promise.reject(new Error("T3 Code is not running")) };
     const t3 = t3Adapter({ run: async () => ({ code: 1, stdout: "" }), server: stoppedT3, user: "octo", uid: 1000, env: {}, wait: async () => {} });
     const signInFindings = (findings: Finding[]) => findings.filter((finding) => finding.id === "check:antigravity-sign-in").map(({ todo, say, repair }) => ({ todo: todo ?? false, say, repair }));
-    type Snapshot = { instanceId: string; driver: string; installed: boolean; auth: { status: string } };
-    const antigravity = (installed: boolean, status: string, driver = "antigravity"): Snapshot => ({ instanceId: "antigravity", driver, installed, auth: { status } });
-    const codex: Snapshot = { instanceId: "codex", driver: "codex", installed: true, auth: { status: "authenticated" } };
+    type Snapshot = { instanceId: string; driver: string; enabled: boolean; installed: boolean; auth: { status: string } };
+    const antigravity = (installed: boolean, status: string, driver = "antigravity", enabled = true): Snapshot => ({ instanceId: "antigravity", driver, enabled, installed, auth: { status } });
+    const codex: Snapshot = { instanceId: "codex", driver: "codex", enabled: true, installed: true, auth: { status: "authenticated" } };
 
     const resolveOn = (machine: typeof devbox, workflows: Record<string, boolean>) => resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan: "both", workflows }, machine);
 
@@ -189,7 +189,7 @@ describe("the Integrations pack", () => {
 
     const signedOut = [codex, antigravity(true, "unauthenticated")];
     const todo = { todo: true, say: expect.stringContaining("Settings → Providers → Antigravity"), repair: undefined };
-    const noInstance = { todo: false, say: expect.stringContaining("T3 Code lists none on the antigravity driver, or refused the request"), repair: "apply" as const };
+    const noInstance = { todo: false, say: expect.stringContaining("T3 Code lists none enabled on the antigravity driver, or refused the request"), repair: "apply" as const };
 
     test("is off by default: apply writes no Antigravity instance, and doctor shows no Antigravity finding", async () => {
       expect(await instanceAfterApply(devbox, {})).toBeUndefined();
@@ -227,9 +227,10 @@ describe("the Integrations pack", () => {
       expect(await doctorWhileT3Lists(undefined)).toEqual([{ ...todo, say: expect.stringContaining("If T3 Code is not running, start it.") }]);
     });
 
-    test("doctor asks for hedge apply when T3 Code lists no antigravity instance on the antigravity driver, or refuses the request", async () => {
+    test("doctor asks for hedge apply when T3 Code lists no enabled antigravity instance on the antigravity driver, or refuses the request", async () => {
       expect(await doctorWhileT3Lists([codex])).toEqual([noInstance]);
       expect(await doctorWhileT3Lists([codex, antigravity(true, "authenticated", "codex")])).toEqual([noInstance]);
+      expect(await doctorWhileT3Lists([codex, antigravity(false, "unknown", "antigravity", false)])).toEqual([noInstance]);
       expect(await doctorWhileT3Lists("refuses")).toEqual([noInstance]);
     });
   });
