@@ -676,17 +676,20 @@ describe("the Mac path of the agent setup guide", () => {
     expect(explainers.filter((item) => item.sections !== 1 || !item.last || item.code || item.words < 20 || item.words > 90 || item.design)).toEqual([]);
   });
 
-  test("an explainer promises only what its pack does: a private preview for a running app, a refusal for a command, and the nightly loop where its job runs and as each preset sets it", () => {
+  test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only where its job runs", () => {
     const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
     const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").split(heading)[1]!);
-    const sentence = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
+    const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
+    const each = (lines: string[], claim: RegExp) => lines.length > 0 && lines.every((line) => claim.test(line));
     const loop = JSON.parse(readFileSync(join(root, "packs/pull-requests/pack.json"), "utf8")).jobs.find((job: { id: string }) => job.id === "quality-loop");
     const presets = JSON.parse(readFileSync(join(root, "presets.json"), "utf8")) as Array<{ name: string; workflows?: Record<string, boolean> }>;
+    const loopText = sentences(explainer("pull-requests"), /loop|Mac|Everything/).join(" ");
     expect({
-      preview: sentence(explainer("communication"), /running app/).every((line) => /private/.test(line)),
-      injection: sentence(explainer("guards"), /injection/).every((line) => /command/.test(line)),
-      loopRoles: loop.roles.every((role: string) => explainer("pull-requests").includes(role)),
-      loopPresets: presets.filter((preset) => preset.workflows?.["quality-loop"]).every((preset) => explainer("pull-requests").includes(preset.name)),
-    }).toEqual({ preview: true, injection: true, loopRoles: true, loopPresets: true });
+      preview: each(sentences(explainer("communication"), /preview/), /private/),
+      injection: each(sentences(explainer("guards"), /injection/), /risky command/),
+      loopRoles: loop.roles.every((role: string) => loopText.includes(role)),
+      notOnMacAlone: loop.roles.includes("mac") || /a Mac alone does not run it/.test(loopText),
+      loopPresets: presets.filter((preset) => preset.workflows?.["quality-loop"]).every((preset) => loopText.includes(preset.name)),
+    }).toEqual({ preview: true, injection: true, loopRoles: true, notOnMacAlone: true, loopPresets: true });
   });
 });
