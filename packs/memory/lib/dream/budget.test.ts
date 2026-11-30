@@ -32,7 +32,7 @@ test("budget checks the one memory root of the subtree layout: repo indexes, sta
     "odd.md": note("odd", { ...fresh, status: "maybe" }),
     "old.md": note("old", { modified: "2026-10-01", status: "unconfirmed" }),
     "projects/app/INDEX.md": `# app\n- [Paths](paths.md) — paths\n${repoIndexLines}\n`,
-    "projects/app/paths.md": note("paths", fresh, "Edit `src/main.ts` and `src/gone.ts`, not `vendor/lib.ts`, `removed/../src/old.ts`, `src/../../outside.ts`, `broken/x.ts`, the linked `lib/gone.ts` or `docs/gone.md` under a folder that is now a file."),
+    "projects/app/paths.md": note("paths", fresh, "Edit `src/main.ts` and `src/gone.ts`, not `vendor/lib.ts`, `removed/../src/old.ts`, `src/../../outside.ts`, `broken/x.ts`, the linked `lib/gone.ts` or `docs/gone.md` under a folder that is now a file.\n\nA stray ` sign.\n\nAlso `src/removed.ts`.\n\nAn escaped \\` sign, then `src/escaped.ts`."),
     ".conflicts/paths.md.abc.20261104.devbox-1.lost": "the other side\n",
   });
   writeHome(home, { "dev/app/src/main.ts": "export {};\n", "dev/app/docs": "# Docs\n" });
@@ -53,7 +53,9 @@ test("budget checks the one memory root of the subtree layout: repo indexes, sta
     "projects/app/paths.md: names `docs/gone.md`, which the hub's app checkout lacks; check it, then fix or delete the memory",
     "projects/app/paths.md: names `lib/gone.ts`, which the hub's app checkout lacks; check it, then fix or delete the memory",
     "projects/app/paths.md: names `removed/../src/old.ts`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
+    "projects/app/paths.md: names `src/escaped.ts`, which the hub's app checkout lacks; check it, then fix or delete the memory",
     "projects/app/paths.md: names `src/gone.ts`, which the hub's app checkout lacks; check it, then fix or delete the memory",
+    "projects/app/paths.md: names `src/removed.ts`, which the hub's app checkout lacks; check it, then fix or delete the memory",
   ]);
 });
 
