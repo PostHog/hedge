@@ -568,9 +568,9 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `--wait did not wait: the decision ledger did not take the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate));
-      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the decision ledger did not take the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       await record({ code: gate.code, reason: gate.reason, ...ranOnEnd(context, head.repository), ...heldGaps(gate) });
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate));
+      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
@@ -1317,7 +1317,7 @@ async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: 
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
-    const reach = passed ? "no merge counts it" : "a merge from another machine may still count an earlier pass at this head";
+    const reach = passed ? "no merge counts it unless the ledger kept it before the error" : "a merge from another machine may still count an earlier pass at this head";
     return { line: `merge gate: ${result} recorded on this machine only (${error}); ${reach}`, failed: true, error };
   }
 }
