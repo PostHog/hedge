@@ -31,7 +31,8 @@ import { become, canBecome, type Become } from "./runner/become.ts";
 import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
-import { adoptLegacyEnv, customFleetEngine, fleetNotice, hedgeOnMac, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { getShOn, hedgeOnMac, noProfile } from "./mac-preview.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
@@ -273,7 +274,7 @@ async function runUpdate(args: string[], options: CliOptions) {
 
 async function updateEngine(options: CliOptions) {
   const machine = await loadMachine(options.home);
-  if (!machine?.profileDir) throw new Error(options.platform === "darwin" ? "no profile on this machine." : "no profile on this machine. Run get.sh, or hedge apply --profile <dir>.");
+  if (!machine?.profileDir) throw new Error(noProfile(options.platform, "hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
   return update({
@@ -290,7 +291,7 @@ async function updateEngine(options: CliOptions) {
 async function runRefresh(args: string[], options: CliOptions) {
   if (args.length) return options.print("Usage: hedge refresh"), 2;
   const machine = await loadMachine(options.home);
-  if (!machine?.profileDir) throw new Error("no profile on this machine. Run get.sh, or hedge apply --profile <dir>.");
+  if (!machine?.profileDir) throw new Error(noProfile(options.platform, "hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
   const applyFiles = async (moved: FetchedSource[]) => {
@@ -525,19 +526,19 @@ function handlerSubcommands(plan: Plan) {
 
 function hedgeProfile(options: CliOptions, dir: string): string {
   const legacy = underLegacyPath(options.home, dir);
-  const selected = legacy ? hedgeCopy(options.home, dir) : dir;
-  refuseLinkedProfile(selected);
+  const selected = legacy ? hedgeCopy(options, dir) : dir;
+  refuseLinkedProfile(selected, options.platform);
   if (legacy) options.print(`Hedge: uses ${selected}, the copy of ${dir}, because ${dir} is in a Fleet path from before the rename.`);
   return selected;
 }
 
-function refuseLinkedProfile(dir: string) {
-  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run get.sh to copy the profile.`);
+function refuseLinkedProfile(dir: string, platform: NodeJS.Platform) {
+  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run ${getShOn(platform)} to copy the profile.`);
 }
 
-function hedgeCopy(home: string, dir: string): string {
+function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
   const copy = renamedPath(home, dir);
-  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. Run get.sh to copy it, or pass --profile with a profile outside the Fleet paths.`);
+  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. Run ${getShOn(platform)} to copy it, or pass --profile with a profile outside the Fleet paths.`);
   return copy;
 }
 
@@ -546,10 +547,10 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
-  if (!given) throw new Error("no profile on this machine. Run get.sh, or pass --profile <dir>.");
+  if (!given) throw new Error(noProfile(options.platform, "pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
   const machine: MachineFile = { ...thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)()), profileDir };
-  if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir);
+  if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
   const loaded = await loadProfile(profileDir);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
   const cache = sourceCache(options.home);

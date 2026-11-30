@@ -70,16 +70,18 @@ retire_mac_jobs() {
     fi
   done
   if [ -n "$not_off" ]; then
-    say "these launchd jobs of an earlier Fleet are not off yet: $not_off. Run the commands above, then run get.sh again."
+    say "these launchd jobs of an earlier Fleet are not off yet: $not_off. Run the commands above, then run $rerun again."
     exit 1
   fi
 }
 
 os=$(uname -s)
+rerun=get.sh
+[ "$os" != Darwin ] || rerun="the same command"
 if [ "$os" = Darwin ] && [ "${HEDGE_MAC_PREVIEW:-}" != 1 ]; then
-  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac, get.sh takes only --dry-run after --, not $arg."; done
+  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac without HEDGE_MAC_PREVIEW=1, get.sh takes only --dry-run after --, not $arg."; done
   retire_mac_jobs
-  say "Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start"
+  say "Hedge's main path is a cloud hub. To set it up, follow https://posthog.github.io/hedge/#start. Hedge on a Mac is a preview. To install it here, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh"
   [ -n "$old_jobs" ] || exit 1
   exit 0
 fi
@@ -131,7 +133,7 @@ fleet_link() {
 
 refuse_fleet() {
   first=
-  ! leads_into_fleet "$1" || fail "$(fleet_link "$1") leads into a Fleet path from before the rename. Move that link away, then run get.sh again."
+  ! leads_into_fleet "$1" || fail "$(fleet_link "$1") leads into a Fleet path from before the rename. Move that link away, then run $rerun again."
 }
 
 fleet_checkout() {
@@ -152,12 +154,12 @@ custom_fleet_engine() {
 }
 
 if [ -L "$fleet_engine" ]; then
-  fail "$fleet_engine is a link, and Hedge finds and stops only a Fleet engine that sits in $fleet_engine itself, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete the link $fleet_engine, or move the engine to $fleet_engine in place of the link. Then run get.sh again."
+  fail "$fleet_engine is a link, and Hedge finds and stops only a Fleet engine that sits in $fleet_engine itself, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete the link $fleet_engine, or move the engine to $fleet_engine in place of the link. Then run $rerun again."
 fi
 
 if custom_fleet_engine; then
   folder=$(printf '%s' "$named" | sed "s/'\\\\''/'/g")
-  fail "$fleet_wrapper runs a Fleet engine in ${folder:-a folder that Hedge cannot read from that file}, and Hedge finds and stops only the Fleet engine in $fleet_engine, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete $fleet_wrapper, or move the engine to $fleet_engine and change the path in $fleet_wrapper to match. Then run get.sh again."
+  fail "$fleet_wrapper runs a Fleet engine in ${folder:-a folder that Hedge cannot read from that file}, and Hedge finds and stops only the Fleet engine in $fleet_engine, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete $fleet_wrapper, or move the engine to $fleet_engine and change the path in $fleet_wrapper to match. Then run $rerun again."
 fi
 
 setting ENGINE_REPO "https://github.com/$engine_slug.git"
@@ -380,7 +382,7 @@ if [ "$os" = Darwin ]; then
   has bun || direct_bun
   ended tools
 else
-  [ "$os" = Linux ] || fail "Hedge runs on Linux cloud boxes."
+  [ "$os" = Linux ] || fail "Hedge runs on Linux, and on macOS as a preview, not on $os."
   for tool in curl git tar sha256sum python3; do has "$tool" || fail "install $tool first."; done
   has gh || linux_gh
   has bun || direct_bun
@@ -404,7 +406,7 @@ pending="$HOME/.local/state/hedge/fleet-apply-pending"
 renamed=
 [ "${launcher##*/}" != hedge ] || [ -n "$preview" ] || renamed=1
 if [ -n "$renamed" ]; then
-  sh "$launcher" retire-fleet || fail "Fleet may still run, so Hedge copied and applied nothing. Stop each piece named above by hand, then run get.sh again."
+  sh "$launcher" retire-fleet || fail "Fleet may still run, so Hedge copied and applied nothing. Stop each piece named above by hand, then run $rerun again."
   [ -e "$machine" ] || : >"$pending"
   sh "$launcher" import-fleet || fail "could not copy the setup from before the rename."
   grep -q '"profileDir"' "$machine" 2>/dev/null || rm -f "$pending"

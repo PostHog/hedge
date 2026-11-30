@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
 import { earlierJobs, launchd, previewBox } from "./testing/get-sh-mac.ts";
@@ -7,10 +7,10 @@ import { earlierJobs, launchd, previewBox } from "./testing/get-sh-mac.ts";
 const { sandbox, getSh } = getShHarness();
 
 describe("get.sh on macOS", () => {
-  const stop = "Hedge: Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start\n";
+  const stop = "Hedge: Hedge's main path is a cloud hub. To set it up, follow https://posthog.github.io/hedge/#start. Hedge on a Mac is a preview. To install it here, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh\n";
 
   for (const [why, value] of [["without the preview switch", undefined], ["with the preview switch empty", ""], ["with the preview switch at 0", "0"], ["with the preview switch at true", "true"], ["with the preview switch at 1 and a space", "1 "]] as const) {
-    onLinuxHost(`${why}, stops before it installs or writes anything, says that Hedge runs on cloud boxes, and points at the setup page`, () => {
+    onLinuxHost(`${why}, stops before it installs or writes anything, points at the setup page, and names the preview switch`, () => {
       const box = sandbox("Darwin");
       const result = getSh(box, ["--ref", "v0.1.0"], value === undefined ? {} : { env: { HEDGE_MAC_PREVIEW: value } });
       expect(result.code).toBe(1);
@@ -26,7 +26,7 @@ describe("get.sh on macOS", () => {
     const box = previewBox(sandbox);
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
     expect(result.code).toBe(0);
-    expect(result.output).not.toContain("cloud boxes");
+    expect(result.output).not.toContain("Hedge on a Mac is a preview.");
     expect(result.calls).not.toContain("t3 installer");
     expect(result.calls).not.toMatch(/releases[.]atom|t3[.]codes|cli\/cli\/releases|linux/);
     expect(result.calls).toContain("bun install ran in");
@@ -52,7 +52,7 @@ describe("get.sh on macOS", () => {
       [
         "Hedge: stopped and turned off the launchd job com.fleet.mcphub of an earlier Fleet, and kept its files.",
         "Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.",
-        "Hedge: Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start",
+        stop.trimEnd(),
         "",
       ].join("\n"),
     );
@@ -70,7 +70,7 @@ describe("get.sh on macOS", () => {
     expect(result.output).toBe(
       [
         ...["com.fleet.mcphub", "dev.fleet.nightly"].map((label) => `Hedge: This is a preview, so Hedge did not stop or turn off the launchd job ${label} of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off.`),
-        "Hedge: Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start",
+        stop.trimEnd(),
         "",
       ].join("\n"),
     );
@@ -96,6 +96,7 @@ describe("get.sh on macOS", () => {
       const result = getSh(box, [...args]);
       expect(result.code).toBe(1);
       expect(result.output).not.toContain("launchd job");
+      if (why.includes("after --")) expect(result.output).toContain("Hedge: on a Mac without HEDGE_MAC_PREVIEW=1, get.sh takes only --dry-run after --, not --force.");
       expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
     });
   }
@@ -111,7 +112,7 @@ describe("get.sh on macOS", () => {
         `Hedge: the launchd job com.fleet.mcphub of an earlier Fleet still runs. Stop it with: launchctl bootout gui/${uid}/com.fleet.mcphub`,
         `Hedge: launchd still has the job com.fleet.mcphub of an earlier Fleet turned on, so it starts again at the next login. Turn it off with: launchctl disable gui/${uid}/com.fleet.mcphub`,
         `Hedge: launchd still has the job dev.fleet.nightly of an earlier Fleet turned on, so it starts again at the next login. Turn it off with: launchctl disable gui/${uid}/dev.fleet.nightly`,
-        "Hedge: these launchd jobs of an earlier Fleet are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run get.sh again.",
+        "Hedge: these launchd jobs of an earlier Fleet are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run the same command again.",
         "",
       ].join("\n"),
     );
@@ -124,7 +125,7 @@ describe("get.sh on macOS", () => {
     const result = getSh(box, []);
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("stopped and turned off");
-    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run get.sh again.\n");
+    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run the same command again.\n");
   });
 
   onLinuxHost("says so and exits 1 when a job of an earlier Fleet does not stop", () => {
@@ -133,7 +134,7 @@ describe("get.sh on macOS", () => {
     const result = getSh(box, []);
     expect(result.code).toBe(1);
     expect(result.output).toContain("Hedge: the launchd job dev.fleet.nightly of an earlier Fleet still runs. Stop it with: launchctl bootout gui/");
-    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: dev.fleet.nightly. Run the commands above, then run get.sh again.\n");
+    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: dev.fleet.nightly. Run the commands above, then run the same command again.\n");
   });
 
   onLinuxHost("without the preview switch, leaves a Mac that runs only the current Hedge's jobs as it is, and stops", () => {
@@ -149,6 +150,26 @@ describe("get.sh on macOS", () => {
     expect(jobs.login()).toEqual(["dev.hedge.update", "dev.hedge.worktree-prune"]);
   });
 
+  onLinuxHost("with the preview switch at 1, when a job of an earlier Fleet does not stop, says to run the same command again, not get.sh, which stops without the switch", () => {
+    const box = previewBox(sandbox);
+    earlierJobs(box, { keepRunning: ["dev.fleet.nightly"] });
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
+    expect(result.code).toBe(1);
+    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: dev.fleet.nightly. Run the commands above, then run the same command again.\n");
+    expect(result.calls).not.toContain("bun install ran in");
+  });
+
+  onLinuxHost("with the preview switch at 1, when a Hedge folder leads into a Fleet path, says to run the same command again", () => {
+    const box = previewBox(sandbox);
+    mkdirSync(join(box.home, ".local/share/fleet"), { recursive: true });
+    mkdirSync(join(box.home, ".local/share/hedge"), { recursive: true });
+    symlinkSync(join(box.home, ".local/share/fleet"), join(box.home, ".local/share/hedge/engine"));
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(`Hedge: ${join(box.home, ".local/share/hedge/engine")} leads into a Fleet path from before the rename. Move that link away, then run the same command again.`);
+    expect(result.output).not.toContain("get.sh again");
+  });
+
   onLinuxHost("with the preview switch at 1, stops and turns off an earlier Fleet's jobs and leaves the current Hedge's jobs running", () => {
     const box = previewBox(sandbox);
     const jobs = earlierJobs(box);
@@ -157,6 +178,16 @@ describe("get.sh on macOS", () => {
     expect(result.output).toContain("Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.");
     expect(result.output).not.toContain("dev.hedge.update");
     expect(jobs.login()).toEqual(["com.apple.other", "dev.hedge.update"]);
+  });
+});
+
+describe("get.sh on another system", () => {
+  onLinuxHost("stops and says Hedge runs on Linux, and on macOS as a preview", () => {
+    const box = sandbox("Linux");
+    box.stub("uname", `case "$1" in -s|"") echo FreeBSD ;; *) echo amd64 ;; esac`);
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
+    expect(result.code).toBe(1);
+    expect(result.output).toBe("Hedge: Hedge runs on Linux, and on macOS as a preview, not on FreeBSD.\n");
   });
 });
 
