@@ -92,9 +92,21 @@ describe("the fresh-Mac proof's launchd run check", () => {
     expect(run.said).toBe(`launchctl print gui/501/${label} failed after the kickstart, so the proof cannot tell how the run ended`);
   });
 
+  test("waits past a read taken while launchd spawns the job, which still shows the last run's exit", () => {
+    const spawning = { text: `gui/501/${label} = {\n\tstate = spawn scheduled\n\truns = 9\n\tlast exit code = 1\n}\n` };
+    const run = launchdRun([status(8, "1"), spawning, status(9, "0")], "Done: 0 removed\n");
+    expect(run).toEqual({ code: 0, verdict: "PASS", said: `launchd ran ${label} (runs 8 to 9, last exit 0)` });
+  });
+
+  test("fails a run that has not ended when the wait is over", () => {
+    const run = launchdRun([status(8, "0"), { text: `gui/501/${label} = {\n\tstate = spawn scheduled\n\truns = 9\n\tlast exit code = 0\n}\n` }], "");
+    expect(run.verdict).toBe("FAIL");
+    expect(run.said).toBe(`launchd did not run ${label} to its end (runs 8 to 9, marker present, state: spawn scheduled)`);
+  });
+
   test("fails when the run count stays where it was", () => {
     const run = launchdRun([status(8, "0"), status(8, "0")], "Done\n");
     expect(run.verdict).toBe("FAIL");
-    expect(run.said).toBe(`launchd did not run ${label} to its end (runs 8 to 8, marker present, still running: no)`);
+    expect(run.said).toBe(`launchd did not run ${label} to its end (runs 8 to 8, marker present, state: not running)`);
   });
 });

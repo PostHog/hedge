@@ -141,8 +141,8 @@ manages that home as the account's own.
    that a fresh `/bin/zsh -lc` without the installer's `PATH` runs
    `~/.local/bin/hedge`, and that launchd runs one Hedge job on
    `launchctl kickstart` and the job writes its log, the marker. Each
-   `launchctl print` of the job must succeed, the run count must grow, and
-   the run must end with exit 0, or with exit 1 and the job's "no profile
+   `launchctl print` of the job must succeed, the run count must grow, the
+   state must be `not running`, and the run must end with exit 0, or with exit 1 and the job's "no profile
    on this machine" line in the marker. A signal or any other exit fails.
    `proof/launchd-run.sh` holds this check, and
    `src/proof-launchd-run.test.ts` tests it with a stubbed `launchctl`.

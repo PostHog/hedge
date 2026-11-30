@@ -1,5 +1,4 @@
 launchd_field() { printf '%s\n' "$1" | sed -n "s/^[[:space:]]*$2 = //p" | head -n 1; }
-launchd_running() { printf '%s\n' "$1" | grep -q '^[[:space:]]*state = running$'; }
 
 launchd_run() {
   run_label=$1
@@ -20,7 +19,7 @@ launchd_run() {
   while :; do
     run_read=
     run_status=$(launchctl print "$run_target" 2>/dev/null) && run_read=yes
-    if [ -n "$run_read" ] && [ -e "$run_marker" ] && [ "$(launchd_field "$run_status" runs)" != "$run_before" ] && ! launchd_running "$run_status"; then break; fi
+    if [ -n "$run_read" ] && [ -e "$run_marker" ] && [ "$(launchd_field "$run_status" runs)" != "$run_before" ] && [ "$(launchd_field "$run_status" state)" = "not running" ]; then break; fi
     [ "$run_tries" -lt "${HEDGE_PROOF_LAUNCHD_WAIT:-120}" ] || break
     sleep 1
     run_tries=$((run_tries + 1))
@@ -30,10 +29,9 @@ launchd_run() {
     return 1
   fi
   run_after=$(launchd_field "$run_status" runs)
-  run_running=no
-  ! launchd_running "$run_status" || run_running=yes
-  if [ ! -e "$run_marker" ] || [ -z "$run_after" ] || [ "$run_after" = "$run_before" ] || [ "$run_running" = yes ]; then
-    run_said="launchd did not run $run_label to its end (runs ${run_before:-0} to ${run_after:-0}, marker $([ -e "$run_marker" ] && echo present || echo absent), still running: $run_running)"
+  run_state=$(launchd_field "$run_status" state)
+  if [ ! -e "$run_marker" ] || [ -z "$run_after" ] || [ "$run_after" = "$run_before" ] || [ "$run_state" != "not running" ]; then
+    run_said="launchd did not run $run_label to its end (runs ${run_before:-0} to ${run_after:-0}, marker $([ -e "$run_marker" ] && echo present || echo absent), state: ${run_state:-unknown})"
     return 1
   fi
   run_exit=$(launchd_field "$run_status" "last exit code")
