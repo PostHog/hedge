@@ -28,6 +28,13 @@ test.each(askClasses)("mode supervised refuses the agent's own %s decision on a 
   expect(ledgerDecisions(pr)).toEqual([]);
 });
 
+test("mode supervised refuses the agent's own decision before it asks for the lane's thread", async () => {
+  const pr = await startedIn("supervised", graded("non-critical"));
+  delete pr.env.T3CODE_THREAD_ID;
+
+  await expect(decideAlone(pr, "design")).rejects.toThrow(supervisedRefusal);
+});
+
 test("mode supervised refuses the agent's own review round with --agent, and records nothing", async () => {
   const pr = await startedIn("supervised", graded("non-critical", "medium"));
   const head = (await pr.git("rev-parse", "HEAD")).trim();
