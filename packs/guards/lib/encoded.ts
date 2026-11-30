@@ -12,6 +12,7 @@ const nodeValuedOptions = [
   "--cpu-prof-dir", "--cpu-prof-name", "--heap-prof-dir", "--heap-prof-name", "--heapsnapshot-signal", "--unhandled-rejections",
   "--trace-event-categories", "--trace-event-file-pattern", "--watch-path", "--snapshot-blob", "--secure-heap", "--secure-heap-min",
   "--localstorage-file", "--max-http-header-size", "--use-largepages", "--inspect-publish-uid", "--experimental-config-file",
+  "--env-file-if-exists", "--inspect-port", "--debug-port",
 ];
 const inlineFlags = new Set(["--eval", "--print", "--command", "-Command"]);
 const noOptions: Options = { inline: "", valued: "", valuedLong: [], stopsAtInline: false };
@@ -98,17 +99,18 @@ const encodingName = /^(['"])(?:base64|base64url|hex|rot13|rot_13|zlib|bz2)\1$/;
 const formatPrefix = /(?<![\w])(?:[fF][rR]?|[rR][fF])$/;
 
 function blankOutsideFields(quoted: string): string {
+  const chars = [...quoted];
   let depth = 0;
-  return [...quoted].map((char, index) => {
-    if (index === 0 || index === quoted.length - 1) return char;
-    if (char === "{" && depth === 0 && quoted[index + 1] === "{") return " ";
-    if (char === "{") depth++;
-    if (char === "}" && depth > 0) {
-      depth--;
-      return char;
-    }
-    return depth > 0 ? char : " ";
-  }).join("");
+  for (let index = 1; index < chars.length - 1; index++) {
+    const char = chars[index];
+    if (depth === 0 && char === "{" && chars[index + 1] === "{") {
+      chars[index] = chars[index + 1] = " ";
+      index++;
+    } else if (char === "{") depth++;
+    else if (char === "}" && depth > 0) depth--;
+    else if (depth === 0) chars[index] = " ";
+  }
+  return chars.join("");
 }
 
 const blankLiterals = (text: string): string =>
@@ -177,7 +179,13 @@ function interpreterArgs(command: Command): InterpreterArgs {
 
 function parseInterpreterArgs({ name, args }: Command, options: Options): InterpreterArgs {
   const inline: Inline[] = [];
-  const takeNext = (index: number) => inline.push({ index: index + 1, text: args[index + 1] ?? "" });
+  const opensInline = (arg: string) =>
+    inlineFlags.has(arg) || /^--(?:eval|print)=/.test(arg) || (/^-[A-Za-z]+$/.test(arg) && [...arg.slice(1)].every((char) => options.inline.includes(char)));
+  const takeNext = (index: number) => {
+    if (options.lastInlineWins && opensInline(args[index + 1] ?? "")) return index;
+    inline.push({ index: index + 1, text: args[index + 1] ?? "" });
+    return index + 1;
+  };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (inline.length > 0 && options.stopsAtInline) break;
@@ -185,7 +193,7 @@ function parseInterpreterArgs({ name, args }: Command, options: Options): Interp
     if (arg === "-" || !arg.startsWith("-")) return { inline: [...inline, ...djangoShellCommand(args, index)], operands: index, module: false };
     const assigned = arg.match(/^(--\w+)=(.*)$/s);
     if (assigned && inlineFlags.has(assigned[1])) inline.push({ index, text: assigned[2] });
-    else if (inlineFlags.has(arg)) takeNext(index++);
+    else if (inlineFlags.has(arg)) index = takeNext(index);
     else if (options.valuedLong.includes(arg)) index++;
     if (arg.startsWith("--") || inlineFlags.has(arg)) continue;
     const letter = [...arg.slice(1)].findIndex((char) => options.inline.includes(char) || options.valued.includes(char)) + 1;
@@ -193,7 +201,7 @@ function parseInterpreterArgs({ name, args }: Command, options: Options): Interp
     const attached = arg.slice(letter + 1);
     if (options.inline.includes(arg[letter])) {
       if (attached && !(options.lastInlineWins && [...attached].every((char) => options.inline.includes(char)))) inline.push({ index, text: attached });
-      else takeNext(index++);
+      else index = takeNext(index);
     } else if (arg[letter] === "m" && /^(?:python|pypy)/.test(name)) return { inline, operands: args.length, module: true };
     else if (!attached) index++;
   }
@@ -251,11 +259,15 @@ function decodes(command: Command): boolean {
 
 const pipelineDecodes = (program: string) => pipelinesIn(program).flat().some(decodes);
 
+const silentFlags = new Set(["--quiet", "--silent", "--count", "--files-with-matches", "--files-without-match"]);
+const forwardsNothing = ({ name, args }: Command) =>
+  ["grep", "egrep", "fgrep", "rg"].includes(name) && args.some((arg) => silentFlags.has(arg) || /^-[A-Za-z]*[qclL][A-Za-z]*$/.test(arg));
+
 function pipesDecodedIntoInterpreter(pipeline: Command[]): boolean {
   let reachesProgram = false;
   for (let index = pipeline.length - 2; index >= 0; index--) {
     const next = pipeline[index + 1];
-    const passes = !writesOutput(pipeline[index]) && !ignoresStdin.has(next.name) && !next.stdin && !stdinFromFile(next);
+    const passes = !writesOutput(pipeline[index]) && !forwardsNothing(pipeline[index]) && !ignoresStdin.has(next.name) && !next.stdin && !stdinFromFile(next);
     reachesProgram = passes && (readsProgramFromStdin(next) || reachesProgram);
     if (reachesProgram && decodes(pipeline[index])) return true;
   }
@@ -283,10 +295,7 @@ const quoted = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 function opaqueRuns(command: Command, depth: number): boolean {
   const first = command.args.findIndex((arg) => isRunner(basename(arg)) || dataTools.has(basename(arg)));
   if (first >= 0 && !isRunner(basename(command.args[first]))) return false;
-  const programs = [
-    ...command.args.filter((arg) => /\s/.test(arg)),
-    ...(first >= 0 ? [command.args.slice(first).map(quoted).join(" ")] : []),
-  ];
+  const programs = first >= 0 ? [command.args.slice(first).map(quoted).join(" ")] : command.args.filter((arg) => /\s/.test(arg));
   return programs.some((program) => {
     try {
       return runsEncodedCode(program, depth + 1);
