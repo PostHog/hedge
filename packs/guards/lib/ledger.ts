@@ -7,7 +7,7 @@ export const ledgerReason = (person: string) => "Hedge blocked this command: onl
 
 const readers = new Set(["cat", "head", "tail", "less", "more", "grep", "rg", "jq", "wc", "diff", "stat", "ls"]);
 
-const isLedger = (path: string) => normalize(path) === "decisions.jsonl" || /(?:^|\/)\.?(?:hedge|fleet)\/decisions\.jsonl$/.test(normalize(path));
+const isLedger = (path: string) => /^(?:\.\.\/)*decisions\.jsonl$|(?:^|\/)\.?(?:hedge|fleet)\/decisions\.jsonl$/.test(normalize(path));
 const setsGuard = (arg: string) => /^guards\.[^=\s]*=/.test(arg);
 
 const writesLedger = ({ name, args, writes }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && args.some(isLedger));

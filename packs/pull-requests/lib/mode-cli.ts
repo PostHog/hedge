@@ -86,8 +86,9 @@ async function set(parsed: Parsed, context: ModeContext) {
   const events = await ledger.read();
   const same = events.find((event): event is ModeGrant => event.type === "mode" && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
   const newer = lost ? newestGrant(events) : grantFor(events, chain);
-  if (!same && newer && Date.parse(newer.at) > Date.parse(grant.at)) {
-    if (lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} newer than this answer. Without the lineage only an answer newer than every grant switches it; ${ask}`);
+  const behind = newer && !same ? Date.parse(newer.at) - Date.parse(grant.at) : -1;
+  if (newer && (behind > 0 || (lost && behind === 0))) {
+    if (lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} as new as this answer or newer. Without the lineage only an answer newer than every grant switches it; ${ask}`);
     throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   }
   if (!same) await appendHeard(ledger, grant);

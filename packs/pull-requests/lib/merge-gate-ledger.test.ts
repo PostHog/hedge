@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
+import { lastGateResult } from "./proof.ts";
 import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -205,6 +206,31 @@ test("a gate run that finds no mode records no failure, so the merge hook still 
     pr.t3.threads = lane;
     rmSync(other, { recursive: true, force: true });
   }
+});
+
+test("a --wait run that shared its pending failure and then finds no mode keeps that failure here too, so the merge hook refuses the merge", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const lane = pr.t3.threads;
+  try {
+    expect((await pr.hedge("gate")).code).toBe(0);
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
+    pr.ci([{ name: "test", bucket: "pending" }]);
+    pr.panel.onPause = async (ms = 0) => {
+      pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+      pr.clock.now = new Date(pr.clock.now.getTime() + ms);
+      pr.ci([{ name: "test", bucket: "pass" }]);
+    };
+    const stopped = await pr.hedge("gate", "--wait", "10").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+  } finally { pr.t3.threads = lane; }
+  expect(await lastGateResult(pr.home, { repository: "example/product", pr: 42, commit: head })).toMatchObject({ passed: false });
+  const merge = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  expect(merge?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head of example/product#42");
 });
 
 test("a gap recorded while the thread has no mode stores nothing", async () => {

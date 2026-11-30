@@ -565,7 +565,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (gate.code === 0) onEnd = await ranOnEnd(context, head.repository);
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        const unjudged = error instanceof NoMode || (error instanceof RoundBusy && !waited);
+        const unjudged = (error instanceof NoMode || error instanceof RoundBusy) && !waited;
         if (unjudged) await record.discard();
         else await record({ code: 1, reason: message.replace(/\s*[\r\n]+\s*/g, " ") }).catch(() => {});
         if (!(error instanceof RoundBusy) && !(error instanceof NoMode)) await shareGateResult(head, false, gatedAt, context);

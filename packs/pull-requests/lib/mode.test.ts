@@ -79,7 +79,7 @@ describe("where a mode comes from", () => {
   });
 
   test("the lineage follows a parent that T3 archived, and needs the archive only when the active threads lack the parent", async () => {
-    for (const [archived, chain] of [[{ projects: [], threads: [thread("conductor")] }, ["lane", "conductor"]], [false, ["side-fix"]]] as const) {
+    for (const [archived, chain] of [[{ projects: [], threads: [thread("conductor")] }, ["lane", "conductor"]], [false, ["side-fix"]], [{ projects: [], threads: [null, { title: "no id" }] }, ["side-fix"]]] as const) {
       const stub = await startT3Stub({ shell: { projects: [], threads: [thread("lane", "conductor"), thread("side-fix")] }, archived: archived as never });
       try {
         const home = temp.make("t3-home-");
@@ -226,11 +226,15 @@ describe("hedge mode", () => {
     const run = context([
       card("mode full", "Which mode should thread lane run in?", "stale", "2026-11-27T08:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T09:00:00.000Z"),
+      card("mode auto", "Which mode should thread lane run in?", "tie", "2026-11-27T09:00:00.000Z", "lane"),
       card("mode supervised", "Which mode should thread lane run in?", "fresh", "2026-11-27T10:00:00.000Z", "lane"),
     ], [thread("conductor"), thread("lane", "conductor")], []);
     expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
     const orphaned = { ...run, threads: async () => [thread("lane", "conductor")] };
-    await expect(set(orphaned, "full", "mode full", "stale", "lane")).rejects.toThrow("T3 gives no lineage for thread lane, and the ledger holds a grant for thread conductor newer than this answer");
+    for (const [mode, message] of [["full", "stale"], ["auto", "tie"]] as const) {
+      await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow("T3 gives no lineage for thread lane, and the ledger holds a grant for thread conductor as new as this answer or newer");
+    }
+    expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
     expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
   });
 

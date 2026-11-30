@@ -64,7 +64,7 @@ export const t3Threads = (home: string): ReadThreads => () =>
   withT3Session(async (client) => {
     const [active, archived] = await Promise.allSettled([client.getShell<{ threads: ShellThread[] }>(), client.call<{ threads: ShellThread[] }>("orchestration.getArchivedShellSnapshot", {})]);
     if (active.status === "rejected") throw active.reason;
-    return [...active.value.threads, ...archived.status === "fulfilled" && Array.isArray(archived.value?.threads) ? archived.value.threads : []];
+    return [...active.value.threads, ...archived.status === "fulfilled" && Array.isArray(archived.value?.threads) ? archived.value.threads.filter((item) => typeof item?.id === "string") : []];
   }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
 
 export function lineage(threads: ShellThread[], thread: string): string[] {
