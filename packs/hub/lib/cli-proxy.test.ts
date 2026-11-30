@@ -706,13 +706,16 @@ test("disconnect takes off the Haiku model that hedge apply wrote with the route
   expect(readJson(settingsFile(home))).toEqual({});
 });
 
-test("disconnect keeps a Haiku model your profile sets, and still disconnects when Hedge's field record cannot be read", async () => {
-  const profile = client();
-  connected(profile.home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
-  writeFileSync(join(profile.home, ".config/hedge/provider-fields.json"), JSON.stringify({ ".claude/settings.json": [{ path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel, pack: "profile" }] }));
-  expect(await cliProxy("disconnect", profile.machine)).toBe(0);
-  expect(readJson(settingsFile(profile.home)).env).toEqual({ MY_FLAG: "1", ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel });
+test("disconnect keeps a Haiku model your profile set over Hedge's, after hedge apply wrote the hub's first", async () => {
+  const { machine, home, connectAndApply } = connecting();
+  expect((await connectAndApply()).code).toBe(0);
+  const profile = (plan: Plan): Plan => ({ ...plan, config: plan.config.map((entry) => (entry.key === "env.ANTHROPIC_DEFAULT_HAIKU_MODEL" ? { ...entry, pack: "profile", after: undefined, workflow: undefined } : entry)) });
+  expect((await hedgeApply(machine, () => profile(balancing.claude))()).code).toBe(0);
+  expect(await cliProxy("disconnect", machine)).toBe(0);
+  expect(readJson(settingsFile(home))).toEqual({ env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
+});
 
+test("disconnect still disconnects when Hedge's field record cannot be read, and keeps the Haiku model it cannot prove is Hedge's", async () => {
   const broken = client();
   connected(broken.home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
   writeFileSync(join(broken.home, ".config/hedge/provider-fields.json"), "{");

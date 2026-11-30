@@ -423,7 +423,7 @@ describe("the Own-account balancing workflow", () => {
   test("the hub's Haiku model leaves with Hedge's Claude route, also when the profile sets every part of the route", () => {
     const gateway = { provider: "claude" as const, key: "env.ANTHROPIC_BASE_URL", value: "https://gateway.example.com" };
     const helper = { provider: "claude" as const, key: "apiKeyHelper", value: "my-helper" };
-    const stranded = { pack: "hub", item: "config claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", reason: "Hedge's Claude Code proxy route is not in the plan, so the settings that go with it leave too" };
+    const stranded = { pack: "hub", item: "config claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", reason: "Hedge's Claude Code proxy route is not in the plan, so the settings that go with it leave too", check: "cli-proxy-haiku" };
     for (const config of [[gateway], [gateway, helper]]) {
       const result = plan({ ...balancing, overrides: { config } }, devbox);
       expect(result.config.some((entry) => entry.key === "env.ANTHROPIC_DEFAULT_HAIKU_MODEL")).toBe(false);
