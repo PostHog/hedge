@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { git, gitEnv, template, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
@@ -313,16 +313,16 @@ test("publish pushes the commit it checked, not one made in the worktree after t
   const { home, worktree, io } = await dreamWorktree();
   commit(worktree, "Change: rule", { "memory/tech/rule.md": note("rule", {}, "Checked.") });
   const checked = git(worktree, "rev-parse", "HEAD");
-  const { io: dream, printed, said } = io();
+  const { io: dream, printed } = io();
   const lateCommit = async (args: string[]) => {
     if (args.includes("push")) commit(worktree, "Change: late", { "memory/tech/late.md": `token ${fakeToken()}\n` });
     return realGit(args);
   };
 
-  const answer = await dreamCommand(["publish", worktree], { ...dream, git: lateCommit });
+  expect(await dreamCommand(["publish", worktree], { ...dream, git: lateCommit })).toBe(0);
 
   expect(mainOf(home, "rev-parse", "main")).toBe(checked);
-  expect([answer, printed, said]).toEqual([1, [], [`Hedge dream: pushed ${checked.slice(0, 7)} to main, but the memory in the worktree changed after the check, so publish cannot check its budget. Run hedge dream budget.`]]);
+  expect(printed).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main.`]);
 });
 
 test("publish accepts memory.subtree with a trailing slash, as the memory sync does", async () => {
@@ -347,54 +347,4 @@ test("publish to a memory repo with no main yet says the memory sync creates it"
   expect(await dreamCommand(["publish", checkout], dream)).toBe(1);
 
   expect(said).toEqual(["Hedge dream: the memory repo has no main yet. Run hedge memory-sync to create it, then publish again."]);
-});
-
-test("publish pushes, then exits 1 with the size problem when main's newer memories put the merged memory over budget", async () => {
-  const { home, laptop, worktree, prefix, io } = await dreamWorktree();
-  commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
-  commit(laptop, "memory: laptop", { [`${prefix}tech/big.md`]: note("big", {}, "x".repeat(185_000)) });
-  git(laptop, "push", "-q", "origin", "HEAD:main");
-  const { io: dream, said } = io();
-
-  expect(await dreamCommand(["publish", worktree], dream)).toBe(1);
-
-  expect(mainOf(home, "log", "-1", "--format=%s", "main")).toBe("Condense: rule");
-  expect(said).toEqual([`Hedge dream: pushed ${git(worktree, "rev-parse", "--short", "HEAD")} to main, but the merged memory is over budget: 185010 bytes of memory bodies; the limit is 185000. Condense or delete some. Run hedge dream budget, fix each line, commit, and publish again.`]);
-});
-
-test("publish names an index that main's newer lines put over its limit, and says so again when there is nothing more to publish", async () => {
-  const { home, laptop, worktree, prefix, io } = await dreamWorktree();
-  commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
-  const lines = Array.from({ length: 180 }, (_, index) => `- line ${index}`).join("\n");
-  commit(laptop, "memory: laptop", { [`${prefix}MEMORY.md`]: `# Memory index\n${lines}\n` });
-  git(laptop, "push", "-q", "origin", "HEAD:main");
-  const first = io();
-
-  expect(await dreamCommand(["publish", worktree], first.io)).toBe(1);
-
-  const over = "MEMORY.md: 181 lines; the limit is 180. Run hedge dream budget, fix each line, commit, and publish again.";
-  expect(first.said).toEqual([`Hedge dream: pushed ${git(worktree, "rev-parse", "--short", "HEAD")} to main, but the merged memory is over budget: ${over}`]);
-  expect(mainOf(home, "log", "-1", "--format=%s", "main")).toBe("Condense: rule");
-  const second = io();
-
-  expect(await dreamCommand(["publish", worktree], second.io)).toBe(1);
-
-  expect(second.said).toEqual([`Hedge dream: nothing to publish, but the merged memory is over budget: ${over}`]);
-});
-
-test("publish says it cannot check the budget when a file lands in the worktree's memory during the push, and still pushes the checked commit", async () => {
-  const { home, worktree, io } = await dreamWorktree();
-  commit(worktree, "Change: rule", { "memory/tech/rule.md": note("rule", {}, "Checked.") });
-  const checked = git(worktree, "rev-parse", "HEAD");
-  const hooks = join(home, "hooks");
-  writeHome(home, { "hooks/pre-push": `#!/bin/sh\nhead -c 185000 /dev/zero | tr '\\0' x > "${join(worktree, "memory/tech/late.md")}"\n` });
-  chmodSync(join(hooks, "pre-push"), 0o755);
-  git(worktree, "config", "core.hooksPath", hooks);
-  const { io: dream, said } = io();
-
-  expect(await dreamCommand(["publish", worktree], dream)).toBe(1);
-
-  expect(statSync(join(worktree, "memory/tech/late.md")).size).toBe(185_000);
-  expect(mainOf(home, "rev-parse", "main")).toBe(checked);
-  expect(said).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main, but the memory in the worktree changed after the check, so publish cannot check its budget. Run hedge dream budget.`]);
 });

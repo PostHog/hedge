@@ -9,7 +9,7 @@ export const notMemory = new Set(["dreams", "node_modules"]);
 export type Problem = { file: string; problem: string };
 export type RepoCheckout = (repo: string) => string | undefined;
 export type BudgetContext = { usage: Record<string, string>; now: number; checkouts: RepoCheckout; engine?: string };
-export type MemoryFile = { file: string; text: string };
+type MemoryFile = { file: string; text: string };
 
 const day = 86_400_000;
 
@@ -25,7 +25,7 @@ export function markdownFiles(root: string, depth = 6): string[] {
 export const isIndex = (file: string) => basename(file) === "MEMORY.md" || basename(file) === "INDEX.md";
 const isNote = (file: string) => !isIndex(file) && file !== "README.md";
 
-export function readMemory(memory: string): MemoryFile[] {
+function readMemory(memory: string): MemoryFile[] {
   return markdownFiles(memory).map((path) => relative(memory, path)).filter((file) => isIndex(file) || isNote(file)).map((file) => ({ file, text: readFileSync(join(memory, file), "utf8") }));
 }
 
@@ -107,7 +107,7 @@ function noteProblems(file: string, text: string, names: Set<string>, context: B
   return [...problems, ...pathProblems(file, text, context)];
 }
 
-export function limitProblems(files: MemoryFile[]): Problem[] {
+function limitProblems(files: MemoryFile[]): Problem[] {
   const notes = files.filter(({ file }) => isNote(file));
   const total = notes.reduce((sum, { text }) => sum + bodyBytes(text), 0);
   return [
