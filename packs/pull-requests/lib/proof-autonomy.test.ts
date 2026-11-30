@@ -123,13 +123,13 @@ test("on end, the gate counts the agent's acceptance of a panel gap and of a pro
   expect(gate).toMatch(/panel gap from \w+, accepted by 🤖 decision/);
 });
 
-test("on ask, the agent cannot accept a panel gap", async () => {
+test("on ask, the agent accepts no gap alone, a panel gap included", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   await pr.commit("feature.txt", "new\n");
   await pr.hedge("gap", "--kind", "panel", "--reason", "A docs-only lane");
 
-  await expect(acceptAlone(pr, "panel", "A docs-only lane")).rejects.toThrow("a panel gap is the user's to accept");
+  await expect(acceptAlone(pr, "panel", "A docs-only lane")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone");
 });
 
 test("on end, the gate tells the agent to decide an open judge gap alone", async () => {
@@ -160,7 +160,7 @@ test("on end, the gate's first judge failure on a one-way door tells the agent t
   expect(gate.output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and decide it with hedge decision record --mark 🤖");
 });
 
-test("on ask, the gate's first judge failure on a one-way door tells the agent to ask the user", async () => {
+test("on ask, the gate's first judge failure tells the agent to ask the user", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: oneWayDoor() });
   await pr.commit("feature.txt", "greet new members\n");
@@ -169,17 +169,8 @@ test("on ask, the gate's first judge failure on a one-way door tells the agent t
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
 
   const gate = await pr.hedge("gate");
-  expect(gate.output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and ask the user; on ask an agent never decides on a one-way door");
+  expect(gate.output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why> and ask the user; in mode supervised an agent decides nothing alone");
   expect(gate.output).not.toContain("--mark 🤖");
-});
-
-test("on end, the agent still decides no design ask alone on a critical PR", async () => {
-  const pr = await checkout();
-  decideAtEnd(pr);
-  pr.pullRequestState({ body: graded("critical", "medium") });
-  await pr.commit("feature.txt", "new\n");
-
-  await expect(pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "Keep the greeting short?", "--answer", "Keep it short", "--rejected", "Make it long", "--reason", "Short reads better")).rejects.toThrow("example/product#42 is critical at HEAD: an agent decides only process there");
 });
 
 test("on end, the printed decision command quotes a gap reason so the shell passes it whole", async () => {

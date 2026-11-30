@@ -28,6 +28,32 @@
   longer lists an arbiter's escalation from an old round record; the receipt
   page still prints a judge escalation.
 
+### get.sh installs Hedge on a Mac, as a preview
+
+- On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
+  on the shell side of the pipe:
+  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
+  It then installs Bun and the engine, puts `hedge` on the login shell's
+  `PATH`, and runs `hedge setup`. It needs `gh` and the T3 Code app's `t3`
+  on the Mac already. Without the switch a Mac gets the stop it got before,
+  and on Linux the switch changes nothing.
+- `get.sh` on a Mac no longer stops or turns off the current Hedge's
+  launchd jobs (`dev.hedge.*`), with or without the switch. It still stops
+  and turns off the jobs of Fleet from before the rename.
+- The new CI job `install-smoke-macos` runs `proof/fresh-mac.sh` on GitHub's
+  `macos-26` runner for each pull request: a newcomer's one-liner from that
+  commit, signed out and then signed in with a sandbox account, a rerun,
+  a fresh login shell, and a real launchd job.
+
+### A machine knows its system
+
+- The machine file records the system Hedge runs on, `darwin` or `linux`,
+  and `hedge apply` saves it. An old machine file gets it at its next apply.
+- The plan follows the system, not the role. A Mac that the profile names as
+  the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
+  again. Before, both got a Linux plan. The list of services the hub serves
+  still takes the hub to run Linux, on the hub as on every node.
+
 ### Page you for an urgent Slack mention
 
 - The new workflow `mention-pager` of the Slack pack pages you through

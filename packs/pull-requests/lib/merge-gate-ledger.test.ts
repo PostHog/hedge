@@ -322,18 +322,19 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     });
   });
 
-  test("a gap the agent accepted in mode supervised on a non-critical PR passes the gate, and the hook holds it in modes supervised and auto", async () => {
-    const { pr, head } = await startedUnder("supervised");
+  test("a gap the agent accepted in mode auto on a non-critical PR passes the gate a thread in mode supervised reads, and the hook holds it in modes supervised and auto", async () => {
+    const { pr, head } = await startedUnder("auto");
     await pr.hedge("require", "--kinds", "prod-shape");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
+    pr.env.HEDGE_SETTINGS = underMode("supervised");
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
-    const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
-    const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
+    const held = (supervised = false) => heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`, supervised);
+    const heldUnnamed = (supervised = false) => heldText(`${layer(product, head)} (🤖 ${id})`, supervised);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": heldUnnamed, "local auto": heldUnnamed, "local full": "merges",
-      "shared supervised": held, "shared auto": held, "shared full": "merges",
+      "local supervised": heldUnnamed(true), "local auto": heldUnnamed(), "local full": "merges",
+      "shared supervised": held(true), "shared auto": held(), "shared full": "merges",
     });
   });
 

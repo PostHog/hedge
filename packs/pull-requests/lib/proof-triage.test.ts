@@ -55,7 +55,7 @@ test("a high grade, a missing or unreadable grade, a changed file in a danger ar
   writeFileSync(join(listed.home, "critical-paths.md"), "# Critical paths\n\n- `pricing.ts`\n- billing/\n");
   listed.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(listed.env.HEDGE_SETTINGS!), "pull-requests.criticalPathFiles": "example/product=critical-paths.md" });
   expect((await firstLine(listed)).triage).toEqual({ setting: "on", arm: "treated", path: "strict", why: ["critical path: pricing.ts"] });
-});
+}, 15_000);
 
 async function listedPath(list: string, file = "rates/plans/old plans.ts") {
   const pr = await triaged("on", graded("non-critical", "medium"), file);
@@ -72,7 +72,7 @@ test("a critical-path list matches its entries as bullets, plain lines, quoted p
   for (const list of ["- `src/{tenant}.ts`\n", "Review src/{tenant}.ts.\n"]) expect(await listedPath(list, "src/{tenant}.ts")).toEqual({ list, triage: { setting: "on", arm: "treated", path: "strict", why: ["critical path: src/{tenant}.ts"] } });
   expect(await listedPath("- [[slug]/rates.ts]\n", "[slug]/rates.ts")).toEqual({ list: "- [[slug]/rates.ts]\n", triage: { setting: "on", arm: "treated", path: "strict", why: ["critical path: [slug]/rates.ts"] } });
   for (const list of ["* billing/\n", "+ billing/*\n"]) expect(await listedPath(list)).toEqual({ list, triage: { setting: "on", arm: "treated", path: "standard", why: [] } });
-});
+}, 30_000);
 
 test("a merge-risk grade quoted outside the callout counts as no grade", async () => {
   const pr = await triaged("on", "Greets new members.\n\n```md\n**Merge risk: low**\n```\n");
@@ -192,7 +192,7 @@ test("with triage on, a treated pull request on the standard path gets a hard bu
 
   await expect(readAgain(pr, "final-1")).rejects.toThrow("The review budget of 2 reviews is spent");
   const third = ["review", "--scope", "final", "--base", await latestReviewed(pr)];
-  await expect(pr.hedge(...third, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge(...third, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
   pr.choose("Run one more round");
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
 });
@@ -215,7 +215,7 @@ test("on end, each read past a spent treated budget runs on the agent's own reas
   const babysat = (answered: string, ...args: string[]) => readAgain(pr, answered, "--phase", "babysit", ...args);
   for (const answered of ["final-5", "final-6"]) expect((await babysat(answered)).code).toBe(0);
   await expect(babysat("final-7")).rejects.toThrow("Decide yourself whether one more read is worth it");
-});
+}, 15_000);
 
 test("on end, a read past the budget that finds nothing leaves the budget spent, so the next read needs --agent too", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));

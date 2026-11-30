@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runIn } from "./pr-ci.ts";
 import { diffSize } from "./proof-checkout.ts";
-import { checkout, cleanFixtures, graded, reviewHead as reviewPanel, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, inMode, reviewHead as reviewPanel, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -44,6 +44,7 @@ async function storedByAnOlderEngine(pr: Checkout) {
 
 async function grownPr() {
   const pr = await checkout();
+  inMode(pr, "auto");
   const first = await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical")}` });
   await reviewFixed(pr);
@@ -116,6 +117,7 @@ test("a final read counts apart from the rounds, and the final lines are the lin
 
 test("the table holds a PR once a gate ran at its HEAD", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: graded("non-critical") });
 
@@ -219,6 +221,7 @@ test("a checkout without the base commit GitHub reports counts unknown, not from
 
 test("a reason with pipes and a run of spaces inside code renders in one cell, with who accepted it", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: graded("non-critical") });
   await reviewHead(pr);
@@ -253,6 +256,7 @@ test("a count where git warns, as when it skips rename detection, reads unknown,
 
 test("a reason with a carriage return or an escaped pipe stays in its cell", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: graded("non-critical") });
   await reviewHead(pr);
@@ -297,6 +301,7 @@ test("a PR gated before any review shows its lines at HEAD, tests and docs apart
 
 test("the receipt keeps the escapes its guard adds to a reason, so emphasis and links stay literal", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical")}` });
   await reviewHead(pr);
@@ -314,6 +319,7 @@ test("the receipt keeps the escapes its guard adds to a reason, so emphasis and 
 
 test("the receipt guard reads a reason the way the table prints it, so a line break cannot split a figure past it", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical")}` });
   await reviewHead(pr);
@@ -390,6 +396,7 @@ async function mergeIntoMain(pr: Checkout) {
 
 test("a gap reason with a long run of backslashes prints in the table at once", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: graded("non-critical") });
   await reviewHead(pr);
@@ -404,6 +411,7 @@ test("a gap reason with a long run of backslashes prints in the table at once", 
 
 test("a gap reason with a long run of backticks prints in the table at once", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.ts", lines(10, "greet"));
   pr.pullRequestState({ body: graded("non-critical") });
   await reviewHead(pr);
