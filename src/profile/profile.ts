@@ -209,7 +209,7 @@ export function thisMachine(saved: MachineFile | undefined, platform: NodeJS.Pla
   return { ...saved, schema: 1, role, os, ...(coder ? { coder } : {}), ...(name ? { name } : {}) };
 }
 
-function kindOf(os: Os, coder: true | undefined, saved?: MachineRole): MachineRole {
+function kindOf(os: Os, coder: true | undefined, saved: MachineRole | undefined): MachineRole {
   if (os === "darwin") return "mac";
   return coder || saved === "devbox" ? "devbox" : "linux";
 }
@@ -218,7 +218,7 @@ function kindOf(os: Os, coder: true | undefined, saved?: MachineRole): MachineRo
 export function placedMachine(machine: KnownMachine, hub: string | undefined): KnownMachine {
   if (hub === undefined) return machine;
   if (machine.name === hub) return { ...machine, role: "hub" };
-  return machine.role === "hub" ? { ...machine, role: kindOf(machine.os, machine.coder) } : machine;
+  return machine.role === "hub" ? { ...machine, role: kindOf(machine.os, machine.coder, machine.role) } : machine;
 }
 
 export const asDevbox = (machine: KnownMachine): KnownMachine => ({ ...machine, role: "devbox", os: "linux" });

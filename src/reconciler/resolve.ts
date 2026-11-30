@@ -141,8 +141,8 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
       plan.config.push({ ...entry, pack });
     }
   }
-  if (forwardsToHub(profile, machine, os)) plan.reachesHub = true;
-  if (plan.reachesHub || macOnHub(profile, machine, os)) plan.pullsFromHub = true;
+  if (forwardsToHub(profile, machine)) plan.reachesHub = true;
+  if (plan.reachesHub || macOnHub(profile, machine)) plan.pullsFromHub = true;
   if (plan.reachesHub && plan.catalog.length) plan.jobs.push(hubForward(profile.hub!, plan.catalog));
   for (const entry of profile.overrides?.config ?? []) {
     refuseProxySetting("profile", entry);
@@ -190,15 +190,15 @@ function serviceCatalog(order: Candidate[], profile: Profile, active: Set<string
 }
 
 /** A node that the profile names, other than the hub, reaches the hub's services through its own forward. The Mac and boxes keep today's forwards. */
-function forwardsToHub(profile: Profile, machine: MachineFile, os: Os) {
-  return os === "linux" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub && !boxName.test(machine.name) && Boolean(profile.devboxes?.includes(machine.name));
+function forwardsToHub(profile: Profile, machine: KnownMachine) {
+  return machine.os === "linux" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub && !boxName.test(machine.name) && Boolean(profile.devboxes?.includes(machine.name));
 }
 
 const boxName = /^box-/;
 
 /** A Mac keeps its own tunnel to the hub, so it gets no forward, but it pulls its credentials from the hub like any node. */
-function macOnHub(profile: Profile, machine: MachineFile, os: Os) {
-  return os === "darwin" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub;
+function macOnHub(profile: Profile, machine: KnownMachine) {
+  return machine.os === "darwin" && profile.hub !== undefined && machine.name !== undefined && machine.name !== profile.hub;
 }
 
 /** Workflow and job ids are global: the profile and the Jobs adapter key on them alone. */

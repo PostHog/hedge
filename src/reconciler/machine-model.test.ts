@@ -56,7 +56,7 @@ const labelOf = (item: Record<string, unknown>) => String(item.target ?? [item.p
 
 function planLines(plan: Plan): string[] {
   const { machine, engineRoot: _, ...rest } = plan;
-  const { os: __, ...file } = machine as MachineFile & { os?: string };
+  const { os: __, ...file } = machine;
   const lines = [`machine ${JSON.stringify(file)}`];
   for (const [field, value] of Object.entries(rest)) {
     if (field === "dropped") lines.push(...plan.dropped.map((item) => `dropped ${item.pack} ${item.item}: ${item.reason}`));
@@ -89,25 +89,43 @@ function record(all: Map<string, string[]>): Golden {
 const goldenPlan = (golden: Golden, name: string) => [...golden.common, ...golden.plans[golden.cases[name]!]!].sort();
 
 const aMacThatIsTheHub = (item: Case) => item.platform === "darwin" && !item.asDevbox && (item.placement === "the hub" || (item.placement === "no hub" && item.role === "hub"));
+const notOnDarwin = ": not on darwin";
 
-function expectedPlan(item: Case, golden: Golden): string[] | undefined {
-  if (aMacThatIsTheHub(item)) return undefined;
+function keptLines(dropped: string): string[] {
+  const [, pack, kind, item] = dropped.match(/^dropped (\S+) (file|step|job|check|human|config|handler) (.+): not on darwin$/) ?? [];
+  if (!pack || !kind || !item) throw new Error(`the seam check cannot place ${dropped}`);
+  if (kind === "file") return [`files ${item}`];
+  if (kind === "handler") return [`handlers ${item}`];
+  if (kind === "config") return [`config ${pack} ${item.slice(item.indexOf(":") + 1)}`, `owners ${item} ${JSON.stringify(pack)}`];
+  return [`${kind === "human" ? kind : `${kind}s`} ${pack} ${item}`];
+}
+
+function onAMac(linuxPlan: string[], macPlan: string[]): string[] {
+  const offDarwin = macPlan.filter((line) => line.endsWith(notOnDarwin));
+  const gone = new Set(offDarwin.flatMap(keptLines));
+  const droppedBefore = offDarwin.map((line) => `${line.slice(0, -notOnDarwin.length)}: `);
+  const kept = linuxPlan.filter((line) => !gone.has(line) && !droppedBefore.some((prefix) => line.startsWith(prefix)) && !line.startsWith("os ") && !(line.startsWith("catalog ") && !macPlan.includes(line)));
+  return [...kept, ...offDarwin, 'os "darwin"'].sort();
+}
+
+function expectedPlan(item: Case, golden: Golden, lines: string[]): string[] {
+  if (aMacThatIsTheHub(item)) return onAMac(goldenPlan(golden, caseName(item)), lines);
   return goldenPlan(golden, caseName(macsSavedAsLinuxRoles.includes(item) ? { ...item, role: "mac" } : item));
 }
 
-test("each old machine file gets the plan the resolver gave it before the machine had a system of its own, except that a Mac never gets a Linux plan", () => {
+const regenerate = `After a change to a pack, run UPDATE_GOLDEN=1 bun test ${import.meta.file}, and read the diff of the golden file before you commit it.`;
+
+test("each machine file gets the plan its golden file holds, except that a Mac never gets a Linux plan: a Mac that is the hub drops each item that is not for macOS, and a Mac saved as a hub or a Linux machine gets the plan of a Mac", () => {
   const cases = [...grid, ...macsSavedAsLinuxRoles, ...devboxesPlannedOnAMac];
   const all = new Map(cases.map((item) => [caseName(item), planLines(planOf(item))]));
   if (process.env.UPDATE_GOLDEN === "1") writeFileSync(goldenPath, JSON.stringify(record(all), null, 1) + "\n");
-  if (!existsSync(goldenPath)) throw new Error(`${goldenPath} is missing. Run UPDATE_GOLDEN=1 bun test ${import.meta.file} and read its diff.`);
+  if (!existsSync(goldenPath)) throw new Error(`${goldenPath} is missing. ${regenerate}`);
   const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Golden;
   expect(Object.keys(golden.cases).sort()).toEqual([...all.keys()].sort());
   for (const item of cases) {
     const name = caseName(item);
     const lines = all.get(name)!;
-    const expected = expectedPlan(item, golden);
-    if (expected) expect({ name, lines }).toEqual({ name, lines: expected });
-    else expect({ name, os: lines.find((line) => line.startsWith("os ")) }).toEqual({ name, os: 'os "darwin"' });
+    expect({ name, lines, regenerate }).toEqual({ name, lines: expectedPlan(item, golden, lines), regenerate });
   }
 });
 
