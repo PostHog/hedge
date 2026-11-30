@@ -15,9 +15,7 @@ export async function removeDevbox(host: string, context: RemoveContext) {
   const profile = profileDir ? await loadProfile(profileDir) : undefined;
   if (profile?.hub === host) throw new Error(`${host} is your hub. Run hedge hub here on the new hub first, then hedge devbox remove ${host}.`);
   const recorded = { ...machineFile.t3Environments };
-  const steps = machineFile.setup?.done ?? [];
   const listed = [...(profile?.devboxes ?? []), ...(machineFile.devboxes ?? []), ...Object.keys(recorded)].includes(host);
-  if (!listed && steps.some((id) => isStepOf(host, id))) return forgetUnfinishedAdd(host, context, steps);
   if (!listed) throw new Error(`${host} is not one of your devboxes. hedge devbox lists them.`);
   const links = await t3Links(context.machine);
   const id = await environmentOf(host, recorded, links, context.machine);
@@ -30,19 +28,13 @@ export async function removeDevbox(host: string, context: RemoveContext) {
   const { [host]: _, ...kept } = recorded;
   machineFile.devboxes = (machineFile.devboxes ?? []).filter((name) => name !== host);
   machineFile.t3Environments = kept;
-  if (machineFile.setup) machineFile.setup = { ...machineFile.setup, done: steps.filter((id) => !isStepOf(host, id)) };
+  if (machineFile.setup) machineFile.setup = { ...machineFile.setup, done: machineFile.setup.done.filter((id) => !isStepOf(host, id)) };
   await saveMachine(context.home, machineFile);
   if (id) await forgetWeight(context.home, id);
   const hubStops = "The hub stops its tunnel, disk watch and link to it at its next hedge update.";
   if (linked) return terminal.print(`✓ Removed ${host} from your profile and unlinked it in T3 Code here. ${hubStops}`);
   terminal.print(`✓ Removed ${host} from your profile. ${hubStops}`);
   terminal.print(`· T3 Code here has no link to ${host} that Hedge can find. When T3 Code still lists it, remove it in Settings → Environments.`);
-}
-
-async function forgetUnfinishedAdd(host: string, context: RemoveContext, steps: string[]) {
-  context.machineFile.setup = { ...context.machineFile.setup, done: steps.filter((id) => !isStepOf(host, id)) };
-  await saveMachine(context.home, context.machineFile);
-  context.terminal.print(`✓ Forgot the unfinished add of ${host}.`);
 }
 
 /** The id Hedge recorded for the host when it last answered; else the id the host reports, unless Hedge recorded it for another host; else the one link here labelled with its name. */
