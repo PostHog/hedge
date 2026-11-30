@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, hubAt, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, hubAt, inMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -35,7 +35,7 @@ test("a gap reason recorded again after the user's acceptance leaves the gap acc
   expect(gate.code).toBe(0);
 });
 
-test("an agent never accepts a panel gap: record refuses it, and the gate lapses one already in the ledger", async () => {
+test("in mode supervised an agent accepts no gap: record refuses it, and the gate lapses one already in the ledger", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
@@ -45,7 +45,7 @@ test("an agent never accepts a panel gap: record refuses it, and the gate lapses
   await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md");
   await pr.hedge("gap", "--kind", "panel", "--reason", "A prune lane runs no QA swarm");
 
-  await expect(pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "panel", "--pr", "example/product#42", "--question", "Accept the panel gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "A prune lane")).rejects.toThrow("a panel gap is the user's to accept");
+  await expect(pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "panel", "--pr", "example/product#42", "--question", "Accept the panel gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "A prune lane")).rejects.toThrow("example/product#42: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone");
   expect(ledgerDecisions(pr)).toEqual([]);
 
   const forged = { id: "d-0000feed", at: "2026-10-25T12:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the panel gap?", answer: "Accept it", rejected: "Ask the user", reason: "A prune lane", scope: { prs: ["example/product#42"], kinds: ["panel"] }, effect: "accept", where: { thread: "thread-1", machine: "box" } };
@@ -54,7 +54,7 @@ test("an agent never accepts a panel gap: record refuses it, and the gate lapses
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(3);
   expect(gate.output).toContain("panel gap from");
-  expect(gate.output).toContain("not accepted (🤖 decision d-0000feed lapsed: a panel gap is the user's to accept): A prune lane runs no QA swarm");
+  expect(gate.output).toContain("not accepted (🤖 decision d-0000feed lapsed: mode supervised): A prune lane runs no QA swarm");
   expect(lineOf(gate.output, "lapsed:")).toBe("lapsed: 🤖 decision d-0000feed no longer counts; ask the user, or decide again once the reason is gone");
 });
 
@@ -202,31 +202,27 @@ test("an unreachable hub fails the gate closed with exit 3, and a record says it
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: hub hedge-hub unreachable over SSH");
 });
 
-test("the merge-risk tier at HEAD limits the agent: none on an ungraded PR, process only on a critical one", async () => {
+test("in mode auto the gate counts an agent's acceptance on a graded PR, a critical one included, and lapses it on an ungraded PR", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await owing(pr, "prod-shape");
   await expect(agent(pr, "prod-shape")).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR");
   pr.pullRequestState({ body: graded("critical") });
-  await expect(agent(pr, "prod-shape")).rejects.toThrow("example/product#42 is critical at HEAD: an agent decides only process there");
-  expect((await agent(pr, "post-deploy-watch")).code).toBe(0);
-  pr.pullRequestState({ body: graded("non-critical") });
   const id = idIn((await agent(pr, "prod-shape")).output);
   const accepted = await pr.hedge("gate");
   expect(accepted.code).toBe(0);
   expect(lineOf(accepted.output, "prod-shape:")).toContain(`accepted by 🤖 decision ${id} (Accept it)`);
 
-  pr.pullRequestState({ body: graded("critical") });
-  const critical = await pr.hedge("gate");
-  expect(critical.code).toBe(3);
-  expect(lineOf(critical.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: critical head)`);
-  expect(lineOf(critical.output, "lapsed:")).toContain(`🤖 decision ${id} no longer counts`);
-
   pr.pullRequestState({ body: "## Merge risk\n\nNo tier yet.\n" });
-  expect(lineOf((await pr.hedge("gate")).output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: ungraded)`);
+  const ungraded = await pr.hedge("gate");
+  expect(ungraded.code).toBe(3);
+  expect(lineOf(ungraded.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: ungraded)`);
+  expect(lineOf(ungraded.output, "lapsed:")).toContain(`🤖 decision ${id} no longer counts`);
 });
 
 test("an agent's ci acceptance counts only while CI has not run on HEAD", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "ci", "Fork CI cannot create its token");
   pr.ci("none");
@@ -243,6 +239,7 @@ test("an agent's ci acceptance counts only while CI has not run on HEAD", async 
 
 test("the user's keep-owed outranks an agent's acceptance and no void lifts it; a voided decision counts no more", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   const agents = idIn((await agent(pr, "prod-shape")).output);
@@ -298,6 +295,7 @@ test("record without --message takes the latest answer that names each PR and ea
 
 for (const where of ["this machine", "the hub"]) test(`a record after a torn last line on ${where} still lands on its own line, and the torn line costs only itself`, async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   const home = where === "the hub" ? hubAt(pr).remote : pr.home;
@@ -313,6 +311,7 @@ for (const where of ["this machine", "the hub"]) test(`a record after a torn las
 
 test("a record fails unless its decision is in the ledger when it re-reads it", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   hubAt(pr, "drops appends");
@@ -615,6 +614,7 @@ test("a plain yes accepts a gap only when its question asks to accept that gap",
 
 test("an agent's acceptance that lapses under real evidence at HEAD is no lapse the gate prints", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   await agent(pr, "prod-shape");
@@ -628,6 +628,7 @@ test("an agent's acceptance that lapses under real evidence at HEAD is no lapse 
 
 test("gate --json prints the proof summary: each owed kind's state with its accepting decision, the tier, and the lapsed and voided ids; the gate prints its lines from it", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   const earlier = await pr.commit("feature.txt", "first\n");
   writeFileSync(join(pr.repository, "diff.log"), "old and new output match on 200 rows");
   await pr.hedge("save", "--kind", "shadow-diff", "diff.log");
@@ -646,6 +647,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const voided = idIn((await agent(pr, "ui-walk")).output);
   await pr.decide("void", voided, "--reason", "HEAD now changes the UI");
   pr.pullRequestState({ body: graded("critical") });
+  inMode(pr, "supervised");
 
   const json = await pr.hedge("gate", "--json");
   expect(json.code).toBe(1);
@@ -655,7 +657,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
     { kind: "live-run", state: "ran", commit: head, directory: expect.stringContaining("live-run") },
     { kind: "ui-walk", state: "missing" },
     { kind: "prod-shape", state: "gap", accepted: true, gap: { commit: head, reason: "No production read access", accepted: { by: "the user", mark: "👤", id: users }, text: `accepted by 👤 decision ${users} (2026-10-25 "Accept the gap")` } },
-    { kind: "cross-version", state: "gap", accepted: false, gap: { commit: head, reason: "No older client to run", lapsed: { id: lapsed, reason: "critical head" }, text: `not accepted (🤖 decision ${lapsed} lapsed: critical head)` } },
+    { kind: "cross-version", state: "gap", accepted: false, gap: { commit: head, reason: "No older client to run", lapsed: { id: lapsed, reason: "mode supervised" }, text: `not accepted (🤖 decision ${lapsed} lapsed: mode supervised)` } },
     { kind: "shadow-diff", state: "reused", from: earlier, reason: "The later commit only renames a variable", directory: expect.stringContaining("shadow-diff") },
     { kind: "post-deploy-watch", state: "pending" },
   ]);
@@ -667,13 +669,14 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   expect(gate.code).toBe(1);
   const lines = [summary.owed.line, ...summary.kinds.map((kind: { line: string }) => kind.line), summary.review.line, summary.head.line, summary.ci.line, summary.lapsedLine].filter(Boolean);
   expect(gate.output.split("\n")).toEqual([...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
-  expect(lineOf(gate.output, "cross-version:")).toBe(`cross-version: gap from ${head.slice(0, 7)}, not accepted (🤖 decision ${lapsed} lapsed: critical head): No older client to run`);
+  expect(lineOf(gate.output, "cross-version:")).toBe(`cross-version: gap from ${head.slice(0, 7)}, not accepted (🤖 decision ${lapsed} lapsed: mode supervised): No older client to run`);
 });
 
 const ledgerFile = (pr: Checkout) => join(pr.home, ".local/state/hedge/decisions.jsonl");
 
 test("the user reverses an agent decision with their words in the thread: it prints as 👤 with the replaced answer struck through, and counts no more", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   const id = idIn((await agent(pr, "prod-shape")).output);
@@ -699,6 +702,7 @@ test("the user reverses an agent decision with their words in the thread: it pri
 
 test("a reversal takes only the user's own words in the T3 app, never a GitHub comment, which agents also post as the user", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   const id = idIn((await agent(pr, "prod-shape")).output);
@@ -718,6 +722,7 @@ test("a reversal takes only the user's own words in the T3 app, never a GitHub c
 });
 test("two reversals in one ask class within 28 days brake it until the user lifts it; 29 days apart they do not", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");
   const on = (day: string) => { pr.clock.now = new Date(`${day}T10:00:00Z`); };
@@ -763,6 +768,7 @@ test("two reversals in one ask class within 28 days brake it until the user lift
 
 test("a braked review class refuses review --agent", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
   const round = () => pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "example/product#42", "--question", "Run another round?", "--answer", "Run it", "--rejected", "Ask the user", "--reason", "The arbiter escalated");
@@ -776,6 +782,7 @@ test("a braked review class refuses review --agent", async () => {
 
 test("the user's override takes a round whose agent decision never reached the ledger before its class was braked", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
   const hub = hubAt(pr, "drops appends");
@@ -799,6 +806,7 @@ test("the user's override takes a round whose agent decision never reached the l
 
 test("an agent decision that lands while another machine brakes its class counts nowhere, and its lane is told", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   const first = idIn((await agent(pr, "prod-shape")).output);
@@ -830,6 +838,7 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   const head = await pr.commit("feature.txt", "new\n");
   const rollouts = join(pr.home, "rollouts.jsonl");
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "orchestration.rolloutLog": rollouts });
+  inMode(pr, "auto");
   for (const n of [5, 41, 42, 43]) pr.pullRequestState({ number: n, body: graded("non-critical") });
 
   await pr.hedge("require", "--kinds", "live-run,prod-shape,shadow-diff", "--repo", "example/product", "--pr", "41");
@@ -860,6 +869,7 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   pr.chooseGap("prod-shape", "A side PR without a sandbox", "Accept the gap", 45);
   const inThread = idIn((await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#45")).output);
   pr.pullRequestState({ number: 42, body: graded("critical (a migration)") });
+  inMode(pr, "supervised");
 
   await pr.hedge("require", "--none", "--reason", "docs only", "--repo", "example/product", "--pr", "43");
   await reviewPr(pr, 43);
@@ -884,7 +894,7 @@ test("the end-of-run report prints its six sections in order: still yours, narro
 
   expect(section("### Still yours")).toEqual([
     "- **Blocker:** example/product#42 is critical at HEAD and its prod-shape gap is not accepted: No sandbox.",
-    `- **Blocker:** example/product#42 is critical at HEAD and its cross-version gap is not accepted: No older client to run (🤖 decision ${lapsed} lapsed: critical head).`,
+    `- **Blocker:** example/product#42 is critical at HEAD and its cross-version gap is not accepted: No older client to run (🤖 decision ${lapsed} lapsed: mode supervised).`,
     "- A question card waits for your answer in thread thread-1.",
     `- example/product#41: its proofs are not shown to pass at HEAD ${head.slice(0, 7)} as read now (gate exit 3). Run hedge proof gate --landed in its checkout to see why.`,
     "- Merge example/product#43: its proofs pass, and it waits on your merge word.",
@@ -929,6 +939,7 @@ test("a reversal refuses the user's keep-owed: only their acceptance lifts it", 
 
 test("a reversal and a lift take the time the user wrote their words, not the time the agent records them", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");
   const on = (day: string) => { pr.clock.now = new Date(`${day}T10:00:00Z`); };
@@ -963,6 +974,7 @@ test("a reversal and a lift take the time the user wrote their words, not the ti
 
 test("a reversal and a lift fail unless they are in the ledger when Hedge reads it back", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   const { state } = hubAt(pr);
   const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");

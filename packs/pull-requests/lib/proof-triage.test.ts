@@ -192,7 +192,7 @@ test("with triage on, a treated pull request on the standard path gets a hard bu
 
   await expect(readAgain(pr, "final-1")).rejects.toThrow("The review budget of 2 reviews is spent");
   const third = ["review", "--scope", "final", "--base", await latestReviewed(pr)];
-  await expect(pr.hedge(...third, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge(...third, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone");
   pr.choose("Run one more round");
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
 });

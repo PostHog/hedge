@@ -470,7 +470,7 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const stalls: ((result: SshResult) => void)[] = [];
   const stall = () => { stalled(); return new Promise<SshResult>((resolve) => stalls.push(resolve)); };
   const releaseAppends = () => stalls.splice(0).forEach((resolve) => resolve(refused));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "hub.alias": "hedge-hub" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "hub.alias": "hedge-hub" });
   pr.hub.ssh = async (host, command, stdin) => {
     hosts.push(host);
     if (state.hub === "down") return refused;
@@ -485,6 +485,8 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   };
   return { remote, hosts, state, appendStalled, releaseAppends };
 }
+
+export const inMode = (pr: Checkout, mode: "supervised" | "auto" | "full") => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": mode }); };
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 

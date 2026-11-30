@@ -109,7 +109,7 @@ The kind of question a decision answers, such as a review round, a proof gap, or
 _Avoid_: Decision type, category
 
 **Tier**:
-The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non-critical. A pull request without it is ungraded. The tier limits what an agent may decide alone.
+The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non-critical. A pull request without it is ungraded, and an agent decides nothing alone on it.
 _Avoid_: Risk level, grade
 
 **Mode**:
@@ -121,7 +121,7 @@ A decision that lets the gate pass over a proof gap. The user's acceptance alway
 _Avoid_: Waiver, override
 
 **Lapse**:
-The gate no longer counts an agent's acceptance, because the tier changed, CI ran on HEAD, the user keeps the gap owed, or, on `ask`, the gap is a panel gap. The gate prints each lapsed decision of a kind that stays open.
+The gate no longer counts an agent's acceptance, because the pull request is ungraded, the mode is supervised, CI ran on HEAD, or the user keeps the gap owed. The gate prints each lapsed decision of a kind that stays open.
 _Avoid_: Expiry, revoke
 
 **Reversal**:

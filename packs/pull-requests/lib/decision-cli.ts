@@ -5,7 +5,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { decidesAll } from "./proof-autonomy.ts";
 import {
-  agentRefusal, answerUse, sameThread, askClasses, gateOverride, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, brakeDays, brakeOf, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, liftCounted, live, messageKey, namesKind, namesPr, panelRefusal, prRef, refText, asksStandingOrder, isStandingOrderEntry, picksStandingOrder, standingOrder, standingOrderQuestionCap, standingOrderChoice, standingOrderDate, standingOrderEnd, standingOrderQuestion, standingOrderRuns, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, brakeDays, brakeOf, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, liftCounted, live, messageKey, namesKind, namesPr, prRef, refText, asksStandingOrder, isStandingOrderEntry, picksStandingOrder, standingOrder, standingOrderQuestionCap, standingOrderChoice, standingOrderDate, standingOrderEnd, standingOrderQuestion, standingOrderRuns, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type Lift, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -50,12 +50,11 @@ included. A typed message is not one: when they type such an order, ask them on 
 'until <YYYY-MM-DD>' passes it, and the order lapses after that day in UTC. It never stands in for a hedge proof gate pass. End it with void when
 the map reaches its milestone, and with reverse when they withdraw it.
 Each option other than --pr and --kind is taken once.
-record with 🤖 records the agent's own decision with the option it rejected. Hedge reads each PR's Tier line in its
-merge-risk callout at HEAD: it refuses an ungraded PR, and on a critical PR anything but process (review and status
-asks, judge and post-deploy-watch gaps). In mode supervised it never takes a panel gap: ${panelRefusal}. In mode auto or
-full (hedge mode show), it takes every review and proof-gap ask on a graded PR, panel gaps and critical PRs included. The gate never counts a 🤖 ci
-acceptance over CI that ran, nor one under the user's keep-owed, and prints each 🤖 acceptance that lapsed on a kind
-that stays open.
+record with 🤖 records the agent's own decision with the option it rejected. In mode supervised (hedge mode show) it
+refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
+and refuses a PR whose merge-risk callout has no Tier line at HEAD. The gate counts a 🤖 acceptance by the same two
+rules, never one over CI that ran for a ci gap, nor one under the user's keep-owed, and prints each 🤖 acceptance that
+lapsed on a kind that stays open.
 list prints the decisions as decision lines with their ids. Run it before you ask.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -360,14 +359,12 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   const thread = input.thread ?? context.env.T3CODE_THREAD_ID;
   if (!thread) throw new Error("An agent decision needs --thread with this lane's T3 thread id");
   if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
+  const supervised = input.prs.filter((ref) => !decidesAll(context.env, ref.repository));
+  if (supervised.length) throw new Error(`${supervised.map(refText).join(", ")}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`);
   const brake = brakeOf(await reachHub(() => ledger.read()), input.class);
   if (brake) throw new Error(`The ${input.class} class is braked: the user reversed decisions ${brake.ids[0]} and ${brake.ids[1]} within ${brakeDays} days. An agent decides no ${input.class} ask alone until the user lifts it with hedge decision lift; ask them`);
-  const all = input.prs.every((ref) => decidesAll(context.env, ref.repository));
-  if (agentRefusal("non-critical", input.class, input.kinds, all) === "panel") throw new Error(`${input.prs.map(refText).join(", ")}: ${panelRefusal}. Ask them with your question tool and record their answer with --mark 👤`);
   for (const ref of input.prs) {
-    const refusal = agentRefusal(tierOf(await pullBody(ref, context).catch(() => "")), input.class, input.kinds, all);
-    if (refusal === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
-    if (refusal) throw new Error(`${refText(ref)} is critical at HEAD: an agent decides only process there (review and status asks, judge and post-deploy-watch gaps). Ask the user`);
+    if (tierOf(await pullBody(ref, context).catch(() => "")) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
   }
   return {
     id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.answer,

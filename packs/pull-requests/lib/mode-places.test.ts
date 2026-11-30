@@ -104,7 +104,7 @@ const overrideRefused = "In mode full the user is not asked about review rounds,
 const overrideUnheard = `"run one more round" is not in a message of the user's in thread thread-1. Quote their whole answer, so a refusal such as "Do not accept the gap." never reads as an acceptance. Only their answer to a question tool in the T3 app counts`;
 const gapQuestion = ({ repository, pr }: Target) => `Accept the prod-shape gap? ${repository}#${pr}: ${reason}`;
 const decideGap = (target: Target) => `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr} --question '${gapQuestion(target)}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and the user reads it in hedge decision report, under Decisions.`;
-const criticalRefused = ({ repository, pr }: Target) => `${repository}#${pr} is critical at HEAD: an agent decides only process there (review and status asks, judge and post-deploy-watch gaps). Ask the user`;
+const supervisedRefused = ({ repository, pr }: Target) => `${repository}#${pr}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`;
 const askGap = (target: Target) => `Ask the user with your question tool. Question: "${gapQuestion(target)}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr}`;
 
 async function startCommands({ pr, threads }: At) {
@@ -124,7 +124,7 @@ async function commandsRead({ pr }: At, target = product) {
     : override === overrideUnheard && gap === askGap(target) ? "supervised"
     : undefined;
   if (mode === undefined) return override === gap && gap === decision ? override : `${override} | ${gap} | ${decision}`;
-  return decision === (mode === "supervised" ? criticalRefused(target) : "recorded") ? mode : `${mode} | ${decision}`;
+  return decision === (mode === "supervised" ? supervisedRefused(target) : "recorded") ? mode : `${mode} | ${decision}`;
 }
 
 async function threePlaces(given: Machine, target = product) {
@@ -153,7 +153,7 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
     ["a profile default", { session: auto }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["the profile default of mode supervised", { session: supervised }, { show: ["supervised", "the profile default"], commands: "supervised", hook: "supervised" }],
     ["legacy autonomy end", { session: { "pull-requests.autonomy": "end" } }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
-    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised | EISDIR: illegal operation on a directory, read", hook: (head) => missingAt(product, head, unreadHub) }],
+    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised", hook: (head) => missingAt(product, head, unreadHub) }],
     ["unread T3 with the thread's own full grant: the commands and show count it, the hook drops it", { session: auto, threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "supervised" }],
     ["unread T3 without a grant", { session: full, threads: "unreadable" }, { show: ["supervised", "the thread's lineage could not be read in full, so it has no grant of its own to go by"], commands: "supervised", hook: "supervised" }],
     ["the thread words fail to read while the lineage reads: the commands and show count the full grant, the hook drops it", { session: auto, grants: [grant("full")], cards: "unreadable" }, { show: ["full", granted()], commands: "full", hook: "auto" }],

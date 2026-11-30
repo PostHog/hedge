@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, checkout, cleanFixtures, fakeModel, fixture, graded, markPanel, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, cleanFixtures, fakeModel, fixture, graded, markPanel, reviewHead, reviewHeadFixed, verdict, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -180,6 +180,7 @@ test("a report outside the checkout never offers the merge of a PR whose carried
 
 test("the report sends the user back to the gate after new proofs, a decision on the PR, a new tier, a new base, or a moved base", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   const head = await pr.commit("feature.txt", "greet new members\n");
   const short = head.slice(0, 7);
   pr.pullRequestState({ body: graded("non-critical") });
