@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
-import type { AvailableSource, MachineFile } from "../../src/pack/types.ts";
+import type { AvailableSource, KnownMachine } from "../../src/pack/types.ts";
 import type { Machine } from "../../src/setup/commands.ts";
 import { humanStep, packSignIn } from "../../src/setup/human.ts";
 import { tempDirs } from "../../src/testing/git.ts";
@@ -294,7 +294,7 @@ describe("the Slack app step", () => {
     const engine = await engineSource();
     sources = [engine, ...skillSources(temp.make("skills-"), engine)];
   });
-  const plan = (machine: MachineFile = mac) => resolveEngine(sources, { packs: ["slack"], workflows: { "slack-thread": true }, settings: { "slack.userId": ownerId } }, machine);
+  const plan = (machine: KnownMachine = mac) => resolveEngine(sources, { packs: ["slack"], workflows: { "slack-thread": true }, settings: { "slack.userId": ownerId } }, machine);
 
   test("asks for the Slack app in the foreground, only while Start a thread from Slack is on", () => {
     const step = plan().human.find((item) => item.pack === "slack")!;

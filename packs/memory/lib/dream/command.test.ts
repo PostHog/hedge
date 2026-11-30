@@ -293,6 +293,50 @@ test("a Claude analyst gets the key helper of the user's settings in front of it
   expect(seen).toEqual([["claude", "--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...analystCommand(lookup("claude"), home, analystPrompt, {}).slice(1)]]);
 });
 
+const failedTail = `${"warming up\n".repeat(100)}auth ghp_${"c3".repeat(18)}\nAPI Error: 529 overloaded\n`;
+
+async function failureFrom(provider: "claude" | "codex", answer: Awaited<ReturnType<Spawn>>) {
+  const failure = await modelAsk(lookup(provider), hubHome(), {}, async () => answer, analystPrompt, {})("input", "/tmp").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AnalystFailure);
+  return failure as AnalystFailure;
+}
+
+test("a failed Claude check keeps the redacted tail of its JSON error result, over a warning on stderr", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: failedTail }), stderr: "Warning: the key helper took 2 s\n" });
+  expect(reason).toBe("exit 1");
+  expect(detail).toEndWith("API Error: 529 overloaded");
+  expect(detail).not.toContain("ghp_");
+  expect(detail.length).toBeLessThanOrEqual(400);
+});
+
+test("a failed Codex check keeps the redacted tail of its error output", async () => {
+  const { reason, detail } = await failureFrom("codex", { code: 1, stdout: "partial answer from the note", stderr: failedTail });
+  expect(reason).toBe("exit 1");
+  expect(detail).toEndWith("API Error: 529 overloaded");
+  expect(detail).not.toContain("ghp_");
+  expect(detail.length).toBeLessThanOrEqual(400);
+});
+
+test("a failed check never keeps the model's answer from stdout", async () => {
+  expect((await failureFrom("codex", { code: 1, stdout: "partial answer from the note", stderr: "" })).detail).toBe("");
+  expect((await failureFrom("codex", { code: 1, stdout: JSON.stringify({ is_error: true, result: "the model's answer" }), stderr: "" })).detail).toBe("");
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ is_error: false, result: "the model's answer" }), stderr: "" })).detail).toBe("");
+});
+
+test("a failed Claude check with an empty error result falls back to stderr", async () => {
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" })).detail).toBe("Error: not signed in");
+});
+
+test("a Claude error result that exits 0 is a bad answer with its message", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "API Error: 400 prompt is too long" }) });
+  expect([reason, detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
+});
+
+test("a Claude error envelope that exits 0 with an empty result keeps its stderr", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" });
+  expect([reason, detail]).toEqual(["bad answer", "Error: not signed in"]);
+});
+
 test("the Codex analyst skips the user's config, so no MCP server of theirs loads, keeps writes refused by pinning the approvals reviewer to the user, and turns off every tool that reads files, the network, or images", () => {
   const off = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
     "in_app_browser", "computer_use", "image_generation", "view_image", "code_mode_host", "hooks", "shell_snapshot", "skill_mcp_dependency_install", "tool_suggest",

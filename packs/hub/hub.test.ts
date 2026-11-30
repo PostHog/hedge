@@ -10,7 +10,7 @@ import { cliProxy, codexProviderTable, proxyUrl, type ProxyMachine } from "./lib
 import { clientKey, dataDir, hedgeApply, hedgeProxy, proxyMachine, proxyOnly, type Proxy } from "./lib/cli-proxy-testing.ts";
 import { Coder } from "./lib/coder.ts";
 import { fakeMachine } from "./lib/testing.ts";
-import type { AvailableSource, MachineFile, MachineRole, Plan, Profile } from "../../src/pack/types.ts";
+import type { AvailableSource, KnownMachine, MachineRole, Plan, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 
@@ -25,8 +25,8 @@ beforeAll(async () => {
 });
 
 const answers = { "hub.alias": "my-hub", "hub.coderUrl": "https://coder.example.com", "hub.boxTemplate": "linux" };
-const plan = (fields: Partial<Profile> = {}, machine: MachineFile = devbox) => resolveEngine(sources, { settings: answers, ...fields }, machine);
-const withBoxes = (fields: Partial<Profile> = {}, machine: MachineFile = devbox) => resolveEngine([...sources, coderTeam()], { settings: answers, ...fields, workflows: { boxes: true, ...fields.workflows }, packs: [...(fields.packs ?? ["hub"]), "posthog"] }, machine);
+const plan = (fields: Partial<Profile> = {}, machine: KnownMachine = devbox) => resolveEngine(sources, { settings: answers, ...fields }, machine);
+const withBoxes = (fields: Partial<Profile> = {}, machine: KnownMachine = devbox) => resolveEngine([...sources, coderTeam()], { settings: answers, ...fields, workflows: { boxes: true, ...fields.workflows }, packs: [...(fields.packs ?? ["hub"]), "posthog"] }, machine);
 function coderTeam(): AvailableSource {
   const dir = temp.make("team-");
   return { ref: { name: "team", repo: "example/team-packs", ref: "main" }, dir, packs: [{ dir, manifest: { schema: 1, name: "posthog", summary: "A team pack that brings Coder." } }] };
@@ -53,7 +53,8 @@ describe("without the Hub pack and the MCP gateway pack", () => {
     for (let run = 0; run < 40; run++) {
       const packs = shipped.filter((name) => name !== "hub" && name !== "mcp-gateway" && next() < 0.6);
       const overrides = Object.fromEntries(workflows.filter(() => next() < 0.3).map((id) => [id, next() < 0.5]));
-      const machine: MachineFile = { schema: 1, role: roles[Math.floor(next() * roles.length)] ?? "mac" };
+      const role = roles[Math.floor(next() * roles.length)] ?? "mac";
+      const machine: KnownMachine = { schema: 1, role, os: role === "mac" ? "darwin" : "linux" };
       const ai = (["claude", "codex", "both"] as const)[Math.floor(next() * 3)];
       const result = plan({ packs, workflows: overrides, plan: ai, devboxes: next() < 0.5 ? ["box"] : [], settings: { "memory.repo": "me/notes" } }, machine);
       expect(hubFree(result)).toBe(true);
@@ -102,8 +103,8 @@ describe("the Hub pack", () => {
   });
 
   test("plans the Boxes jobs and the Claude token step on the hub, only the forward restore on a devbox, and nothing when the workflow is off", () => {
-    const hub: MachineFile = { schema: 1, role: "hub" };
-    const items = (machine: MachineFile, fields: Partial<Profile> = {}) => {
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
+    const items = (machine: KnownMachine, fields: Partial<Profile> = {}) => {
       const result = withBoxes(fields, machine);
       return { jobs: result.jobs.filter((job) => job.pack === "hub" && job.workflow === "boxes").map((job) => `${job.id}: ${job.command.join(" ")} every ${job.schedule.every}${job.schedule.at ? ` at ${job.schedule.at}` : ""}`), human: result.human.filter((step) => step.pack === "hub" && step.workflow === "boxes").map((step) => step.id) };
     };
@@ -118,12 +119,12 @@ describe("the Hub pack", () => {
   });
 
   test("plans the devbox token grants and the Coder session check on the hub whenever a team pack brings Coder, with Boxes off too", () => {
-    const hub: MachineFile = { schema: 1, role: "hub" };
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
     const items = (result: Plan) => [
       ...result.jobs.filter((job) => job.pack === "hub" && job.workflow === "devbox-tokens").map((job) => `job ${job.id}: ${job.command.join(" ")} every ${job.schedule.every} at ${job.schedule.at}`),
       ...result.checks.filter((item) => item.pack === "hub").map((item) => `check ${item.id}: ${item.run.join(" ")}`),
     ];
-    const team = (fields: Partial<Profile>, machine: MachineFile) => resolveEngine([...sources, coderTeam()], { settings: answers, packs: ["hub", "posthog"], ...fields }, machine);
+    const team = (fields: Partial<Profile>, machine: KnownMachine) => resolveEngine([...sources, coderTeam()], { settings: answers, packs: ["hub", "posthog"], ...fields }, machine);
     const planned = ["job devbox-grants: hedge box grants every 1d at 02:47", "check coder-session: hedge box session"];
     expect(items(team({}, hub))).toEqual(planned);
     expect(items(team({ workflows: { boxes: false } }, hub))).toEqual(planned);
@@ -135,17 +136,17 @@ describe("the Hub pack", () => {
   });
 
   test("plans the nightly secret sweep on every machine, as a machine without a hub keeps its own store", () => {
-    const sweeps = (machine: MachineFile) => plan({ packs: ["hub"] }, machine).jobs.filter((job) => job.id === "secret-sweep").map((job) => `${job.command.join(" ")} every ${job.schedule.every} at ${job.schedule.at}`);
-    expect(sweeps({ schema: 1, role: "hub" })).toEqual(["hedge secret sweep every 1d at 02:47"]);
+    const sweeps = (machine: KnownMachine) => plan({ packs: ["hub"] }, machine).jobs.filter((job) => job.id === "secret-sweep").map((job) => `${job.command.join(" ")} every ${job.schedule.every} at ${job.schedule.at}`);
+    expect(sweeps({ schema: 1, role: "hub", os: "linux" })).toEqual(["hedge secret sweep every 1d at 02:47"]);
     expect(sweeps(devbox)).toEqual(["hedge secret sweep every 1d at 02:47"]);
     expect(sweeps(mac)).toEqual(["hedge secret sweep every 1d at 02:47"]);
   });
 
   test("hedge doctor on the hub names the fix when Coder rejects the hub's Coder session", async () => {
-    const hub: MachineFile = { schema: 1, role: "hub" };
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
     const home = temp.make("hub-session-");
     for (const dir of [".config/hedge", ".config/coderv2"]) mkdirSync(join(home, dir), { recursive: true });
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub" }));
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "hub", os: "linux" }));
     writeFileSync(join(home, ".config/coderv2/session"), `${["Ab3dE6gH9k", "x".repeat(22)].join("-")}\n`);
     const rejecting = (async () => Response.json({ message: "API key expired." }, { status: 401 })) as unknown as typeof fetch;
     const { machine } = fakeMachine(home, { self: "my-hub", isHub: true });
@@ -158,8 +159,8 @@ describe("the Hub pack", () => {
   });
 
   test("plans the disk watch job only on the hub and only while Disk watch is on, and the threads' folder defaults to home", () => {
-    const hub: MachineFile = { schema: 1, role: "hub" };
-    const items = (machine: MachineFile, workflows: Record<string, boolean> = {}) => {
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
+    const items = (machine: KnownMachine, workflows: Record<string, boolean> = {}) => {
       const result = plan({ packs: ["hub"], workflows }, machine);
       return [
         ...result.jobs.filter((job) => job.pack === "hub" && job.workflow === "disk-watch").map((job) => `job ${job.id}: ${job.command.join(" ")} every ${job.schedule.every}`),
@@ -181,7 +182,7 @@ describe("the Hub pack", () => {
   });
 
   test("the Claude token step tells the person to paste into hedge box token, and its probe passes only for a token file with mode 0600", () => {
-    const step = withBoxes({}, { schema: 1, role: "hub" }).human.find((item) => item.id === "box-claude-token")!;
+    const step = withBoxes({}, { schema: 1, role: "hub", os: "linux" }).human.find((item) => item.id === "box-claude-token")!;
     expect(step).toMatchObject({ command: "claude setup-token", interactive: true, workflow: "boxes" });
     expect(step.say).toContain("hedge box token");
     const home = temp.make("hub-token-");
@@ -197,7 +198,7 @@ describe("the Hub pack", () => {
 });
 
 describe("the Dream workflow of the Memory pack", () => {
-  const hub: MachineFile = { schema: 1, role: "hub" };
+  const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
   const dreamOn = { packs: ["hub", "memory"], workflows: { dream: true }, settings: { ...answers, "memory.repo": "me/notes" } };
   const dreamJobs = (result: Plan) => result.jobs.filter((job) => job.workflow === "dream").map((job) => `${job.id}: ${job.command.join(" ")} every ${job.schedule.every} at ${job.schedule.at}`);
 
@@ -233,7 +234,7 @@ describe("the Dream workflow of the Memory pack", () => {
 });
 
 describe("the Own-account balancing workflow", () => {
-  const hub: MachineFile = { schema: 1, role: "hub" };
+  const hub: KnownMachine = { schema: 1, role: "hub", os: "linux" };
   const balancing = { packs: ["hub"], workflows: { "own-account-balancing": true } };
   const manifest = () => sources[0]!.packs.find((pack) => pack.manifest.name === "hub")!.manifest;
   const proxyItems = (result: Plan) => ({
@@ -294,7 +295,7 @@ describe("the Own-account balancing workflow", () => {
   });
 
   test("a devbox on the both plan gets a Codex config that uses the proxy's Responses route and reads the client key from its private file; a Mac gets none", async () => {
-    const codexConfig = async (machine: MachineFile) => {
+    const codexConfig = async (machine: KnownMachine) => {
       const home = temp.make("hedge-codex-route-");
       const result = plan({ ...balancing, plan: "both" }, machine);
       const report = await apply({ ...result, config: result.config.filter((entry) => entry.pack === "hub"), steps: [], checks: result.checks.filter((check) => check.pack === "hub"), jobs: [], human: [] }, { home, adapters: [providerConfigAdapter()], run: async () => 0 });
