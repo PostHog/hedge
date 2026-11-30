@@ -7,11 +7,11 @@ import { remoteHub } from "./hub-transport.ts";
 const temp = tempDirs();
 afterAll(() => temp.cleanup());
 
-function machineWith(machine: Record<string, unknown>, profile?: Record<string, unknown>) {
+function machineWith(machine: Record<string, unknown>, profile?: Record<string, unknown>, alias = profile?.hub ?? "my-hub") {
   const home = temp.make("transport-home-");
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(machine));
-  const env: Record<string, string> = { HEDGE_SETTINGS: JSON.stringify({ "hub.alias": profile?.hub ?? "my-hub" }) };
+  const env: Record<string, string> = { HEDGE_SETTINGS: JSON.stringify({ "hub.alias": alias }) };
   if (profile) {
     const dir = temp.make("transport-profile-");
     writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile));
@@ -29,5 +29,22 @@ test.each([
   ["a devbox while the profile names no hub", "my-hub", { role: "devbox", name: "node-1" }, undefined],
 ] as const)("%s reaches the hub at %s", (_, expected, machine, profile) => {
   const { home, env } = machineWith(machine, profile);
-  expect(remoteHub(home, env) ?? "this machine").toBe(expected);
+  expect(remoteHub(home, env, "some-host") ?? "this machine").toBe(expected);
+});
+
+test("a hub whose machine file saves no name is the hub when the profile names it by its host name or its Coder SSH name, as the resolver places it", () => {
+  const byHost = machineWith({ schema: 1, role: "hub" }, { hub: "hub-host" });
+  expect(remoteHub(byHost.home, byHost.env, "hub-host")).toBeUndefined();
+  const byCoder = machineWith({ schema: 1, role: "hub" }, { hub: "coder.hub-box" });
+  expect(remoteHub(byCoder.home, { ...byCoder.env, CODER_AGENT_URL: "https://coder.example.com", CODER_WORKSPACE_NAME: "hub-box" }, "some-host")).toBeUndefined();
+});
+
+test("the place and the destination come from one read of the profile, so a hub alias from before a profile change never sends a call back to this machine", () => {
+  const { home, env } = machineWith({ schema: 1, role: "hub", name: "old-hub" }, { hub: "new-hub" }, "old-hub");
+  expect(remoteHub(home, env, "old-hub")).toBe("new-hub");
+});
+
+test("without the hub pack's alias setting every call stays on this machine", () => {
+  const { home } = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-hub" });
+  expect(remoteHub(home, { HEDGE_SETTINGS: "{}" }, "node-1")).toBeUndefined();
 });
