@@ -7,7 +7,6 @@ afterEach(cleanFixtures);
 
 const token = `ghp_${"a1".repeat(18)}`;
 const blocked = `cat >/dev/null; echo 'the guard blocked the model call for ${token}' >&2; exit 1`;
-const escalate = "cat >/dev/null; echo 'ESCALATE: the reviews disagree.'";
 const unfinished = "A review is unfinished. Finish it before a final read.";
 const reviews = (pr: Checkout) => join(pr.pullRequest, "reviews");
 const dropped = (pr: Checkout) => readdirSync(join(reviews(pr), "dropped")).map((entry) => /^final-\d+/.exec(entry)![0]);
@@ -19,7 +18,6 @@ async function reviewedPr() {
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   const older = await pr.commit("feature.txt", "greet the member\n");
   return { pr, reviewed, older };
 }
@@ -43,7 +41,6 @@ test("a final read that never got an answer gives way to a final read of the new
   const { pr, reviewed } = await blockedFinalRead();
   await pr.commit("feature.txt", "greet the new member\n");
   const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
-  pr.env.HEDGE_REVIEW_ARBITER = escalate;
 
   const read = await finalRead(pr, reviewed);
 
