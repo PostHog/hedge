@@ -109,6 +109,24 @@ describe("the start route in a browser", () => {
     control.click();
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
   };
+  const arrive = (window: Window) => window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  const byHand = (window: Window, hash: string) => {
+    window.location.hash = hash;
+    arrive(window);
+  };
+  const skip = (window: Window) => {
+    const link = window.document.querySelector(".skip") as unknown as HTMLElement;
+    let followed = true;
+    link.addEventListener("click", (event) => (followed = !event.defaultPrevented), { once: true });
+    link.click();
+    if (followed) window.location.hash = "#main";
+  };
+  const openOnly = (open: number) => ["download", "prompt", "how-it-works"].map((id, index) => [id, index < open ? "done" : index === open ? "open" : "hidden"]);
+  const holdCopy = (window: Window) => {
+    const held = { finish: () => {} };
+    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (held.finish = resolve));
+    return held;
+  };
 
   test("opens on step 1 alone", () => {
     expect(states(route())).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
@@ -182,37 +200,105 @@ describe("the start route in a browser", () => {
     expect([window.location.hash, states(window)]).toEqual(["", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
   });
 
-  test("a copy that finishes after the person went back to step 1 and then used the skip link leaves step 1 open", async () => {
+  test("a copy that finishes after the person went back to step 1 and used the skip link, before either address change arrives, leaves step 1 open", async () => {
     const window = route("#prompt");
-    let finish = () => {};
-    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
+    const copy = holdCopy(window);
     press(window, "prompt", "Copy prompt");
-    press(window, "download", "Back to this step");
-    window.location.hash = "#main";
-    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
-    finish();
-    await settled(window);
-    expect([window.location.hash, states(window)]).toEqual(["#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+    (window.document.querySelector("#download .step-back") as unknown as HTMLElement).click();
+    skip(window);
+    copy.finish();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    arrive(window);
+    expect([window.location.hash, states(window)]).toEqual(["#download", openOnly(0)]);
   });
 
-  test("browser Back after the skip link and a step returns to the step that was open", async () => {
+  test("a copy that finishes after Back to step 1 and Forward to step 2 again leaves step 2 open, since the copy began in the visit before", async () => {
     const window = route();
-    window.location.hash = "#main";
-    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    press(window, "download", "I already have it");
+    const copy = holdCopy(window);
+    press(window, "prompt", "Copy prompt");
+    window.history.back();
+    arrive(window);
+    window.history.forward();
+    arrive(window);
+    copy.finish();
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["#prompt", openOnly(1)]);
+  });
+
+  test("the skip link moves to the content and leaves the open step and the address as they are", () => {
+    for (const hash of ["", "#prompt", "#how-it-works"]) {
+      const window = route(hash);
+      const before = window.history.length;
+      skip(window);
+      arrive(window);
+      expect([hash, window.location.hash, window.history.length, window.document.activeElement?.id, states(window)]).toEqual([hash, hash, before, "main", openOnly(hash === "#prompt" ? 1 : hash ? 2 : 0)]);
+    }
+  });
+
+  test("browser Back after the skip link and a step returns to step 1", async () => {
+    const window = route();
+    skip(window);
     press(window, "download", "I already have it");
     await settled(window);
     window.history.back();
-    await settled(window);
-    expect([window.location.hash, states(window)]).toEqual(["#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+    arrive(window);
+    expect([window.location.hash, states(window)]).toEqual(["", openOnly(0)]);
   });
 
   test("after the skip link, Copy prompt still opens step 3", async () => {
     const window = route("#prompt");
-    window.location.hash = "#main";
-    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    skip(window);
     press(window, "prompt", "Copy prompt");
     await settled(window);
-    expect([window.location.hash, states(window)]).toEqual(["#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
+    expect([window.location.hash, states(window)]).toEqual(["#how-it-works", openOnly(2)]);
+  });
+
+  test("cold at an address that names no step, then I already have it, then browser Back opens step 1 again and keeps that address", () => {
+    for (const hash of ["#main", "#unknown-step"]) {
+      const window = route(hash);
+      press(window, "download", "I already have it");
+      window.history.back();
+      arrive(window);
+      expect([hash, window.location.hash, states(window)]).toEqual([hash, hash, openOnly(0)]);
+      window.history.forward();
+      arrive(window);
+      expect([hash, window.location.hash, states(window)]).toEqual([hash, "#prompt", openOnly(1)]);
+    }
+  });
+
+  test("the open step follows the address alone, on a cold load, a change by hand, Back, and Forward", () => {
+    const addresses: [string, number][] = [["", 0], ["#download", 0], ["#prompt", 1], ["#how-it-works", 2], ["#main", 0], ["#unknown-step", 0]];
+    const elsewhere = (hash: string) => (hash === "#how-it-works" ? "#prompt" : "#how-it-works");
+    const ways: [string, (hash: string) => Window][] = [
+      ["cold load", (hash) => route(hash)],
+      ["change by hand", (hash) => {
+        const window = route(elsewhere(hash));
+        byHand(window, hash);
+        return window;
+      }],
+      ["Back", (hash) => {
+        const window = route(hash);
+        byHand(window, elsewhere(hash));
+        window.history.back();
+        arrive(window);
+        return window;
+      }],
+      ["Forward", (hash) => {
+        const window = route(elsewhere(hash));
+        byHand(window, hash);
+        window.history.back();
+        arrive(window);
+        window.history.forward();
+        arrive(window);
+        return window;
+      }],
+    ];
+    const seen = ways.flatMap(([way, reach]) => addresses.map(([hash]) => {
+      const window = reach(hash);
+      return [way, hash, window.location.hash, states(window)];
+    }));
+    expect(seen).toEqual(ways.flatMap(([way]) => addresses.map(([hash, open]) => [way, hash, hash, openOnly(open)])));
   });
 
   test("a step title keeps its own size inside the band", () => {
@@ -224,13 +310,6 @@ describe("the start route in a browser", () => {
   test("a step opens directly from its address, with the steps before it shrunk", () => {
     expect(states(route("#how-it-works"))).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
     expect(states(route("#nothing-here"))).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
-  });
-
-  test("an address that names no step, such as the #main of the skip link, leaves the open step as it is", () => {
-    const window = route("#how-it-works");
-    window.location.hash = "#main";
-    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
-    expect(states(window)).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
   });
 
   test("going back to an earlier step pauses the lesson of step 3", async () => {
