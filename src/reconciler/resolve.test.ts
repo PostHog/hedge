@@ -1135,3 +1135,15 @@ test("a Linux hub that the profile lists plans an item scoped to devbox alone, a
   expect(steps({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, { schema: 1, role: "devbox", os: "linux", name: "node-1" })).toEqual(["node-only", "reach-hub"]);
   expect(steps({}, { schema: 1, role: "linux", os: "linux" })).toEqual(["reach-hub"]);
 });
+
+test("a listed hub takes its own entry when a hub-only and a devbox-only entry share one config key, and a node takes the devbox one", () => {
+  const slot = validPack({ schema: 1, name: "slot", summary: "Slot.", config: [{ provider: "claude", key: "env.WHERE", value: "member", roles: ["devbox"] }, { provider: "claude", key: "env.WHERE", value: "hub", roles: ["hub"] }] });
+  const where = (overrides: Partial<Profile>, machine: KnownMachine) => {
+    const result = plan({ packs: ["slot"], ...overrides }, machine, [engine, slot]);
+    return [result.config.filter((entry) => entry.pack === "slot").map((entry) => entry.value), result.dropped.filter((item) => item.pack === "slot").map((item) => item.reason)];
+  };
+  const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
+  expect(where({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual([["hub"], ["the hub takes its own entry for this key"]]);
+  expect(where({ hub: "hub-1", devboxes: ["node-1"] }, hub)).toEqual([["hub"], ["not on a hub"]]);
+  expect(where({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, { schema: 1, role: "devbox", os: "linux", name: "node-1" })).toEqual([["member"], ["not on a devbox"]]);
+});
