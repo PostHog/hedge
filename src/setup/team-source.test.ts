@@ -146,8 +146,8 @@ describe("hedge setup --source", () => {
     const refused = lines.filter((line) => line.startsWith("hedge setup:"));
     expect([result.code, refused.length]).toEqual([2, 1]);
     expect(refused[0]).toStartWith(`hedge setup: ${refusal}`);
-    expect(lines.indexOf("  · The acme source from acme-corp/hedge-pack could not be fetched (not found). Setup goes on without it, and refuses a flag that needs it.")).toBeLessThan(lines.indexOf(refused[0]!));
-    expect(lines).toContain("  · The acme source from acme-corp/hedge-pack could not be fetched (not found). Setup goes on without it, and refuses a flag that needs it.");
+    const warned = lines.indexOf("  · The acme source from acme-corp/hedge-pack could not be fetched (not found). Setup goes on without it, and refuses a flag that needs it.");
+    expect([warned >= 0, warned < lines.indexOf(refused[0]!)]).toEqual([true, true]);
   });
 
   test("--remove takes the passed source's pack before it is fetched, and setup does not call it ticked", async () => {
