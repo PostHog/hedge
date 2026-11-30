@@ -141,6 +141,35 @@ describe("hedge devbox add is safe to run again", () => {
     expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
   });
 
+  test("hedge devbox remove keeps an add that stopped here when the profile remote is gone and the profile here lists the machine", async () => {
+    const { home, io, add, list } = await withHub();
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await add(failing)).toBe(1);
+    const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
+    writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, devboxes: ["node-2"] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-q", "-am", "Another machine adds node-2");
+    await spawnGit(profilePath(home), "remote", "set-url", "origin", join(home, "gone.git"));
+
+    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(1);
+    expect(io.output()).not.toContain("✓ Forgot the unfinished add of node-2.");
+    const before = io.output().length;
+    expect(await list(failing)).toBe(0);
+    expect(io.output().slice(before)).toContain(unfinished);
+  });
+
+  test("hedge devbox remove refuses an add that stopped here when the profile names the machine as its hub", async () => {
+    const { home, io, add } = await withHub();
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await add(failing)).toBe(1);
+    const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
+    writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, hub: "node-2" }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-q", "-am", "Another machine makes node-2 the hub");
+    await spawnGit(profilePath(home), "push", "-q");
+
+    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(1);
+    expect(io.output()).toContain("node-2 is your hub.");
+  });
+
   test("hedge devbox remove forgets an add that stopped before the machine was registered while the profile remote is gone", async () => {
     const { home, io, add, list } = await withHub();
     const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
