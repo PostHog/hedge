@@ -67,8 +67,7 @@ function copyButtons() {
     try {
       await navigator.clipboard.writeText(document.getElementById(button.dataset.copy!)!.textContent!);
       button.textContent = "Copied";
-      const step = button.closest<HTMLElement>("li.step");
-      if (button.dataset.next && step && !step.hidden && !step.classList.contains("done")) location.hash = button.dataset.next;
+      if (button.dataset.next && location.hash === `#${button.closest("li.step")?.id}`) location.hash = button.dataset.next;
     } catch {
       button.textContent = "Select the text and copy it";
     }

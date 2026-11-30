@@ -200,8 +200,8 @@ ${learnBand(root)}`;
       <details class="by-hand"><summary>Or set it up by hand, in Terminal</summary>
         <p>Paste this line into Terminal. Setup asks its questions there.</p>
         <div class="line"><pre id="by-hand-text" tabindex="0">${esc(byHand)}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
-        <p><a href="#how-it-works">Watch how Hedge works</a> while it runs.</p>
-      </details>`)}
+      </details>
+      <p><a href="#how-it-works">Watch how Hedge works</a> while setup runs.</p>`)}
     ${startStep("how-it-works", "How Hedge works", `<p>Setup starts once you send the prompt in T3 Code, or run the line in Terminal. Watch this while it runs, and answer its questions when they come.</p>
       ${firstLesson ? lessonInPlace(root, firstLesson) : ""}
       <ul class="ticks step-points">
