@@ -104,6 +104,7 @@ describe("the install prompt", () => {
         '1. Find my hub. List my cloud boxes as step 1 of https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md does, and run `hedge hub status` over SSH on each one that runs, until one names the hub. Do not ask a `hedge` on this Mac: an earlier setup can leave one here. The name after "The hub:" is the SSH name of the hub. In each SSH command of a note, put that whole name in place of the host that holds `<hub>`. When every box prints "The hub: not named", or no box runs Hedge, I have no hub yet. Tell me, and offer to set one up first with steps 5, 7, and 9 of https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md. To make a box that already runs Hedge the hub, skip step 5 for it.',
         "2. Run `hedge update` on the hub, so it has the newest engine and packs. Then run `hedge packs` there, and leave out each pack that is already on.",
         '3. Read the setup note of each pack. Ask me what it asks, and collect the flags that it names. Where a note names "the setup command" or "the command in item 2 of step 9", use the `hedge packs` command of this prompt. Do not run a step that a note puts after that command yet.',
+        "   - Communication: ~/.local/share/hedge/engine/packs/communication/SETUP.md",
         "   - Guards: ~/.local/share/hedge/engine/packs/guards/SETUP.md",
         "   - Memory: ~/.local/share/hedge/engine/packs/memory/SETUP.md",
         "4. Turn the packs on with one command on the hub, and add the flags that the notes name:",
@@ -115,8 +116,9 @@ describe("the install prompt", () => {
     );
   });
 
-  test("for one pack without a setup note, names that pack alone and no note", () => {
-    const text = installPrompt(data, select("communication"));
+  test("for one pack without a setup note, such as a team pack, names that pack alone and no note", () => {
+    const noteless = { ...data, packs: data.packs.map((pack) => (pack.name === "communication" ? { ...pack, setupNote: undefined } : pack)) };
+    const text = installPrompt(noteless, select("communication"));
     expect(text.split("\n")[0]).toBe("Add this Hedge pack to my setup with me: Communication.");
     expect(text).not.toMatch(/\bnotes?\b/);
     expect(text).toContain("4. Run `hedge doctor` on the hub");
