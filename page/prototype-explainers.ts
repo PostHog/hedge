@@ -131,7 +131,7 @@ export const cardStyle = `<style>
 .hx-pack b { font-size: 13px; line-height: 1.15; }
 .hx-pack span { font-size: 11.5px; line-height: 1.3; color: var(--muted-foreground, #5c5d56); }
 .hx-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 2px dashed var(--border, #cfd1c8); border-radius: 14px; font-size: 14px; }
-.hx-profile code { font: 600 13px "IBM Plex Mono", monospace; padding: 3px 7px; border-radius: 6px; background: var(--yel); color: var(--ink); }
+.hx .hx-profile code { font: 600 13px "IBM Plex Mono", monospace; padding: 3px 7px; border-radius: 6px; background: var(--yel); color: var(--ink); }
 .hx code { font: 600 12.5px "IBM Plex Mono", monospace; padding: 1px 5px; border-radius: 5px; background: rgb(127 127 127 / .22); color: inherit; }
 .hx-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--muted-foreground, #5c5d56); }
 .hx-foot a { color: inherit; font-weight: 600; text-underline-offset: 3px; }

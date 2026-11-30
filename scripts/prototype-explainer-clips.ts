@@ -29,6 +29,6 @@ for (const [kind, frames] of Object.entries(clipPlan())) {
   writeFileSync(listFile, `${list.join("\n")}\n`);
   run([ffmpeg, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listFile, "-vf", "fps=30,format=yuv420p", "-c:v", "libx264", "-movflags", "+faststart", join(out, "clips", `${kind}.mp4`)]);
   run([ffmpeg, "-y", "-loglevel", "error", "-i", join(shots, kind, "00.png"), join(out, "clips", `${kind}.jpg`)]);
-  writeFileSync(join(out, "render", `${kind}.html`), card(kind as "hub" | "packs", `${site}/`));
+  writeFileSync(join(out, "render", `${kind}.html`), `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body>${card(kind as "hub" | "packs", `${site}/`)}</body></html>`);
 }
 console.log(`Clips and cards are in ${out}`);
