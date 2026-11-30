@@ -1,7 +1,7 @@
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
-import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
+import { FlagError, hasPicks, ownSourceNames, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
 import type { Terminal } from "./terminal.ts";
 
@@ -103,13 +103,17 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
   const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys()]);
-  const taken = new Set([...names, ...(saved.packs ?? [])]);
-  for (const name of [...flags.add, ...flags.remove]) {
+  const offline = (saved.sources ?? []).some((ref) => !ownSourceNames.includes(ref.name) && !catalog.sources.some((source) => source.ref.name === ref.name));
+  const removable = new Set([...names, ...(saved.packs ?? [])]);
+  const addable = offline ? removable : names;
+  for (const [name, known] of [...flags.add.map((name) => [name, addable] as const), ...flags.remove.map((name) => [name, removable] as const)]) {
     if (name === "base") throw new FlagError("the base pack is always on");
-    if (!taken.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
+    if (!known.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
-  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add.filter((name) => catalog.teamsKnown || taken.has(name)), flags.remove);
-  const [unmet] = unmetNeeds(packs, catalog);
+  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add.filter((name) => catalog.teamsKnown || addable.has(name)), flags.remove);
+  const [unmet] = unmetNeeds(packs, catalog)
+    .map((item) => ({ ...item, needs: item.needs.filter((name) => catalog.teamsKnown || names.has(name)) }))
+    .filter((item) => item.needs.length);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const manifests = catalog.packs.map((pack) => pack.manifest);
   const known = workflowDefaults(manifests);

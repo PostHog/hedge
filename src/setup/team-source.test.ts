@@ -304,7 +304,7 @@ describe("a profile that already lists a team source", () => {
     expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme"]);
   });
 
-  test("is fetched once in a rerun that adds a new --source while it cannot be fetched", async () => {
+  test("says once that it cannot be fetched in a rerun that adds a new --source", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
     const beta = teamSource([], { name: "beta" });
@@ -312,6 +312,50 @@ describe("a profile that already lists a team source", () => {
     const result = await hedgeSetup(home, ["--non-interactive", "--source", "beta=acme-corp/beta-pack@main"], [], fakeMachine(home), acmeOffline);
     expect(result.code).toBe(0);
     expect(result.output.split("\n").filter((line) => line.startsWith("  · The acme pack could not be fetched"))).toHaveLength(1);
+  });
+
+  test("is fetched again after the GitHub sign-in, so a --set for its pack is taken once the sign-in restores access", async () => {
+    const home = temp.make("home-");
+    const manifest = { name: "acme", settings: [{ key: "acme.region", question: "Which region?", type: "string", default: "us", ask: "never" }] };
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource([], manifest))).code).toBe(0);
+    const acme = teamSource([], manifest);
+    const beta = teamSource([], { name: "beta" });
+    let acmeCalls = 0;
+    const backAfterSignIn = async (ref: SourceRef): Promise<FetchedSource> => (ref.name === "beta" ? beta(ref) : ++acmeCalls === 1 ? { ref, error: "offline" } : acme(ref));
+    const result = await hedgeSetup(home, ["--non-interactive", "--source", "beta=acme-corp/beta-pack@main", "--set", "acme.region=eu"], [], fakeMachine(home), backAfterSignIn);
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect((await pushedAnswers(home)).settings).toMatchObject({ "acme.region": "eu" });
+  });
+
+  test.each([[[]], [["--add", "beta"]]])("takes a new --source whose pack its saved pack needs, with %j", async (add) => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const acme = teamSource([], { name: "acme", requires: ["beta"] });
+    const beta = teamSource([], { name: "beta" });
+    const fetch = async (ref: SourceRef) => (ref.name === "beta" ? beta(ref) : acme(ref));
+    const result = await hedgeSetup(home, ["--non-interactive", "--source", "beta=acme-corp/beta-pack@main", ...add], [], fakeMachine(home), fetch);
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme", "beta"]);
+  });
+
+  test("refuses --add of a saved pack that no loaded source declares any more", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "acme"], [], fakeMachine(home), teamSource([], { name: "acme-next" }));
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:")).map((line) => line.split(". Packs:")[0])]).toEqual([2, ["hedge setup: no pack named acme"]]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme"]);
+  });
+
+  test("leaves a source the profile names engine to the engine, so the base pack stays", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    await editPushedProfile(home, (file) => {
+      file.sources.push({ name: "engine", repo: "acme-corp/engine-fork", ref: "main" });
+    });
+    const fetched: SourceRef[] = [];
+    const result = await hedgeSetup(home, ["--non-interactive"], [], fakeMachine(home), teamSource(fetched, { name: "fork" }));
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect(fetched).toEqual([]);
   });
 
   test("keeps resolving it in a rerun without --source", async () => {

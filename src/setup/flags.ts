@@ -72,7 +72,7 @@ function parseWorkflows(text: string) {
   return choices;
 }
 
-const ownSourceNames = ["engine", ...defaultSources.map((source) => source.name)];
+export const ownSourceNames = ["engine", ...defaultSources.map((source) => source.name)];
 const githubRepo = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?$)[\w.-]+$/;
 const gitRef = /^\w[\w./-]*$/;
 

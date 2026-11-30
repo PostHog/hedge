@@ -5,7 +5,7 @@ import type { AvailableSource, FetchedSource, MachineFile, Plan, Preset, Profile
 import { divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
-import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
+import { FlagError, hasPicks, ownSourceNames, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
@@ -57,6 +57,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const unreachable = new Set<string>();
+  const reported = new Set<string>();
   const fetchListed = async () => {
     for (const ref of teamRefs(progress.draft)) {
       const loaded = catalog.sources.find((source) => source.ref.name === ref.name)?.ref;
@@ -66,7 +67,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) {
         unreachable.add(key);
-        terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
+        if (!reported.has(key)) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
+        reported.add(key);
         continue;
       }
       catalog.add(fetched);
@@ -115,6 +117,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
+    unreachable.clear();
     for (const ref of newSources(flags, progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
@@ -345,8 +348,7 @@ function newSources(flags: SetupFlags, draft: Draft) {
 }
 
 function teamRefs(draft: Draft) {
-  const skills = new Set(defaultSources.map((source) => source.name));
-  return (draft.sources ?? []).filter((source) => !skills.has(source.name));
+  return (draft.sources ?? []).filter((source) => !ownSourceNames.includes(source.name));
 }
 
 function bootstrapStep(terminal: Terminal, has: Machine["has"]): Step {
