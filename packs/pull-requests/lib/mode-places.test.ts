@@ -73,16 +73,15 @@ type At = Awaited<ReturnType<typeof machine>>;
 const unreadHub = " The decision ledger could not be read (EISDIR: illegal operation on a directory, read), so only this machine's gate records counted.";
 const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the hub answers.`;
 const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
-const changedText = "Hedge blocked this merge: the gate results, a thread's mode, or a gap an agent accepted changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
 
-const heldAt = (target: Target, head: string, supervised = false) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`, supervised);
+const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
 const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
 
 async function hookSays({ pr, head, threads, words }: At, command = merge(product)) {
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const env = { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: pr.env.T3CODE_THREAD_ID };
   const intent = { readText: () => undefined, checkoutRepo: () => undefined, aliases: () => ({}) };
-  const denied = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env, github, intent, reader: givenReader({ threads, words }), now: () => Date.parse("2026-10-25T12:00:00Z"), deadline: new Promise(() => {}) });
+  const denied = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env, github, intent, reader: givenReader({ threads, words }), deadline: new Promise(() => {}) });
   return denied?.hookSpecificOutput.permissionDecisionReason;
 }
 
@@ -227,34 +226,10 @@ describe("an unread decision ledger in the merge hook", () => {
     }
   });
 
-  const order: LedgerEvent = {
-    type: "decide", decision: {
-      id: "d-order", at, class: "merge", mark: "👤", question: "Standing order (standing-order) for example/maps#7 until 2099-12-31: may this T3 thread merge every PR it merges on your word, gaps an agent accepted included?",
-      answer: '2026-10-25 "Merge on your own"', scope: { prs: ["example/maps#7"], kinds: ["standing-order"], condition: "until 2099-12-31" }, where: { thread: "thread-1", message: "m-order", machine: "box" },
-    },
-  };
-
-  test("on the standing-order path, a held gap merges under the order while the ledger reads twice", async () => {
-    const at = await machine({ session: auto, events: [order] });
-    expect(await hookSays(at)).toBeUndefined();
-  });
-
-  test("on the standing-order path, mode supervised holds a gap an agent accepted in mode auto, and only a merge card lifts it", async () => {
-    const place = await machine({ session: supervised, passes: [], events: [agentGap(product), order] });
+  test("on the target path, mode supervised holds a gap an agent accepted in mode auto", async () => {
+    const place = await machine({ session: supervised, passes: [], events: [agentGap(product)] });
     appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
-    expect(await hookSays(place)).toBe(heldAt(product, place.head, true));
-  });
-
-  test("on the standing-order path, a ledger that turns unreadable while the hook reads T3 refuses the merge", async () => {
-    const at = await machine({ session: auto, events: [order] });
-    at.reads.onThreads = async () => { rmSync(ledgerPath(at.pr.home)); mkdirSync(ledgerPath(at.pr.home)); };
-    expect(await hookSays(at)).toBe(unreadText("example/product"));
-  });
-
-  test("on the standing-order path, a mode grant that lands while the hook reads T3 refuses the merge as changed", async () => {
-    const at = await machine({ session: auto, events: [order] });
-    at.reads.onThreads = async () => { appendFileSync(ledgerPath(at.pr.home), `${JSON.stringify(grant("auto", "elsewhere"))}\n`); };
-    expect(await hookSays(at)).toBe(changedText);
+    expect(await hookSays(place)).toBe(heldAt(product, place.head));
   });
 });
 

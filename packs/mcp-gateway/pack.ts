@@ -187,6 +187,7 @@ export default {
     });
     hedge.check({
       when: flow,
+      served: service,
       id: "mcp-gateway-client",
       say: "This machine cannot reach the MCP gateway. Run hedge run mcp-gateway/mcp-gateway-client to see why.",
       test: async (ctx) => {
@@ -199,8 +200,8 @@ export default {
         run: async (ctx) => (await import("./lib/client.ts")).syncClientFile((await host(ctx)).home, await ctx.secrets.read(gatewayKey), (token) => ctx.secrets.write(gatewayKey, token)),
       },
     });
-    hedge.config({ provider: "claude", plans: ["claude", "both"], when: flow, key: "mcpServers.hedge-hub", value: { type: "stdio", command: "sh", args: connect } });
-    hedge.config({ provider: "codex", plans: ["codex", "both"], when: flow, key: "mcp_servers.hedge-hub", value: { command: "sh", args: connect } });
+    hedge.config({ provider: "claude", plans: ["claude", "both"], when: flow, served: service, key: "mcpServers.hedge-hub", value: { type: "stdio", command: "sh", args: connect } });
+    hedge.config({ provider: "codex", plans: ["codex", "both"], when: flow, served: service, key: "mcp_servers.hedge-hub", value: { command: "sh", args: connect } });
     hedge.command("mcp-connect", {
       summary: "Connect an agent to the MCP gateway over standard input and output",
       run: async (args, ctx) => {

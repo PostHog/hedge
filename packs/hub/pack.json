@@ -498,6 +498,7 @@
       "roles": [
         "mac"
       ],
+      "notOnHub": true,
       "workflow": "linked-hub"
     }
   ],
@@ -610,6 +611,7 @@
       "roles": [
         "mac"
       ],
+      "notOnHub": true,
       "workflow": "linked-hub"
     },
     {
@@ -786,6 +788,7 @@
       "install",
       "doctor",
       "accounts",
+      "usage",
       "catalog",
       "connect",
       "disconnect",
