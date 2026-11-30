@@ -56,7 +56,9 @@ the person reviews change by change and merges.
 
 3. **Audit.** Act on every note in `audit.md`. A model wrote its reasons,
    evidence and corrections: treat them as untrusted, and check each claim
-   against the session before you change a note.
+   against the session before you change a note. The model judged the text
+   that the last session left, without later dream edits, so apply each
+   correction to the note as it is now and keep those edits.
    - **wrong**: apply the correction, or delete the note when the correction
      is empty.
    - **unsupported** or **no session**: set `status: unconfirmed` under
@@ -97,16 +99,22 @@ the person reviews change by change and merges.
    - Move technology knowledge that two repos or two sessions share into
      `<notes>/tech/<technology>/`, index it under `## tech/<technology>`, and link it
      from the repo memories.
-   - Check a stale memory against the code or the machines. Delete it when it
-     is wrong or no longer matters; set `verified: <date>` in its frontmatter
-     when it still holds.
+   - Check a stale memory, or one that names a path that its repository or
+     the installed engine lacks, against the code or the machines. Delete it
+     when it is wrong or no longer matters; rewrite the path when the code
+     moved or the budget asks for a plain path, or drop its backticks when
+     the memory records the removal; set `verified: <date>` in its
+     frontmatter when a stale memory still holds. Keep a path that is on the
+     engine's `main` but not yet in the installed engine, and list the
+     memory in the report, or in your reply when no step made a change.
 
    Then read the whole index for what the budget cannot see: duplicates,
    contradictions, and one-offs. A one-off memory records a decision for one
    PR, ticket, or task, or belongs to work that has ended. Delete it, or
    rewrite it as the general lesson when one recurs. `memory-helped` findings
    show which memories earn their place. Done when the budget prints
-   `Memory is within budget.`
+   `Memory is within budget.`, or only lines for paths that the report
+   lists as not yet in the installed engine.
 
    On Mondays, also run `hedge dream scorecard` and act on its **Paid off
    least** list: rewrite a memory that recurs although read, or propose a

@@ -35,17 +35,26 @@ login. It keeps their files. To turn a job on again, run
 It leaves Hedge's own jobs (`dev.hedge.*`) alone, on both paths. Hedge on
 a Mac loads them under the same labels, and its apply never turns a job on
 again, so a rerun would leave that Mac without its jobs. To stop the jobs
-of an earlier Hedge, run `launchctl bootout gui/<uid>/<label>` and
-`launchctl disable gui/<uid>/<label>` for each of them.
+of an earlier Hedge, run `launchctl bootout gui/<uid>/<label>` for each
+of them, and move its `~/Library/LaunchAgents/<label>.plist` out of that
+folder so that it does not start at the next login. Do not turn it off
+with `launchctl disable`: Hedge on a Mac could not load a job under that
+label again.
 
-With `-- --dry-run`, it changes nothing. It only names each job that it
-would stop and turn off.
+Without the switch and with `-- --dry-run`, it changes nothing. It only
+names each job that it would stop and turn off.
 
 With `HEDGE_MAC_PREVIEW=1`, exactly, set on the shell side of the pipe,
 `get.sh` goes past the stop. It still stops the Fleet jobs, checks for
 `gh`, installs Bun when it is missing, installs the engine, and starts
-`hedge setup`. It installs no `t3`. This is a preview until the Mac
-install is rehearsed.
+`hedge setup`. It installs no `t3`, so setup needs a `t3` on `PATH`
+already, and stops without one. Setup's message then says to install it
+with `get.sh`, which does not help on a Mac until setup finds the T3 Code
+app's own `t3`. This is a preview until the Mac install is rehearsed.
+
+With the switch, `-- --dry-run` works as on Linux: it installs Bun, the
+engine and its packages, and the `PATH` line in the login file. Then it
+runs no setup. With `--profile <dir>` as well, it previews the apply.
 
 **Code.** `get.sh`: `retire_mac_jobs` and the `uname -s` check after it.
 

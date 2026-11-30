@@ -40,14 +40,19 @@ retire_mac_jobs() {
   uid=$(id -u)
   old_jobs=$({
     for plist in "$HOME"/Library/LaunchAgents/*.plist; do [ -e "$plist" ] && basename "$plist" .plist; done
-    launchctl list 2>/dev/null | sed 's/.*[[:space:]]//'
-  } | grep -E '^(dev[.]fleet|com[.]fleet)[.]' | sort -u)
+    launchctl list 2>/dev/null | cut -f 3-
+  } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
   if [ -n "$preview" ]; then
-    for label in $old_jobs; do say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off."; done
+    while IFS= read -r label; do
+      [ -z "$label" ] || say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off."
+    done <<EOF_JOBS
+$old_jobs
+EOF_JOBS
     return
   fi
   not_off=
-  for label in $old_jobs; do
+  while IFS= read -r label <&3; do
+    [ -n "$label" ] || continue
     target="gui/$uid/$label"
     launchctl bootout "$target" >/dev/null 2>&1 || :
     launchctl disable "$target" >/dev/null 2>&1 || :
@@ -68,7 +73,9 @@ retire_mac_jobs() {
     else
       not_off="$not_off${not_off:+, }$label"
     fi
-  done
+  done 3<<EOF_JOBS
+$old_jobs
+EOF_JOBS
   if [ -n "$not_off" ]; then
     say "these launchd jobs of an earlier Fleet are not off yet: $not_off. Run the commands above, then run get.sh again."
     exit 1

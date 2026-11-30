@@ -75,7 +75,7 @@ export function manifest(name: string) {
     oauth_config: {
       scopes: {
         bot: ["app_mentions:read"],
-        user: ["channels:history", "groups:history", "im:history", "mpim:history", "reactions:read", "reactions:write", "chat:write", "users:read"],
+        user: ["channels:history", "channels:read", "groups:history", "groups:read", "im:history", "mpim:history", "reactions:read", "reactions:write", "chat:write", "users:read"],
       },
     },
     settings: {

@@ -4,7 +4,7 @@ import { type Hook, printing, quiet } from "../../base/lib/hook.ts";
 
 export type Provider = "claude" | "codex";
 export type HookInput = { session_id?: string; agent_id?: string; cwd?: string; source?: string; tool_name?: string; tool_input?: unknown };
-export type Shown = { at: string; event: "memoryShown"; session: string; agent?: string; via: "index" | "trigger" | "guide"; note: string; trigger?: string };
+export type Shown = { at: string; event: "memoryShown"; session: string; agent?: string; via: "index" | "guide"; note: string };
 
 export const memoryRoot = (home: string) => join(home, ".agents/memory");
 export const stateDir = (home: string) => join(home, ".local/state/hedge/memory");
@@ -31,22 +31,22 @@ export function logShown(home: string, shown: Omit<Shown, "at" | "event">) {
   appendFileSync(shownFile(home, shown.session), `${JSON.stringify({ at: new Date().toISOString(), event: "memoryShown", ...shown })}\n`, { mode: 0o600 });
 }
 
-export function notesShownByTrigger(home: string, session: string): string[] {
+export function indexesShown(home: string, session: string): string[] | undefined {
   let text = "";
   try {
     text = readFileSync(shownFile(home, session), "utf8");
   } catch {
-    return [];
+    return undefined;
   }
   const notes = text.split("\n").flatMap((line) => {
     try {
       const shown = JSON.parse(line) as Partial<Shown>;
-      return shown.event === "memoryShown" && shown.via === "trigger" && typeof shown.note === "string" ? [shown.note] : [];
+      return shown.event === "memoryShown" && shown.via === "index" && typeof shown.note === "string" ? [shown.note] : [];
     } catch {
       return [];
     }
   });
-  return [...new Set(notes)];
+  return notes.length ? [...new Set(notes)] : undefined;
 }
 
 const shownKeepDays = 30;

@@ -19,6 +19,33 @@
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
 
+### A machine knows its system
+
+- The machine file records the system Hedge runs on, `darwin` or `linux`,
+  and `hedge apply` saves it. An old machine file gets it at its next apply.
+- The plan follows the system, not the role. A Mac that the profile names as
+  the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
+  again. Before, both got a Linux plan. The list of services the hub serves
+  still takes the hub to run Linux, on the hub as on every node.
+
+### Page you for an urgent Slack mention
+
+- The new workflow `mention-pager` of the Slack pack pages you through
+  `hedge page` when a person @-mentions you about something urgent and you
+  do not answer. Haiku judges the conversation at 5, 15, and 30 minutes, and
+  2 of its 3 answers must say page. It pages each channel at most once in
+  3 hours, only on weekdays within your paging hours, and withdraws the page
+  when you answer in Slack. It is off by default.
+- The pager tries a failed Haiku call once more. When too few calls answer in
+  an alert channel, it pages that it could not judge the mention.
+- In an `inc-` channel, Haiku also sees how the channel started. With
+  `slack.pagerGithubLogin` and `slack.pagerGithubRepo` set, it learns which
+  named pull requests you wrote and merged.
+- A pack's service reads whether a workflow of its pack is on with
+  `ctx.isOn(workflow)`.
+- The Slack app manifest asks for `channels:read` and `groups:read`, so the
+  pager can name channels.
+
 ### `impact` starts your request when you set no goals
 
 - The pinned `impact` skill starts work you asked for when your
