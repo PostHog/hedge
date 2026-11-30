@@ -323,8 +323,8 @@ describe("the agent setup guide", () => {
     expect(tokenLogin).not.toMatch(/curl|http:\/\//);
     expect(tokenLogin).toContain('"$c" login --use-token-as-session <coder address> &&');
     expect(code.indexOf(blockWith(step7, "ssh coder.<hub> '", "/healthz"))).toBeLessThan(code.indexOf("coder tokens create | ssh coder.<hub>"));
-    expect(words(step7)).toContain("open `<coder address>/cli-auth` in their own browser and copy the session token");
-    expect(words(step7)).toContain("When it does not print `reachable`, make no token. Stop, and tell the person that the hub does not reach Coder over HTTPS, so it needs its own sign-in from inside the box");
+    expect(step7).not.toMatch(/http:\/\/|paste the token|unencrypted/);
+    expect(words(step7)).toContain("When it does not print `reachable`, make no token. Stop, and tell the person that the hub does not reach Coder over HTTPS, so this guide cannot sign it in.");
 
     const probe = remotePart(blockWith(step7, "ssh coder.<hub> '", "/healthz"));
     let requests = 0;
@@ -335,7 +335,9 @@ describe("the agent setup guide", () => {
       const local = `http://127.0.0.1:${server.port}`;
       const plain = await runShell(probe.replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
       const unguarded = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
-      const redirected = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", `${local}/proxy`), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: temp.make("hub-") });
+      const followingHome = temp.make("hub-");
+      writeFileSync(join(followingHome, ".curlrc"), "location\n");
+      const redirected = await runShell(probe.replace(" --proto =https", "").replaceAll("<coder address>", `${local}/proxy`), { PATH: `${withCoder}:/usr/bin:/bin`, HOME: followingHome });
       const withoutCoder = await runShell(hermetic(probe).replace(" --proto =https", "").replaceAll("<coder address>", local), { PATH: "/usr/bin:/bin", HOME: temp.make("hub-") });
       expect([plain.code === 0, plain.stdout, unguarded.stdout, redirected.code === 0, redirected.stdout, requests]).toEqual([false, "", "reachable\n", false, "", 2]);
       expect([withoutCoder.code, withoutCoder.stdout, withoutCoder.stderr, requests]).toEqual([1, "", "The hub has no coder command.\n", 2]);
@@ -397,44 +399,6 @@ describe("the agent setup guide", () => {
     expect(results.map((result) => result.code)).toEqual([0, 0, 0, 0, 0, 0]);
     for (const home of [signedIn, withToken, linkedSignedIn, linkedWithToken, folderSignedIn, folderWithToken]) expect(readFileSync(join(home, "proxy-command"), "utf8").trim()).toBe(join(home, ".local/bin/coder"));
     for (const home of [linkedSignedIn, linkedWithToken, folderSignedIn, folderWithToken]) expect(lstatSync(join(home, ".local/bin/coder")).isSymbolicLink()).toBe(false);
-  });
-
-  test("clones each project the person picks into ~/dev on a node once, adds it to T3 Code there, and takes an existing folder only when it is itself a checkout whose origin is that repo on github.com", async () => {
-    const node = temp.make("node-");
-    const gh = [
-      'echo "$*" >> "$HOME/gh-calls"',
-      'canon() { printf "%s\\n" "$1" | sed \'s#^[a-z]*://##; s#^[^@/]*@##; s#^[^:/]*[:/]##; s#/*$##; s#\\.git$##\' | tr A-Z a-z; }',
-      'case "$1 $2" in',
-      '  "repo view") case "$3" in "") canon "x/$GH_REPO" ;; *[:@]*) canon "$3" ;; *) canon "x/$3" ;; esac ;;',
-      '  "repo clone") git init -q "$4" && git -C "$4" remote add origin "git@${GH_HOST:-github.com}:$3.git" && git -C "$4" remote add upstream git@github.com:parent/widgets.git ;;',
-      '  *) exit 1 ;;',
-      'esac',
-    ].join("\n");
-    const t3 = 'case "$3" in --title=?*) ;; *) echo "Missing value for flag --title" >&2; exit 1 ;; esac; line=$(printf "[%s]" "$@"); grep -qxF "$line" "$HOME/projects" 2>/dev/null && { echo "Project already exists." >&2; exit 1; }; echo "$line" >> "$HOME/projects"';
-    const bin = fakeTools({ gh, t3 });
-    const command = (repo: string, name: string) => remotePart(blockWith(step(10), "ssh coder.<node> '", "t3 project add")).replaceAll("<owner>/<repo>", repo).replaceAll("<name>", name);
-    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node, GH_REPO: "acme/widgets", GH_HOST: "ghe.example.com" };
-    const folder = join(node, "dev/My Widgets");
-    const existing = (name: string, origin?: string) => `git init -q "${join(node, "dev", name)}"${origin ? ` && git -C "${join(node, "dev", name)}" remote add origin ${origin}` : ""}`;
-    await runShell(`git init -q "${join(node, "dev")}" && git -C "${join(node, "dev")}" remote add origin git@github.com:acme/widgets.git && mkdir "${join(node, "dev/plain")}" && mkdir -p "${join(node, "dev/emptygit/.git")}"`, env);
-    await runShell([existing("bare"), existing("enterprise", "git@ghe.example.com:acme/widgets.git"), existing("lab", "https://gitlab.com/acme/widgets.git"), existing("https", "https://github.com/Acme/widgets/"), existing("relative", "acme/widgets"), existing("ssh443", "ssh://git@ssh.github.com:443/acme/widgets.git")].join(" && "), env);
-
-    const first = await runShell(command("acme/widgets", "My Widgets"), env);
-    const again = await runShell(command("Acme/Widgets", "My Widgets"), env);
-    const clash = await runShell(command("other/widgets", "My Widgets"), env);
-    const refused = await Promise.all(["bare", "enterprise", "lab", "relative", "plain", "emptygit"].map((name) => runShell(command("acme/widgets", name), env)));
-    const https = await runShell(command("acme/widgets", "https"), env);
-    const ssh443 = await runShell(command("acme/widgets", "ssh443"), env);
-    const dash = await runShell(command("acme/widgets", "-widgets"), env);
-
-    expect([first.code, clash.code, https.code, ssh443.code, dash.code]).toEqual([0, 1, 0, 0, 0]);
-    expect(again.stderr).toBe("Project already exists.\n");
-    expect(await spawnGit(folder, "remote", "get-url", "origin")).toBe("git@github.com:acme/widgets.git");
-    expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title=My Widgets][${folder}]\n[project][add][--title=https][${join(node, "dev/https")}]\n[project][add][--title=ssh443][${join(node, "dev/ssh443")}]\n[project][add][--title=-widgets][${join(node, "dev/-widgets")}]\n`);
-    expect(clash.stderr).toBe(`${folder} holds another repo.\n`);
-    expect(words(step(10))).toContain("with each character other than a letter, a digit, `.`, `_`, `-` or a space replaced by `-`");
-    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab", "relative", "plain", "emptygit"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
-    expect(new Set(readFileSync(join(node, "gh-calls"), "utf8").split("\n").filter((call) => call.startsWith("repo view")).map((call) => call.split(" ")[2]))).toEqual(new Set(["acme/widgets", "Acme/Widgets", "other/widgets"]));
   });
 
   test("on a rerun, says the profile's packs win over the page's picks", () => {

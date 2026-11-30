@@ -5,11 +5,10 @@
 ### The setup guide covers what a Coder setup needs
 
 - Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
-  reaches Coder over HTTPS. Otherwise the person signs the hub in from
-  inside the box. It runs `coder config-ssh` from a copy in `~/.local/bin`,
-  so the SSH config does not point at the workspace agent's copy in `/tmp`.
-- Step 10 says that the Mac pairs with every box, and clones the projects
-  the person picks onto each node, so threads can start there.
+  has `coder` and gets a `200` from Coder's health check over HTTPS.
+  Otherwise it stops. It runs `coder config-ssh` from a copy in
+  `~/.local/bin`, so the SSH config does not point at the workspace
+  agent's copy in `/tmp`.
 - The Hub note shows the provider terms before the Provider recovery
   question, and says how the proxy's Codex sign-in works.
 - A new Integrations note asks about GitHub's plugin and Context7, and says

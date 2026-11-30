@@ -478,26 +478,21 @@ Every command in this step runs on the hub over SSH. Wait until
 
    When it passes, the hub is signed in: go on with item 2. Otherwise check
    that the hub has `coder` and reaches Coder over HTTPS, before you make a
-   token. `--proto =https` makes `curl` refuse any other protocol, and only
-   a `200` answer counts, so a redirect to a sign-in page does not:
+   token. `-q` makes `curl` skip the hub's `curl` settings,
+   `--proto =https` makes it refuse any other protocol, and only a
+   successful `curl` with a `200` answer counts, so a redirect to a
+   sign-in page does not:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; [ "$(curl -sS --proto =https -m 10 -o /dev/null -w "%{http_code}" <coder address>/healthz)" = 200 ] && echo reachable'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; s=$(curl -q -sS --proto =https -m 10 -o /dev/null -w "%{http_code}" <coder address>/healthz) && [ "$s" = 200 ] && echo reachable'
    ```
 
    When the hub prints `The hub has no coder command.`, stop, and tell the
    person to install `coder` on the hub from `<coder address>`.
 
    When it does not print `reachable`, make no token. Stop, and tell the
-   person that the hub does not reach Coder over HTTPS, so it needs its own
-   sign-in from inside the box. They open `<coder address>/cli-auth` in
-   their own browser and copy the session token. Then they open a terminal
-   on the hub in Coder, run `coder login <address>` there, with the Coder
-   address that the box reaches, and paste the token at its prompt.
-   `coder login` with no address fails on a hub that has none saved. Tell
-   them that a token they paste for an `http://` address travels to it
-   unencrypted, so that choice is theirs. Then run the first command of
-   this item again. A new token never goes to Coder over plain HTTP.
+   person that the hub does not reach Coder over HTTPS, so this guide
+   cannot sign it in. A new token never goes to Coder over plain HTTP.
 
    When it prints `reachable`, make a token here and send it on standard
    input, so it never shows in the chat:
@@ -857,11 +852,9 @@ person says yes, and it can go at once.
 ## 10. Start threads on the nodes
 
 T3 Code on the Mac and the phone reaches the hub and the nodes through T3
-Connect. `hedge devbox add` links T3 Code on the hub and each node to each
-other, but not to the Mac or the phone: those pair with each box once, the
-hub and every node. Ask the person to open T3 Code's
-**Settings → Environments** and check that the hub and each node are
-listed. When one is missing, pair it through its T3 Connect address. Print
+Connect. Ask the person to open T3 Code's **Settings → Environments** and
+check that the hub and each node are listed. When one is missing, pair it
+through its T3 Connect address, as `hedge devbox add` links the boxes. Print
 the address on that box:
 
 ```sh
@@ -884,29 +877,6 @@ Give the person the address and the token after `Token:`. Never give the
 `Pairing URL` it prints: it names the box's own loopback address, which the
 Mac and the phone cannot reach. They add the box in **Settings →
 Environments** with that address and token.
-
-A thread starts only on a machine that has its project. Hedge gives a node
-only the projects its packs name, such as a team pack's repo. List the
-Mac's T3 Code projects with T3 Code's `t3_project_list` tool, and ask with a
-multi-select question which of them the nodes should have. Recommend the
-projects they work in every day. For each project they pick, read its
-GitHub repo on the Mac with `git -C "<project folder>" remote get-url origin`,
-then clone it into `~/dev` on each node and add it to T3 Code there:
-
-```sh
-ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export GH_HOST=github.com; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then o=$([ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$d" && pwd -P)" ] && git -C "$d" remote get-url origin 2>/dev/null | sed -nE "s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/|ssh://git@ssh\.github\.com:443/)##p" | sed -E "s#/+\$##; s#\.git\$##" | tr "[:upper:]" "[:lower:]"); [ -n "$o" ] && [ "$o" = "$(echo "$w" | tr "[:upper:]" "[:lower:]")" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title="<name>" "$d"'
-```
-
-`<name>` is the project's folder name on the Mac, with each character
-other than a letter, a digit, `.`, `_`, `-` or a space replaced by `-`.
-The command reads an existing folder's `origin` on the node itself and
-takes the folder only when the folder is itself the top of a checkout of
-that same repo on github.com, not a folder inside another checkout. When it says that the folder
-holds another repo, such as when two projects share a folder name, run it
-again with `<owner>-<name>` as `<name>`. Skip a project
-whose remote is not on GitHub, and tell the person to clone it on the node
-themselves. When `t3 project add` says that the project exists, the node has
-it already.
 
 Then make new threads start on the nodes. This setting lives in the T3 Code
 app on each device, so the person sets it: in **Settings → Environments →
