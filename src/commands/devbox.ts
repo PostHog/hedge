@@ -28,7 +28,8 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   if (action === "remove") return await removeDevbox(host, context), 0;
   refuseUnusableDevbox(host);
   const box = overSsh(context.machine, host);
-  await preflight(box, host, { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
+  const checks = { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url };
+  await preflight(box, host, checks);
   await nameBox(box, host);
   const remember = () => saveMachine(context.home, machineFile);
   const unsettled = new Set<string>();
@@ -36,11 +37,13 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const register: Step = {
     ...hub.register,
     async run() {
+      await preflight(box, host, checks);
+      const outcome = await hub.register.run();
       if (!machineFile.devboxes?.includes(host)) {
         machineFile.devboxes = [...(machineFile.devboxes ?? []), host];
         await remember();
       }
-      return hub.register.run();
+      return outcome;
     },
   };
   let left: LeftStep[] = [];
@@ -68,7 +71,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     terminal.print("");
-    terminal.print(`Stopped. Run hedge machine add ${host} again to pick up where it stopped.`);
+    terminal.print(`Stopped. Run hedge machine add ${host} again; it starts again from the start.`);
     return 130;
   } finally {
     printLeftForYou(terminal, host, left);

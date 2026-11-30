@@ -520,7 +520,7 @@ async function linkBothWays(host: string, box: Machine, context: DevboxContext) 
 
 export type HubContext = { terminal: Terminal; machine: Machine; self?: string };
 
-export const registerId = (host: string) => `devbox:${host}:register`;
+const registerId = (host: string) => `devbox:${host}:register`;
 export const startedId = (host: string) => `devbox:${host}:started`;
 export const linkId = (host: string) => `devbox:${host}:link`;
 export const isStepOf = (host: string, id: string) => id.startsWith(`devbox:${host}:`);

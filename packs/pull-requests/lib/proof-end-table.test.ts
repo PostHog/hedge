@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runIn } from "./pr-ci.ts";
 import { diffSize } from "./proof-checkout.ts";
-import { checkout, cleanFixtures, graded, inMode, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, inMode, reviewHead as reviewPanel, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -17,7 +17,7 @@ function tableIn(text: string) {
   const end = lines.findIndex((line, index) => index > start && !line.startsWith("|"));
   return [lines[start]!, ...lines.slice(start + 2, end < 0 ? undefined : end)];
 }
-const rendered = (row: string) => [...Bun.markdown.html(`| a | b | c | d | e |\n| --- | --- | --- | --- | --- |\n${row}\n`).matchAll(/<td>([\s\S]*?)<\/td>/g)].map((match) => match[1]!);
+const rendered = (row: string) => [...Bun.markdown.html(`| a | b | c | d |\n| --- | --- | --- | --- |\n${row}\n`).matchAll(/<td>([\s\S]*?)<\/td>/g)].map((match) => match[1]!);
 
 async function reviewHead(pr: Checkout) {
   expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
@@ -33,6 +33,15 @@ async function reviewFixed(pr: Checkout) {
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
 }
 
+async function storedByAnOlderEngine(pr: Checkout) {
+  const head = await pr.git("rev-parse", "HEAD");
+  const recordedAt = "2026-10-25T12:00:00.000Z";
+  mkdirSync(join(pr.pullRequest, "sanity"), { recursive: true });
+  writeFileSync(join(pr.pullRequest, "sanity", `${head}.json`), JSON.stringify({ commit: head, verdict: "justified", reason: "The greeting needs every form", production: 25, recordedAt }));
+  mkdirSync(join(pr.pullRequest, "judge", "bloat"), { recursive: true });
+  writeFileSync(join(pr.pullRequest, "judge", "bloat", `${head}.json`), JSON.stringify({ commit: head, first: 10, production: 25, cuttable: 20, hunks: [{ citation: "feature.ts:11-25", reason: "a second greeting" }], model: "bloat-judge-under-test", recordedAt, digest: "0".repeat(64) }));
+}
+
 async function grownPr() {
   const pr = await checkout();
   inMode(pr, "auto");
@@ -43,7 +52,7 @@ async function grownPr() {
   writeFileSync(join(pr.repository, "README.md"), lines(2, "explain"));
   await pr.git("add", "feature.test.ts", "README.md");
   await pr.commit("feature.ts", lines(25, "greet"));
-  expect((await pr.hedge("sanity", "--verdict", "justified", "--reason", "The greeting needs every form")).code).toBe(0);
+  await storedByAnOlderEngine(pr);
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", first)).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   expect((await pr.hedge("review-finish", "--round", "2", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
@@ -58,18 +67,39 @@ const agentAccepts = (pr: Checkout, kind: string) => pr.decide("record", "--mark
 
 const decisionId = (pr: Checkout) => pr.decide("list", "--pr", "example/product#42").then(({ output }) => /\[(d-[0-9a-f]+)\]/.exec(output)![1]!);
 
-test("the receipt and the end-of-run report show one table: the review rounds, production lines at the first review and at HEAD, and each skipped proof with who accepted it", async () => {
+test("the receipt and the end-of-run report show one table: the review rounds, production lines at the first review and at HEAD, and each skipped proof with who accepted it, while a sanity pass and a bloat verdict of an older engine change nothing", async () => {
   const pr = await grownPr();
   const id = await decisionId(pr);
   await pr.hedge("gate");
+  const saved = join(pr.pullRequest, "gate-outcome", `${await pr.git("rev-parse", "HEAD")}.json`);
+  const outcome = JSON.parse(readFileSync(saved, "utf8"));
+  outcome.gate.summary.growth = { ...outcome.gate.summary.growth, sanity: JSON.parse(readFileSync(join(pr.pullRequest, "sanity", readdirSync(join(pr.pullRequest, "sanity"))[0]!), "utf8")), bloat: JSON.parse(readFileSync(join(pr.pullRequest, "judge", "bloat", readdirSync(join(pr.pullRequest, "judge", "bloat"))[0]!), "utf8")) };
+  writeFileSync(saved, JSON.stringify(outcome));
 
   const table = [
-    "| PR | Review rounds | Production lines | Sanity pass | Skipped proofs |",
-    `| example/product#42 | 2 rounds | 10 → 25 (×2.5); tests 0 → 4; docs 0 → 2 | justified at HEAD: The greeting needs every form | ui-walk: The greeting has no page (🤖 agent ${id}) |`,
+    "| PR | Review rounds | Production lines | Skipped proofs |",
+    `| example/product#42 | 2 rounds | 10 → 25 (×2.5); tests 0 → 4; docs 0 → 2 | ui-walk: The greeting has no page (🤖 agent ${id}) |`,
   ];
   expect((await pr.hedge("receipt")).code).toBe(0);
   expect(tableIn(block(pr.githubBody()))).toEqual(table);
   expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)).toEqual(table);
+});
+
+test("a sanity pass and a bloat verdict an older engine stored before the update leave the gate passing, and the receipt reads that gate", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await reviewPanel(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  await storedByAnOlderEngine(pr);
+
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(gate.output).not.toMatch(/sanity|bloat/i);
+  const receipt = await pr.hedge("receipt");
+  expect(receipt.code).toBe(0);
+  expect(receipt.output).toContain("receipt written");
+  expect(tableIn(block(pr.githubBody()))).toEqual(["| PR | Review rounds | Production lines | Skipped proofs |", "| example/product#42 | 1 round | 1 → 1 (×1.0) | none |"]);
 });
 
 test("a final read counts apart from the rounds, and the final lines are the lines at HEAD", async () => {
@@ -95,7 +125,7 @@ test("the table holds a PR once a gate ran at its HEAD", async () => {
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | none |");
 });
 
 test("round 1 counts from where it was reviewed, so a lower PR that merged into the base later does not count", async () => {
@@ -114,7 +144,7 @@ test("round 1 counts from where it was reviewed, so a lower PR that merged into 
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 20 (×2.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 20 (×2.0) | none |");
 });
 
 test("a renamed file counts its changed lines, not its whole content twice", async () => {
@@ -129,7 +159,7 @@ test("a renamed file counts its changed lines, not its whole content twice", asy
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | none |");
 });
 
 test("a second remote of the same repository with a stale base does not count the base's later work as the PR's", async () => {
@@ -144,7 +174,7 @@ test("a second remote of the same repository with a stale base does not count th
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 3 at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 3 at HEAD | none |");
 });
 
 test("a stale base ref counts from the base commit GitHub reports, so the base's later work is not the PR's", async () => {
@@ -159,7 +189,7 @@ test("a stale base ref counts from the base commit GitHub reports, so the base's
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 3 at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 3 at HEAD | none |");
 });
 
 test("a second remote whose base holds commits GitHub's base does not leaves the fork point where GitHub puts it", async () => {
@@ -172,7 +202,7 @@ test("a second remote whose base holds commits GitHub's base does not leaves the
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 3 at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 3 at HEAD | none |");
 });
 
 test("a checkout without the base commit GitHub reports counts unknown, not from a stale base ref", async () => {
@@ -186,7 +216,7 @@ test("a checkout without the base commit GitHub reports counts unknown, not from
   await pr.hedge("require", "--none", "--reason", "Docs only");
   expect((await pr.hedge("gate")).output).toContain("growth: unknown at HEAD, since the base commit 0123456 that GitHub reports is not in this checkout. Run git fetch origin 0123456789abcdef0123456789abcdef01234567, then hedge proof gate again");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | none |");
 });
 
 test("a reason with pipes and a run of spaces inside code renders in one cell, with who accepted it", async () => {
@@ -202,8 +232,8 @@ test("a reason with pipes and a run of spaces inside code renders in one cell, w
 
   const row = tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]!;
   const cells = rendered(row);
-  expect(cells).toHaveLength(5);
-  expect(cells[4]).toStartWith("ui-walk: <code>a|b</code> is not <code>a|b</code>, and <code>printf 'a  b'</code> keeps its spaces (🤖 agent ");
+  expect(cells).toHaveLength(4);
+  expect(cells[3]).toStartWith("ui-walk: <code>a|b</code> is not <code>a|b</code>, and <code>printf 'a  b'</code> keeps its spaces (🤖 agent ");
 });
 
 test("a count where git warns, as when it skips rename detection, reads unknown, not as whole files added and removed", async () => {
@@ -221,7 +251,7 @@ test("a count where git warns, as when it skips rename detection, reads unknown,
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | none |");
 });
 
 test("a reason with a carriage return or an escaped pipe stays in its cell", async () => {
@@ -254,7 +284,7 @@ test("a rename counts its deleted lines on the old path and its added lines on t
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 20 (×2.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 20 (×2.0) | none |");
 });
 
 test("a PR gated before any review shows its lines at HEAD, tests and docs apart", async () => {
@@ -266,7 +296,7 @@ test("a PR gated before any review shows its lines at HEAD, tests and docs apart
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 0 at HEAD; tests 4; docs 2 | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | 0 at HEAD; tests 4; docs 2 | none |");
 });
 
 test("the receipt keeps the escapes its guard adds to a reason, so emphasis and links stay literal", async () => {
@@ -282,9 +312,9 @@ test("the receipt keeps the escapes its guard adds to a reason, so emphasis and 
   expect((await pr.hedge("receipt")).code).toBe(0);
 
   const cells = rendered(tableIn(block(pr.githubBody()))[1]!);
-  expect(cells[4]).toStartWith("ui-walk: Walk it *later* with [the plan](https://plan.example) (🤖 agent ");
-  expect(cells[4]).not.toContain("<a ");
-  expect(cells[4]).not.toContain("<em>");
+  expect(cells[3]).toStartWith("ui-walk: Walk it *later* with [the plan](https://plan.example) (🤖 agent ");
+  expect(cells[3]).not.toContain("<a ");
+  expect(cells[3]).not.toContain("<em>");
 });
 
 test("the receipt guard reads a reason the way the table prints it, so a line break cannot split a figure past it", async () => {
@@ -326,7 +356,7 @@ test("a gate after the PR merged counts from the base commit GitHub reports for 
   await mergeIntoMain(pr);
   await pr.hedge("gate", "--landed");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | none |");
 });
 
 test("a gate after the PR merged into another base reads unknown when that base holds HEAD", async () => {
@@ -339,7 +369,7 @@ test("a gate after the PR merged into another base reads unknown when that base 
   pr.pullRequestState({ base: "parent", baseSha: await pr.git("rev-parse", "HEAD"), merged: true });
   await pr.hedge("gate", "--landed");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | none |");
 });
 
 test("a gate after the PR merged counts the review that finished after the last gate before it", async () => {
@@ -352,7 +382,7 @@ test("a gate after the PR merged counts the review that finished after the last 
   await mergeIntoMain(pr);
   await pr.hedge("gate", "--landed");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | none |");
 });
 
 async function mergeIntoMain(pr: Checkout) {
@@ -405,7 +435,7 @@ test("a saved count with a field that is not a number reads unknown, and the rep
   record.gate.summary.growth.final.production = null;
   writeFileSync(saved, JSON.stringify(record));
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | none |");
 });
 
 test("a saved final figure that is not a number shows no ratio beside the first count", async () => {
@@ -420,7 +450,7 @@ test("a saved final figure that is not a number shows no ratio beside the first 
   record.gate.summary.growth.final.production = null;
   writeFileSync(saved, JSON.stringify(record));
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → unknown | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → unknown | none |");
 });
 
 test("a landed gate without GitHub's base commit names the landed gate to run again", async () => {
@@ -450,7 +480,7 @@ test("a base commit from GitHub that is not a full SHA counts unknown, not from 
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | none |");
 });
 
 test("a gate saved by an engine without the end table shows no row until the gate runs again", async () => {
@@ -470,7 +500,7 @@ test("a gate saved by an engine without the end table shows no row until the gat
   expect((await pr.hedge("receipt")).code).toBe(0);
   expect(block(pr.githubBody())).toContain("**End table:** no gate at HEAD yet. Run hedge proof gate, then hedge proof receipt.");
   await pr.hedge("gate");
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | none |");
 });
 
 test("a base commit from GitHub that is not a string counts unknown, and the gate still saves its verdict", async () => {
@@ -481,7 +511,7 @@ test("a base commit from GitHub that is not a string counts unknown, and the gat
   const gate = await pr.hedge("gate");
 
   expect(gate.output).not.toContain("TypeError");
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | no review | unknown at HEAD | none |");
 });
 
 test("counting lines in a partial clone reads unknown and fetches no missing file", () => {
@@ -519,7 +549,7 @@ test("a round 1 that read an empty range shows zero lines at round 1, not unknow
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 0 → 30 | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 0 → 30 | none |");
 });
 
 test("after GitHub moves the PR to another base, the report shows no saved growth until the gate runs again", async () => {
@@ -551,7 +581,7 @@ test("round 1 counts from its fork point with GitHub's base, so base changes it 
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 10 (×1.0) | none |");
 });
 
 test("round 1 keeps the count of the base GitHub reported when it started, after the PR moves to another base", async () => {
@@ -564,5 +594,5 @@ test("round 1 keeps the count of the base GitHub reported when it started, after
   await pr.hedge("require", "--none", "--reason", "Docs only");
   await pr.hedge("gate");
 
-  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 15 (×1.5) | not run | none |");
+  expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)[1]).toBe("| example/product#42 | 1 round | 10 → 15 (×1.5) | none |");
 });

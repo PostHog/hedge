@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { boxHome, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted } from "./testing.ts";
+import { boxHome, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -190,7 +190,7 @@ describe("hedge devbox add is safe to run again", () => {
     expect(io.output().slice(listed)).toContain(unfinished);
   });
 
-  test("an add run again after its profile push was rejected installs Hedge and signs in again, also on a fresh machine behind the same name", async () => {
+  test("an add run again after its profile push was rejected signs in to GitHub again on a fresh machine behind the same name, and registers nothing when that fails", async () => {
     const { home, io, add } = await withHub();
     const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
     await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
@@ -200,15 +200,34 @@ describe("hedge devbox add is safe to run again", () => {
     rmSync(boxHome(home, "node-2"), { recursive: true, force: true });
 
     const retry = io.output().length;
-    expect(await add(fakeMachine(home))).toBe(0);
+    const signedOut = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await add(signedOut)).toBe(1);
     expect(io.output().slice(retry)).toContain("▶ Install Hedge on node-2");
     expect(io.output().slice(retry)).not.toContain("Welcome back");
-    expect(roleOfNode2(home)).toMatchObject({ role: "devbox", name: "node-2" });
-    expect((await pushedAnswers(home)).devboxes).toContain("node-2");
+    await expectRegisteredNowhere(home, signedOut);
+  });
+
+  test("an add whose machine stops answering for its user manager during the GitHub sign-in registers it nowhere", async () => {
+    const { home, io, add } = await withHub();
+    const target: Target = {};
+    const box = fakeMachine(home, {}, { target });
+    let broken = false;
+    const exec: typeof box.machine.exec = async (command, options) => {
+      const result = await box.machine.exec(command, options);
+      if (!broken && command.join(" ").includes("gh auth")) {
+        broken = true;
+        target.manager = false;
+      }
+      return result;
+    };
+
+    expect(await add({ ...box, machine: { ...box.machine, exec } })).toBe(1);
+    expect(broken).toBe(true);
+    expect(io.output()).toContain("systemd's user manager for nora on node-2");
+    await expectRegisteredNowhere(home, box);
   });
 
   const stops: Array<[string, (home: string) => ReturnType<typeof fakeMachine>]> = [
-    ["the install", (home) => fakeMachine(home, {}, { failRun: true })],
     ["the GitHub sign-in", (home) => fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } })],
     ["T3 Connect, after the registration", (home) => fakeMachine(home, { "box:t3": 99 }, { exits: { "box:t3": 1 } })],
   ];
@@ -225,6 +244,36 @@ describe("hedge devbox add is safe to run again", () => {
     expect(await add(fakeMachine(home))).toBe(0);
     expect(io.output().slice(retry)).toContain("▶ Install Hedge on node-2");
     expect(io.output().slice(retry)).not.toContain("Welcome back");
+  });
+
+  test("hedge setup --devbox run again after its profile push was rejected installs Hedge again on a fresh machine behind the same name, and registers nothing when that fails", async () => {
+    const home = temp.make("home-");
+    const args = ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"];
+    expect((await hedgeSetup(home, args, ["", ""], fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } }))).code).not.toBe(0);
+    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
+    const rejected = await hedgeSetup(home, args, ["", ""]);
+    expect(rejected.code).not.toBe(0);
+    expect(rejected.output).toContain("could not push answers");
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
+    rmSync(boxHome(home, "node-2"), { recursive: true, force: true });
+
+    const again = await hedgeSetup(home, args, ["", ""], fakeMachine(home, {}, { failRun: true }));
+    expect(again.code).not.toBe(0);
+    expect(again.output).toContain("Hedge did not install on the devbox.");
+    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+  });
+
+  test("hedge setup --devbox checks the machine although an older engine saved its registration as done", async () => {
+    const home = temp.make("home-");
+    const args = ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"];
+    expect((await hedgeSetup(home, args, ["", ""], fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } }))).code).not.toBe(0);
+    const saved = machineFile(home);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...saved, setup: { ...saved.setup, done: [...saved.setup.done, "devbox:node-2:register"] } }, null, 2) + "\n");
+
+    const again = await hedgeSetup(home, args, ["", ""], fakeMachine(home, {}, { target: { uid: 0 } }));
+    expect(again.code).not.toBe(0);
+    expect(again.output).toContain("Hedge logs in to node-2 as root");
   });
 
   test("hedge setup --devbox run again after it stopped at the GitHub sign-in checks the machine before it registers it", async () => {

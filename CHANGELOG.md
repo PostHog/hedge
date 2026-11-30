@@ -12,6 +12,45 @@
 - Hedge's advice to run an add or a removal again names `hedge machine`.
 - A pack command named `machine` is reserved by the engine.
 
+### An add redoes every step on the machine
+
+- `hedge devbox add` and `hedge setup --devbox` now redo every step on the
+  target on each run, and register the machine only after its checks pass.
+
+### The sanity pass and the bloat judge are gone
+
+- A review round no longer waits for a sanity pass when the production
+  lines grow past 1.5 times those of the first review, and no bloat judge
+  scores the growth. `hedge proof sanity` is gone.
+- The end table drops its Sanity pass column. Its Production lines column
+  still shows the lines at the first review and at HEAD, with the growth.
+- A sanity pass or a bloat verdict stored by an older engine stays on disk.
+  Nothing reads what it holds, and the gate and the end table show what
+  they would without it.
+
+### See your subscription usage without the proxy panel
+
+- `hedge cli-proxy usage` on the hub prints each enabled subscription in the
+  own-account proxy, and each one the balancer paused, with its weekly and
+  five-hour windows, when they reset, and its priority. It leaves out a
+  subscription you turned off by hand. It changes nothing on the proxy, and
+  it needs no panel.
+
+### The review ceiling alone ends the review loop
+
+- No model weighs a review round anymore. The review arbiter, the judge's
+  retry arbiter, the three extra agent reads and the `--council` flag are
+  gone, and so is the `pull-requests.freeReviews` setting.
+- Below `pull-requests.reviewCeiling` every review runs. At the ceiling, a
+  thread in mode auto or mode full runs each further read on its own reason
+  with `--agent`, and mode supervised prints the round question for the
+  user. In mode auto or full, a PR with no Tier line in its merge-risk
+  callout is told to add one first, and the user is not asked.
+- A proof record from an older engine with an arbiter's read or a judge
+  escalation still loads, prints and passes the gate. `hedge lessons` no
+  longer lists an arbiter's escalation from an old round record; the receipt
+  page still prints a judge escalation.
+
 ### get.sh installs Hedge on a Mac, as a preview
 
 - On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
