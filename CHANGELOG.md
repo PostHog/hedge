@@ -14,8 +14,9 @@
   `hedge antigravity status` asks the running T3 Code whether its
   `antigravity` instance is installed and signed in.
 - An `antigravity` instance you set up yourself, such as one with a binary
-  path, stays as it is. Run
-  `hedge apply --adopt .t3/userdata/settings.json` to let Hedge manage it.
+  path, stays as it is. Remove it in T3 Code's settings, then run
+  `hedge apply`. `hedge apply --adopt .t3/userdata/settings.json` also
+  works, but it hands Hedge every key it manages in that file.
 - Antigravity cannot use the hub's model proxy. It uses the quota of the
   Google account it signs in with.
 - A Mac is left alone: the T3 Code app offers Antigravity there already.
