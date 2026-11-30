@@ -67,7 +67,7 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
     service({ id, run, serve, ...scope }) {
       const label = `service ${id}`;
       if (!run && !serve) throw new Error(`${label} needs run, serve, or both`);
-      if (scope.served) throw new Error(`${label}: served belongs on an item that uses a service, not on a service`);
+      if ("served" in scope) throw new Error(`${label}: served belongs on an item that uses a service, not on a service`);
       const command = runnable(id, label);
       if (serve) {
         if (scope.on !== "hub") throw new Error(`${label}: serve needs on: "hub"`);

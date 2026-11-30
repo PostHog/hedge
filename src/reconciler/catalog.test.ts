@@ -140,6 +140,7 @@ describe("register refuses a service it cannot place", () => {
 
   test("served on a service, and served that names a service with no port", async () => {
     await expect(refused(`const api = hedge.service({ on: "hub", id: "odd-api", serve: { port: 4600, health: "/health", credential: async () => "x" } }); hedge.service({ on: "hub", id: "odd-two", served: api, run: async () => {} });`)).rejects.toThrow("service odd-two: served belongs on an item that uses a service, not on a service");
+    for (const value of ["null", "false"]) await expect(refused(`hedge.service({ on: "hub", id: "odd-two", served: ${value}, run: async () => {} });`)).rejects.toThrow("service odd-two: served belongs on an item that uses a service, not on a service");
     await expect(refused(`const worker = hedge.service({ id: "odd-worker", run: async () => {} }); hedge.config({ provider: "codex", served: worker, key: "mcp_servers.odd", value: {} });`)).rejects.toThrow("served names odd-worker, which serves no port");
   });
 });

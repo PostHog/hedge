@@ -36,7 +36,7 @@ export type Command = { summary: string; on?: "hub"; when?: Workflow; subcommand
 export type Process = { run(ctx: Context): Promise<void> };
 /** A service that every node reaches at http://127.0.0.1:<port>. credential returns the value for one node, by its SSH name. */
 export type Serve = { port: number; health: string; credential(ctx: Context, node: string): Promise<string> };
-export type ServiceDef = Scope & { id: string } & ((Process & { serve?: Serve }) | { serve: Serve; run?: undefined });
+export type ServiceDef = Omit<Scope, "served"> & { id: string; served?: never } & ((Process & { serve?: Serve }) | { serve: Serve; run?: undefined });
 export type ConfigDef = Scope & { provider: "claude" | "codex" | "t3"; key: string; value: unknown };
 /** command: a hedge command a person runs. run: a repair that Hedge runs during apply when the check fails. */
 export type Repair = { ask: string; command?: string; interactive?: true; run?: never } | { run(ctx: Context): Promise<void>; ask?: string; command?: never; interactive?: never };
