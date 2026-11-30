@@ -23,6 +23,21 @@
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
 
+### The setup guide covers what a Coder setup needs
+
+- Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
+  has `coder` and gets a `200` from Coder's health check over HTTPS.
+  Otherwise it stops. It runs `coder config-ssh` from a copy in
+  `~/.local/bin`, so the SSH config does not point at the workspace
+  agent's copy in `/tmp`.
+- The Hub note shows the provider terms before the Provider recovery
+  question, and says how the proxy's Codex sign-in works.
+- A new Integrations note asks about GitHub's plugin and Context7, and says
+  why Codex needs `codex login` for its plugins, also behind the proxy. The
+  `To do:` line says it too.
+- The MCP gateway note says how a repo gets its own MCP account, and the
+  glossary names T3 Connect.
+
 ### The sanity pass and the bloat judge are gone
 
 - A review round no longer waits for a sanity pass when the production
@@ -33,6 +48,14 @@
 - A sanity pass or a bloat verdict stored by an older engine stays on disk.
   Nothing reads what it holds, and the gate and the end table show what
   they would without it.
+
+### See your subscription usage without the proxy panel
+
+- `hedge cli-proxy usage` on the hub prints each enabled subscription in the
+  own-account proxy, and each one the balancer paused, with its weekly and
+  five-hour windows, when they reset, and its priority. It leaves out a
+  subscription you turned off by hand. It changes nothing on the proxy, and
+  it needs no panel.
 
 ### The review ceiling alone ends the review loop
 

@@ -450,7 +450,7 @@ command only once step 7 has named the hub.
 | `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | None |
 | `orchestration` | Type /build and say what you want: small work goes straight to a pull request, big work becomes a map that the thread you wrote in shapes with you and then builds on its own, and side work gets its own thread. | Always | `packs/orchestration/SETUP.md` |
 | `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | None |
-| `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | None |
+| `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
 | `slack` | Your own message, reaction, or mention in Slack starts a T3 thread about it. | Always | `packs/slack/SETUP.md` |
@@ -469,14 +469,38 @@ Every command in this step runs on the hub over SSH. Wait until
    already. Check first:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; coder whoami && coder config-ssh --yes'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; coder whoami && { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -fT "$n" "$c"; }; } && "$c" config-ssh --yes'
    ```
 
-   When it passes, the hub is signed in: go on with item 2. Otherwise make a
-   token here and send it on standard input, so it never shows in the chat:
+   `coder config-ssh` writes the path of the `coder` that runs it into each
+   SSH entry. In a Coder workspace, the `coder` on the `PATH` can be the
+   workspace agent's copy in `/tmp`, which is gone after a restart. So the
+   command copies it to `~/.local/bin/coder` first, also over a link there,
+   and runs that copy.
+
+   When it passes, the hub is signed in: go on with item 2. Otherwise check
+   that the hub has `coder` and reaches Coder over HTTPS, before you make a
+   token. `-q` makes `curl` skip the hub's `curl` settings,
+   `--proto =https` makes it refuse any other protocol, and only a
+   successful `curl` with a `200` answer counts, so a redirect to a
+   sign-in page does not:
 
    ```sh
-   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; { command -v coder >/dev/null || { case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; mkdir -p "$HOME/.local/bin" && curl -fsSL "<coder address>/bin/coder-linux-$a" -o "$HOME/.local/bin/coder" && chmod +x "$HOME/.local/bin/coder"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" coder login --use-token-as-session <coder address> && coder config-ssh --yes'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; s=$(curl -q -sS --proto =https -m 10 -o /dev/null -w "%{http_code}" <coder address>/healthz) && [ "$s" = 200 ] && echo reachable'
+   ```
+
+   When the hub prints `The hub has no coder command.`, stop, and tell the
+   person to install `coder` on the hub from `<coder address>`.
+
+   When it does not print `reachable`, make no token. Stop, and tell the
+   person that the hub does not reach Coder over HTTPS, so this guide
+   cannot sign it in. A new token never goes to Coder over plain HTTP.
+
+   When it prints `reachable`, make a token here and send it on standard
+   input, so it never shows in the chat:
+
+   ```sh
+   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; case "<coder address>" in https://*) ;; *) echo "The Coder address does not start with https://." >&2; exit 1 ;; esac; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -fT "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <coder address> && "$c" config-ssh --yes'
    ```
 
    When `coder tokens create` prints `rbac: forbidden`, the Coder deployment
