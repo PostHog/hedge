@@ -7,7 +7,7 @@ import { tempDirs } from "../../testing/git.ts";
 import { engineAdapters } from "../index.ts";
 import type { HedgeTask } from "../jobs/adapter.ts";
 import { jobsAdapter } from "../jobs/adapter.ts";
-import type { CommandRunner } from "../run.ts";
+import { spawnRunner, type CommandRunner } from "../run.ts";
 import { t3Adapter } from "./adapter.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { t3Tasks } from "./tasks.ts";
@@ -201,6 +201,10 @@ function runner(server: ReturnType<typeof fakeServer>, machine: Machine = {}) {
     systemd.running = { invocation: systemd.starts, settings: settings ? JSON.parse(settings) : undefined, zone: systemd.unit.zone, token: token ? /^CLAUDE_CODE_OAUTH_TOKEN=(.*)$/m.exec(token)?.[1] : undefined };
   };
   const run: CommandRunner = async (whole) => {
+    if (machine.launcher !== undefined && whole[0] === machine.launcher) {
+      const launched = await spawnRunner(whole);
+      if (launched.code !== 0) return launched;
+    }
     const busVars = envOf(whole);
     const byLauncher = machine.launcher !== undefined && whole[0] === machine.launcher;
     const command = byLauncher ? ["t3", ...whole.slice(1)] : withoutBus(whole);
@@ -490,12 +494,17 @@ describe("T3 adapter with a running server", () => {
 
   test("on a Mac with no t3 on PATH, adds a task project with the T3 Code app's own launcher", async () => {
     const home = temp.make("home-");
+    const workspace = join(home, "code");
     const launcher = join(home, ".t3/bin/t3");
+    const launched = join(home, "launched");
+    mkdirSync(workspace);
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    writeFileSync(launcher, "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(launcher, `#!/bin/sh\n[ -d "$3" ] || exit 1\necho "$@" >> '${launched}'\n`, { mode: 0o755 });
     const { server, adapter } = setup({}, { t3: false, launcher, env: { PATH: temp.make("bin-") } });
-    const report = await apply(plan("darwin", [], [loop]), { home, adapters: [adapter] });
-    expect(server.state.projects.map((added) => added.workspaceRoot)).toEqual([project]);
+    const job = { ...loop, task: { ...loop.task!, project: workspace } };
+    const report = await apply(plan("darwin", [], [job]), { home, adapters: [adapter] });
+    expect(readFileSync(launched, "utf8")).toBe(`project add ${workspace}\n`);
+    expect(server.state.projects.map((added) => added.workspaceRoot)).toEqual([workspace]);
     expect(report.findings.filter((found) => found.repair === "human")).toEqual([]);
   });
 
