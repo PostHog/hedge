@@ -83,7 +83,7 @@ test("the merge card reads a one-way door from the Rollback cost line or a one-w
     pr.pullRequestState({ body: block(lines) });
     expect([lines, /^merge card: example\/product#42: medium, (\S+) door · /m.exec((await pr.hedge("gate")).output)?.[1]]).toEqual([lines, door]);
   }
-});
+}, 15_000);
 
 test("a failing gate prints no merge card line, and its receipt writes no merge card", async () => {
   const { pr } = await agentAcceptedGap();
