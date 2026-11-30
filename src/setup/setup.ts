@@ -137,7 +137,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, orgs);
     if (!existing) return false;
     const saved = profileDraft(existing);
-    const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
+    const pending = flags.sources.length ? [] : (progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name));
+    const sources = [...existing.sources, ...pending];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
     return true;
   };
@@ -152,7 +153,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     packs: () => catalog.packs.map((pack) => pack.manifest),
     async foundSaved(repo) {
       if (!passed.length) return;
+      const dropped = catalog.sources.filter((source) => passed.some((flag) => flag.name === source.ref.name)).flatMap((source) => source.packs.map((pack) => pack.manifest.name));
+      const kept = (key: string) => !dropped.some((name) => key.startsWith(`${name}.`));
       progress.draft.sources = progress.draft.sources?.filter((ref) => !passed.some((flag) => flag.name === ref.name));
+      progress.draft.packs = progress.draft.packs?.filter((name) => !dropped.includes(name));
+      if (progress.draft.settings) progress.draft.settings = Object.fromEntries(Object.entries(progress.draft.settings).filter(([key]) => kept(key)));
       progress.done = progress.done.filter((id) => id !== "github");
       await remember();
       throw new Error(`${repo} is your profile, but setup found it only after it fetched --source. It saved nothing there. Run hedge setup again: it uses ${repo} and ignores --source.`);

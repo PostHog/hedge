@@ -362,6 +362,8 @@ describe("the agent setup guide", () => {
   test("follows a team pack's own setup note first, at the path where setup keeps that team's pack", async () => {
     expect(words(hubStep())).toContain("Read the setup note of each team pack on the hub first.");
     expect(codeIn(hubStep()).join("\n")).toContain("ls ~/.local/share/hedge/sources/*/packs/*/SETUP.md");
+    expect(codeIn(hubStep()).join("\n")).toContain("hedge packs'");
+    expect(words(hubStep())).toContain("Read only the notes of packs that `hedge packs` marks with ✓");
     const notePath = codeIn(hubStep()).join("\n").match(/~\/\S+\/packs\/<pack>\/SETUP\.md/)?.[0];
     const home = temp.make("home-");
     const teamRepo = temp.make("team-pack-");

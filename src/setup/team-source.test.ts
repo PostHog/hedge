@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
@@ -248,5 +248,38 @@ describe("hedge setup --source when the profile step finds a profile the lookup 
     const result = await hedgeSetup(home, [...quiet, ...passed], [], fakeMachine(home), teamSource());
     expect([result.code, result.output.split("\n").filter((line) => line.includes("--source"))]).toEqual([0, [ignored]]);
     expect(result.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
+  });
+});
+
+describe("hedge setup --source after a stop, when a profile appears before the rerun", () => {
+  const region = { key: "acme.region", question: "Which region?", type: "choice", default: "us", ask: "setup", choices: [{ value: "us", label: "US" }, { value: "eu", label: "EU" }] };
+
+  test("the rerun that finds another machine's profile puts nothing of the flag's source into it", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, [...passed, "--plan", "claude"], [], fakeMachine(home), teamSource())).code).toBe(130);
+    expect(JSON.stringify(machineFile(home).setup.draft.sources)).toContain("acme-corp");
+    const other = temp.make("home-");
+    expect((await hedgeSetup(other, quiet)).code).toBe(0);
+    cpSync(githubRepo(other, "nora/nora-hedge"), githubRepo(home, "nora/nora-hedge"), { recursive: true });
+    const before = await pushedAnswers(home);
+    const rerun = await hedgeSetup(home, [...passed, "--plan", "claude"], ["", "", ""], fakeMachine(home), teamSource());
+    expect([rerun.code, rerun.output.split("\n").filter((line) => line.includes("--source"))]).toEqual([0, [ignored]]);
+    const after = await pushedAnswers(home);
+    expect(after.sources).toEqual(before.sources);
+    expect(after.packs).toEqual(before.packs);
+  });
+
+  test("the stop on a profile found late drops the dropped pack's settings too, so a plain rerun leaves the profile's settings as they are", async () => {
+    const home = temp.make("home-");
+    const manifest = { name: "acme", profileOrg: "other-org", settings: [region] };
+    expect((await hedgeSetup(home, [...quiet, ...passed], [], fakeMachine(home), teamSource([], manifest))).code).toBe(0);
+    forgetMachine(home);
+    const before = await pushedAnswers(home, "other-org/nora-hedge");
+    const stopped = await hedgeSetup(home, [...quiet, "--set", "acme.region=eu", "--source", "acme=acme-corp/hedge-pack@v2"], [], fakeMachine(home), teamSource([], manifest));
+    expect(stopped.code).toBe(1);
+    const draft = machineFile(home).setup.draft;
+    expect([draft.settings?.["acme.region"], (draft.packs ?? []).includes("acme")]).toEqual([undefined, false]);
+    expect((await hedgeSetup(home, ["--non-interactive", "--devbox", "skip"], [], fakeMachine(home), teamSource([], manifest))).code).toBe(0);
+    expect((await pushedAnswers(home, "other-org/nora-hedge")).settings?.["acme.region"]).toBe(before.settings?.["acme.region"]);
   });
 });
