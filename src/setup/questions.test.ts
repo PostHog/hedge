@@ -194,6 +194,10 @@ describe("the hub's Coder address", () => {
     expect(result.output).toContain("✓ https://coder.example.com (from ~/.config/coderv2/url)");
   });
 
+  test("takes the address with or without a trailing slash, as the Coder CLI writes it", async () => {
+    expect((await askCoderUrl(signedIn("http://coder.internal/\n"))).draft.settings).toEqual({ "hub.coderUrl": "http://coder.internal" });
+  });
+
   test("is not asked in an unattended setup either", async () => {
     const result = await askCoderUrl(signedIn("https://coder.example.com\n"), ["--non-interactive"]);
     expect(result.outcome).toBeUndefined();
@@ -211,7 +215,7 @@ describe("the hub's Coder address", () => {
   test("is still asked without a url file that holds a web address", async () => {
     const unreadable = temp.make("home-");
     mkdirSync(join(unreadable, ".config/coderv2/url"), { recursive: true });
-    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), signedIn("https://coder.example.com/?source=cli\n"), unreadable]) {
+    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), signedIn("https://coder.example.com/?source=cli\n"), signedIn("https://coder.example.com?\n"), signedIn("https://coder.example.com#\n"), signedIn("https://me:pretend@coder.example.com\n"), signedIn("https://coder.example.com/api\n"), unreadable]) {
       const result = await askCoderUrl(home);
       expect(result.asked).toEqual(["Type a value: "]);
       expect(result.draft.settings).toEqual({ "hub.coderUrl": "https://typed.example.com" });
