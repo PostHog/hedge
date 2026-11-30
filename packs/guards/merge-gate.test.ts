@@ -679,7 +679,7 @@ describe("a standing order of the person's", () => {
     expect(await risk(one(9), reads(before, [...before, failed]))).toContain("changed while the merge gate read the ledger");
   });
 
-  test("an order lifts no hold that the fresh ledger read shows on a PR in mode supervised", async () => {
+  test("an order lifts no hold that the fresh ledger read shows on a PR in mode supervised, a gate-exempt one included, and a refusal there never names it as merge word", async () => {
     const tools = { ...gatePass(9, head), repository: "example/tools" } as LedgerEvent;
     const toolsGap = structuredClone(gap);
     if (toolsGap.type === "decide") Object.assign(toolsGap.decision, { id: "d-tools", question: "Accept the live-run gap? example/tools#9: only a run from main proves it", scope: { prs: ["example/tools#9"], kinds: ["live-run"] } });
@@ -695,6 +695,11 @@ describe("a standing order of the person's", () => {
     const unproven = await risk(both, reads([gap, pass, order()]));
     expect(unproven).toContain("has not passed at the head of example/tools#9");
     expect(unproven).not.toContain("standing order d-order");
+    const heldThere = await risk({ targets: [{ repository: "example/product", pr: 7, via: "gh pr merge" }, { repository: "example/tools", pr: 9, via: "gh pr merge" }] }, reads([toolsGap, tools, order()]));
+    expect(heldThere).toContain("has not passed at the head of example/product#7");
+    expect(heldThere).not.toContain("standing order d-order");
+    const exempt: MergeIntent = { targets: [{ repository: "example/product", pr: 9, via: "gh pr merge" }], exempt: [{ repository: "example/tools", pr: 9, via: "gh pr merge" }] };
+    expect(await risk(exempt, reads([gap, pass, order()], [gap, pass, order(), toolsGap]))).toContain("changed while the merge gate read the ledger");
   });
 
   test("a ledger entry counts as an order only with the person's choice on the exact standing-order question", async () => {
