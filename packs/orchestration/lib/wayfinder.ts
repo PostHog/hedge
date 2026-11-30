@@ -14,6 +14,7 @@ export type Tracker = () => string;
 export type MapIo = { print(line: string): void; tracker: Tracker; fetchIssue?: FetchIssue; fetchDiscussion?: FetchDiscussion };
 
 export const parked = "wayfinder:awaiting-human";
+const laneRecordMarker = "<!-- orchestration-wayfinder-dispatch -->";
 export const trackerSetting = "orchestration.tracker";
 const fenceOpener = /^(\s*)(`{3,}(?=[^`]*$)|~{3,})/;
 const fenceCloser = /^(\s*)(`{3,}|~{3,})\s*$/;
@@ -32,6 +33,10 @@ function trackerRepository(tracker: string): { owner: string; repo: string } {
   const match = tracker.match(/^([^/\s]+)\/([^/\s]+)$/);
   if (!match) throw new Error(`${trackerSetting} is ${tracker}, not an owner/repo.`);
   return { owner: match[1]!, repo: match[2]! };
+}
+
+export function isLaneRecord(comment: Comment): boolean {
+  return comment.body.startsWith(laneRecordMarker);
 }
 
 export function proseLines(text: string): string[] {

@@ -128,7 +128,98 @@ test("hedge lessons says when nothing went wrong and when the map has no stack P
     "PR signals from the proof ledger on this-box and no rollout log (orchestration.rolloutLog is empty, so holds and rollbacks are unknown):",
     "- none: no stack PR took more than two review rounds or had an escalation, a miss, a hold, or a rollback.",
   ].join("\n"));
-  expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs on the map's Stacks board.");
+  expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs in the lane records of the map's tickets or on its Stacks board.");
+});
+
+const marker = "<!-- orchestration-wayfinder-dispatch -->";
+const ticketComment = (number: number, body: string, author = "ada") => ({ author, body, url: `https://github.com/${repository}/issues/${number}#c${number}`, createdAt: "2026-11-02T00:00:00Z" });
+
+test("hedge lessons reads a map's stack PRs from the PR: lines of every lane record on its tickets, and from its Stacks board", async () => {
+  const home = await temporaryHome();
+  const log = await writeLedger(home);
+  const lines: string[] = [];
+  const warnings: string[] = [];
+
+  await runLessons(["acme/maps#1"], {
+    ...io(home, lines, log, warnings),
+    ...fixtureFetchers({
+      issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [
+        issueNode(repository, 2, { labels: ["wayfinder:implement"], state: "CLOSED" }),
+        issueNode(repository, 3, { labels: ["wayfinder:research"] }),
+        issueNode(repository, 4, { labels: ["wayfinder:implement"] }),
+        issueNode(repository, 5, { labels: ["wayfinder:implement"], state: "CLOSED" }),
+        issueNode(repository, 6, { labels: ["wayfinder:implement"], state: "CLOSED" }),
+        issueNode(repository, 7, { labels: ["wayfinder:research"], state: "CLOSED" }),
+      ] })],
+      discussions: {
+        "acme/maps#1": { body: "## Stacks\n- acme/app#10", comments: [] },
+        "acme/maps#2": { body: "PR: https://github.com/acme/app/pull/98", comments: [
+          ticketComment(2, `${marker}\n\nRuntime: T3 Code\nThread: the map's main thread builds this ticket itself\nTitle: implement #2: Install the new build\n\nEngine part: [acme/app#97](https://github.com/acme/app/pull/97), draft, head \`d153438a\`.`),
+          ticketComment(2, `${marker}\r\n\r\nTitle: implement #2: Install the new build\r\nPR: https://github.com/acme/app/pull/10\r\nPR: https://github.com/acme/app/pull/11\r\n`),
+          ticketComment(2, "Merged.\nPR: https://github.com/acme/app/pull/96"),
+        ] },
+        "acme/maps#3": { body: "", comments: [
+          ticketComment(3, `${marker}\n\nRuntime: T3 Code\nChild thread: thread:delegated-task:abc\nTitle: research #3: Read the old flow\nPR: https://github.com/acme/app/pull/12`, "bob"),
+          ticketComment(3, `${marker}\nTitle: research #3: Read the old flow\nPR: https://github.com/acme/app/pull/10\nPR: https://github.com/Acme/App/pull/10\nPR: https://github.com/ACME/app/pull/11`),
+          ticketComment(3, `A lane record looks like this:\n\n\`\`\`\n${marker}\nTitle: implement #3: Ship\nPR: https://github.com/acme/app/pull/86\n\`\`\``),
+          ticketComment(3, `Each record starts with \`${marker}\`.\nPR: https://github.com/acme/app/pull/85`),
+          ticketComment(3, `Dispatched again.\n${marker}\nPR: https://github.com/acme/app/pull/83`),
+          ticketComment(3, `An example:\n\n    ${marker}\n    Title: implement #3: Ship\n\nPR: https://github.com/acme/app/pull/82`),
+        ] },
+        "acme/maps#4": { body: "", comments: [ticketComment(4, [
+          marker,
+          "PR: https://github.com/acme/app/pull/95, head abcdef1, draft",
+          "PR: acme/app#94",
+          "PR:  https://github.com/acme/app/pull/93",
+          "PR: https://github.com/../app/pull/92",
+          "PR: https://github.com/acme/./pull/91",
+          "PR: https://github.com/acme/app/pull/90/files",
+          "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
+          "pr: https://github.com/acme/app/pull/88",
+          "Draft PR: https://github.com/acme/app/pull/87",
+          "PR: https://github.com/acme/app/pull/12345678901",
+          "PR: https://github.com/bad.owner/app/pull/81",
+          "    PR: https://github.com/acme/app/pull/84",
+        ].join("\n"))] },
+        "acme/maps#5": { body: "", comments: [ticketComment(5, `${marker}\nChild thread: thread:delegated-task:def\nTitle: implement #5: Ship the queue`)] },
+      },
+    }),
+  });
+
+  const record = `https://github.com/${repository}/issues/4#c4`;
+  expect(lines.join("\n").split("\n").slice(2)).toEqual([
+    ...signals("this-box", log),
+    `- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a usable PR: line.`,
+  ]);
+  const skipped = [
+    "PR: https://github.com/acme/app/pull/95, head abcdef1, draft", "PR: acme/app#94", "PR:  https://github.com/acme/app/pull/93", "PR: https://github.com/../app/pull/92",
+    "PR: https://github.com/acme/./pull/91", "PR: https://github.com/acme/app/pull/90/files", "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
+    "PR: https://github.com/acme/app/pull/12345678901", "PR: https://github.com/bad.owner/app/pull/81",
+  ];
+  expect(warnings).toEqual(skipped.map((line) => `Skipped "${line}" in the lane record ${record}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`));
+});
+
+test("hedge lessons lists no closed implement ticket on a map whose tickets have no lane record", async () => {
+  const home = await temporaryHome();
+  const lines: string[] = [];
+  const warnings: string[] = [];
+
+  await runLessons(["acme/maps#1"], {
+    ...io(home, lines, "", warnings),
+    ...fixtureFetchers({
+      issues: [issueNode(repository, 1, { labels: ["wayfinder:map"], children: [issueNode(repository, 2, { labels: ["wayfinder:implement"], state: "CLOSED" })] })],
+      discussions: {
+        "acme/maps#1": { body: "## Stacks\n- acme/app#10", comments: [] },
+        "acme/maps#2": { body: "", comments: [ticketComment(2, "Merged https://github.com/acme/app/pull/11 at `abcdef1`.\nPR: https://github.com/acme/app/pull/12")] },
+      },
+    }),
+  });
+
+  expect(lines.join("\n").split("\n").slice(2)).toEqual([
+    "PR signals from the proof ledger on this-box and no rollout log (orchestration.rolloutLog is empty, so holds and rollbacks are unknown):",
+    "- No proof ledger on this machine has acme/app#10.",
+  ]);
+  expect(warnings).toEqual([]);
 });
 
 test("hedge lessons runs as a pack command with the tracker and rollout log from the settings", async () => {

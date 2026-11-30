@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { missesPath, missSources, type Miss } from "../../pull-requests/lib/proof-misses.ts";
 import { ledgerRoot } from "../../pull-requests/lib/proof.ts";
 import {
-  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, issueLink, mapRef, proseLines, splitRepository, tableCell,
-  type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef,
+  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, isLaneRecord, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
+  type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef, type Ticket,
 } from "./wayfinder.ts";
 
 export type LessonsIo = MapIo & { home: string; host: string; rolloutLog(): string; warn(line: string): void };
@@ -16,6 +16,7 @@ export const rolloutLogSetting = "orchestration.rolloutLog";
 const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--rollouts <file>]";
 const failureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
+const pullRequestLine = /^PR: https:\/\/github\.com\/((?!\.\.?\/)[\w.-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})$/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -32,15 +33,24 @@ const missShape: Shape<Miss> = {
   file: optional(text), line: optional(integer), url: optional(text), base: text, head: text, scope: text, round: text, reviewer: optional(text), title: text, body: text, introducedByFix: optional((value) => value === true),
 };
 
-export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>): Promise<string> {
+export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>, warn: Warn): Promise<string> {
   const map = await fetchDiscussion(ref.owner, ref.repo, ref.number);
   const failures = [...failuresIn(map.body, `[map #${ref.number}](${issueLink(ref)})`), ...failuresInComments(map.comments, "map")];
+  const keys = new Set(boardKeys(map.body));
+  const unrecorded: Ticket[] = [];
+  let laneRecords = 0;
   for (const ticket of await descendants(await fetchIssue(ref.owner, ref.repo, ref.number), fetchIssue)) {
     const [owner, repo] = splitRepository(ticket.repository);
-    failures.push(...failuresInComments((await fetchDiscussion(owner, repo, ticket.number)).comments, `#${ticket.number}`));
+    const { comments } = await fetchDiscussion(owner, repo, ticket.number);
+    failures.push(...failuresInComments(comments, `#${ticket.number}`));
+    const records = comments.filter(isLaneRecord);
+    laneRecords += records.length;
+    const ticketKeys = records.flatMap((record) => recordedPullRequests(record, warn));
+    ticketKeys.forEach((value) => keys.add(value));
+    if (!ticketKeys.length && ticket.state === "CLOSED" && ticketType(ticket) === "implement") unrecorded.push(ticket);
   }
-  const pullRequests = stackPullRequests(map.body);
-  return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests))].join("\n");
+  const pullRequests = [...keys].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
+  return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests)), ...laneRecords ? unrecordedLine(unrecorded) : []].join("\n");
 }
 
 function failuresInComments(comments: Comment[], label: string): Failure[] {
@@ -59,14 +69,31 @@ function failureTable(failures: Failure[]): string[] {
   return ["| Tried | What happened | Where |", "| --- | --- | --- |", ...failures.map(({ tried, happened, where }) => `| ${tableCell(tried)} | ${tableCell(happened)} | ${where} |`)];
 }
 
-function stackPullRequests(mapBody: string): PullRequest[] {
+function boardKeys(mapBody: string): string[] {
   const board = mapBody.split(/^## Stacks\s*$/m)[1]?.split(/^## /m)[0] ?? "";
-  const keys = new Set([...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`));
-  return [...keys].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
+  return [...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`);
+}
+
+function recordedPullRequests(record: Comment, warn: Warn): string[] {
+  return record.body.split(/\r?\n/).flatMap((line) => {
+    const match = line.match(pullRequestLine);
+    if (match) return [`${match[1]}/${match[2]}#${match[3]}`];
+    if (line.startsWith("PR:")) warn(`Skipped "${line}" in the lane record ${record.url}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
+    return [];
+  });
+}
+
+function unrecordedLine(tickets: Ticket[]): string[] {
+  if (!tickets.length) return [];
+  const links = tickets.map((ticket) => {
+    const [owner, repo] = splitRepository(ticket.repository);
+    return `[#${ticket.number}](${issueLink({ owner, repo, number: ticket.number })})`;
+  });
+  return [`- No lane record of the closed implement tickets ${links.join(", ")} has a usable PR: line.`];
 }
 
 function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
-  if (!pullRequests.length) return ["No stack PRs on the map's Stacks board."];
+  if (!pullRequests.length) return ["No stack PRs in the lane records of the map's tickets or on its Stacks board."];
   const unreviewed = pullRequests.filter((pr) => !signals.review(pr).rounds);
   const lines = pullRequests.flatMap((pr) => {
     const { rounds, escalations, misses } = signals.review(pr);
@@ -163,6 +190,6 @@ export async function runLessons(args: string[], io: LessonsIo): Promise<number>
       sources: [`the proof ledger on ${io.host}`, rolloutSource(rolloutLog)],
     };
   };
-  io.print(await readLessons(ref, io.fetchIssue ?? fetchIssueFromGitHub, io.fetchDiscussion ?? fetchDiscussionFromGitHub, signals));
+  io.print(await readLessons(ref, io.fetchIssue ?? fetchIssueFromGitHub, io.fetchDiscussion ?? fetchDiscussionFromGitHub, signals, io.warn));
   return 0;
 }
