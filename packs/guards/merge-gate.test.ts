@@ -679,27 +679,40 @@ describe("a standing order of the person's", () => {
     expect(await risk(one(9), reads(before, [...before, failed]))).toContain("changed while the merge gate read the ledger");
   });
 
-  test("an order lifts no hold that the fresh ledger read shows on a PR in mode supervised, a gate-exempt one included, and a refusal there never names it as merge word", async () => {
-    const tools = { ...gatePass(9, head), repository: "example/tools" } as LedgerEvent;
-    const toolsGap = structuredClone(gap);
-    if (toolsGap.type === "decide") Object.assign(toolsGap.decision, { id: "d-tools", question: "Accept the live-run gap? example/tools#9: only a run from main proves it", scope: { prs: ["example/tools#9"], kinds: ["live-run"] } });
-    const reads = (...ledgers: LedgerEvent[][]): GateIO => {
-      let read = 0;
-      return { ...gate(), ledger: async () => ledgers[Math.min(read++, ledgers.length - 1)]!, mode: async (repository) => repository === "example/tools" ? "supervised" : "auto", thread: conductor, now: () => Date.parse("2026-11-28T01:00:00Z") };
+  test("an order lifts no hold that the fresh ledger read shows in mode supervised, a gate-exempt repository included, and a gap elsewhere changes nothing", async () => {
+    const gapIn = (repository: string, id: string): LedgerEvent => {
+      const one = structuredClone(gap);
+      if (one.type === "decide") Object.assign(one.decision, { id, question: `Accept the live-run gap? ${repository}#9: only a run from main proves it`, scope: { prs: [`${repository}#9`], kinds: ["live-run"] } });
+      return one;
     };
-    const both: MergeIntent = { targets: [{ repository: "example/product", pr: 9, via: "gh pr merge" }, { repository: "example/tools", pr: 9, via: "gh pr merge" }] };
-    const before = [gap, pass, tools, order()];
-    expect(await risk(both, reads(before, before))).toBeUndefined();
-    expect(await risk(both, reads(before, [...before, toolsGap]))).toContain("changed while the merge gate read the ledger");
-    expect(await risk(both, reads([...before, toolsGap]))).toContain("A standing order lifts no hold in mode supervised");
-    const unproven = await risk(both, reads([gap, pass, order()]));
+    const card: LedgerEvent = { type: "decide", decision: { id: "w-tools", at: "2026-11-27T09:00:00Z", class: "merge", mark: "👤", question: `Merge example/tools#9 at ${head}? An agent accepted d-tools for live-run.`, answer: '2026-11-27 "Merge"', scope: { prs: ["example/tools#9"], condition: `${head}: merge card` }, where: { thread: conductor, message: "m-w", machine: "hub" } } };
+    const merge = async (first: LedgerEvent[], between: LedgerEvent[], extra: Record<string, string> = {}) => {
+      const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "auto", "pull-requests.repoModes": "example/tools=supervised", ...extra });
+      const ledger = join(home, ".local/state/hedge/decisions.jsonl");
+      writeFileSync(ledger, first.map((event) => `${JSON.stringify(event)}\n`).join(""));
+      let reads = 0;
+      const midCall = { pull: async (_repository: string, pr: number) => { if (++reads === 2) appendFileSync(ledger, between.map((event) => `${JSON.stringify(event)}\n`).join("")); return pulls[pr]; }, pullFor: async () => undefined };
+      const command = "gh pr merge 9 --repo example/product && gh pr merge 6 --repo example/product && gh pr merge 9 --repo example/tools";
+      return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: midCall, intent: io, reader: conductorReader }))?.hookSpecificOutput.permissionDecisionReason;
+    };
+    const tools = { ...gatePass(9, head), repository: "example/tools" } as LedgerEvent;
+    const before = [gap, pass, gatePass(6, lower), tools, order()];
+    expect(await merge(before, [])).toBeUndefined();
+    expect(await merge(before, [gapIn("example/elsewhere", "d-elsewhere")])).toBeUndefined();
+    expect(await merge(before, [gapIn("example/tools", "d-tools")])).toContain("changed while the merge gate read the ledger");
+    expect(await merge([...before, gapIn("example/tools", "d-tools")], [])).toContain("A standing order lifts no hold in mode supervised");
+    const carded = [...before, gapIn("example/tools", "d-tools"), card];
+    expect(await merge(carded, [])).toBeUndefined();
+    expect(await merge(carded, [{ type: "void", id: "w-tools", reason: "asked again", at: "2026-11-27T10:00:00Z" }])).toContain("changed while the merge gate read the ledger");
+    const exempt = { "guards.merge-gate-exempt": "example/tools" };
+    expect(await merge([gap, pass, gatePass(6, lower), order()], [], exempt)).toBeUndefined();
+    expect(await merge([gap, pass, gatePass(6, lower), order()], [gapIn("example/tools", "d-tools")], exempt)).toContain("changed while the merge gate read the ledger");
+    const unproven = await merge([gap, pass, gatePass(6, lower), order()], []);
     expect(unproven).toContain("has not passed at the head of example/tools#9");
     expect(unproven).not.toContain("standing order d-order");
-    const heldThere = await risk({ targets: [{ repository: "example/product", pr: 7, via: "gh pr merge" }, { repository: "example/tools", pr: 9, via: "gh pr merge" }] }, reads([toolsGap, tools, order()]));
-    expect(heldThere).toContain("has not passed at the head of example/product#7");
+    const heldThere = await merge([gap, pass, tools, gapIn("example/tools", "d-tools"), order()], []);
+    expect(heldThere).toContain("has not passed at the head of example/product#6");
     expect(heldThere).not.toContain("standing order d-order");
-    const exempt: MergeIntent = { targets: [{ repository: "example/product", pr: 9, via: "gh pr merge" }], exempt: [{ repository: "example/tools", pr: 9, via: "gh pr merge" }] };
-    expect(await risk(exempt, reads([gap, pass, order()], [gap, pass, order(), toolsGap]))).toContain("changed while the merge gate read the ledger");
   });
 
   test("a ledger entry counts as an order only with the person's choice on the exact standing-order question", async () => {
