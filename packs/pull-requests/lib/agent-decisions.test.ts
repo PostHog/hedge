@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { askClasses, type AskClass } from "./decision-ledger.ts";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { askClasses, ledgerPath, type AskClass, type ModeGrant } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, finishRound, graded, inMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
 import type { Mode } from "./mode.ts";
 
@@ -17,10 +19,16 @@ async function startedIn(mode: Mode, body?: string) {
   return pr;
 }
 
-const decideAlone = (pr: Checkout, decisionClass: AskClass) => pr.decide(
+const decideAlone = (pr: Checkout, decisionClass: AskClass, ...more: string[]) => pr.decide(
   "record", "--mark", "🤖", "--class", decisionClass, ...decisionClass === "proof-gap" ? ["--kind", "prod-shape"] : [], "--pr", "example/product#42",
-  "--question", `Decide the ${decisionClass} ask of example/product#42?`, "--answer", "Go ahead", "--rejected", "Ask the user", "--reason", "The change is small",
+  "--question", `Decide the ${decisionClass} ask of example/product#42?`, "--answer", "Go ahead", "--rejected", "Ask the user", "--reason", "The change is small", ...more,
 );
+
+const grantIn = (pr: Checkout, mode: Mode, thread = "thread-1") => {
+  const grant: ModeGrant = { type: "mode", mode, for: thread, words: `2026-10-25 "mode ${mode}"`, thread, message: `m-${mode}-${thread}`, machine: "box", at: "2026-10-25T08:00:00.000Z" };
+  mkdirSync(dirname(ledgerPath(pr.home)), { recursive: true });
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(grant)}\n`);
+};
 
 test.each(askClasses)("mode supervised refuses the agent's own %s decision on a graded PR, and records nothing", async (decisionClass) => {
   const pr = await startedIn("supervised", graded("non-critical"));
@@ -60,5 +68,30 @@ test.each<[Mode, string]>([["supervised", supervisedRefusal], ["auto", ungradedR
   const pr = await startedIn(mode);
 
   await expect(decideAlone(pr, "status")).rejects.toThrow(refusal);
+  expect(ledgerDecisions(pr)).toEqual([]);
+});
+
+test("the thread's own supervised grant refuses the agent's own decision and review round over a full default, and records nothing", async () => {
+  const pr = await startedIn("full", graded("non-critical", "medium"));
+  grantIn(pr, "supervised");
+  const head = (await pr.git("rev-parse", "HEAD")).trim();
+  for (const round of ["1", "2"]) {
+    await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
+    await finishRound(pr, round);
+  }
+  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 2 undoes the rename round 1 asked for.'";
+
+  await expect(decideAlone(pr, "design")).rejects.toThrow(supervisedRefusal);
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head, "--agent", "Round 1 asked for the rename as a nit")).rejects.toThrow(supervisedRoundRefusal);
+  expect(ledgerDecisions(pr)).toEqual([]);
+});
+
+test("an agent decision for another thread than the one it runs in, or from no T3 thread, is refused and records nothing", async () => {
+  const pr = await startedIn("full", graded("non-critical"));
+  grantIn(pr, "supervised", "thread-2");
+
+  await expect(decideAlone(pr, "design", "--thread", "thread-2")).rejects.toThrow("--thread thread-2 is not this thread, thread-1: an agent decides only in the thread it runs in, by that thread's mode. Drop --thread");
+  delete pr.env.T3CODE_THREAD_ID;
+  await expect(decideAlone(pr, "design", "--thread", "thread-1")).rejects.toThrow("An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset");
   expect(ledgerDecisions(pr)).toEqual([]);
 });

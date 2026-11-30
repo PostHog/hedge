@@ -860,7 +860,12 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   await pr.decide("reverse", reversed, "--words", `2026-10-25 "Use the shared parser"`, "--thread", "thread-1");
   await expect(pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "why", "--link", "t3-thread://elsewhere")).rejects.toThrow("--link belongs to a scope decision");
   const side = idIn((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Fix the flaky clock test on the side?", "--answer", "Yes, in its own thread", "--rejected", "Leave it", "--reason", "It fails one run in ten", "--link", "t3-thread://side-fix")).output);
-  await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane", "--thread", "other-thread");
+  pr.env.T3CODE_THREAD_ID = "other-thread";
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => [{ id: "other-thread", title: "other-thread", projectId: "product", status: "idle" }];
+  await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane");
+  pr.env.T3CODE_THREAD_ID = "thread-1";
+  pr.t3.threads = lane;
   pr.chooseGap("judge", "The judge times out", "Yes", 41);
   const recommended = idIn((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "judge", "--pr", "example/product#41")).output);
   pr.chooseGap("prod-shape", "A side PR without a sandbox", "Accept the gap", 45);

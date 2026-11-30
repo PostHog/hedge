@@ -528,7 +528,8 @@ test("a gate killed while it held the judge lock leaves the lock to the next gat
   writeFileSync(answer, verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: [] } }));
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if (set -C; : > "${held}") 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; cat "${answer}"`;
 
-  const killed = Bun.spawn([process.execPath, join(import.meta.dir, "..", "commands", "proof.ts"), "gate"], { cwd: pr.repository, env: { ...pr.env, HOME: pr.home }, stdout: "pipe", stderr: "pipe" });
+  const { T3CODE_THREAD_ID: _thread, ...outsideT3 } = pr.env;
+  const killed = Bun.spawn([process.execPath, join(import.meta.dir, "..", "commands", "proof.ts"), "gate"], { cwd: pr.repository, env: { ...outsideT3, HOME: pr.home }, stdout: "pipe", stderr: "pipe" });
   const output = new Response(killed.stdout).text();
   await judgeStarted(started, killed.exited.then(async () => ({ output: await output })));
   killed.kill("SIGKILL");

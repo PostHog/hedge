@@ -271,20 +271,20 @@ type Permitted = { arbiter?: ArbiterVerdict; pastBudget?: true };
 
 async function permitReview(home: string, identity: ProofIdentity, due: boolean, budget: Budget, decision: DecisionMark | undefined, { arbiter, autonomy, council, councilDecides }: Permit): Promise<Permitted> {
   if (decision?.mark === "👤") return budget.stop ? { pastBudget: true } : {};
-  const decides = autonomy?.() ?? "ask";
+  const decides = async () => await autonomy?.() ?? "ask";
   if (budget.stop) {
     const left = agentExtraReads - budget.pastBudget;
-    if (decides !== "end") throw new Error(budget.stop.text);
+    if (await decides() !== "end") throw new Error(budget.stop.text);
     if (!decision) throw new Error(pastBudget(budget.stop, left));
     if (left > 0) return { pastBudget: true };
     const verdict = await arbiter(await arbiterPrompt(home, identity));
-    const escalatesToCouncil = verdict.verdict === "escalate" && councilDecides?.();
+    const escalatesToCouncil = verdict.verdict === "escalate" && await councilDecides?.();
     if (verdict.verdict === "continue" || (escalatesToCouncil && council)) return { arbiter: verdict, pastBudget: true };
     throw new Error(escalatesToCouncil ? askCouncil(identity, budget.stop, verdict) : arbiterRefused(budget.stop, verdict));
   }
   if (!due) return {};
   const verdict = await arbiter(await arbiterPrompt(home, identity));
-  if (verdict.verdict !== "continue" && !decision) throw new Error(askUser(identity, verdict.verdict === "escalate" ? `The arbiter escalates: ${verdict.reason}.` : `The arbiter gave no verdict: ${verdict.reason}.`, decides));
+  if (verdict.verdict !== "continue" && !decision) throw new Error(askUser(identity, verdict.verdict === "escalate" ? `The arbiter escalates: ${verdict.reason}.` : `The arbiter gave no verdict: ${verdict.reason}.`, await decides()));
   return { arbiter: verdict };
 }
 
@@ -301,9 +301,9 @@ export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Autonomy; council?: string; councilDecides?: () => boolean; opening?: () => Promise<boolean>; sanity?: () => Promise<void>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; arbiter: Arbiter; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
+export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<Autonomy>; council?: string; councilDecides?: () => Promise<boolean>; opening?: () => Promise<boolean>; sanity?: () => Promise<void>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; arbiter: Arbiter; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
 export type Reserved = { round: number | "final"; id: string; directory: string };
-type Permit = { arbiter: Arbiter; limits: ReviewLimits; autonomy?: () => Autonomy; council?: string; councilDecides?: () => boolean };
+type Permit = { arbiter: Arbiter; limits: ReviewLimits; autonomy?: () => Promise<Autonomy>; council?: string; councilDecides?: () => Promise<boolean> };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
@@ -340,12 +340,15 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const offPanel = !fromLatest && finished.find((review) => review.panel && !onHistory?.(review.commit));
     if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
-    const decidesAtEnd = permit.autonomy?.() === "end";
-    const agentMayRead = spent < ceiling || decidesAtEnd;
-    const arbiterDecides = spent >= ceiling && decidesAtEnd && pastBudget >= agentExtraReads ? `, which runs only when the review arbiter finds the loop converging${permit.councilDecides?.() ? " or the council decides it" : ""}` : "";
-    const retry = unfinished ? "" : decidesAtEnd ? ` To read it anyway, pass --agent '<your reason>'${arbiterDecides}` : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
+    const retry = async () => {
+      if (unfinished) return "";
+      const decidesAtEnd = await permit.autonomy?.() === "end";
+      const agentMayRead = spent < ceiling || decidesAtEnd;
+      const arbiterDecides = spent >= ceiling && decidesAtEnd && pastBudget >= agentExtraReads ? `, which runs only when the review arbiter finds the loop converging${await permit.councilDecides?.() ? " or the council decides it" : ""}` : "";
+      return decidesAtEnd ? ` To read it anyway, pass --agent '<your reason>'${arbiterDecides}` : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
+    };
     if (emptyRange?.()) throw new Error(nothingToRead(from ?? base, carried));
-    if (!decision && carried) throw new Error(`HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}${retry}`);
+    if (!decision && carried) throw new Error(`HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}${await retry()}`);
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
     const stop = spent < ceiling ? undefined : carried ? budgetSpent(permit.limits) : onlyQuietSince(identity, counted, cleanBaseMerge, quietCommit) ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
     return permitReview(home, identity, spent >= free, { stop, pastBudget }, decision, permit);

@@ -6,6 +6,7 @@ import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
+import type { ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import type { Ssh, SshResult } from "./decision-ledger.ts";
 
@@ -219,6 +220,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     return words;
   };
   const reader: { words?: ThreadWords } = { words: threadWords };
+  const t3: { threads: ReadThreads } = { threads: async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }] };
   const hub: { ssh?: Ssh } = {};
   const pendingCards = new Set<string>();
   const panel: { lostWorkers: boolean; onPause?: (ms?: number) => Promise<void>; beforeWorker?: () => Promise<void> } = { lostWorkers: false };
@@ -226,7 +228,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const hedgeAt = async (cwd: string, pid: number, args: string[]) => {
     const lines: string[] = [];
     const context: ProofContext = {
-      home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh,
+      home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, threads: () => t3.threads(),
       startTime: async (holder) => startTimes.get(holder) ?? "Sun Oct 25 11:00:00 2026",
       detach: async (worker) => {
         if (panel.lostWorkers) return exitedPid();
@@ -247,13 +249,13 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const hedgeAs = (pid: number, ...args: string[]) => hedgeAt(repository, pid, args);
   const decideIn = async (cwd: string, ...args: string[]) => {
     const lines: string[] = [];
-    const code = await decisionCommand(args, { home, cwd, env, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread) });
+    const code = await decisionCommand(args, { home, cwd, env, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, pendingCard: async (thread) => pendingCards.has(thread), threads: () => t3.threads() });
     return { code, output: lines.join("\n") };
   };
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, panel, hub, pendingCards, decide, decideIn, startTimes };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;

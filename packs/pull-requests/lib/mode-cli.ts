@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
-import { sameThread, thisMachine, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, unreadLedger, grantedBy, grantFor, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, t3Threads, threadMode, withThreadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { sameThread, thisMachine, type ModeGrant } from "./decision-ledger.ts";
+import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -16,9 +16,9 @@ the agent decides everything, merges, and reports once at the end.
 
 show prints the thread's mode and where it comes from: the thread's own grant, a grant it inherits from the thread
 that started it, the default of --repo in pull-requests.repoModes, or the profile default in pull-requests.mode.
---thread defaults to this thread, and --repo to the GitHub repository of this checkout's origin. When the thread's
-lineage cannot be read in full, only the thread's own grant counts; without one, the thread runs supervised. While
-the decision ledger cannot be read, the thread runs supervised.
+--thread defaults to this thread, and --repo to the GitHub repository of this checkout's origin. A thread without a
+grant of its own needs its lineage from T3. While the decision ledger or that lineage cannot be read, the thread has
+no mode: show stops and names the source.
 
 set records the user's answer. Only the user switches a mode, and only on your question tool: ask
 "Which mode should thread <id> run in?" with the options "mode supervised", "mode auto", and "mode full", where <id>
@@ -55,8 +55,9 @@ function checkoutRepository(context: ModeContext) {
 async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
-  const events = await ledgerOf(context).read().catch(() => undefined);
-  const resolved = events ? threadMode(context.env, { events, lineage: await chainOf(thread, threadsOf(context)) }).of(parsed.options.get("--repo") ?? checkoutRepository(context)) : unreadLedger;
+  const events = await readModeLedger(() => ledgerOf(context).read());
+  const own = await grantOf(events, thread, threadsOf(context));
+  const resolved = threadMode(context.env, own).of(parsed.options.get("--repo") ?? checkoutRepository(context));
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nlabel: ${modeLabel(resolved.mode)}`);
   return 0;
 }
@@ -76,19 +77,19 @@ async function set(parsed: Parsed, context: ModeContext) {
   const granted = grantedBy(heard.text);
   if (granted !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
   const chain = await chainOf(target, threadsOf(context));
-  if (!sameThread(target, thread) && !chain.threads.some((link) => sameThread(link, thread))) {
+  if (!sameThread(target, thread) && !chain.some((link) => sameThread(link, thread))) {
     throw new Error(`Thread ${target} was not started by thread ${thread}, so the user's answer there does not reach it. Ask in thread ${target}`);
   }
   const ledger = ledgerOf(context);
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await ledger.read();
   const same = events.find((event): event is ModeGrant => event.type === "mode" && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
-  const newer = grantFor(events, chain.threads);
+  const newer = grantFor(events, chain);
   if (!same && newer && Date.parse(newer.at) > Date.parse(grant.at)) {
     throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
   }
   if (!same) await appendHeard(ledger, grant);
-  const now = same ? threadMode(context.env, { events, lineage: chain }).of().mode : mode;
+  const now = same ? threadMode(context.env, await grantOf(events, target, threadsOf(context))).of().mode : mode;
   context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : ""}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
 }
@@ -99,14 +100,6 @@ export async function modeCommand(args: string[], context: ModeContext): Promise
   if (name === "show") return show(parse(args, ["--thread", "--repo"]), context);
   if (name === "set") return set(parse(args, ["--thread", "--words", "--message", "--for"]), context);
   throw new Error(`Unknown command ${name}. Run hedge mode --help`);
-}
-
-export async function threadModeEnv(home: string, env: Env, threads: ReadThreads = t3Threads(home)): Promise<Env> {
-  const thread = env.T3CODE_THREAD_ID;
-  if (!env.HEDGE_SETTINGS) return env;
-  const events = thread ? await ledgerOf({ home, env }).read().catch(() => undefined) : [];
-  const read = events && { events, lineage: await chainOf(thread, threads) };
-  return withThreadMode(env, threadMode(env, read).own);
 }
 
 export type { Mode };

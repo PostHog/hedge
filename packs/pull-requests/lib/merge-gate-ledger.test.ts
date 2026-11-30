@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
-import { threadModeEnv } from "./mode-cli.ts";
 import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -265,7 +264,6 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
   async function startedUnder(mode: Mode, body = graded("non-critical")) {
     const pr = await checkout();
     pr.env.HEDGE_SETTINGS = underMode(mode);
-    pr.env.HEDGE_SETTINGS = (await threadModeEnv(pr.home, { ...pr.env }, async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }])).HEDGE_SETTINGS;
     pr.pullRequestState({ body });
     await pr.commit("feature.txt", "new\n");
     await reviewHead(pr);

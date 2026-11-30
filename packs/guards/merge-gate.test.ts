@@ -3,9 +3,8 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Decision, LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
-import { givenReader, modeQuestion, type Mode, type T3Reader } from "../pull-requests/lib/mode.ts";
+import { type Mode, type ReadThreads } from "../pull-requests/lib/mode.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
-import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 import { gateRunDirectory, startGateRun, writeJson } from "../pull-requests/lib/proof.ts";
@@ -541,8 +540,8 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(100), { ...deep, pullFor: async () => 100 })).toContain("loops back to #100");
   });
 
-  test("an unreadable ledger refuses a merge: without a local pass it names the missing gate, and with one it cannot tell whether a gap an agent accepted holds the head", async () => {
-    expect(await risk(one(9), gate({ hubDown: true }))).toContain("has not passed at the head of example/product#9");
+  test("an unreadable ledger refuses a merge and names the ledger, with or without a local pass", async () => {
+    expect(await risk(one(9), gate({ hubDown: true }))).toContain("the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
     expect(await risk(one(9), gate({ hubDown: true, local: [`9@${head}`] }))).toContain("the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
   });
 
@@ -596,15 +595,15 @@ describe("a standing order of the person's", () => {
     },
   });
   const pass = gatePass(9, head);
-  const conductorReader = givenReader({ threads: async () => [{ id: conductor, title: conductor, projectId: "product", status: "idle" }], words: async () => [] });
+  const conductorThreads = async () => [{ id: conductor, title: conductor, projectId: "product", status: "idle" }];
   const github: Pick<GateIO, "pull" | "pullFor"> = { pull: async () => pulls[9], pullFor: async () => undefined };
   const mergeFrom = async (thread: string | undefined, ledger: LedgerEvent[], clock: { now?: () => number; github?: typeof github; command?: string } = {}) => {
     const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "auto" });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), ledger.map((event) => JSON.stringify(event)).join("\n") + "\n");
     const env = thread === undefined ? {} : { T3CODE_THREAD_ID: thread };
-    const reader = givenReader({ threads: async () => thread === undefined ? [] : [{ id: thread, title: thread, projectId: "product", status: "idle" }], words: async () => [] });
+    const threads = async () => thread === undefined ? [] : [{ id: thread, title: thread, projectId: "product", status: "idle" }];
     const command = clock.command ?? "gh pr merge 9 --repo example/product";
-    return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env, github: clock.github ?? github, now: clock.now, intent: io, reader }))?.hookSpecificOutput.permissionDecisionReason;
+    return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env, github: clock.github ?? github, now: clock.now, intent: io, threads }))?.hookSpecificOutput.permissionDecisionReason;
   };
 
   test("covers a PR whose gaps an agent accepted, when the conductor merges it from the thread the person chose it in", async () => {
@@ -693,7 +692,7 @@ describe("a standing order of the person's", () => {
       let reads = 0;
       const midCall = { pull: async (_repository: string, pr: number) => { if (++reads === 2) appendFileSync(ledger, between.map((event) => `${JSON.stringify(event)}\n`).join("")); return pulls[pr]; }, pullFor: async () => undefined };
       const command = "gh pr merge 9 --repo example/product && gh pr merge 6 --repo example/product && gh pr merge 9 --repo example/tools";
-      return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: midCall, intent: io, reader: conductorReader }))?.hookSpecificOutput.permissionDecisionReason;
+      return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: midCall, intent: io, threads: conductorThreads }))?.hookSpecificOutput.permissionDecisionReason;
     };
     const tools = { ...gatePass(9, head), repository: "example/tools" } as LedgerEvent;
     const before = [gap, pass, gatePass(6, lower), tools, order()];
@@ -739,7 +738,7 @@ describe("a standing order of the person's", () => {
     const milestone = JSON.stringify({ type: "void", id: "d-order", reason: "milestone reached", at: "2026-11-28T09:00:00Z" });
     const voidMidCall = { pull: async (_repository: string, pr: number) => { if (pr === 7) appendFileSync(ledger, `${milestone}\n`); return pulls[pr]; }, pullFor: async (_repository: string, branch: string) => branch === "layer-1" ? 6 : undefined };
     const command = "gh pr merge 9 --repo example/product && gh pr merge 7 --repo example/product";
-    const refusal = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io, reader: conductorReader });
+    const refusal = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io, threads: conductorThreads });
     expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain("ended on 2026-11-28: milestone reached.");
   });
 
@@ -752,7 +751,7 @@ describe("a standing order of the person's", () => {
     const milestone = JSON.stringify({ type: "void", id: "d-order", reason: "milestone reached", at: "2026-11-28T09:00:00Z" });
     const voidMidCall = { pull: async (_repository: string, pr: number) => { if (pr === 7) appendFileSync(ledger, `${milestone}\n`); return pulls[pr]; }, pullFor: async (_repository: string, branch: string) => branch === "layer-1" ? 6 : undefined };
     const command = "gh pr merge 9 --repo example/product && gh pr merge 7 --repo example/product";
-    expect(await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io, reader: conductorReader })).toBeUndefined();
+    expect(await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github: voidMidCall, intent: io, threads: conductorThreads })).toBeUndefined();
   });
 });
 
@@ -950,7 +949,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
   test("the installed hook script gates T3's merge tool", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) });
     const answer = async (tool_input: Record<string, unknown>) => {
-      const { HEDGE_SETTINGS: _settings, GH_REPO: _repo, ...env } = process.env;
+      const { HEDGE_SETTINGS: _settings, GH_REPO: _repo, T3CODE_THREAD_ID: _thread, ...env } = process.env;
       const child = Bun.spawn([process.execPath, join(import.meta.dir, "hooks/merge-gate.ts"), "claude"], {
         env: { ...env, HOME: hook.home, PATH: `${hook.bin}:${process.env.PATH}` }, cwd: "/", timeout: 4_000,
         stdin: new Blob([JSON.stringify({ tool_name: "mcp__t3-code__pull_request_merge", tool_input, cwd: "/" })]), stdout: "pipe",
@@ -1298,63 +1297,43 @@ test("the hook reads the mode from the applied settings, never from a mode its o
   expect(await realGateIO(home, {}, JSON.stringify(full, null, 2), JSON.stringify(full)).mode!("own/tools", [])).toBe("full");
 });
 
-describe("the merge gate checks a full grant against the user's card answer in T3", () => {
+describe("the merge gate reads a thread's grant from the decision ledger alone", () => {
   const shell = (id: string, parent?: string) => ({ id, title: id, projectId: "p", status: "idle", ...parent ? { lineage: { parentThreadId: parent } } : {} });
-  const threads = [shell("conductor"), shell("lane", "conductor"), shell("elsewhere")];
-  const row = (mode: Mode, message: string, at: string, thread = "conductor", target = "conductor"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread, message, machine: "box", at });
-  const answer = (choice: Mode, id: string, at: string, thread = "conductor", target = "conductor"): ThreadWord => ({ thread, id, text: `mode ${choice}`, answered: modeQuestion(target), at, source: "question" });
+  const threads = [shell("conductor"), shell("lane", "conductor")];
+  const row = (mode: Mode, message: string, at: string, target = "conductor"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message, machine: "box", at });
   const t1 = "2026-11-27T08:00:00.000Z";
   const t2 = "2026-11-27T09:00:00.000Z";
-  const t3 = "2026-11-27T10:00:00.000Z";
-  const modeAt = (applied: Record<string, unknown>, events: LedgerEvent[], answers: ThreadWord[], reader?: T3Reader, at = "lane") =>
-    realGateIO(temp.make("gate-heard-"), { T3CODE_THREAD_ID: at }, JSON.stringify(applied), undefined,
-      reader ?? givenReader({ threads: async () => threads, words: async (thread) => answers.filter((word) => word.thread === thread) })).mode!("own/tools", events);
+  const modeAt = (applied: Record<string, unknown>, events: LedgerEvent[], listed: ReadThreads = async () => threads) =>
+    realGateIO(temp.make("gate-grant-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify(applied), undefined, listed).mode!("own/tools", events);
+  const lineageGone = "No mode: the T3 lineage of thread lane could not be read";
 
-  test("a heard full grant counts, inherited by the lane", async () => {
-    expect(await modeAt({ "pull-requests.autonomy": "ask" }, [row("full", "m1", t1)], [answer("full", "m1", t1)])).toBe("full");
+  test("a full grant counts with no card answer left in T3, inherited by the lane", async () => {
+    expect(await modeAt({ "pull-requests.autonomy": "ask" }, [row("full", "m1", t1)])).toBe("full");
   });
 
-  test("an unheard full row is dropped alone: a supervised row for the same card still holds", async () => {
-    const events = [row("supervised", "m1", t1), row("full", "m1", t2)];
-    const heard = [answer("supervised", "m1", t1)];
-    expect(await modeAt({ "pull-requests.mode": "full" }, events, heard)).toBe("supervised");
-    expect(await modeAt({ "pull-requests.autonomy": "end" }, events, heard)).toBe("supervised");
+  test("the newest grant counts", async () => {
+    expect(await modeAt({ "pull-requests.mode": "full" }, [row("full", "m1", t1), row("supervised", "m2", t2)])).toBe("supervised");
+    expect(await modeAt({ "pull-requests.mode": "supervised" }, [row("supervised", "m2", t2), row("full", "m1", t1)])).toBe("supervised");
   });
 
-  test("a full row counts only at the time of its answer, so a later answer of supervised wins", async () => {
-    const events = [row("full", "m1", t3), row("supervised", "m2", t2)];
-    expect(await modeAt({ "pull-requests.mode": "full" }, events, [answer("full", "m1", t1), answer("supervised", "m2", t2)])).toBe("supervised");
+  test("the lane's own grant counts without its lineage, and without one a lineage T3 gives only in part gives no mode", async () => {
+    const partial = async () => [shell("lane", "conductor"), shell("conductor", "gone")];
+    expect(await modeAt({ "pull-requests.autonomy": "end" }, [row("auto", "m1", t1, "lane")], partial)).toBe("auto");
+    await expect(modeAt({ "pull-requests.mode": "full" }, [row("auto", "m1", t1)], partial)).rejects.toThrow(`${lineageGone} (T3 does not list thread gone, which started thread conductor)`);
   });
 
-  test("a card asked outside the lane's lineage grants it nothing", async () => {
-    const events = [row("full", "m1", t1, "elsewhere", "lane")];
-    expect(await modeAt({ "pull-requests.autonomy": "end" }, events, [answer("full", "m1", t1, "elsewhere", "lane")])).toBe("auto");
-  });
-
-  test("a lineage T3 gives only in part counts the thread's own grant alone", async () => {
-    const partial = givenReader({ threads: async () => [shell("lane", "conductor"), shell("conductor", "gone")], words: async () => [] });
-    expect(await modeAt({ "pull-requests.autonomy": "end" }, [row("auto", "m1", t1)], [], partial)).toBe("supervised");
-    expect(await modeAt({ "pull-requests.autonomy": "end" }, [row("auto", "m1", t1, "conductor", "lane")], [], partial)).toBe("auto");
-  });
-
-  test("when T3 fails, no full row counts and the thread runs supervised", async () => {
-    const down: T3Reader = async () => { throw new Error("T3 is down"); };
-    expect(await modeAt({ "pull-requests.mode": "full" }, [row("full", "m1", t1)], [], down)).toBe("supervised");
+  test("when T3 fails, the lane's own grant still counts, and without one there is no mode", async () => {
+    const down = async () => { throw new Error("T3 is down"); };
+    expect(await modeAt({ "pull-requests.mode": "supervised" }, [row("full", "m1", t1, "lane")], down)).toBe("full");
+    await expect(modeAt({ "pull-requests.mode": "full" }, [], down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
   });
 
   test("one hook call reads T3 once, for every repository it asks about", async () => {
-    let sessions = 0;
     let reads = 0;
-    const counting: T3Reader = (run) => { sessions++; return run({ threads: async () => threads, words: async () => { reads++; return [answer("full", "m1", t1)]; } }); };
-    const io = realGateIO(temp.make("gate-once-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, counting);
+    const io = realGateIO(temp.make("gate-once-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, async () => { reads++; return threads; });
     const events = [row("full", "m1", t1)];
     expect([await io.mode!("own/tools", events), await io.mode!("own/other", events)]).toEqual(["full", "full"]);
-    expect({ sessions, reads }).toEqual({ sessions: 1, reads: 1 });
-  });
-
-  test("a stale copy of a heard card is dropped, and the heard grant still counts", async () => {
-    const events = [row("full", "m1", t1), row("full", "m1", t2)];
-    expect(await modeAt({ "pull-requests.autonomy": "end" }, events, [answer("full", "m1", t1)])).toBe("full");
+    expect(reads).toBe(1);
   });
 
   test("a check that ends after the deadline, such as one a blocking T3 command held up, denies the merge", async () => {
@@ -1368,7 +1347,7 @@ describe("the merge gate checks a full grant against the user's card answer in T
   test("a T3 read that hangs is cut off by the merge deadline", async () => {
     let release = () => {};
     const deadline = new Promise<void>((resolve) => { release = resolve; });
-    const hanging: T3Reader = () => { release(); return new Promise(() => {}); };
+    const hanging = () => { release(); return new Promise<never>(() => {}); };
     const io = realGateIO(temp.make("gate-hang-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, hanging);
     expect(await beforeDeadline(async () => `mode ${await io.mode!("own/tools", [])}`, deadline)).toContain("could not read GitHub and the decision ledger in time");
   });
