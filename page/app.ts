@@ -108,7 +108,11 @@ function startSteps(list: HTMLElement) {
     if (control) location.hash = control.dataset.next ?? control.getAttribute("href")!.slice(1);
   });
   window.addEventListener("hashchange", () => {
-    if (location.hash && named() < 0) return;
+    if (location.hash && named() < 0) {
+      const open = steps.find((step) => !step.hidden && !step.classList.contains("done"));
+      if (open) history.replaceState(history.state, "", `#${open.id}`);
+      return;
+    }
     show(Math.max(0, named())).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   });
   list.classList.add("stepped");

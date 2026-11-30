@@ -182,6 +182,30 @@ describe("the start route in a browser", () => {
     expect([window.location.hash, states(window)]).toEqual(["", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
   });
 
+  test("a copy that finishes after the person went back to step 1 and then used the skip link leaves step 1 open", async () => {
+    const window = route("#prompt");
+    let finish = () => {};
+    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
+    press(window, "prompt", "Copy prompt");
+    press(window, "download", "Back to this step");
+    window.location.hash = "#main";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    finish();
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+  });
+
+  test("browser Back after the skip link and a step returns to the step that was open", async () => {
+    const window = route();
+    window.location.hash = "#main";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    press(window, "download", "I already have it");
+    await settled(window);
+    window.history.back();
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+  });
+
   test("after the skip link, Copy prompt still opens step 3", async () => {
     const window = route("#prompt");
     window.location.hash = "#main";
