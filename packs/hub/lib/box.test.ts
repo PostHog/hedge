@@ -430,6 +430,7 @@ test("hedge box grants runs on a hub with Boxes off and only the Coder address s
 test("hedge box grants gives no Coder token to an added machine that is not a Coder workspace", async () => {
   const { peers, ran } = await grantsFromProfile(["coder.devbox-1", "node-2"]);
   expect(ran.exitCode).toBe(0);
+  expect(ran.stderr).toContain(" node-2: skipped: its name does not start with coder., so it gets no Coder token\n");
   expect(readdirSync(peers)).toEqual(["coder.devbox-1"]);
 });
 

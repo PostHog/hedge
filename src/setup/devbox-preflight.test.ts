@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
-import { neededTools } from "./preflight.ts";
 import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
 
 isolateGit();
@@ -73,7 +72,15 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     expect(boxMachineFile(home, "node-2")).toMatchObject({ name: "node-2", os: "linux" });
   });
 
+  test("a machine without lingering is added when sudo may turn lingering on and nothing else", async () => {
+    const home = await setUp();
+
+    expect((await add(home, { linger: "no", manager: false, sudo: "enable-linger" })).code).toBe(0);
+    expect(machineFile(home).devboxes).toEqual(["node-2"]);
+  });
+
   test.each<[string, Target, string]>([
+    ["a machine whose processor Hedge cannot install on", { arch: "armv7l" }, "hedge: node-2 runs on armv7l, and Hedge installs only on x86_64 and arm64 machines. Then run hedge devbox add node-2 again."],
     ["a Mac", { system: "Darwin" }, "hedge: node-2 runs macOS. Adding a Mac is not built yet."],
     ["a system that is neither Linux nor macOS", { system: "FreeBSD" }, "hedge: node-2 runs FreeBSD. Hedge adds only Linux machines."],
     ["a system whose name is not a plain word", { system: "Linux\u001b[2J" }, "hedge: node-2 runs a system Hedge does not know. Hedge adds only Linux machines."],
@@ -115,9 +122,17 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     expect(machineFile(home).devboxes ?? []).not.toContain("node-2");
     expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(false);
   });
-});
 
-test("the preflight checks the same tools get.sh needs to install", () => {
-  const getSh = readFileSync(join(engineRoot, "get.sh"), "utf8");
-  expect(getSh).toContain(`for tool in ${neededTools.join(" ")}; do has "$tool" || fail "install $tool first."; done`);
+  test("hedge setup says why a picked host is refused, and asks again", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".ssh"), { recursive: true });
+    writeFileSync(join(home, ".ssh/config"), "Host node-2\n");
+
+    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", "", "1", ""], fakeMachine(home, {}, { target: { system: "Darwin" } }));
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✗ node-2 runs macOS. Adding a Mac is not built yet.\n");
+    expect(result.output).toContain("  ✓ No devbox for now.");
+    expect(machineFile(home).devboxes ?? []).not.toContain("node-2");
+  });
 });

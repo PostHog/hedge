@@ -492,7 +492,7 @@ const renewedUntil = "2099-01-01T00:00:00.000Z";
 
 const sshLostExit = 255;
 
-export type Target = { system?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unknown user"; sudo?: boolean };
+export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unknown user"; sudo?: boolean | "enable-linger" };
 
 const preflightLine = ["sh", "-c", preflightScript].map(quote).join(" ");
 
@@ -504,9 +504,12 @@ function targetBin(home: string, host: string, target: Target) {
   for (const tool of ["sh", ...neededTools.filter((tool) => !target.missing?.includes(tool))]) write(tool, `exec ${Bun.which(tool)} "$@"`);
   const uid = target.uid ?? 1000;
   const state = target.systemd ?? "running";
-  write("uname", `[ "$1" = -s ] || exec /usr/bin/uname "$@"\necho ${quote(target.system ?? "Linux")}`);
-  write("id", `case "$1" in -u) echo ${uid} ;; -un) echo ${uid === 0 ? "root" : "nora"} ;; *) exec /usr/bin/id "$@" ;; esac`);
-  write("sudo", target.sudo ? '[ "$1" != -n ] || shift\nPATH=/usr/bin:/bin exec "$@"' : 'echo "sudo: a password is required" >&2\nexit 1');
+  const user = uid === 0 ? "root" : "nora";
+  write("uname", `case "$1" in -s) echo ${quote(target.system ?? "Linux")} ;; -m) echo ${quote(target.arch ?? "x86_64")} ;; *) exec /usr/bin/uname "$@" ;; esac`);
+  write("id", `case "$1" in -u) echo ${uid} ;; -un) echo ${user} ;; *) exec /usr/bin/id "$@" ;; esac`);
+  const refused = 'echo "sudo: a password is required" >&2\nexit 1';
+  const lingerOnly = `[ "$*" = "-n -l loginctl enable-linger ${user}" ] && { echo "/usr/bin/loginctl enable-linger ${user}"; exit 0; }\n${refused}`;
+  write("sudo", target.sudo === "enable-linger" ? lingerOnly : target.sudo ? '[ "$1" != -n ] || shift\nif [ "$1" = -l ]; then shift; command -v "$1" >/dev/null || exit 1; echo "$@"; exit 0; fi\nPATH=/usr/bin:/bin exec "$@"' : refused);
   if (state === "none") return bin;
   const manager = target.manager ?? true ? "echo HOME=$HOME" : 'echo "Failed to connect to bus: No medium found" >&2\nexit 1';
   write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);

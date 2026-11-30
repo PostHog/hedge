@@ -5,23 +5,26 @@ export type System = "linux" | "darwin";
 
 export const neededTools = ["curl", "git", "tar", "sha256sum", "python3"];
 
-const boxProfile = "$HOME/.local/share/hedge/profile";
-const userBus = `export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}";`;
+export const boxProfile = "$HOME/.local/share/hedge/profile";
+export const userBus = `export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}";`;
 
 export const preflightScript = [
   `printf 'system=%s\\n' "$(uname -s)";`,
   `[ "$(uname -s)" = Linux ] || exit 0;`,
+  `printf 'arch=%s\\n' "$(uname -m)";`,
   `printf 'uid=%s\\nuser=%s\\n' "$(id -u)" "$(id -un)";`,
   `for t in ${neededTools.join(" ")}; do command -v "$t" >/dev/null 2>&1 || printf 'missing=%s\\n' "$t"; done;`,
   `printf 'systemd=%s\\n' "$(systemctl is-system-running 2>/dev/null)";`,
   `${userBus} systemctl --user show-environment >/dev/null 2>&1 && echo manager=yes;`,
   `printf 'linger=%s\\n' "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)";`,
-  `[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || { sudo -n true >/dev/null 2>&1 && echo sudo=yes; };`,
+  `[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || { sudo -n -l loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo sudo=yes; };`,
   `[ ! -d "${boxProfile}/.git" ] || printf 'profile=%s\\n' "$(git -C "${boxProfile}" config --get remote.origin.url)";`,
   "exit 0",
 ].join(" ");
 
-type Facts = { system: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; sudo: boolean; profile?: string };
+type Facts = { system: string; arch?: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; sudo: boolean; profile?: string };
+
+export class RefusedTarget extends Error {}
 
 export type PreflightContext = { profileUrl: string; rerun: string };
 
@@ -29,7 +32,7 @@ export async function preflight(box: Machine, host: string, context: PreflightCo
   const facts = factsFrom(await reach(box, host, ["sh", "-c", preflightScript]));
   systemOf(host, facts.system);
   const refusal = sessionRefusal(host, facts) ?? otherProfile(host, facts.profile, context.profileUrl);
-  if (refusal) throw new Error(`${refusal} Then run ${context.rerun} again.`);
+  if (refusal) throw new RefusedTarget(`${refusal} Then run ${context.rerun} again.`);
 }
 
 export async function readSystem(box: Machine, host: string): Promise<System> {
@@ -38,7 +41,7 @@ export async function readSystem(box: Machine, host: string): Promise<System> {
 
 async function reach(box: Machine, host: string, command: string[]) {
   const read = await box.exec(command);
-  if (read.code !== 0) throw new Error(`Hedge could not reach ${host} over SSH: ${read.output.trim()}`);
+  if (read.code !== 0) throw new RefusedTarget(`Hedge could not reach ${host} over SSH: ${read.output.trim()}`);
   return read.stdout;
 }
 
@@ -50,6 +53,7 @@ function factsFrom(stdout: string): Facts {
   const one = (key: string) => lines.find(([name]) => name === key)?.[1];
   return {
     system: one("system") ?? "",
+    arch: one("arch"),
     uid: one("uid"),
     user: one("user"),
     missing: lines.filter(([name]) => name === "missing").map(([, value]) => value),
@@ -63,15 +67,16 @@ function factsFrom(stdout: string): Facts {
 
 function systemOf(host: string, system: string): System {
   if (system === "Linux") return "linux";
-  if (system === "Darwin") throw new Error(`${host} runs macOS. Adding a Mac is not built yet.`);
-  const named = /^[A-Za-z0-9._-]{1,40}$/.test(system) ? system : "a system Hedge does not know";
-  throw new Error(`${host} runs ${named}. Hedge adds only Linux machines.`);
+  if (system === "Darwin") throw new RefusedTarget(`${host} runs macOS. Adding a Mac is not built yet.`);
+  const named = plainWord(system) ? system : "a system Hedge does not know";
+  throw new RefusedTarget(`${host} runs ${named}. Hedge adds only Linux machines.`);
 }
 
 const bootedStates = ["running", "degraded", "starting", "initializing", "maintenance"];
 
 function sessionRefusal(host: string, facts: Facts): string | undefined {
   const user = facts.user || "your user";
+  if (!installableArchs.includes(facts.arch ?? "")) return `${host} runs on ${plainWord(facts.arch ?? "") ? facts.arch : "a processor Hedge does not know"}, and Hedge installs only on x86_64 and arm64 machines.`;
   if (facts.uid === "0") return `Hedge logs in to ${host} as root, and Hedge runs as a person's own user. Give ${host} an SSH name that logs in as your user.`;
   if (facts.missing.length) return `${host} has no ${and(facts.missing)}, which Hedge needs to install. Install ${facts.missing.length === 1 ? "it" : "them"} on ${host}.`;
   if (!bootedStates.includes(facts.systemd ?? "")) return `${host} does not run systemd, which T3 Code needs to run as a service there.`;
@@ -87,5 +92,9 @@ function otherProfile(host: string, theirs: string | undefined, ours: string) {
 }
 
 const sameRepo = (one: string, other: string) => repoName(one).toLowerCase() === repoName(other).toLowerCase();
+
+const installableArchs = ["x86_64", "amd64", "aarch64", "arm64"];
+
+const plainWord = (word: string) => /^[A-Za-z0-9._-]{1,40}$/.test(word);
 
 const and = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);

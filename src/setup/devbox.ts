@@ -10,12 +10,11 @@ import type { ExecResult, Machine } from "./commands.ts";
 import { engineRepo } from "./defaults.ts";
 import { type HumanContext, humanStep, pollMs, type SignIn } from "./human.ts";
 import type { Step, StepOutcome } from "./runner.ts";
-import { readSystem } from "./preflight.ts";
+import { boxProfile, readSystem, RefusedTarget, userBus } from "./preflight.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn } from "./signins.ts";
 import type { Terminal } from "./terminal.ts";
 
 export const skipDevbox = "skip";
-const boxProfile = "$HOME/.local/share/hedge/profile";
 const boxEngine = "$HOME/.local/share/hedge/engine";
 const remotePath = `PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH";`;
 
@@ -101,7 +100,13 @@ export function devboxQuestion(context: { terminal: Terminal; home: string; flag
         const reply = await terminal.ask("Press ↵ to skip, or type a number: ");
         if (reply === "") return chosen(undefined);
         const host = hosts[Number(reply) - 1];
-        if (Number.isInteger(Number(reply)) && host) return chosen(host);
+        if (!Number.isInteger(Number(reply)) || !host) continue;
+        try {
+          return await chosen(host);
+        } catch (error) {
+          if (!(error instanceof RefusedTarget)) throw error;
+          terminal.print(`  ✗ ${error.message}`);
+        }
       }
     },
   };
@@ -281,7 +286,6 @@ async function engineCurrent(box: Machine, context: DevboxContext) {
   return (await box.exec(["sh", "-c", `"$HOME/.local/bin/hedge" help >/dev/null 2>&1 && [ "$(git -C "${boxEngine}" rev-parse HEAD)" = ${commit} ]`])).code === 0;
 }
 
-const userBus = `export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}";`;
 
 export type LeftStep = { say: string; command?: string };
 

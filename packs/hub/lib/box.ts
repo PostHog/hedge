@@ -668,10 +668,12 @@ export function nightlySteps(parts: NightlyParts): NightlyStep[] {
 }
 
 export function grantSteps(devboxes: string[], hub: { alias: string; self: string }, parts: GrantParts): NightlyStep[] {
-  const targets = devboxes.filter((devbox) => isCoderName(devbox) && devbox !== hub.alias && devbox !== hub.self);
+  const members = devboxes.filter((devbox) => devbox !== hub.alias && devbox !== hub.self);
+  const targets = members.filter(isCoderName);
   return [
     { name: "check the Coder session", run: parts.session },
     ...targets.map((devbox) => ({ name: `grant ${devbox}`, run: () => parts.grant(devbox) })),
+    ...members.filter((devbox) => !isCoderName(devbox)).map((devbox) => ({ name: `${devbox}: skipped: its name does not start with coder., so it gets no Coder token`, run: () => 0 })),
   ];
 }
 
