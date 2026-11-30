@@ -104,6 +104,8 @@ describe("the start route in a browser", () => {
     [...window.document.querySelectorAll("li.step")].map((step) => [step.id, (step as unknown as HTMLElement).hidden ? "hidden" : step.classList.contains("done") ? "done" : "open"]);
   const press = (window: Window, step: string, label: string) => {
     const control = [...window.document.querySelectorAll(`#${step} a, #${step} button`)].find((item) => item.textContent!.trim() === label) as unknown as HTMLElement;
+    const box = control.closest("details");
+    if (box) box.open = true;
     control.click();
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
   };
@@ -165,6 +167,19 @@ describe("the start route in a browser", () => {
     await settled(window);
     const copy = [...window.document.querySelectorAll("#prompt button")].find((item) => item.textContent === "Copied");
     expect([copy !== undefined, window.location.hash, states(window)]).toEqual([true, "#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+  });
+
+  test("a copy that finishes after Back to the bare start address leaves step 1 open", async () => {
+    const window = route();
+    press(window, "download", "I already have it");
+    let finish = () => {};
+    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
+    press(window, "prompt", "Copy prompt");
+    window.location.hash = "";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    finish();
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
   });
 
   test("after the skip link, Copy prompt still opens step 3", async () => {
