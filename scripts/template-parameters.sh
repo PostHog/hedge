@@ -22,26 +22,41 @@ version=$(printf '%s' "$templates" | NAME=$template json '
   }
   exit 3;
 ') || { echo "No template named $template." >&2; exit 1; }
-url=$(coder whoami -o json | json 'my $me = decode_json(join "", <STDIN>); $me = $me->[0] if ref $me eq "ARRAY"; print $me->{url}')
+me=$(coder whoami -o json)
+url=$(printf '%s' "$me" | json 'my $me = decode_json(join "", <STDIN>); $me = $me->[0] if ref $me eq "ARRAY"; print $me->{url}')
+evaluation=$(printf '%s' "$me" | json 'my $me = decode_json(join "", <STDIN>); $me = $me->[0] if ref $me eq "ARRAY"; print encode_json({ id => 0, owner_id => $me->{user_id} // "", inputs => {} })')
 
 token() { if [ -n "${CODER_SESSION_TOKEN:-}" ]; then printf '%s\n' "$CODER_SESSION_TOKEN"; else coder login token; fi; }
 parameters=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS -H @- "$url/api/v2/templateversions/$version/rich-parameters") || { echo "Coder did not return the parameters of $template." >&2; exit 1; }
+evaluated=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS -H @- -H 'Content-Type: application/json' --data-binary "$evaluation" "$url/api/v2/templateversions/$version/dynamic-parameters/evaluate" 2>/dev/null) || evaluated=""
 
-printf '%s' "$parameters" | json '
+printf '%s\n%s' "$parameters" "$evaluated" | json '
   my $secret = qr/token|secret|passw|credential|api[_ -]?key|private[_ -]?key|\bkey\b|auth|cookie|session|\bpat\b/i;
   my %git_identity = map { $_ => 1 } qw(git_name git_email);
-  for my $parameter (@{ decode_json(join "", <STDIN>) }) {
+  my $reader = JSON::PP->new->utf8;
+  $reader->incr_parse(join "", <STDIN>);
+  my $parameters = $reader->incr_parse // die "Coder returned no parameters.\n";
+  my $evaluated = eval { decode_json($reader->incr_text) };
+  my (%listed, %masked);
+  for my $shown (ref $evaluated eq "HASH" && ref $evaluated->{parameters} eq "ARRAY" ? @{ $evaluated->{parameters} } : ()) {
+    next unless ref $shown eq "HASH";
+    my $name = $shown->{name} // "";
+    $listed{$name} = 1;
+    $masked{$name} = 1 if ref $shown->{styling} ne "HASH" || $shown->{styling}{mask_input} || ($shown->{form_type} // "") eq "password";
+  }
+  for my $parameter (@$parameters) {
     my $words = join " ", map { $_ // "" } @{$parameter}{qw(name display_name description description_plaintext)};
     my $type = $parameter->{type} // "string";
     my @options = map { $_->{value} } @{ $parameter->{options} // [] };
-    my $identity = $git_identity{$parameter->{name} // ""} && $type eq "string" && !@options;
+    my $name = $parameter->{name} // "";
+    my $default = $parameter->{default_value} // "";
+    my $identity = $git_identity{$name} && $listed{$name} && !$masked{$name} && $type eq "string" && !@options && $default !~ /\p{C}/;
     $words =~ s/\bauthors?\b//gi if $identity;
     my @facts = ($type);
     push @facts, "mutable" if $parameter->{mutable};
     push @facts, "ephemeral" if $parameter->{ephemeral};
     my $hidden = $words =~ $secret || ($parameter->{styling} && $parameter->{styling}{mask_input}) || ($parameter->{form_type} // "") eq "password";
     push @facts, "secret" if $hidden;
-    my $default = $parameter->{default_value} // "";
     if ($parameter->{required} || $default eq "") { push @facts, "no default" }
     elsif (!$hidden && ($identity || @options || $type eq "number" || $type eq "bool")) { $default =~ s/\n/\\n/g; push @facts, "default $default" }
     else { push @facts, "default hidden" }
