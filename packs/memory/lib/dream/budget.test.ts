@@ -129,3 +129,35 @@ test("budget never leaves the folder it was given for a memory.subtree that clim
 
   expect(await run(home, [worktree], { "memory.subtree": "../sibling" })).toEqual({ code: 1, lines: ["MEMORY.md: missing"] });
 });
+
+test("budget names each packs path outside a repo folder that the installed engine lacks, and skips packs the engine does not ship and another repo's packs", async () => {
+  const home = subtreeHome({
+    "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n",
+    "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
+    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`."),
+    "projects/other/INDEX.md": "# other\n- [Own](own.md) — o\n",
+    "projects/other/own.md": note("own", fresh, "Its own `packs/guards/lib/own.ts`."),
+  });
+  writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n" });
+  const { io, printed } = quietIo(home, { env: { HEDGE_SETTINGS: JSON.stringify(dreamSettings), HEDGE_ENGINE_DIR: join(home, "engine") } });
+
+  expect(await dreamCommand(["budget"], io)).toBe(1);
+
+  expect(printed.join("\n").split("\n").sort()).toEqual([
+    "tech/cli/hook.md: names `packs/guards/hooks/exit-mask.ts`, which the installed engine lacks; check it, then fix or delete the memory",
+    "wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory",
+  ]);
+});
+
+const memoriesWithBodies = (count: number, bodyBytes: number) => {
+  const files: Record<string, string> = { "MEMORY.md": `# Memory index\n${Array.from({ length: count }, (_, index) => `- [M${index}](m${index}.md) — m\n`).join("")}` };
+  for (let index = 0; index < count; index++) files[`m${index}.md`] = note(`m${index}`, fresh, "x".repeat(bodyBytes - 1));
+  return files;
+};
+
+test("budget counts only the memory bodies toward the total, not their frontmatter", async () => {
+  expect(await run(subtreeHome(memoriesWithBodies(37, 5000)), [])).toEqual({ code: 0, lines: ["Memory is within budget."] });
+
+  const over = subtreeHome({ ...memoriesWithBodies(37, 5000), "m0.md": note("m0", fresh, "x".repeat(5000)) });
+  expect(await run(over, [])).toEqual({ code: 1, lines: [".: 185001 bytes of memory bodies; the limit is 185000. Condense or delete some"] });
+});

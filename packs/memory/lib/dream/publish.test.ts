@@ -348,3 +348,16 @@ test("publish to a memory repo with no main yet says the memory sync creates it"
 
   expect(said).toEqual(["Hedge dream: the memory repo has no main yet. Run hedge memory-sync to create it, then publish again."]);
 });
+
+test("publish pushes, then exits 1 with the size problem when main's newer memories put the merged memory over budget", async () => {
+  const { home, laptop, worktree, prefix, io } = await dreamWorktree();
+  commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
+  commit(laptop, "memory: laptop", { [`${prefix}tech/big.md`]: note("big", {}, "x".repeat(185_000)) });
+  git(laptop, "push", "-q", "origin", "HEAD:main");
+  const { io: dream, said } = io();
+
+  expect(await dreamCommand(["publish", worktree], dream)).toBe(1);
+
+  expect(mainOf(home, "log", "-1", "--format=%s", "main")).toBe("Condense: rule");
+  expect(said).toEqual([`Hedge dream: pushed ${git(worktree, "rev-parse", "--short", "HEAD")} to main, but the merged memory is over budget: 185010 bytes of memory bodies; the limit is 185000. Condense or delete some. Run hedge dream budget, fix each line, commit, and publish again.`]);
+});

@@ -3,11 +3,12 @@ import { basename, join, posix, relative, resolve } from "node:path";
 
 export const memoryLimits = {
   indexLines: 180, indexBytes: 24_000, repoIndexLines: 100, repoIndexBytes: 12_000,
-  files: 150, fileLines: 80, fileBytes: 6000, totalBytes: 200_000, staleDays: 60, unconfirmedDays: 14,
+  files: 150, fileLines: 80, fileBytes: 6000, bodyBytes: 185_000, staleDays: 60, unconfirmedDays: 14,
 };
 export const notMemory = new Set(["dreams", "node_modules"]);
 export type Problem = { file: string; problem: string };
 export type RepoCheckout = (repo: string) => string | undefined;
+export type BudgetContext = { usage: Record<string, string>; now: number; checkouts: RepoCheckout; engine?: string };
 
 const day = 86_400_000;
 
@@ -34,8 +35,10 @@ export function homeCheckouts(home: string): RepoCheckout {
 
 type Frontmatter = Record<string, unknown> & { metadata?: Record<string, unknown> };
 
+const frontmatterBlock = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
 function frontmatterOf(text: string): Frontmatter {
-  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
+  const block = frontmatterBlock.exec(text)?.[1];
   try {
     const parsed = block ? Bun.YAML.parse(block) : undefined;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Frontmatter : {};
@@ -50,6 +53,8 @@ export function frontmatterField(text: string, name: string): string | undefined
   const value = frontmatter[name] ?? metadata[name];
   return typeof value === "string" || typeof value === "number" ? String(value).trim() || undefined : undefined;
 }
+
+const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBlock, ""));
 
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
@@ -69,27 +74,48 @@ function indexProblems(index: string, text: string): Problem[] {
   ];
 }
 
-function noteProblems(file: string, text: string, names: Set<string>, now: number, checkouts: RepoCheckout): string[] {
+function missingPaths(text: string, checkout: string, anchorDepth: number): string[] {
+  return namedPaths(text).filter((path) => {
+    const anchor = path.split("/").slice(0, anchorDepth);
+    return anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(join(checkout, path));
+  });
+}
+
+function pathProblems(file: string, text: string, { checkouts, engine }: BudgetContext): string[] {
+  const repo = /^projects\/([^/]+)\//.exec(file)?.[1];
+  const checkout = repo ? checkouts(repo) : undefined;
+  if (checkout) return missingPaths(text, checkout, 1).map((path) => `names \`${path}\`, which the hub's ${repo} checkout lacks; check it, then fix or delete the memory`);
+  if (repo || !engine) return [];
+  return missingPaths(text, engine, 2).filter((path) => path.startsWith("packs/")).map((path) => `names \`${path}\`, which the installed engine lacks; check it, then fix or delete the memory`);
+}
+
+function noteProblems(file: string, text: string, names: Set<string>, context: BudgetContext): string[] {
   const problems: string[] = [];
   for (const name of wikiLinks(text)) if (!names.has(withoutMd(name))) problems.push(`links [[${name}]], which no memory is; repoint it, write that memory, or drop the link`);
   const status = frontmatterField(text, "status");
   const modified = Date.parse(frontmatterField(text, "modified") ?? "");
   if (status && status !== "confirmed" && status !== "unconfirmed") problems.push(`status ${status}; use confirmed or unconfirmed`);
-  if (status === "unconfirmed" && modified && now - modified > memoryLimits.unconfirmedDays * day) problems.push(`unconfirmed since ${new Date(modified).toISOString().slice(0, 10)}; confirm it against a session or the code, or delete it`);
-  const repo = /^projects\/([^/]+)\//.exec(file)?.[1];
-  const checkout = repo ? checkouts(repo) : undefined;
-  for (const path of checkout ? namedPaths(text) : []) {
-    if (existsSync(join(checkout!, path.split("/")[0]!)) && !existsSync(join(checkout!, path))) problems.push(`names \`${path}\`, which the hub's ${repo} checkout lacks; check it, then fix or delete the memory`);
-  }
-  return problems;
+  if (status === "unconfirmed" && modified && context.now - modified > memoryLimits.unconfirmedDays * day) problems.push(`unconfirmed since ${new Date(modified).toISOString().slice(0, 10)}; confirm it against a session or the code, or delete it`);
+  return [...problems, ...pathProblems(file, text, context)];
 }
 
-export function budget(memory: string, usage: Record<string, string>, now: number, checkouts: RepoCheckout = () => undefined): Problem[] {
+const memoryFiles = (memory: string) => markdownFiles(memory).map((path) => relative(memory, path)).filter((file) => !isIndex(file) && file !== "README.md");
+
+export function sizeProblems(memory: string): Problem[] {
+  const memories = memoryFiles(memory);
+  const total = memories.reduce((sum, file) => sum + bodyBytes(readFileSync(join(memory, file), "utf8")), 0);
+  return [
+    ...(memories.length > memoryLimits.files ? [{ file: ".", problem: `${memories.length} memories; the limit is ${memoryLimits.files}. Merge or delete some` }] : []),
+    ...(total > memoryLimits.bodyBytes ? [{ file: ".", problem: `${total} bytes of memory bodies; the limit is ${memoryLimits.bodyBytes}. Condense or delete some` }] : []),
+  ];
+}
+
+export function budget(memory: string, context: BudgetContext): Problem[] {
+  const { usage, now } = context;
   const problems: Problem[] = [];
   if (!existsSync(join(memory, "MEMORY.md"))) return [{ file: "MEMORY.md", problem: "missing" }];
-  const files = markdownFiles(memory).map((path) => relative(memory, path));
-  const indexes = files.filter(isIndex);
-  const memories = files.filter((file) => !isIndex(file) && file !== "README.md");
+  const indexes = markdownFiles(memory).map((path) => relative(memory, path)).filter(isIndex);
+  const memories = memoryFiles(memory);
   const names = new Set(memories.flatMap((file) => [basename(file, ".md"), withoutMd(file)]));
   const linked = new Set<string>();
   for (const index of indexes) {
@@ -101,16 +127,14 @@ export function budget(memory: string, usage: Record<string, string>, now: numbe
       if (!existsSync(join(memory, target))) problems.push({ file: index, problem: `links ${match[1]}, which does not exist` });
     }
   }
-  let total = 0;
   for (const file of memories) {
     const text = readFileSync(join(memory, file), "utf8");
     const bytes = Buffer.byteLength(text);
-    total += bytes;
     if (!linked.has(file)) problems.push({ file, problem: "no index links it" });
     const lines = lineCount(text);
     if (lines > memoryLimits.fileLines || bytes > memoryLimits.fileBytes) problems.push({ file, problem: `${lines} lines, ${bytes} bytes; condense it below ${memoryLimits.fileLines} lines and ${memoryLimits.fileBytes} bytes` });
     for (const name of ["name", "description", "type"]) if (!frontmatterField(text, name)) problems.push({ file, problem: `frontmatter has no ${name}` });
-    problems.push(...noteProblems(file, text, names, now, checkouts).map((problem) => ({ file, problem })));
+    problems.push(...noteProblems(file, text, names, context).map((problem) => ({ file, problem })));
     const touched = ["modified", "verified"].map((name) => Date.parse(frontmatterField(text, name) ?? "")).filter((at) => !Number.isNaN(at));
     const last = Math.max(0, ...touched, Date.parse(usage[file] ?? "") || 0);
     if (last && now - last > memoryLimits.staleDays * day) problems.push({ file, problem: `stale: not written, verified, or read since ${new Date(last).toISOString().slice(0, 10)}; delete it or set verified after checking it` });
@@ -119,7 +143,5 @@ export function budget(memory: string, usage: Record<string, string>, now: numbe
   for (const kept of existsSync(conflicts) ? readdirSync(conflicts) : []) {
     problems.push({ file: `.conflicts/${kept}`, problem: "a sync conflict replaced this version; merge what it has that the memory lacks, then delete it" });
   }
-  if (memories.length > memoryLimits.files) problems.push({ file: ".", problem: `${memories.length} memories; the limit is ${memoryLimits.files}. Merge or delete some` });
-  if (total > memoryLimits.totalBytes) problems.push({ file: ".", problem: `${total} bytes; the limit is ${memoryLimits.totalBytes}. Condense or delete some` });
-  return problems;
+  return [...problems, ...sizeProblems(memory)];
 }

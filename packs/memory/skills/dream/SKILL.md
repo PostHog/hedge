@@ -99,9 +99,10 @@ the person reviews change by change and merges.
    - Move technology knowledge that two repos or two sessions share into
      `<notes>/tech/<technology>/`, index it under `## tech/<technology>`, and link it
      from the repo memories.
-   - Check a stale memory against the code or the machines. Delete it when it
-     is wrong or no longer matters; set `verified: <date>` in its frontmatter
-     when it still holds.
+   - Check a stale memory, or one that names a path that its repository or
+     the installed engine lacks, against the code or the machines. Delete it
+     when it is wrong or no longer matters; rewrite the path when the code
+     moved; set `verified: <date>` in its frontmatter when it still holds.
 
    Then read the whole index for what the budget cannot see: duplicates,
    contradictions, and one-offs. A one-off memory records a decision for one
