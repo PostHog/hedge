@@ -13,9 +13,9 @@ export function cliFixtures(temp: { make(prefix?: string): string }) {
     return dir;
   }
 
-  async function hedge(args: string[], home: string, engineRoot = repoRoot, env: Record<string, string> = {}) {
+  async function hedge(args: string[], home: string, engineRoot = repoRoot, env: Record<string, string> = {}, platform: NodeJS.Platform = "linux") {
     const lines: string[] = [];
-    const code = await main(args, { home, engineRoot, platform: "linux", env, print: (line) => lines.push(line), run: async () => 0 });
+    const code = await main(args, { home, engineRoot, platform, env, print: (line) => lines.push(line), run: async () => 0 });
     return { code, output: lines.join("\n") };
   }
 

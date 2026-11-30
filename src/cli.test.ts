@@ -72,6 +72,15 @@ describe("hedge apply", () => {
     expect(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "linux", os: "linux", profileDir: profile, name: hostname() });
   });
 
+  test("an old machine file on a Mac that was saved as a Linux machine becomes a Mac at the next apply", async () => {
+    const home = temp.make("home-");
+    const profile = profileDir();
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile, name: hostname() }));
+    expect(await hedge(["apply"], home, repoRoot, {}, "darwin")).toMatchObject({ code: 0 });
+    expect(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "mac", os: "darwin", profileDir: profile, name: hostname() });
+  });
+
   test("a profile the parent passes down is checked by doctor, but never applied or remembered", async () => {
     const home = temp.make("home-");
     const remembered = profileDir([], "# Remembered\n");

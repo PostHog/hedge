@@ -174,7 +174,6 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   return plan;
 }
 
-/** Every served service of the profile, judged the same way on every node: plans and workflows from the profile, the hub taken to run Linux, and no gate, which only the hub can test. Two services that claim one port fail. */
 function serviceCatalog(order: Candidate[], profile: Profile, active: Set<string>, byOldName: ByOldName, hubOs: Os) {
   const ports = new Map<number, string>();
   return order.flatMap(({ manifest }) =>

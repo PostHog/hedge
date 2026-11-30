@@ -72,14 +72,24 @@ function planLines(plan: Plan): string[] {
 
 type Golden = { common: string[]; cases: Record<string, number>; plans: string[][] };
 
+const counted = (lines: string[]) => lines.reduce((counts, line) => counts.set(line, (counts.get(line) ?? 0) + 1), new Map<string, number>());
+
+function without(lines: string[], taken: string[]) {
+  const left = counted(taken);
+  return lines.filter((line) => {
+    const count = left.get(line) ?? 0;
+    left.set(line, count - 1);
+    return count === 0;
+  });
+}
+
 function record(all: Map<string, string[]>): Golden {
-  const lists = [...all.values()];
-  const common = lists[0]!.filter((line) => lists.every((lines) => lines.includes(line)));
-  const shared = new Set(common);
+  const counts = [...all.values()].map(counted);
+  const common = [...counts[0]!].flatMap(([line]) => Array<string>(Math.min(...counts.map((count) => count.get(line) ?? 0))).fill(line)).sort();
   const plans: string[][] = [];
   const cases: Record<string, number> = {};
   for (const [name, lines] of all) {
-    const own = lines.filter((line) => !shared.has(line));
+    const own = without(lines, common);
     const known = plans.findIndex((plan) => plan.join("\n") === own.join("\n"));
     cases[name] = known >= 0 ? known : plans.push(own) - 1;
   }
