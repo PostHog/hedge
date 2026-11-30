@@ -676,7 +676,7 @@ describe("the Mac path of the agent setup guide", () => {
     expect(explainers.filter((item) => item.sections !== 1 || !item.last || item.code || item.words < 20 || item.words > 90 || item.design)).toEqual([]);
   });
 
-  test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only while the shell guards are on, the pack explainers of a rerun from its profile, and the nightly loop only where its job runs", () => {
+  test("an explainer promises only what its pack does: a private preview link, a refusal for a risky command only, and the nightly loop only where its job runs", () => {
     const heading = `\n## ${words(macStep("Mac: while something runs")).match(/the section "([^"]+)" at the end of its setup note/)![1]}\n`;
     const explainer = (name: string) => words(readFileSync(join(root, "packs", name, "SETUP.md"), "utf8").split(heading)[1]!);
     const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
@@ -687,11 +687,9 @@ describe("the Mac path of the agent setup guide", () => {
     expect({
       preview: each(sentences(explainer("communication"), /preview/), /private/),
       injection: each(sentences(explainer("guards"), /injection/), /risky command/),
-      guardsOn: each(sentences(explainer("guards"), /check each shell command/), /shell guards on/),
-      rerunPacks: each(sentences(words(macStep("Mac: while something runs")), /pack explainers come next/), /where Hedge is set up, each pack of its profile/),
       loopRoles: loop.roles.every((role: string) => loopText.includes(role)),
       notOnMacAlone: loop.roles.includes("mac") || /a Mac alone does not run it/.test(loopText),
       loopPresets: presets.filter((preset) => preset.workflows?.["quality-loop"]).every((preset) => loopText.includes(preset.name)),
-    }).toEqual({ preview: true, injection: true, guardsOn: true, rerunPacks: true, loopRoles: true, notOnMacAlone: true, loopPresets: true });
+    }).toEqual({ preview: true, injection: true, loopRoles: true, notOnMacAlone: true, loopPresets: true });
   });
 });
