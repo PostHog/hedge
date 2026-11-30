@@ -78,8 +78,9 @@ function without(lines: string[], taken: string[]) {
   const left = counted(taken);
   return lines.filter((line) => {
     const count = left.get(line) ?? 0;
+    if (count === 0) return true;
     left.set(line, count - 1);
-    return count === 0;
+    return false;
   });
 }
 
@@ -97,6 +98,12 @@ function record(all: Map<string, string[]>): Golden {
 }
 
 const goldenPlan = (golden: Golden, name: string) => [...golden.common, ...golden.plans[golden.cases[name]!]!].sort();
+
+test("the golden recorder rebuilds each plan with every repeated line", () => {
+  const all = new Map([["three times", ["a", "a", "a", "b"]], ["once", ["a", "c"]], ["twice", ["a", "a"]]]);
+  const golden = record(all);
+  for (const [name, lines] of all) expect(goldenPlan(golden, name)).toEqual([...lines].sort());
+});
 
 const notOnDarwin = ": not on darwin";
 
