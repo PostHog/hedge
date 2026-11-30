@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { fleetAdapter, procProcesses, scheduledTasks, type FleetOptions } from "./adapters/fleet/adapter.ts";
@@ -820,7 +820,22 @@ describe("hedge apply while Fleet still runs", () => {
     expect(existsSync(hello)).toBe(false);
   });
 
-  test("an apply whose new ref does not fetch names the source unreachable, and the new profile's pack commands do not run the earlier checkout", async () => {
+  test("an apply whose source does not answer keeps the last checkout of the same repository and ref name, says so, and its commands run", async () => {
+    const linux = machine("linux");
+    const source = sourceWithCommand();
+    const saved = source.profile("main");
+    expect((await linux.hedge(["apply", "--profile", saved])).code).toBe(0);
+    renameSync(source.repo, `${source.repo}-away`);
+
+    const kept = await linux.hedge(["apply", "--profile", saved]);
+    const ran = await linux.hedge(["hello"]);
+
+    expect([kept.code, kept.output.split("\n").filter((line) => line.includes("extra pack"))]).toEqual([0, [expect.stringMatching(/^Note: The extra pack uses its last fetched files: could not fetch main from .*; kept the last checkout of main$/)]]);
+    expect(ran.code).toBe(0);
+    expect(readFileSync(join(linux.home, "hello.txt"), "utf8")).toBe("saved");
+  });
+
+  test("a new ref name that cannot be fetched does not run the checkout of the old ref name: apply names the source unreachable", async () => {
     const linux = machine("linux");
     const source = sourceWithCommand();
     expect((await linux.hedge(["apply", "--profile", source.profile("main")])).code).toBe(0);

@@ -31,9 +31,10 @@ export async function fetchSources(refs: SourceRef[], cacheRoot: string): Promis
 }
 
 /**
- * Fetches a source at its ref into <cacheRoot>/<name>. A fetch that fails, or
- * that brings packs which do not load, is an error. A checkout with edits to
- * its tracked files keeps them, and reports itself as stale.
+ * Fetches a source at its ref into <cacheRoot>/<name>. When the remote does
+ * not answer, the last checkout fetched for the same repository and ref name
+ * is kept and reported as stale and unfetched; any other failure is an error.
+ * A checkout with edits to its tracked files keeps them, and reports itself as stale.
  */
 export async function fetchSource(ref: SourceRef, cacheRoot: string, loadLimitMs = fetchTimeoutMs, clock: Clock = realClock): Promise<FetchedSource> {
   const dir = cacheDir(ref, cacheRoot);
@@ -94,7 +95,13 @@ async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Pr
     }
     return { ref, error: `${ref.ref} from ${ref.repo} does not load: ${loaded.error}` };
   }
-  return { ref, error: `could not fetch ${ref.ref} from ${ref.repo}: ${fetchError}` };
+  return keptCheckout(ref, dir, good?.repo === repo && good.ref === ref.ref ? good : undefined, `could not fetch ${ref.ref} from ${ref.repo}: ${fetchError}`, loadLimitMs);
+}
+
+async function keptCheckout(ref: SourceRef, dir: string, good: Good | undefined, reason: string, loadLimitMs: number): Promise<FetchedSource> {
+  if (!good || !(await git(dir, "checkout", "-q", "--detach", good.commit)).ok) return { ref, error: reason };
+  const loaded = await load(dir, loadLimitMs);
+  return "error" in loaded ? { ref, error: reason } : { ref, dir, packs: loaded.packs, stale: `${reason}; kept the last checkout of ${ref.ref}`, unfetched: reason };
 }
 
 function cacheDir(ref: SourceRef, cacheRoot: string): string | { error: string } {

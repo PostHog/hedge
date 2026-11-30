@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
@@ -12,7 +13,7 @@ import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } f
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, profileForBox, type DevboxContext } from "./devbox.ts";
 import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileStep, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, profilePath, profileStep, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -55,23 +56,28 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
-  const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
-  const fetchListed = async (refs: SourceRef[]) => {
+  const fetchTeam = async (ref: SourceRef): Promise<FetchedSource> => {
+    const fetched = await (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
+    return "error" in fetched || !fetched.unfetched ? fetched : { ref, error: fetched.unfetched };
+  };
+  const fetchListed = async (refs: SourceRef[], final = true) => {
     for (const ref of refs) {
       const loaded = catalog.sources.find((source) => source.ref.name === ref.name)?.ref;
       if (loaded?.repo === ref.repo && loaded.ref === ref.ref) continue;
       catalog.drop(ref.name);
       const fetched = await fetchTeam(ref);
+      if ("error" in fetched && !final) return false;
       if ("error" in fetched) throw new Error(`your profile lists the ${ref.name} source, ${ref.repo}@${ref.ref}, and it could not be fetched (${fetched.error}). Run hedge setup again once ${ref.repo} answers and this GitHub account can read it, or remove ${ref.name} from the sources in your profile's hedge.json.`);
       catalog.add(fetched);
     }
+    return true;
   };
   try {
     flags = parseSetupFlags(args);
     if (machine.profileDir) keepSaved(flags.sources, progress.draft.sources ?? [], terminal.print);
     if (progress.done.includes("github")) {
-      catalog.teamsKnown = true;
-      await fetchListed(teamRefs(progress.draft));
+      if (await fetchListed(teamRefs(progress.draft), false)) catalog.teamsKnown = true;
+      else progress.done = progress.done.filter((id) => id !== "github");
     }
     const saved = progress.draft;
     const added = newSources(flags, saved);
@@ -109,30 +115,35 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
-    const owners = flags.sources.map((ref) => ref.repo.split("/")[0]!);
-    const lookUp = async (byOwner?: string[]) => (machine.profileDir ? undefined : await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, byOwner));
+    const lookUp = async (owners?: string[], into?: string) => (machine.profileDir ? undefined : await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, owners, into));
     const startFrom = (existing: Profile | undefined): Draft => {
       if (!existing) return progress.draft;
       keepSaved(flags.sources, existing.sources, terminal.print);
       const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
       return { ...profileDraft(existing), plan: flags.plan ?? progress.draft.plan ?? existing.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } };
     };
-    let base = startFrom(await lookUp(owners));
+    const early = `${profilePath(options.home)}-lookup`;
+    rmSync(early, { recursive: true, force: true });
+    const pinned = flags.sources.length ? await lookUp(flags.sources.map((ref) => ref.repo.split("/")[0]!), early).finally(() => rmSync(early, { recursive: true, force: true })) : undefined;
+    keepSaved(flags.sources, pinned?.sources ?? [], () => {});
+    await fetchListed(teamRefs({ sources: (pinned?.sources ?? []).filter((ref) => flags.sources.some((passed) => passed.name === ref.name)) }));
     let fresh: AvailableSource[] = [];
-    for (const ref of newSources(flags, base)) {
-      const fetched = await fetchTeam(ref);
-      if ("error" in fetched) throw new Error(`the ${ref.name} source, ${ref.repo}@${ref.ref}, could not be fetched (${fetched.error}). Run hedge setup again once ${ref.repo} answers and this GitHub account can read it, or drop --source ${ref.name}.`);
-      const twin = fetched.packs.find((pack) => catalog.packs.some((known) => known.manifest.name === pack.manifest.name));
-      if (twin) throw new FlagError(`--source ${ref.name}: its ${twin.manifest.name} pack is already in another source. Drop --source ${ref.name}, or rename that pack in ${ref.repo}.`);
-      catalog.add(fetched);
-      fresh.push(fetched);
-    }
+    const fetchPassed = async (draft: Draft) => {
+      for (const ref of newSources(flags, draft)) {
+        const fetched = await fetchTeam(ref);
+        if ("error" in fetched) throw new Error(`the ${ref.name} source, ${ref.repo}@${ref.ref}, could not be fetched (${fetched.error}). Run hedge setup again once ${ref.repo} answers and this GitHub account can read it, or drop --source ${ref.name}.`);
+        const twin = fetched.packs.find((pack) => catalog.packs.some((known) => known.manifest.name === pack.manifest.name));
+        if (twin) throw new FlagError(`--source ${ref.name}: its ${twin.manifest.name} pack is already in another source. Drop --source ${ref.name}, or rename that pack in ${ref.repo}.`);
+        catalog.add(fetched);
+        fresh.push(fetched);
+      }
+    };
+    await fetchPassed({ sources: [...(pinned?.sources ?? []), ...(progress.draft.sources ?? [])] });
     catalog.teamsKnown = true;
-    if (base === progress.draft) {
-      base = startFrom(await lookUp());
-      for (const source of fresh.filter((item) => base.sources?.some((ref) => ref.name === item.ref.name))) catalog.drop(source.ref.name);
-      fresh = fresh.filter((item) => !base.sources?.some((ref) => ref.name === item.ref.name));
-    }
+    const base = startFrom(await lookUp());
+    for (const source of fresh.filter((item) => base.sources?.some((ref) => ref.name === item.ref.name))) catalog.drop(source.ref.name);
+    fresh = fresh.filter((item) => !base.sources?.some((ref) => ref.name === item.ref.name));
+    await fetchPassed({ sources: [...(base.sources ?? []), ...fresh.map((source) => source.ref)] });
     const ticked = fresh.flatMap((source) => source.packs.map((pack) => pack.manifest.name)).filter((name) => !flags.remove.includes(name));
     const next: Draft = { ...base, ...(fresh.length ? { sources: [...(base.sources ?? defaultSources), ...fresh.map((source) => source.ref)] } : {}), ...(base.packs ? { packs: [...new Set([...base.packs, ...ticked])] } : {}) };
     await fetchListed(teamRefs(next));

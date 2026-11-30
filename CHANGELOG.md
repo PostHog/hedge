@@ -42,10 +42,12 @@
   fetching it. The saved profile wins over `--source`: another repository
   under the same name is refused, and another ref of the same repository
   gives way to the profile's ref, with one line that says so.
-- Setup stops when a source it needs cannot be fetched, and says to run it
-  again once the source answers. It no longer goes on without the source,
-  and `hedge apply` no longer falls back to an earlier ref of a source's
-  checkout: it names the source unreachable.
+- Setup stops when a source it needs still cannot be fetched after the
+  GitHub sign-in, and says to run it again once the source answers. It no
+  longer goes on without the source.
+- While a source does not answer, `hedge apply` keeps the last checkout of
+  the same repository and ref name, and says so. It never runs a checkout of
+  another repository or ref name for a saved source.
 
 ### The thread you write in conducts a map
 

@@ -61,6 +61,16 @@ describe("fetchSource", () => {
     expect([fetched, cached]).toMatchObject([{ error: expect.stringContaining("could not fetch v2") }, { error: expect.stringContaining("the cached checkout is not v2") }]);
   });
 
+  test("never takes the checkout of another repository under the same name and ref name", async () => {
+    const repo = await packRepo("Team rules v1.");
+    const cache = temp.make("cache-");
+    await fetchSource({ name: "team", repo, ref: "v1" }, cache);
+    const other = join(temp.make(), "other");
+    const fetched = await fetchSource({ name: "team", repo: other, ref: "v1" }, cache);
+    const cached = await cachedSource({ name: "team", repo: other, ref: "v1" }, cache);
+    expect([fetched, cached]).toMatchObject([{ error: expect.stringContaining("could not fetch v1") }, { error: expect.stringContaining("the cached checkout is not v1") }]);
+  });
+
   test("reports an error for an unreachable source never fetched before", async () => {
     const fetched = await fetchSource({ name: "team", repo: join(temp.make(), "missing"), ref: "v1" }, temp.make("cache-"));
     expect(fetched).toMatchObject({ error: expect.stringContaining("could not fetch v1") });

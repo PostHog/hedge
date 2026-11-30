@@ -234,7 +234,7 @@ describe("a new machine that finds an existing profile", () => {
   });
 });
 
-describe("a new machine whose profile is in the org of the --source repository", () => {
+describe("a new machine that finds its profile before the --source fetch", () => {
   const first = ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed];
   const pinsLine = (output: string) => output.split("\n").filter((line) => line.includes("pins acme"));
 
@@ -258,6 +258,27 @@ describe("a new machine whose profile is in the org of the --source repository",
     expect([result.code, pinsLine(result.output)]).toEqual([0, ["  · The profile pins acme at main; the prompt's v2 is not used."]]);
     expect(fetched).toEqual([teamRef]);
     expect((await pushedAnswers(home, "acme-corp/nora-hedge")).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([teamRef]);
+  });
+
+  test("finds a personal profile before the fetch, so the prompt's ref of a source it pins is never fetched", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, first, [], fakeMachine(home), teamSource())).code).toBe(0);
+    forgetMachine(home);
+    const fetched: SourceRef[] = [];
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", "--source", "acme=acme-corp/hedge-pack@v2"], [], fakeMachine(home), teamSource(fetched));
+    expect([result.code, pinsLine(result.output)]).toEqual([0, ["  · The profile pins acme at main; the prompt's v2 is not used."]]);
+    expect(fetched).toEqual([teamRef]);
+  });
+
+  test("refuses another repository under a name a personal profile lists, and fetches nothing from it", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, first, [], fakeMachine(home), teamSource())).code).toBe(0);
+    forgetMachine(home);
+    const fetched: SourceRef[] = [];
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", "--source", "acme=elsewhere/fork@dev"], [], fakeMachine(home), teamSource(fetched));
+    expect(result.code).toBe(2);
+    expect(fetched).toEqual([]);
+    expect((await pushedAnswers(home)).sources).toContainEqual(teamRef);
   });
 
   test("known issue: with a profile in another org than the --source owner, the prompt's ref is read once before the profile is known, then the profile's ref wins", async () => {
@@ -307,6 +328,42 @@ describe("a profile that already lists a team source", () => {
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
     const result = await hedgeSetup(home, ["--non-interactive", "--add", "acme-tools"], [], fakeMachine(home), offline);
     expect([result.code, result.output]).toEqual([1, expect.stringContaining("your profile lists the acme source, acme-corp/hedge-pack@main, and it could not be fetched (offline). Run hedge setup again once acme-corp/hedge-pack answers and this GitHub account can read it, or remove acme from the sources in your profile's hedge.json.")]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme"]);
+  });
+
+  test("runs the GitHub sign-in before a failed fetch of a listed source is final, so a lapsed login that the sign-in restores goes through", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const box = fakeMachine(home, { github: 1 });
+    const online = teamSource();
+    const lapsed = async (ref: SourceRef): Promise<FetchedSource> => (box.calls.some((call) => call.command.join(" ") === "gh auth setup-git") ? online(ref) : { ref, error: "repository not found" });
+    const result = await hedgeSetup(home, ["--devbox", "skip", "--add", "communication"], Array(8).fill(""), box, lapsed);
+    expect([result.code, result.output.split("\n").filter((line) => /^hedge|could not be fetched/.test(line))]).toEqual([0, []]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme", "communication"]);
+  });
+
+  test("stops after the GitHub sign-in when a listed source still cannot be fetched, and saves nothing", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const box = fakeMachine(home, { github: 1 });
+    const signedInFirst: boolean[] = [];
+    const offline = async (ref: SourceRef): Promise<FetchedSource> => (signedInFirst.push(box.calls.some((call) => call.command.join(" ") === "gh auth setup-git")), { ref, error: "repository not found" });
+    const result = await hedgeSetup(home, ["--devbox", "skip", "--add", "communication"], Array(8).fill(""), box, offline);
+    expect([result.code, result.output]).toEqual([1, expect.stringContaining("your profile lists the acme source, acme-corp/hedge-pack@main, and it could not be fetched (repository not found).")]);
+    expect(signedInFirst.at(-1)).toBe(true);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme"]);
+  });
+
+  test("needs a real fetch: the last checkout that the fetcher keeps while the source does not answer stops setup", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const online = teamSource();
+    const kept = async (ref: SourceRef): Promise<FetchedSource> => {
+      const fetched = await online(ref);
+      return "error" in fetched ? fetched : { ...fetched, stale: "could not fetch main; kept the last checkout of main", unfetched: "could not fetch main" };
+    };
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", "--add", "communication"], [], fakeMachine(home), kept);
+    expect([result.code, result.output]).toEqual([1, expect.stringContaining("could not be fetched (could not fetch main).")]);
     expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme"]);
   });
 

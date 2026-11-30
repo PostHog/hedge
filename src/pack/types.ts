@@ -197,7 +197,7 @@ export type PackCode = {
 
 export type LoadedPack = { manifest: PackManifest; dir: string; code?: PackCode };
 
-export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string };
+export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string; unfetched?: string };
 
 export type FetchedSource = AvailableSource | { ref: SourceRef; error: string };
 
