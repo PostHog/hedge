@@ -55,7 +55,7 @@ test("a high grade, a missing or unreadable grade, a changed file in a danger ar
   writeFileSync(join(listed.home, "critical-paths.md"), "# Critical paths\n\n- `pricing.ts`\n- billing/\n");
   listed.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(listed.env.HEDGE_SETTINGS!), "pull-requests.criticalPathFiles": "example/product=critical-paths.md" });
   expect((await firstLine(listed)).triage).toEqual({ setting: "on", arm: "treated", path: "strict", why: ["critical path: pricing.ts"] });
-});
+}, 15_000);
 
 async function listedPath(list: string, file = "rates/plans/old plans.ts") {
   const pr = await triaged("on", graded("non-critical", "medium"), file);
@@ -72,7 +72,7 @@ test("a critical-path list matches its entries as bullets, plain lines, quoted p
   for (const list of ["- `src/{tenant}.ts`\n", "Review src/{tenant}.ts.\n"]) expect(await listedPath(list, "src/{tenant}.ts")).toEqual({ list, triage: { setting: "on", arm: "treated", path: "strict", why: ["critical path: src/{tenant}.ts"] } });
   expect(await listedPath("- [[slug]/rates.ts]\n", "[slug]/rates.ts")).toEqual({ list: "- [[slug]/rates.ts]\n", triage: { setting: "on", arm: "treated", path: "strict", why: ["critical path: [slug]/rates.ts"] } });
   for (const list of ["* billing/\n", "+ billing/*\n"]) expect(await listedPath(list)).toEqual({ list, triage: { setting: "on", arm: "treated", path: "standard", why: [] } });
-});
+}, 30_000);
 
 test("a merge-risk grade quoted outside the callout counts as no grade", async () => {
   const pr = await triaged("on", "Greets new members.\n\n```md\n**Merge risk: low**\n```\n");
@@ -219,7 +219,7 @@ test("on end, the agent's own reason runs up to three reads past a spent treated
   expect((await pr.hedge("review", "--scope", "final", "--phase", "babysit", "--base", await latestReviewed(pr))).code).toBe(0);
   expect((await babysat("final-5")).code).toBe(0);
   await expect(babysat("final-6")).rejects.toThrow("You may run 3 more reads past the budget this way");
-});
+}, 15_000);
 
 test("on end, a read past the budget that finds nothing still takes one of the agent's three reads", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));

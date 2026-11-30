@@ -3,14 +3,14 @@ import { join, relative, resolve } from "node:path";
 import type { BoxHooks } from "../../../hub/lib/box.ts";
 import type { Coder, Env } from "../../../hub/lib/coder.ts";
 import { remoteHedge } from "../../../hub/lib/machine.ts";
-import { notesShownByTrigger } from "../notes.ts";
+import { indexesShown } from "../notes.ts";
 import { redactCredentials, redactValue } from "./redact.ts";
 
 type Entry = { at: string; role: "user" | "assistant" | "error"; text: string };
 export type Effort = { tokens: number; toolCalls: number; errors: number; seconds: number };
 export type Digest = {
   machine: string; provider: "claude" | "codex"; session: string; cwd: string; repo: string; model: string;
-  startedAt: string; endedAt: string; toolCalls: number; skills: string[]; memoryReads: string[]; memoryWrites: string[]; memoryShown?: string[];
+  startedAt: string; endedAt: string; toolCalls: number; skills: string[]; memoryReads: string[]; memoryWrites: string[]; indexesLoaded?: string[];
   tokens: number; effort?: Effort; entries: Entry[];
 };
 
@@ -220,8 +220,8 @@ export function localDigests(home: string, machine: string, since: number, env: 
   const chosen = [...claude, ...codex].filter((digest) => belongsToDream(digest, home, env) === dreams);
   for (const item of chosen) {
     item.entries = item.entries.filter((entry) => !entry.at || entry.at >= cutoff);
-    const shown = notesShownByTrigger(home, item.session);
-    if (shown.length) item.memoryShown = shown;
+    const shown = indexesShown(home, item.session);
+    if (shown) item.indexesLoaded = shown;
   }
   return chosen.filter((digest) => digest.session && digest.entries.some((entry) => entry.role === "user"));
 }
