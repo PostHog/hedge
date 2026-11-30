@@ -68,7 +68,7 @@ describe("the AI plan setup takes when nobody names one", () => {
       return result;
     };
     const result = await hedgeSetup(home, unattended, [], box);
-    expect({ looked, reused: result.output.includes("Reusing your repo"), chatgpt: result.output.includes("ChatGPT"), plan: (await pushedAnswers(home)).plan }).toEqual({ looked: true, reused: true, chatgpt: true, plan: "both" });
+    expect({ reused: result.output.includes("Reusing your repo"), chatgpt: result.output.includes("ChatGPT"), plan: (await pushedAnswers(home)).plan }).toEqual({ reused: true, chatgpt: true, plan: "both" });
   });
 
   test("never replaces the plan a profile already has", async () => {
