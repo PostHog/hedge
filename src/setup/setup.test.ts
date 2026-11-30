@@ -71,7 +71,7 @@ describe("hedge setup questions", () => {
   });
 
   test("keeps picks carried from the page with one key, or changes them with e", async () => {
-    const args = ["--preset", "everything", "--remove", "slack", "--remove", "incident-io", "--workflows", "pr-digest=off", "--set", "pull-requests.freeReviews=3", "--plan", "claude"];
+    const args = ["--preset", "everything", "--remove", "slack", "--remove", "incident-io", "--workflows", "pr-digest=off", "--set", "pull-requests.reviewCeiling=3", "--plan", "claude"];
     const home = temp.make("home-");
     const kept = await hedgeSetup(home, args, ["", ""]);
     expect(kept.code).toBe(0);
@@ -79,7 +79,7 @@ describe("hedge setup questions", () => {
     expect(kept.output).toContain("  Workflows: pr-digest off");
     expect(kept.prompts).toEqual(["Press ↵ to keep them, or e to change them: ", "  Go ahead? (Y/n, or type another name for your profile repo) "]);
     expect(savedAnswers(home)).toMatchObject({
-      settings: { "pull-requests.freeReviews": 3 },
+      settings: { "pull-requests.reviewCeiling": 3 },
       packs: ["pull-requests", "orchestration", "communication", "integrations", "memory", "guards"],
       workflows: { "quality-loop": true, "signal-loop": true },
       plan: "claude",
@@ -184,7 +184,7 @@ describe("hedge setup questions", () => {
       [["--add", "nope"], "hedge setup: no pack named nope."],
       [["--workflows", "nope=on"], "hedge setup: --workflows: no workflow named nope"],
       [["--workflows", "toString=on"], "hedge setup: --workflows: no workflow named toString"],
-      [["--set", "pull-requests.freeReviews=many"], "hedge setup: pull-requests.freeReviews takes a number"],
+      [["--set", "pull-requests.reviewCeiling=many"], "hedge setup: pull-requests.reviewCeiling takes a number"],
       [["--set", "nope.key=1"], "hedge setup: --set nope.key: no pack has this setting"],
       [["--preset", "nope"], "hedge setup: --preset nope: choose starter, everyday, everything"],
     ] as const) {
@@ -198,8 +198,8 @@ describe("hedge setup questions", () => {
   test("--set on a finished setup changes the profile and pushes it", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
-    const again = await hedgeSetup(home, ["--set", "pull-requests.freeReviews=5"]);
+    const again = await hedgeSetup(home, ["--set", "pull-requests.reviewCeiling=5"]);
     expect(again.code).toBe(0);
-    expect((await pushedAnswers(home)).settings).toEqual({ "pull-requests.freeReviews": 5 });
+    expect((await pushedAnswers(home)).settings).toEqual({ "pull-requests.reviewCeiling": 5 });
   });
 });

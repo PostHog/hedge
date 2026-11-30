@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
 
-import { cleanFixtures, fixture, settings, lookup, checkout, reviewHead, finishRound, recordingModel, markPanel, graded, acceptGap, inMode, ledgerDecisions } from "./proof-testing.ts";
+import { cleanFixtures, fixture, settings, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, inMode, ledgerDecisions } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -323,41 +323,39 @@ test("a standing rule from the user's guides accepts its kind's gaps until its d
   expect(await standingFor(pr.home, "prod-shape", new Date("2026-11-01T23:00:00Z"), "example/product")).toBeUndefined();
 });
 
-test("an agent answers an arbiter escalation itself with --agent on a graded PR in mode auto, and the round keeps the escalation and its 🤖 decision", async () => {
+test("in mode auto at the review ceiling an agent runs one more round on its own reason with --agent on a graded PR, and the round keeps its 🤖 decision", async () => {
   const pr = await checkout();
-  inMode(pr, "auto");
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": "auto" });
   const head = await pr.commit("feature.txt", "new\n");
   for (const round of ["1", "2"]) {
     await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
     await finishRound(pr, round);
   }
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 2 undoes the rename round 1 asked for.'";
   const third = ["review-start", "--scope", "fixes", "--base", head];
   const reason = "Round 1 asked for the rename as a nit; keep the reverted name and review the fix.";
 
   await expect(pr.hedge(...third, "--agent", reason)).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD");
   await expect(pr.hedge("standing", "--kind", "review", "--until", "2026-11-26", "--rule", "Decide review rounds yourself until the date.")).rejects.toThrow("A standing rule no longer takes review");
-  await expect(pr.hedge(...third)).rejects.toThrow("The arbiter escalates: Round 2 undoes the rename round 1 asked for. Ask the user with your question tool");
+  await expect(pr.hedge(...third)).rejects.toThrow("The review budget of 2 reviews is spent. hedge reads no Tier line in the merge-risk callout of the PR body");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
   expect(ledgerDecisions(pr)).toEqual([]);
 
   pr.pullRequestState({ body: graded("critical", "medium") });
   expect((await pr.hedge(...third, "--agent", reason)).code).toBe(0);
   const round = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/3/round.json"), "utf8"));
-  expect(round).toMatchObject({ arbiter: { verdict: "escalate", reason: "Round 2 undoes the rename round 1 asked for" }, decision: { mark: "🤖" } });
+  expect(round).toMatchObject({ pastBudget: true, decision: { mark: "🤖" } });
   expect((await pr.decide("list", "--class", "review")).output).toBe(`- 🤖 **Run another review round of example/product#42 at ${head.slice(0, 7)}?** Run it: ${reason} Rejected: Ask the user. (agent, review, thread thread-1) [${round.decision.id}]`);
   await finishRound(pr, "3");
   expect((await pr.hedge("show", "--round", "3")).output).toContain(`decided by 🤖 decision ${round.decision.id}`);
 });
 
-test("at the review budget hedge asks nothing for a fixes round, --agent cannot pass it, and only the user's --override runs it", async () => {
+test("at the review budget a supervised thread asks the user for a fixes round, --agent cannot pass it, and only the user's --override runs it", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   const reviewed = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
   await finishRound(pr, "1");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   const fixes = await pr.commit("feature.txt", "fix 1\n");
   await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed);
   await finishRound(pr, "2");
@@ -368,8 +366,7 @@ test("at the review budget hedge asks nothing for a fixes round, --agent cannot 
   const fourth = ["review-start", "--scope", "fixes", "--base", fixes];
 
   const refusal = pr.hedge(...fourth);
-  await expect(refusal).rejects.toThrow("The review budget of 3 reviews is spent. hedge proof asks nothing more. For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body");
-  await expect(pr.hedge(...fourth)).rejects.not.toThrow("question tool");
+  await expect(refusal).rejects.toThrow("The review budget of 3 reviews is spent. Ask the user with your question tool. Question: \"Run one more review round? example/product#42: The review budget of 3 reviews is spent.\" Options: \"Run one more round\", \"Stop here\". When they choose \"Run one more round\", run this command again with --override '<date> \"Run one more round\"'. When they choose \"Stop here\": For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body");
   await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
   expect(ledgerDecisions(pr)).toEqual([]);
   pr.choose("Run one more round");
@@ -377,43 +374,17 @@ test("at the review budget hedge asks nothing for a fixes round, --agent cannot 
   expect(ledgerDecisions(pr)).toMatchObject([{ mark: "👤", class: "review" }]);
 });
 
-test("the review settings set how many reviews run free and where the loop stops", async () => {
+test("the review ceiling sets where the loop stops", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.freeReviews": 1, "pull-requests.reviewCeiling": 2 });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   const head = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
   await finishRound(pr, "1");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 1 contradicts itself.'";
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The arbiter escalates: Round 1 contradicts itself");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.hedge("review-start", "--scope", "fixes", "--base", head);
   await finishRound(pr, "2");
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 2 reviews is spent");
   await pr.commit("feature.txt", "fixed\n");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 2 reviews is spent");
-});
-
-test("without a replacement command, the arbiter runs the lookup row of the model table with its provider, model, and effort", async () => {
-  const pr = await checkout();
-  const head = await pr.commit("feature.txt", "new\n");
-  for (const round of ["1", "2"]) {
-    await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
-    await finishRound(pr, round);
-  }
-  const claude = recordingModel(pr, "claude", "CONTINUE");
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", head)).code).toBe(0);
-  expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model lookup-model --effort medium --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools  --permission-mode dontAsk$/)]);
-  expect(claude.prompt()).toContain("# round 2\n\n- major | Findings of 2.");
-  expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/3/round.json"), "utf8"))).toMatchObject({ arbiter: { verdict: "continue", model: "lookup-model" } });
-
-  await finishRound(pr, "3");
-  pr.env.HEDGE_MODELS = JSON.stringify([{ ...lookup, provider: "codex", effort: "low" }]);
-  const codex = recordingModel(pr, "codex", "ESCALATE: Round 3 undoes round 2.");
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The arbiter escalates: Round 3 undoes round 2");
-  expect(codex.calls()).toEqual([expect.stringMatching(/^exec --json -m lookup-model -c model_reasoning_effort="low" -s read-only --ephemeral -C \S+ -o \S+ -$/)]);
-
-  pr.env.HEDGE_MODELS = JSON.stringify([]);
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("no lookup row");
 });
 
 test("an answer recorded on one round or PR cannot be reused on another", async () => {
@@ -675,7 +646,6 @@ test("respond and review-finish take the id of the final read review-start print
   const pr = await checkout();
   const reviewed = await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   await pr.commit("feature.txt", "fix 1\n");
   const first = JSON.parse((await pr.hedge("review-start", "--scope", "final", "--base", reviewed)).output);
   expect(first).toMatchObject({ round: "final", id: "final-1" });
