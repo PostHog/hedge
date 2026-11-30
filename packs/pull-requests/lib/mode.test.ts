@@ -111,16 +111,13 @@ describe("the mode of a proof or decision command", () => {
     expect((await commandModes(env, async () => { throw new Error("unread"); }, async () => [])()).mode).toBe("auto");
   });
 
-  test("is read once, at the first call that asks, and kept for the run", async () => {
+  test("is read at the first call that asks, kept for the run, and needs no T3 for a thread with its own grant", async () => {
     const home = ledgerHome([]);
-    let reads = 0;
-    const modes = modesIn(home, settings({ "pull-requests.mode": "auto" }), async () => { reads++; return [thread("lane")]; });
-    expect(reads).toBe(0);
+    const modes = modesIn(home, settings({ "pull-requests.mode": "auto" }), async () => { throw new Error("T3 is down"); });
     writeFileSync(ledgerPath(home), `${JSON.stringify(grant("full", "lane"))}\n`);
     expect([(await modes("own/tools")).mode, (await modes("own/other")).mode]).toEqual(["full", "full"]);
     writeFileSync(ledgerPath(home), `${JSON.stringify(grant("supervised", "lane", "2026-11-27T09:00:00.000Z"))}\n`);
     expect((await modes()).mode).toBe("full");
-    expect(reads).toBe(0);
   });
 
   test("is none while the decision ledger or the lineage cannot be read, and the call stops naming the source", async () => {

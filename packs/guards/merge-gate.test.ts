@@ -1328,12 +1328,11 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     await expect(modeAt({ "pull-requests.mode": "full" }, [], down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
   });
 
-  test("one hook call reads T3 once, for every repository it asks about", async () => {
-    let reads = 0;
-    const io = realGateIO(temp.make("gate-once-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, async () => { reads++; return threads; });
+  test("one hook call gives every repository it asks about the same inherited grant, while T3's answer changes during the call", async () => {
+    const answers = [threads, [shell("lane")]];
+    const io = realGateIO(temp.make("gate-once-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, async () => answers.shift() ?? []);
     const events = [row("full", "m1", t1)];
     expect([await io.mode!("own/tools", events), await io.mode!("own/other", events)]).toEqual(["full", "full"]);
-    expect(reads).toBe(1);
   });
 
   test("a check that ends after the deadline, such as one a blocking T3 command held up, denies the merge", async () => {
