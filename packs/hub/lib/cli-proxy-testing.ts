@@ -26,7 +26,7 @@ export function fakeProxy(proxy: Proxy = {}) {
     if (proxy.down || proxy.stopped || url.origin !== proxyUrl) throw new TypeError("connection refused");
     if (url.pathname === "/v1/models" && proxy.silentModels) throw new TypeError("connection refused");
     if (url.pathname === "/v1/models" && proxy.modelList !== undefined) return new Response(proxy.modelList, { status: 200 });
-    if (url.pathname === "/v1/models") return auth === `Bearer ${clientKey}` && !proxy.refuses ? Response.json({ data: (proxy.models ?? ["claude-sonnet-5-5", "claude-haiku-5-5"]).map((id) => ({ id })) }) : new Response("no", { status: 401 });
+    if (url.pathname === "/v1/models") return auth === `Bearer ${clientKey}` && !proxy.refuses ? Response.json({ data: (proxy.models ?? ["claude-sonnet-5-5"]).map((id) => ({ id })) }) : new Response("no", { status: 401 });
     if (url.pathname === "/v0/management/routing/strategy") return Response.json({ strategy: proxy.strategy ?? "fill-first" });
     if (url.pathname === "/v0/management/auth-files" && proxy.authFiles !== undefined) return Response.json(proxy.authFiles);
     if (url.pathname === "/v0/management/auth-files") return Response.json({ files: proxy.credentials ?? [{ provider: "claude" }, { provider: "claude" }] });
@@ -62,9 +62,9 @@ export const proxyOnly = (result: Plan): Plan => ({ ...result, files: [], jobs: 
 
 export const hedgeProxy = (machine: ProxyMachine, engineRoot: string | undefined) => async (command: string[]) => {
   const [shell, launcher, group, mode, ...rest] = command;
-  const agent = mode === "check" && (rest.join(" ") === "codex" || rest.join(" ") === "haiku") ? (rest[0] as "codex" | "haiku") : "claude";
+  const agent = mode === "check" && rest.join(" ") === "codex" ? "codex" : "claude";
   const known = (["install", "doctor", "accounts", "check"] as const).find((name) => name === mode);
-  if (shell !== "/bin/sh" || !engineRoot || launcher !== join(engineRoot, "hedge") || group !== "cli-proxy" || !known || (rest.length && agent === "claude")) throw new Error(`The hub pack runs no ${command.join(" ")}`);
+  if (shell !== "/bin/sh" || !engineRoot || launcher !== join(engineRoot, "hedge") || group !== "cli-proxy" || !known || (rest.length && agent !== "codex")) throw new Error(`The hub pack runs no ${command.join(" ")}`);
   return cliProxy(known, machine, agent).catch(() => 1);
 };
 

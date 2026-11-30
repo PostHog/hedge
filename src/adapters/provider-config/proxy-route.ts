@@ -1,57 +1,48 @@
 import type { Plan, Provider } from "../../pack/types.ts";
-import { get, keyPath, overlaps, same, samePath, type Document, type Field } from "./fields.ts";
+import { get, keyPath, overlaps, same, samePath, type Document } from "./fields.ts";
 
 export const proxyUrl = "http://127.0.0.1:8317";
 export const keyHelper = 'cat "$HOME/.config/hedge/cli-proxy.key"';
-export const haikuModel = "claude-haiku-5-5";
 export const codexProvider = "hedge-proxy";
+export const haikuModel = "claude-haiku-5-5";
 export const codexProviderTable = { name: "Hedge CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", keyHelper] } };
 
-type Route = { agent: string; fields: Field[]; companions: Field[]; beside(document: Document, leaving: string[][]): string[][] };
+type RouteField = { path: string[]; value: unknown; rides?: true };
+type Route = { agent: string; fields: RouteField[]; beside(document: Document, leaving: string[][]): string[][] };
 
 const baseUrl = ["env", "ANTHROPIC_BASE_URL"];
 const codexTable = ["model_providers", codexProvider];
 const claudeCredentials = [["apiKeyHelper"], ["env", "ANTHROPIC_AUTH_TOKEN"], ["env", "ANTHROPIC_API_KEY"]];
+export const routeField = (provider: Provider, path: string[], value: unknown) => proxyRoute[provider]?.fields.find((item) => samePath(item.path, path) && same(item.value, value));
 const leaves = (leaving: string[][], path: string[]) => leaving.some((item) => samePath(item, path));
 
 export const proxyRoute: Partial<Record<Provider, Route>> = {
   claude: {
     agent: "Claude Code",
-    fields: [{ path: baseUrl, value: proxyUrl }, { path: ["apiKeyHelper"], value: keyHelper }],
-    companions: [{ path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel }],
+    fields: [{ path: baseUrl, value: proxyUrl }, { path: ["apiKeyHelper"], value: keyHelper }, { path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel, rides: true }],
     beside: (document, leaving) => (leaves(leaving, baseUrl) ? claudeCredentials.filter((path) => get(document, path) !== undefined) : []),
   },
   codex: {
     agent: "Codex",
     fields: [{ path: ["model_provider"], value: codexProvider }, { path: codexTable, value: codexProviderTable }],
-    companions: [],
     beside: (document, leaving) => (leaves(leaving, codexTable) && get(document, ["model_provider"]) === codexProvider ? [["model_provider"]] : []),
   },
 };
 
 type Entry = Plan["config"][number];
 
-export const routePack = "hub";
-export const isCompanion = (route: Route, field: Field) => field.pack === routePack && route.companions.some((item) => samePath(item.path, field.path) && same(item.value, field.value));
-
 export function wholeRoutes(config: Entry[], dropped: Entry[]): Pick<Plan, "config" | "dropped"> {
   const leaving = Object.entries(proxyRoute).flatMap(([provider, route]) => {
-    const onRoute = (entry: Entry) => entry.provider === provider && route.fields.some((item) => samePath(item.path, keyPath(entry.key)) && same(item.value, entry.value));
+    const onRoute = (entry: Entry) => entry.provider === provider && routeField(provider as Provider, keyPath(entry.key), entry.value) !== undefined;
+    const anchors = (entry: Entry) => onRoute(entry) && !routeField(provider as Provider, keyPath(entry.key), entry.value)!.rides;
     const parts = config.filter(onRoute);
-    const other = config.find((entry) => entry.provider === provider && !onRoute(entry) && route.fields.some((item) => overlaps(item.path, keyPath(entry.key))));
-    const gone = dropped.find(onRoute);
+    const other = config.find((entry) => entry.provider === provider && !onRoute(entry) && route.fields.some((item) => !item.rides && overlaps(item.path, keyPath(entry.key))));
+    const gone = dropped.find(anchors);
     if (!parts.length || (!other && !gone)) return [];
     const reason = other ? `${other.pack === "profile" ? "your profile" : `the ${other.pack} pack`} sets ${provider}:${other.key}, so Hedge's ${route.agent} proxy route leaves as one unit` : `${provider}:${gone!.key} left the plan, so Hedge's ${route.agent} proxy route leaves as one unit`;
     return parts.map((entry) => ({ entry, reason }));
   });
-  const kept = config.filter((entry) => !leaving.some((item) => item.entry === entry));
-  const stranded = Object.entries(proxyRoute).flatMap(([provider, route]) => {
-    const whole = route.fields.every((field) => kept.some((entry) => entry.provider === provider && entry.pack === routePack && samePath(keyPath(entry.key), field.path) && same(entry.value, field.value)));
-    const reason = `Hedge's ${route.agent} proxy route is not in the plan, so the settings that go with it leave too`;
-    return whole ? [] : kept.filter((entry) => entry.provider === provider && isCompanion(route, { path: keyPath(entry.key), value: entry.value, pack: entry.pack })).map((entry) => ({ entry, reason, check: entry.after ?? "route" }));
-  });
-  const gone: Array<{ entry: Entry; reason: string; check?: string }> = [...leaving, ...stranded];
-  return { config: config.filter((entry) => !gone.some((item) => item.entry === entry)), dropped: gone.map(({ entry, reason, check }) => ({ pack: entry.pack, item: `config ${entry.provider}:${entry.key}`, reason, ...(check ? { check } : {}) })) };
+  return { config: config.filter((entry) => !leaving.some((item) => item.entry === entry)), dropped: leaving.map(({ entry, reason }) => ({ pack: entry.pack, item: `config ${entry.provider}:${entry.key}`, reason })) };
 }
 
 const hubOnly: Partial<Record<Provider, Array<{ path: string[]; value?: unknown; name: string }>>> = {

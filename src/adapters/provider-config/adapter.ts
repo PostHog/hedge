@@ -6,7 +6,7 @@ import { spawnRunner, type CommandRunner } from "../run.ts";
 import { codexHookTrust, isTrustOf } from "./codex-hooks.ts";
 import { checkPath, get, json, keyPath, overlaps, remove, same, samePath, set, toml, type Document, type Field, type Format } from "./fields.ts";
 import { declaredMarketplaces, reconcilePlugins } from "./plugins.ts";
-import { isCompanion, proxyRoute } from "./proxy-route.ts";
+import { proxyRoute, routeField } from "./proxy-route.ts";
 import { claudeJson, isMcpServer, reconcileServers, wantedServers } from "./claude-servers.ts";
 import { linkOnPath, optional, readState, withLock, writeWithBackups, type Write } from "./store.ts";
 
@@ -121,29 +121,19 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
   const removed: string[] = [];
   const route = proxyRoute[target.provider];
   const routeOnDisk = (route?.fields ?? []).filter((item) => same(get(current, item.path), item.value));
-  const onRoute = (field: Field) => route?.fields.some((item) => samePath(item.path, field.path) && same(item.value, field.value)) ?? false;
+  const onRoute = (field: Field) => routeField(target.provider, field.path, field.value) !== undefined;
+  const anchors = (field: Field) => onRoute(field) && !routeField(target.provider, field.path, field.value)!.rides;
   const oldOf = (field: Field) => previous.find((item) => samePath(item.path, field.path));
   const keeps = (field: Field) => {
     const value = get(current, field.path);
     const old = oldOf(field);
     return !same(value, field.value) && value !== undefined && !(old && same(value, old.value)) && !adopt;
   };
-  const routeHeld = wanted.some((field) => onRoute(field) && keeps(field));
-  const companion = (field: Field) => !!route && isCompanion(route, field);
-  const yours = (field: Field) => companion(field) && !oldOf(field) && same(get(current, field.path), field.value);
-  const heldCompanion = (field: Field) => routeHeld && companion(field) && !keeps(field);
+  const routeHeld = wanted.some((field) => anchors(field) && keeps(field));
   const reconcile = (fields: Field[]) => {
     const applied: Field[] = [];
     for (const field of fields) {
       const old = oldOf(field);
-      if (yours(field)) continue;
-      if (heldCompanion(field)) {
-        if (old && old.pack === field.pack && same(get(current, field.path), old.value)) {
-          remove(current, field.path);
-          removed.push(field.path.join("."));
-        }
-        continue;
-      }
       if (keeps(field) || (routeHeld && onRoute(field))) {
         if (keeps(field)) kept.push(field.path.join("."));
         if (old) record.push(old);

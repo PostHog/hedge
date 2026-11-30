@@ -283,7 +283,7 @@
         "both"
       ],
       "workflow": "own-account-balancing",
-      "after": "cli-proxy-haiku"
+      "after": "cli-proxy-client"
     },
     {
       "provider": "codex",
@@ -740,25 +740,6 @@
       ],
       "say": "Claude Code cannot reach your own-account proxy, or the proxy is not safe to use, so hedge apply keeps it on its own sign-in. Run hedge cli-proxy check here to see why.",
       "todo": "Claude Code keeps its own sign-in, because the own-account proxy on the hub lists no Claude model yet, or this machine has no proxy key from the hub yet. Most often the proxy holds none of your Claude subscriptions that work. Run hedge cli-proxy doctor on the hub: it counts them, says so when one works but the proxy still lists no Claude model, and prints the command that hands a machine its proxy key. The first hedge apply after the proxy lists a Claude model sends Claude Code to the proxy. Add a subscription on the hub with: ~/.local/share/hedge-cli-proxy/cli-proxy-api -config ~/.local/share/hedge-cli-proxy/config.yaml -claude-login -no-browser",
-      "roles": [
-        "hub",
-        "devbox"
-      ],
-      "plans": [
-        "claude",
-        "both"
-      ],
-      "workflow": "own-account-balancing"
-    },
-    {
-      "id": "cli-proxy-haiku",
-      "run": [
-        "hedge",
-        "cli-proxy",
-        "check",
-        "haiku"
-      ],
-      "say": "Claude Code runs its helper calls, such as prompt hooks, on the session's model until the own-account proxy serves claude-haiku-5-5. Run hedge cli-proxy check haiku here to see why.",
       "roles": [
         "hub",
         "devbox"

@@ -121,7 +121,7 @@ async function handOverTo(box: ReturnType<typeof proxyBox>, applyNow: () => Prom
 }
 
 test("a handover runs hedge apply on the box after connect: once the pool empties, it takes off the route an earlier apply recorded, and the hub says the box keeps its own sign-in", async () => {
-  const proxy: Proxy = { models: ["claude-sonnet-5-5", "claude-haiku-5-5"] };
+  const proxy: Proxy = { models: ["claude-sonnet-5-5"] };
   const box = proxyBox("claude", proxy);
   const claudePlan = await balancingPlan((prefix) => temp.make(prefix), "claude");
   const applyNow = hedgeApply(box.machine, () => claudePlan);
@@ -154,7 +154,7 @@ test("a box handed over on the Codex plan sends Codex through the proxy with the
 });
 
 test("a box apply that exits nonzero makes the hub say only the exit code and the command to see why, never a proxy line or other text from its output", async () => {
-  const proxy: Proxy = { models: ["claude-sonnet-5-5", "claude-haiku-5-5"] };
+  const proxy: Proxy = { models: ["claude-sonnet-5-5"] };
   const box = proxyBox("claude", proxy);
   const claudePlan = await balancingPlan((prefix) => temp.make(prefix), "claude");
   const applyNow = hedgeApply(box.machine, () => claudePlan);
@@ -181,7 +181,7 @@ test("a box apply that exits nonzero makes the hub say only the exit code and th
 });
 
 test("a box apply that times out after it printed a proxy line makes the hub say only exit 124 and the command to see why", async () => {
-  const box = proxyBox("claude", { models: ["claude-sonnet-5-5", "claude-haiku-5-5"] });
+  const box = proxyBox("claude", { models: ["claude-sonnet-5-5"] });
   const dir = temp.make("hedge-apply-");
   writeFileSync(join(dir, "out"), `${checkLine("cli-proxy-client", "todo")}\n`);
   writeFileSync(join(dir, "err"), `${checkLine("cli-proxy-codex", "say")}\n`);
@@ -198,7 +198,7 @@ test("a box apply that times out after it printed a proxy line makes the hub say
 });
 
 test("a handover prints only the hub's own words, and only for an apply line that is exactly a proxy check's To do or Fix", async () => {
-  const box = proxyBox("claude", { models: ["claude-sonnet-5-5", "claude-haiku-5-5"] });
+  const box = proxyBox("claude", { models: ["claude-sonnet-5-5"] });
   const said = async (stdout: string) => (await handOverTo(box, async () => ({ ...ok, stdout }))).lines.filter((line) => line.startsWith("box-lane"));
   const noisy = [`token=secret ${checkLine("cli-proxy-client", "todo")}`, `${checkLine("cli-proxy-codex", "todo")} token=secret`, `\u001b[2J${checkLine("cli-proxy-client", "say")}`, `${checkLine("cli-proxy-codex", "say")}\u0007`].join("\n");
   expect(await said(noisy)).toEqual([]);

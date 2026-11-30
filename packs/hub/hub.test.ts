@@ -268,7 +268,7 @@ describe("the Own-account balancing workflow", () => {
   });
 
   test("with it on, the hub gets the proxy, its balancer, and the route; a devbox gets only the route; the Mac gets nothing", () => {
-    const route = { checks: ["cli-proxy-client", "cli-proxy-haiku", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] };
+    const route = { checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] };
     expect(proxyItems(plan(balancing, hub))).toEqual({ jobs: ["cli-proxy-balance: hedge cli-proxy-balance every 5m"], steps: ["cli-proxy"], ...route, checks: ["cli-proxy-accounts", ...route.checks] });
     expect(proxyItems(plan(balancing, devbox))).toEqual({ jobs: [], steps: [], ...route });
     expect(proxyItems(plan(balancing, mac))).toEqual(nothing);
@@ -277,8 +277,8 @@ describe("the Own-account balancing workflow", () => {
 
   test("each plan routes its own agents: Claude on the Claude plan, Codex on the Codex plan, both on both", () => {
     const routed = { jobs: [], steps: [] };
-    expect(proxyItems(plan({ ...balancing, plan: "both" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client", "cli-proxy-haiku", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] });
-    expect(proxyItems(plan({ ...balancing, plan: "claude" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client", "cli-proxy-haiku"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL"] });
+    expect(proxyItems(plan({ ...balancing, plan: "both" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] });
+    expect(proxyItems(plan({ ...balancing, plan: "claude" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL"] });
     expect(proxyItems(plan({ ...balancing, plan: "codex" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-codex"], config: codexRoute });
     for (const ai of ["claude", "codex", "both"] as const) expect(proxyItems(plan({ ...balancing, plan: ai }, mac))).toEqual(nothing);
   });
@@ -312,7 +312,7 @@ describe("the Own-account balancing workflow", () => {
   });
 
   const connectedDevbox = (files: Record<string, string> = {}) => {
-    const { machine, home, printed } = proxyMachine((prefix) => temp.make(prefix), { plan: "both" }, { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] }, { role: "devbox" });
+    const { machine, home, printed } = proxyMachine((prefix) => temp.make(prefix), { plan: "both" }, { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] }, { role: "devbox" });
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(join(home, path, ".."), { recursive: true });
       writeFileSync(join(home, path), text);
@@ -402,9 +402,9 @@ describe("the Own-account balancing workflow", () => {
 
   test("each provider's route waits for its own check, so one provider down never moves the other", () => {
     const waits = Object.fromEntries(plan({ ...balancing, plan: "both" }, devbox).config.filter((entry) => entry.workflow === "own-account-balancing").map((entry) => [`${entry.provider}:${entry.key}`, entry.after]));
-    expect(waits).toEqual({ "claude:env.ANTHROPIC_BASE_URL": "cli-proxy-client", "claude:apiKeyHelper": "cli-proxy-client", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL": "cli-proxy-haiku", "codex:model_provider": "cli-proxy-codex", "codex:model_providers.hedge-proxy": "cli-proxy-codex" });
+    expect(waits).toEqual({ "claude:env.ANTHROPIC_BASE_URL": "cli-proxy-client", "claude:apiKeyHelper": "cli-proxy-client", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL": "cli-proxy-client", "codex:model_provider": "cli-proxy-codex", "codex:model_providers.hedge-proxy": "cli-proxy-codex" });
     const checks = plan({ ...balancing, plan: "both" }, devbox).checks.filter((check) => check.workflow === "own-account-balancing");
-    expect(checks.map((check) => check.run.join(" "))).toEqual(["hedge cli-proxy check", "hedge cli-proxy check haiku", "hedge cli-proxy check codex"]);
+    expect(checks.map((check) => check.run.join(" "))).toEqual(["hedge cli-proxy check", "hedge cli-proxy check codex"]);
   });
 
   test("a profile key over one part of a provider's proxy route takes that provider's whole route out of the plan and says why", () => {
@@ -414,21 +414,11 @@ describe("the Own-account balancing workflow", () => {
     expect(result.config.filter(onRoute).map((entry) => [`${entry.provider}:${entry.key}`, entry.pack])).toEqual([["claude:env.ANTHROPIC_BASE_URL", "profile"], ["codex:model_providers", "profile"]]);
     expect(result.dropped.filter((entry) => entry.reason.endsWith("leaves as one unit"))).toEqual([
       { pack: "hub", item: "config claude:apiKeyHelper", reason: "your profile sets claude:env.ANTHROPIC_BASE_URL, so Hedge's Claude Code proxy route leaves as one unit" },
+      { pack: "hub", item: "config claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", reason: "your profile sets claude:env.ANTHROPIC_BASE_URL, so Hedge's Claude Code proxy route leaves as one unit" },
       { pack: "hub", item: "config codex:model_provider", reason: "your profile sets codex:model_providers, so Hedge's Codex proxy route leaves as one unit" },
       { pack: "hub", item: "config codex:model_providers.hedge-proxy", reason: "your profile sets codex:model_providers, so Hedge's Codex proxy route leaves as one unit" },
     ]);
     expect(plan({ ...balancing, plan: "both" }, devbox).config.filter(onRoute)).toHaveLength(4);
-  });
-
-  test("the hub's Haiku model leaves with Hedge's Claude route, also when the profile sets every part of the route", () => {
-    const gateway = { provider: "claude" as const, key: "env.ANTHROPIC_BASE_URL", value: "https://gateway.example.com" };
-    const helper = { provider: "claude" as const, key: "apiKeyHelper", value: "my-helper" };
-    const stranded = { pack: "hub", item: "config claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", reason: "Hedge's Claude Code proxy route is not in the plan, so the settings that go with it leave too", check: "cli-proxy-haiku" };
-    for (const config of [[gateway], [gateway, helper]]) {
-      const result = plan({ ...balancing, overrides: { config } }, devbox);
-      expect(result.config.some((entry) => entry.key === "env.ANTHROPIC_DEFAULT_HAIKU_MODEL")).toBe(false);
-      expect(result.dropped).toContainEqual(stranded);
-    }
   });
 
   test("a profile Haiku model of your own replaces Hedge's and keeps the rest of the Claude route", () => {
@@ -500,16 +490,6 @@ describe("the Own-account balancing workflow", () => {
       const { claude, reports } = await applied(home, [], 2, offline);
       expect(claude).toEqual({ model: "opus" });
       expect(reports[1]!.actions).toEqual([]);
-    });
-
-    test("a profile gateway and key helper during a pack-source outage take Hedge's Haiku model off with the route", async () => {
-      const home = homeWith();
-      expect((await applied(home, both, 1)).claude.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
-      const overrides = { config: [{ provider: "claude" as const, key: "env.ANTHROPIC_BASE_URL", value: "https://gateway.example.com" }, { provider: "claude" as const, key: "apiKeyHelper", value: "my-helper" }] };
-      const result = plan({ ...balancing, plan: "both", overrides }, devbox);
-      const gateway = offline({ ...routeOnly(result), config: result.config.filter((entry) => entry.pack === "hub" || (entry.pack === "profile" && entry.provider === "claude")) });
-      await apply(gateway, { home, adapters: [providerConfigAdapter()], run: realCheck(home, both) });
-      expect(JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" }, apiKeyHelper: "my-helper" });
     });
 
     test("takes off the Codex route that an earlier apply wrote once the proxy serves no model, even while a pack source cannot be fetched", async () => {
