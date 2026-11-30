@@ -135,7 +135,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
     } catch (error) {
       if (!(error instanceof FlagError) || !unfetched.length) throw error;
-      throw new FlagError(`${error.message}. The ${unfetched.join(", ")} source could not be fetched, so setup cannot use the flags that need it.`);
+      throw new FlagError(`${error.message.replace(/\.$/, "")}. The ${unfetched.join(" and ")} ${unfetched.length > 1 ? "sources" : "source"} could not be fetched, so setup cannot use the flags that need ${unfetched.length > 1 ? "them" : "it"}.`);
     }
   };
   const startFromExisting = async () => {

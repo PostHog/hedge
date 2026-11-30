@@ -108,7 +108,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!known.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
-  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add, flags.remove);
+  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add.filter((name) => catalog.teamsKnown || names.has(name)), flags.remove);
   const [unmet] = unmetNeeds(packs, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const manifests = catalog.packs.map((pack) => pack.manifest);

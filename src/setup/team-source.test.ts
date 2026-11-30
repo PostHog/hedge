@@ -77,6 +77,15 @@ describe("hedge setup --source", () => {
     expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([2, [expect.stringContaining("no pack named acme-typo")]]);
   });
 
+  test("an unknown --add waits for the sign-in without being saved, so a rerun without it keeps no typo", async () => {
+    const home = temp.make("home-");
+    const first = ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"];
+    expect((await hedgeSetup(home, [...first, "--add", "acme-typo"], [], fakeMachine(home, { github: 1 }), teamSource())).code).toBe(2);
+    expect(machineFile(home).setup.draft.packs).not.toContain("acme-typo");
+    expect((await hedgeSetup(home, first, [], fakeMachine(home), teamSource())).code).toBe(0);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests"]);
+  });
+
   test("a source that cannot be fetched is named, and setup goes on without it", async () => {
     const home = temp.make("home-");
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "could not fetch main from acme-corp/hedge-pack: not found" });
@@ -137,6 +146,16 @@ describe("hedge setup --source", () => {
     expect([result.code, refused.length]).toEqual([2, 1]);
     expect(refused[0]).toStartWith(`hedge setup: ${refusal}`);
     expect(refused[0]).toEndWith(". The acme source could not be fetched, so setup cannot use the flags that need it.");
+  });
+
+  test("names every source that could not be fetched", async () => {
+    const home = temp.make("home-");
+    const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "not found" });
+    const args = [...passed, "--source", "beta=acme-corp/beta-pack@main", "--add", "acme", "--plan", "claude"];
+    const result = await hedgeSetup(home, args, ["", ""], fakeMachine(home), offline);
+    const refused = result.output.split("\n").filter((line) => line.startsWith("hedge setup:"));
+    expect([result.code, refused.length]).toEqual([2, 1]);
+    expect(refused[0]).toEndWith(". The acme and beta sources could not be fetched, so setup cannot use the flags that need them.");
   });
 
   test("--remove takes the passed source's pack before it is fetched, and setup does not call it ticked", async () => {
