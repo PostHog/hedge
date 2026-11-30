@@ -10,8 +10,7 @@
   no panel.
 - Setup no longer asks `hub.coderUrl` when the Coder CLI is signed in on the
   machine: it takes the address from `~/.config/coderv2/url`, as the hub
-  already did. A pack setting takes its answer from such a file with
-  `fromHomeFile`.
+  already did.
 
 ### Page you for an urgent Slack mention
 

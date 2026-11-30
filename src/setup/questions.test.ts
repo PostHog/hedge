@@ -171,10 +171,9 @@ describe("a pack's name in setup", () => {
 describe("the hub's Coder address", () => {
   const coderUrl = async () => (await loadPacks(engineRoot)).flatMap((pack) => pack.manifest.settings ?? []).find((setting) => setting.key === "hub.coderUrl")!;
 
-  async function askCoderUrl(home: string, args: string[] = []) {
+  async function askCoderUrl(home: string, args: string[] = [], draft: Draft = {}) {
     const lines: string[] = [];
     const asked: string[] = [];
-    const draft: Draft = {};
     const terminal = { print: (line: string) => void lines.push(line), ask: async (prompt: string) => (asked.push(prompt), "https://typed.example.com") };
     const context = { terminal, flags: parseSetupFlags(args), catalog: {} as Catalog, draft, timeZone: "UTC", home, answer: async (fields: Draft) => void Object.assign(draft, fields) };
     const outcome = await settingSteps(context, [await coderUrl()])[0]!.run();
@@ -199,6 +198,14 @@ describe("the hub's Coder address", () => {
     const result = await askCoderUrl(signedIn("https://coder.example.com\n"), ["--non-interactive"]);
     expect(result.outcome).toBeUndefined();
     expect(result.draft.settings).toEqual({ "hub.coderUrl": "https://coder.example.com" });
+  });
+
+  test("keeps a saved answer in an unattended setup without reading the url file", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/coderv2/url"), { recursive: true });
+    const result = await askCoderUrl(home, ["--non-interactive"], { settings: { "hub.coderUrl": "https://saved.example.com" } });
+    expect(result.outcome).toBeUndefined();
+    expect(result.output).toContain("✓ https://saved.example.com");
   });
 
   test("is still asked without the url file, or with an empty one", async () => {

@@ -91,7 +91,6 @@ function scopeProblem(item: Record<string, unknown>) {
 /** What is wrong with a config entry from a pack or a profile's overrides, or undefined when it is sound. */
 const t3ProjectKeys = ["projectSettingsOverrides", "projectScriptOverrides"];
 const filled = (value: unknown) => typeof value === "string" && value.trim().length > 0;
-const underHome = (path: unknown) => typeof path === "string" && path.split("/").every((part) => part && part !== "." && part !== "..");
 
 export function configEntryProblem(item: unknown) {
   if (!isRecord(item)) return "must be an object";
@@ -184,8 +183,6 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     need(zones === undefined || item.ask === "setup", `${label}: defaultByTimeZone needs ask setup, because only setup reads it`);
     const context = item.fromContext;
     need(context === undefined || (item.type === "string" && isRecord(context) && typeof context.value === "string" && (context.unlessSet === undefined || filled(context.unlessSet))), `${label}: fromContext needs type string, a value, and an optional unlessSet key`);
-    const file = item.fromHomeFile;
-    need(file === undefined || (item.type === "string" && underHome(file)), `${label}: fromHomeFile needs type string and a path under the home, such as .config/coderv2/url`);
   });
   each("workflows", (item, label) => {
     need(typeof item.name === "string" && typeof item.sentence === "string", `${label}: needs a name and a sentence`);

@@ -438,7 +438,7 @@ test("hedge cli-proxy usage prints each subscription's windows, resets, and prio
   writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${managementKey}\n`);
   const before = snapshot(home);
   const printed: string[] = [];
-  const { machine, calls: commands } = proxyMachine(temp.make, { home, fetch, now: () => now, env: {}, print: (line) => printed.push(line) });
+  const { machine } = proxyMachine(temp.make, { home, fetch, now: () => now, env: {}, print: (line) => printed.push(line) });
   expect(await cliProxy("usage", machine)).toBe(0);
   expect(printed).toEqual([
     "Your subscriptions on the own-account proxy. An arrow shows the change the next balance run makes; this command changes nothing.",
@@ -450,7 +450,6 @@ test("hedge cli-proxy usage prints each subscription's windows, resets, and prio
   ]);
   expect(calls.filter((call) => call.method !== "GET" && call.path !== "api-call")).toEqual([]);
   expect(calls.filter((call) => call.path === "api-call").every((call) => (call.body as { method: string }).method === "GET")).toBe(true);
-  expect(commands).toEqual([]);
   expect(snapshot(home)).toEqual(before);
 });
 

@@ -87,16 +87,6 @@ describe("loadPacks", () => {
     expect((await loadPacks(sourceWith({ base: { ...base, settings: sound } })))[0]?.manifest.settings?.[0]?.defaultByTimeZone).toEqual({ "Europe/": 3 });
   });
 
-  test("takes an answer from a file under the home only for a string setting, and never from a path outside the home", async () => {
-    const message = "settings base.url: fromHomeFile needs type string and a path under the home, such as .config/coderv2/url";
-    const url = { key: "base.url", question: "Which address?", type: "string" };
-    for (const fromHomeFile of ["/etc/passwd", "../other/.config/url", ".config/../../url", "./url", ".config//url", ""]) {
-      expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...url, fromHomeFile }] } }))).rejects.toThrow(message);
-    }
-    expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...base.settings[0], key: "base.url", fromHomeFile: ".config/url" }] } }))).rejects.toThrow(message);
-    expect((await loadPacks(sourceWith({ base: { ...base, settings: [{ ...url, fromHomeFile: ".config/coderv2/url" }] } })))[0]?.manifest.settings?.[0]?.fromHomeFile).toBe(".config/coderv2/url");
-  });
-
   test("rejects Codex rules without a path or tied to a workflow the pack lacks, and an unless that is not a list of workflow ids", async () => {
     expect(loadPacks(sourceWith({ base: { ...base, codexRules: [{}] } }))).rejects.toThrow("codexRules [0]: needs a path");
     expect(loadPacks(sourceWith({ base: { ...base, codexRules: [{ path: "codex.rules", workflow: "missing" }] } }))).rejects.toThrow("codexRules codex.rules names unknown workflow missing");

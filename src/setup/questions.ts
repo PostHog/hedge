@@ -53,7 +53,6 @@ export type QuestionContext = {
   answer(fields: Draft): Promise<void>;
   /** This machine's IANA time zone, such as Europe/Berlin, when it has one. */
   timeZone: string | undefined;
-  /** The home that a setting's fromHomeFile is under. */
   home: string;
   draftMayBeBehind?: boolean;
 };
@@ -67,11 +66,14 @@ export function timeZoneDefault(setting: PackSetting, timeZone: string | undefin
   return prefix === undefined ? undefined : setting.defaultByTimeZone![prefix];
 }
 
-/** The first line of the setting's fromHomeFile, when the file is there and that line is not empty. */
-export function homeFileAnswer(setting: PackSetting, home: string) {
-  if (!setting.fromHomeFile) return undefined;
+const answerFiles: Record<string, string> = { "hub.coderUrl": ".config/coderv2/url" };
+
+function fileAnswer(key: string, home: string) {
+  const file = answerFiles[key];
+  if (!file) return undefined;
   try {
-    return readFileSync(join(home, setting.fromHomeFile), "utf8").split("\n")[0]!.trim() || undefined;
+    const answer = readFileSync(join(home, file), "utf8").split("\n")[0]!.trim();
+    return answer ? { answer, file } : undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -228,9 +230,8 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   };
   if (flags.set[setting.key] !== undefined) return save(parseSettingValue(setting, flags.set[setting.key]!));
   const saved = draft.settings?.[setting.key];
-  const found = homeFileAnswer(setting, context.home);
-  if (found !== undefined && saved !== undefined) return terminal.print(`  ✓ ${label(setting, saved)}`);
-  if (found !== undefined && !(flags.nonInteractive && context.draftMayBeBehind)) return save(found, true, ` (from ~/${setting.fromHomeFile})`);
+  const found = saved === undefined ? fileAnswer(setting.key, context.home) : undefined;
+  if (found && !(flags.nonInteractive && context.draftMayBeBehind)) return save(found.answer, true, ` (from ~/${found.file})`);
   const zoned = timeZoneDefault(setting, context.timeZone);
   if (flags.nonInteractive) {
     if (saved === undefined && zoned !== undefined && !context.draftMayBeBehind) return save(zoned, true);
