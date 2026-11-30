@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
@@ -7,7 +7,6 @@ import { fetchSource } from "../src/pack/sources.ts";
 import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
-import { legacyPaths } from "../src/legacy.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
 import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
@@ -639,22 +638,19 @@ describe("the Mac path of the agent setup guide", () => {
     expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
   });
 
-  test("its check for an earlier Fleet finds each path import-fleet copies and each Fleet launchd job, and nothing on a new Mac or for another fleet command", async () => {
+  test("its check for an earlier Fleet finds each Fleet folder, command and launchd job that get.sh would stop or import, and nothing on a new Mac", async () => {
     const check = words(macStep("Mac 1. Check this Mac")).match(/Look for an earlier Fleet with `([^`]+)`/)![1]!;
     const found = async (fleet: { path?: string; loaded?: string }) => {
       const home = temp.make("home-");
       mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
       writeFileSync(join(home, "Library/LaunchAgents/com.example.other.plist"), "");
-      if (fleet.path) {
-        mkdirSync(join(home, fleet.path, ".."), { recursive: true });
-        writeFileSync(join(home, fleet.path), "");
-      }
+      if (fleet.path) mkdirSync(join(home, fleet.path), { recursive: true });
       const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.example.agent\\n${fleet.loaded ? `-\\t0\\t${fleet.loaded}\\n` : ""}"` });
       return (await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` })).stdout.trim() !== "";
     };
-    const cases: Record<string, { path?: string; loaded?: string }> = { newMac: {}, otherFleetCommand: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" }, ...Object.fromEntries(legacyPaths.map(([before]) => [before, { path: before }])) };
+    const cases = { newMac: {}, config: { path: ".config/fleet" }, engine: { path: ".local/share/fleet" }, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" } };
     const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
-    expect(results).toEqual({ ...Object.fromEntries(Object.keys(cases).map((name) => [name, true])), newMac: false, otherFleetCommand: false });
+    expect(results).toEqual({ newMac: false, config: true, engine: true, command: true, jobFile: true, loadedJob: true });
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
