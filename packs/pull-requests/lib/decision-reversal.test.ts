@@ -32,7 +32,11 @@ test("an old lift row in the ledger reads as nothing", async () => {
   pr.pullRequestState({ body: graded("non-critical") });
   const id = idIn((await decideAlone(pr, "design", "First design call?")).output);
   appendFileSync(ledgerFile(pr), `${JSON.stringify({ type: "lift", class: "design", words: '2026-10-25 "Lift it"', thread: "thread-1", message: "m-lift", machine: "hub", at: "2026-10-25T10:00:00.000Z" })}\n`);
-  expect((await pr.decide("list")).output).toBe(`- 🤖 **First design call?** Go ahead Rejected: Ask the user. (agent, design, thread thread-1) [${id}]`);
+  const after = idIn((await decideAlone(pr, "design", "Second design call?")).output);
+  expect((await pr.decide("list")).output).toBe([
+    `- 🤖 **First design call?** Go ahead Rejected: Ask the user. (agent, design, thread thread-1) [${id}]`,
+    `- 🤖 **Second design call?** Go ahead Rejected: Ask the user. (agent, design, thread thread-1) [${after}]`,
+  ].join("\n"));
 });
 
 test("a reversal hears the message of the quoted date, and asks for --message when that date holds two", async () => {
