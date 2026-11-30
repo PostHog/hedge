@@ -473,6 +473,9 @@ describe("the encoded code guard", () => {
     `node -e "new Function('a', atob('${javascript}'))(1)"`,
     `T=$(echo ${shell} | base64 -d) bash -c 'eval "$T"'`,
     `echo ${python} | base64 -d | tee run.py; python3 run.py`,
+    `python3 -c "from base64 import b64decode as decode; code = decode('${python}'); exec(code)"`,
+    `python3 -c"import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | python3 -W ignore -`,
   ])("refuses code decoded and run: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -514,6 +517,11 @@ describe("the encoded code guard", () => {
     `T=$(echo ${shell} | base64 -d) bash -c 'echo "$T"'`,
     `printf '%s\\n' 'print(1)' > report.py | base64 -d; python3 report.py`,
     `base64 -d <<< ${python} > data.bin; python3 3<data.bin <<< 'print(1)'`,
+    `python3 -c "import base64, subprocess; print(subprocess.list2cmdline([base64.b64decode('${python}')]))"`,
+    `python3 -c "import base64, subprocess; subprocess.run(['printf', '%s', base64.b64decode('${python}')])"`,
+    `T='echo ok'; T=$(echo ${shell} | base64 -d) true; bash -c "$T"`,
+    `base64 -d < fixture.b64 | tee run.py < template.py; python3 run.py`,
+    `base64 -d <<< ${python} > run.py; echo 'print(1)' > run.py; python3 run.py`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
