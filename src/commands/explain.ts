@@ -19,7 +19,8 @@ function parseFlags(args: string[]) {
     if (arg === "--profile") flags.profile = rest[++index];
     else if (arg === "--card") flags.card = true;
     else if (arg.startsWith("-")) throw new FlagError(`unknown option ${arg}. usage: ${usage}`);
-    else flags.packs.push(arg);
+    else if (arg === "base") throw new FlagError("the base pack is in every Hedge, so it is not a pick. Name the packs you picked.");
+    else if (!flags.packs.includes(arg)) flags.packs.push(arg);
   }
   if (!flags.profile || !/^[\w.-]+\/[\w.-]+$/.test(flags.profile)) throw new FlagError(`--profile <owner/repo> names your profile repo. usage: ${usage}`);
   if (!flags.packs.length) throw new FlagError(`name at least one pack. usage: ${usage}`);

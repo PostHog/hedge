@@ -31,9 +31,10 @@ const style = (look: Look) => `
 html, body { margin: 0; background: none; }
 .hx { --yellow: ${look.yellow}; --ink: ${look.ink}; --paper: ${look.paper}; --edge: var(--foreground, ${look.ink}); display: grid; gap: 14px; padding-bottom: 10px; color: var(--foreground, ${look.ink}); font-family: var(--font-sans, system-ui), sans-serif; }
 .hx * { box-sizing: border-box; }
-.hx code { white-space: nowrap; }
+.hx code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .hx-eyebrow { display: flex; align-items: center; gap: 8px; font: 600 11px/1.2 var(--font-mono, ui-monospace), monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--muted-foreground, ${look.ink}); }
-.hx-eyebrow svg { width: 20px; height: 20px; flex: none; }
+.hx-eyebrow > span:first-child { display: flex; flex: none; }
+.hx-eyebrow svg { width: 20px; height: 20px; }
 .hx h2 { margin: 0; font-size: 26px; line-height: 1.1; letter-spacing: -.02em; font-weight: 700; text-wrap: balance; }
 .hx mark { color: inherit; background: linear-gradient(transparent 56%, var(--yellow) 56% 92%, transparent 92%); padding-inline: .06em; }
 .hx-stage { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 14px; align-items: end; padding: 14px 14px 0; border: 2px solid var(--ink); border-radius: 18px; box-shadow: 0 5px 0 var(--edge); background-image: radial-gradient(rgb(21 21 21 / .16) 1.4px, transparent 1.6px); background-size: 18px 18px; color: var(--ink); }
@@ -53,6 +54,7 @@ html, body { margin: 0; background: none; }
 .hx-ticks code { font: 600 12.5px var(--font-mono, ui-monospace), monospace; padding: 1px 5px; border-radius: 5px; background: rgb(127 127 127 / .22); }
 .hx-foot { font-size: 13px; }
 .hx-foot a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
+@media (prefers-color-scheme: dark) { .hx mark { background: none; color: var(--yellow); } }
 @media (max-width: 480px) { .hx-stage { grid-template-columns: 80px minmax(0, 1fr); } .hx-stage > img { width: 80px; } .hx-items { grid-template-columns: 1fr 1fr; } }
 `;
 
@@ -64,7 +66,7 @@ export function explainerCard(explainer: Explainer, engineRoot: string) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${esc(headline(explainer))}</title><style>${style(look)}</style></head>
 <body><div class="hx">
-<div class="hx-eyebrow">${logoMark}<span>${esc(eyebrow(explainer))}</span></div>
+<div class="hx-eyebrow"><span aria-hidden="true">${logoMark}</span><span>${esc(eyebrow(explainer))}</span></div>
 <h2>${esc(explainer.headline.lead)} <mark>${esc(explainer.headline.mark)}</mark></h2>
 <div class="hx-stage" style="background-color:${look.tone(explainer.tone)}">${art(explainer.art)}<div class="hx-strip">${phrase(explainer.strip)}</div></div>
 <div class="hx-items">${items}</div>

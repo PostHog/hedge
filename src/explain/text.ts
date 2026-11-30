@@ -2,7 +2,7 @@ import { eyebrow, headline, phraseParts, type Explainer } from "./explainer.ts";
 
 const textWidth = 50;
 
-const keepTogether = " ";
+const keepTogether = "\uE000";
 
 const words = (phrase: string) =>
   phraseParts(phrase)
@@ -12,11 +12,13 @@ const words = (phrase: string) =>
     .filter(Boolean)
     .map((word) => word.replaceAll(keepTogether, " "));
 
+const pieces = (word: string, room: number) => Array.from({ length: Math.ceil(word.length / room) }, (_, index) => word.slice(index * room, (index + 1) * room));
+
 function wrap(phrase: string, first = "", rest = first) {
   const lines: string[] = [];
   let line = first;
   let empty = true;
-  for (const word of words(phrase)) {
+  for (const word of words(phrase).flatMap((word) => pieces(word, textWidth - rest.length))) {
     if (!empty && line.length + 1 + word.length > textWidth) {
       lines.push(line);
       line = rest;
@@ -30,10 +32,11 @@ function wrap(phrase: string, first = "", rest = first) {
 
 function diagram(explainer: Explainer) {
   return [
-    `  ${explainer.diagramRoot}`,
+    ...wrap(explainer.diagramRoot, "  "),
     ...explainer.items.flatMap((item, index) => {
       const last = index === explainer.items.length - 1;
-      return [`  ${last ? "└─" : "├─"} ${item.title}`, ...wrap(item.line, last ? "     " : "  │  ")];
+      const indent = last ? "     " : "  │  ";
+      return [...wrap(item.title, `  ${last ? "└─" : "├─"} `, indent), ...wrap(item.line, indent)];
     }),
   ];
 }
