@@ -1,5 +1,7 @@
 import { isKeptForBoxes, isNodeName } from "../hub/names.ts";
-import type { AiPlan, PackSetting, SettingValue } from "../pack/types.ts";
+import { sourceName } from "../pack/sources.ts";
+import type { AiPlan, PackSetting, SettingValue, SourceRef } from "../pack/types.ts";
+import { defaultSources } from "./defaults.ts";
 
 export type SetupFlags = {
   preset?: string;
@@ -7,6 +9,7 @@ export type SetupFlags = {
   remove: string[];
   workflows: Record<string, boolean>;
   set: Record<string, string>;
+  sources: SourceRef[];
   plan?: AiPlan;
   /** An SSH host for the devbox, or "skip". */
   devbox?: string;
@@ -20,7 +23,7 @@ export class FlagError extends Error {}
 const plans: AiPlan[] = ["claude", "codex", "both"];
 
 export function parseSetupFlags(args: string[]): SetupFlags {
-  const flags: SetupFlags = { add: [], remove: [], workflows: {}, set: {}, nonInteractive: false, chat: false };
+  const flags: SetupFlags = { add: [], remove: [], workflows: {}, set: {}, sources: [], nonInteractive: false, chat: false };
   let quiet = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
@@ -37,7 +40,8 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       const [key, raw] = splitPair(value(), "--set takes pack.key=value");
       if (!/^[a-z0-9-]+\.[A-Za-z0-9.-]+$/.test(key)) throw new FlagError(`--set ${key}: name a setting as pack.key`);
       flags.set[key] = raw;
-    } else if (arg === "--plan") {
+    } else if (arg === "--source") flags.sources.push(parseSource(value(), flags.sources));
+    else if (arg === "--plan") {
       const plan = value();
       if (!plans.includes(plan as AiPlan)) throw new FlagError(`--plan takes claude, codex, or both`);
       flags.plan = plan as AiPlan;
@@ -66,6 +70,24 @@ function parseWorkflows(text: string) {
     choices[id] = state === "on";
   }
   return choices;
+}
+
+const ownSourceNames = ["engine", ...defaultSources.map((source) => source.name)];
+const githubRepo = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?$)[\w.-]+$/;
+const gitRef = /^\w[\w./-]*$/;
+
+function parseSource(text: string, earlier: SourceRef[]): SourceRef {
+  const usage = "--source takes name=owner/repo@ref";
+  const [name, target] = splitPair(text, usage);
+  const at = target.lastIndexOf("@");
+  if (at <= 0 || at === target.length - 1) throw new FlagError(usage);
+  const [repo, ref] = [target.slice(0, at), target.slice(at + 1)];
+  if (!sourceName.test(name)) throw new FlagError("--source: name a source with lowercase words joined by dashes");
+  if (!githubRepo.test(repo)) throw new FlagError(`--source ${name}: name the GitHub repo as owner/repo`);
+  if (!gitRef.test(ref)) throw new FlagError(`--source ${name}: name a branch, tag, or commit that does not start with - or .`);
+  if (ownSourceNames.includes(name)) throw new FlagError(`--source ${name}: Hedge keeps this name for its own source. Name the source another way.`);
+  if (earlier.some((source) => source.name === name)) throw new FlagError(`--source ${name}: given twice`);
+  return { name, repo, ref };
 }
 
 function splitPair(text: string, usage: string): [string, string] {

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A team's pack comes from `--source`, not from your GitHub orgs
+
+- `hedge setup --source <name>=<owner/repo>@<ref>` adds a team's pack
+  source to a new profile. Setup fetches it after the GitHub sign-in, ticks
+  its packs, and saves the source in the profile. A team puts this flag in
+  its own start prompt.
+- The flag counts only when setup makes a new profile. When you have a
+  profile, on this machine or in your account, setup uses its sources and
+  prints one line that it ignored the flag.
+- A source that cannot be fetched stops setup before it saves or pushes
+  anything, and names the step that works.
+- Setup no longer asks GitHub which orgs you are in, and the engine names no
+  team's repository. On a new machine, setup fetches the team sources that
+  your profile lists.
+
 ### A machine knows its system
 
 - The machine file records the system Hedge runs on, `darwin` or `linux`,

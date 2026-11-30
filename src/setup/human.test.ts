@@ -21,6 +21,8 @@ const teamPack = {
   steps: [{ id: "devbox-start", run: ["hogli", "devbox:start"], check: ["hogli", "devbox:status"], after: "coder" }],
 };
 
+const team = ["--source", "posthog=acme-corp/team-pack@main"];
+
 function teamSource(coder: { interactive?: true } = {}, manifest: typeof teamPack = teamPack): (ref: SourceRef) => Promise<FetchedSource> {
   const dir = temp.make("team-");
   mkdirSync(join(dir, "packs/posthog"), { recursive: true });
@@ -72,12 +74,12 @@ describe("hedge setup sign-ins", () => {
     expect(machineFile(home).setup.done).toContain("github");
   });
 
-  test("a member of the PostHog org gets its pack ticked, and the pack's sign-in runs its waiting steps", async () => {
+  test("a team source passed with --source gets its pack ticked, and the pack's sign-in runs its waiting steps", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, { coder: 1 }, { org: true });
-    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, teamSource());
+    const box = fakeMachine(home, { coder: 1 });
+    const result = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], box, teamSource());
     expect(result.code).toBe(0);
-    expect(result.output).toContain("  ✓ You are in the PostHog org, so the Posthog pack is ticked");
+    expect(result.output).toContain("  ✓ The posthog source brings the Posthog pack, so it is ticked");
     expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Posthog (default)");
     expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "posthog"]);
     expect(savedAnswers(home).sources.map((source: SourceRef) => source.name)).toEqual(["agent-skills", "mattpocock-skills", "posthog"]);
@@ -88,22 +90,22 @@ describe("hedge setup sign-ins", () => {
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
   });
 
-  test("a run without a person that picked packs before the GitHub sign-in still ticks the team pack the sign-in finds", async () => {
+  test("a run without a person that picked packs before the GitHub sign-in still ticks the team pack that --source passes", async () => {
     const home = temp.make("home-");
-    const args = ["--non-interactive", "--preset", "starter", "--plan", "claude"];
-    expect((await hedgeSetup(home, args, [], fakeMachine(home, { github: 1 }, { org: true }), teamSource())).code).toBe(2);
+    const args = ["--non-interactive", "--preset", "starter", "--plan", "claude", ...team];
+    expect((await hedgeSetup(home, args, [], fakeMachine(home, { github: 1 }), teamSource())).code).toBe(2);
     expect(machineFile(home).setup.draft.packs).toEqual(["pull-requests"]);
-    const box = fakeMachine(home, { coder: 1 }, { org: true });
+    const box = fakeMachine(home, { coder: 1 });
     const result = await hedgeSetup(home, args, [], box, teamSource());
-    expect(result.output).toContain("  ✓ You are in the PostHog org, so the Posthog pack is ticked");
+    expect(result.output).toContain("  ✓ The posthog source brings the Posthog pack, so it is ticked");
     expect(savedAnswers(home).packs).toEqual(["pull-requests", "posthog"]);
     expect(result.output).toContain("  Needs you: Sign in to Coder");
   });
 
   test("an interactive pack sign-in runs in the foreground with the keyboard, then its probe decides, with no polling", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, { coder: 50 }, { org: true });
-    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, teamSource({ interactive: true }));
+    const box = fakeMachine(home, { coder: 50 });
+    const result = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], box, teamSource({ interactive: true }));
     expect(result.code).toBe(0);
     expect(box.runs).toEqual([{ command: ["sh", "-c", "coder login"], input: true }]);
     expect(box.starts.some((command) => command.join(" ").includes("coder login"))).toBe(false);
@@ -112,8 +114,8 @@ describe("hedge setup sign-ins", () => {
     expect(box.calls.map((call) => call.command.join(" "))).toContain("hogli devbox:start");
 
     const failedHome = temp.make("home-");
-    const failed = fakeMachine(failedHome, { coder: 50 }, { org: true, failRun: true });
-    const stopped = await hedgeSetup(failedHome, ["--plan", "claude"], ["", "", ""], failed, teamSource({ interactive: true }));
+    const failed = fakeMachine(failedHome, { coder: 50 }, { failRun: true });
+    const stopped = await hedgeSetup(failedHome, [...team, "--plan", "claude"], ["", "", ""], failed, teamSource({ interactive: true }));
     expect(stopped.code).toBe(1);
     expect(stopped.output).toContain("hedge: sh -c coder login ended with code 1, but Sign in to Coder still does not pass its check.");
     expect(failed.calls.map((call) => call.command.join(" "))).not.toContain("hogli devbox:start");
@@ -188,32 +190,34 @@ describe("hedge setup sign-ins", () => {
 
   test("GitHub sets up Git's credentials before a team pack is fetched, and checks the active account", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, {}, { org: true });
-    expect((await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, teamSource())).code).toBe(0);
-    const lines = box.calls.map((call) => call.command.join(" "));
-    expect(lines).toContain("gh auth status --active --hostname github.com");
-    expect(lines.indexOf("gh auth setup-git")).toBeLessThan(lines.findIndex((line) => line.startsWith("gh api user/memberships")));
+    const box = fakeMachine(home);
+    const fetch = teamSource();
+    const credentialed = () => box.calls.some((call) => call.command.join(" ") === "gh auth setup-git");
+    const privateRepo = async (ref: SourceRef): Promise<FetchedSource> => (credentialed() ? fetch(ref) : { ref, error: "could not read Username for 'https://github.com'" });
+    const result = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], box, privateRepo);
+    expect(result.output).toContain("  ✓ The posthog source brings the Posthog pack, so it is ticked");
+    expect(box.calls.map((call) => call.command.join(" "))).toContain("gh auth status --active --hostname github.com");
   });
 
   test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack before it is found", async () => {
     const home = temp.make("home-");
     const fetch = teamSource();
-    const stopped = await hedgeSetup(home, ["--plan", "claude"], [], fakeMachine(home, {}, { org: true }), fetch);
+    const stopped = await hedgeSetup(home, [...team, "--plan", "claude"], [], fakeMachine(home), fetch);
     expect(stopped.code).toBe(130);
     expect(machineFile(home).setup.done).toContain("github");
     const fetched: string[] = [];
-    const resumed = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), async (ref) => (fetched.push(ref.name), fetch(ref)));
+    const resumed = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }), async (ref) => (fetched.push(ref.name), fetch(ref)));
     expect(resumed.code).toBe(0);
     expect(fetched).toEqual(["posthog"]);
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
 
     const removed = temp.make("home-");
-    const result = await hedgeSetup(removed, ["--remove", "posthog", "--plan", "claude"], ["", "", ""], fakeMachine(removed, {}, { org: true }), teamSource());
+    const result = await hedgeSetup(removed, [...team, "--remove", "posthog", "--plan", "claude"], ["", "", ""], fakeMachine(removed), teamSource());
     expect(result.code).toBe(0);
     expect(savedAnswers(removed).packs).not.toContain("posthog");
   });
 
-  test("a first run takes --set and --workflows for a team pack that GitHub sign-in finds, and refuses them, saving nothing, when no team has them", async () => {
+  test("a first run takes --set and --workflows for a team pack that --source passes, and refuses them, saving no setting, without it", async () => {
     const withChoices = {
       ...teamPack,
       workflows: [{ id: "team-reviews", name: "Reviews", sentence: "Pull requests get a team review.", default: true }],
@@ -224,7 +228,7 @@ describe("hedge setup sign-ins", () => {
     };
     const args = ["--set", "posthog.region=eu", "--set", "posthog.mirror=edge", "--set", "pull-requests.freeReviews=5", "--workflows", "team-reviews=off", "--plan", "claude"];
     const home = temp.make("home-");
-    const member = await hedgeSetup(home, args, ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, withChoices as typeof teamPack));
+    const member = await hedgeSetup(home, [...team, ...args], ["", "", ""], fakeMachine(home, { coder: 1 }), teamSource({}, withChoices as typeof teamPack));
     expect([member.code, member.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
     expect(savedAnswers(home)).toMatchObject({
       packs: expect.arrayContaining(["posthog"]),
@@ -233,19 +237,19 @@ describe("hedge setup sign-ins", () => {
     });
 
     const outside = temp.make("home-");
-    const refused = await hedgeSetup(outside, args, ["", "", ""], fakeMachine(outside, {}, { org: false }), teamSource({}, withChoices as typeof teamPack));
+    const refused = await hedgeSetup(outside, args, ["", "", ""], fakeMachine(outside), teamSource({}, withChoices as typeof teamPack));
     expect(refused.code).toBe(2);
     expect(refused.output).toContain("hedge setup: --workflows: no workflow named team-reviews");
     expect(refused.prompts).toEqual([]);
-    expect(machineFile(outside).setup.draft.settings).toBeUndefined();
+    expect(existsSync(join(outside, ".config/hedge/machine.json"))).toBe(false);
   });
 
   test("a run without a person changes nothing for a sign-in while answers are missing", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox" }));
-    const box = fakeMachine(home, {}, { org: true });
-    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everything"], [], box, teamSource());
+    const box = fakeMachine(home);
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everything", ...team], [], box, teamSource());
     expect(result.code).toBe(2);
     expect(result.output).toContain("  --set orchestration.loopProject=<value>");
     expect(box.calls.map((call) => call.command.join(" "))).not.toContain("hogli devbox:start");

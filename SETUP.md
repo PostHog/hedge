@@ -511,6 +511,12 @@ Every command in this step runs on the hub over SSH. Wait until
    they did not pick it, and add `--add <pack>` once per other pack they
    picked.
 
+   When the prompt the person pasted names a pack source for their team, add
+   it as it stands: `--source <name>=<owner/repo>@<ref>`. It counts only when
+   setup makes a new profile. With a profile, setup keeps the profile's
+   sources and prints one line that it ignored the flag. A source that cannot
+   be fetched after the GitHub sign-in stops setup before it saves anything.
+
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
 
@@ -692,9 +698,9 @@ looks after the others. It keeps an SSH tunnel and a T3 link to every node,
 and cleans a node's disk before it fills. The node is where threads do the
 work. Each node keeps working when the hub is down.
 
-When step 7 printed that a team pack is ticked, such as `✓ You are in the
-<org> org, so the <pack> pack is ticked`, read that pack's setup note on the
-hub first, when it has one:
+When step 7 printed that a team pack is ticked, such as `✓ The <source>
+source brings the <pack> pack, so it is ticked`, read that pack's setup note
+on the hub first, when it has one:
 
 ```sh
 ssh coder.<hub> 'cat ~/.local/share/hedge/sources/<source>/packs/<pack>/SETUP.md'

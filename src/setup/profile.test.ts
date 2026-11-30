@@ -22,7 +22,16 @@ function teamSource(): (ref: SourceRef) => Promise<FetchedSource> {
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource());
+const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, [...args, "--source", "posthog=acme/team-pack@main"], replies, fakeMachine(home, {}, options), teamSource());
+
+async function addTeamByHand(home: string) {
+  const other = temp.make("other-");
+  await spawnGit(other, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
+  const file = JSON.parse(readFileSync(join(other, "hedge.json"), "utf8"));
+  writeFileSync(join(other, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "posthog", repo: "acme/team-pack", ref: "main" }], packs: [...file.packs, "posthog"] }, null, 2) + "\n");
+  await spawnGit(other, "commit", "-q", "-am", "Add the team source");
+  await spawnGit(other, "push", "-q");
+}
 
 describe("hedge setup profile", () => {
   test("asks once, creates the private profile repo, and pushes the answers, the shim, about me, and the guide", async () => {
@@ -83,6 +92,7 @@ describe("hedge setup profile", () => {
   test("with a team pack, keeps an existing personal profile and says how to move it to the org", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, starter, ["", ""])).code).toBe(0);
+    await addTeamByHand(home);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
 
@@ -100,6 +110,7 @@ describe("hedge setup profile", () => {
   test("with a team pack and a personal profile shared as context.repo, also prints hedge set context.repo in the move hint", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "memory", "--plan", "claude"])).code).toBe(0);
+    await addTeamByHand(home);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
 

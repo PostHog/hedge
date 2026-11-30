@@ -3,14 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "smol-toml";
 import { environmentToken, tokenScopes } from "../adapters/identity/github.ts";
-import type { ModelRow, SourceRef } from "../pack/types.ts";
+import type { ModelRow } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 import { SignInKept, type SignIn } from "./human.ts";
 
 export const githubScopes = ["repo", "read:org", "admin:public_key", "admin:ssh_signing_key", "workflow"];
-
-/** Team pack sources that setup offers to members of a GitHub org. */
-export const teamSources: Array<{ org: string; source: SourceRef }> = [{ org: "PostHog", source: { name: "posthog", repo: "PostHog/fleet-posthog", ref: "main" } }];
 
 export async function githubScopesMissing(machine: Machine): Promise<string[] | undefined> {
   const status = await machine.exec(["gh", "auth", "status", "--active", "--hostname", "github.com"]);
@@ -43,16 +40,6 @@ export function githubSignIn(machine: Machine, signedIn: () => Promise<void>): S
       await signedIn();
     },
   };
-}
-
-/** The team sources whose org this GitHub account belongs to. */
-export async function memberSources(machine: Machine): Promise<SourceRef[]> {
-  const sources: SourceRef[] = [];
-  for (const { org, source } of teamSources) {
-    const membership = await machine.exec(["gh", "api", `user/memberships/orgs/${org}`, "--jq", ".state"]);
-    if (membership.code === 0 && membership.output.trim() === "active") sources.push(source);
-  }
-  return sources;
 }
 
 export function claudeSignIn(machine: Machine, host?: string): SignIn {
