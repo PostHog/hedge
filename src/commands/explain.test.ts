@@ -67,7 +67,7 @@ describe("hedge explain packs", () => {
     const art = readdirSync(join(repoRoot, "page/art")).map((file) => readFileSync(join(repoRoot, "page/art", file)).toString("base64"));
     const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src")!);
     expect(sources).toHaveLength(3);
-    expect(document.querySelectorAll('ul[aria-label="Your packs"] > li')).toHaveLength(2);
+    expect(document.querySelector('[aria-label="Your packs"]')!.textContent).toMatch(/^Orchestration.*Memory/s);
     for (const source of sources) expect(art).toContain(source.replace(/^data:image\/png;base64,/, ""));
   });
 
@@ -102,6 +102,7 @@ describe("hedge explain packs", () => {
       return output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""));
     };
     expect(await shown("base", "memory", "memory", "context-library", "recovery", "hub")).toEqual(["Memory", "Hub"]);
+    expect(await shown("recovery", "memory", "hub")).toEqual(["Memory", "Hub"]);
     expect(await shown("recovery", "context-library")).toEqual([]);
   });
 
@@ -111,7 +112,8 @@ describe("hedge explain packs", () => {
     expect(text.output).toContain("Base comes with every Hedge");
     expect(text.output).not.toMatch(/[├└]─/);
     const { document } = await card(["--profile", "ada/ada-hedge"]);
-    expect(document.querySelector('ul[aria-label="Your packs"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Your packs"]')).toBeNull();
+    expect(document.querySelectorAll("img")).toHaveLength(1);
   });
 
   test("each pack says the whole line of its card on the site", async () => {

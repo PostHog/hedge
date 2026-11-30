@@ -1,4 +1,4 @@
-import { packAliases, packsNamed, type PackAliases } from "../pack/aliases.ts";
+import { packAliases } from "../pack/aliases.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import { FlagError } from "../setup/flags.ts";
 import { explainerCard } from "../explain/card.ts";
@@ -15,8 +15,6 @@ function profileRepo(value: string | undefined) {
   if (!value || !/^[\w.-]+\/[\w.-]+$/.test(value) || /\/\.{1,2}$/.test(value)) throw new FlagError(`--profile <owner/repo> names your profile repo. usage: ${usage}`);
   return value;
 }
-
-const wholePacks = (aliases: PackAliases, names: string[]) => packsNamed(aliases, names.filter((name) => !aliases.has(name) || names.includes(aliases.get(name)!.pack)));
 
 function parseFlags(args: string[]) {
   const [topic, ...rest] = args;
@@ -37,7 +35,8 @@ export async function explainCommand(args: string[], options: ExplainOptions): P
   try {
     const { packs, profile, card } = parseFlags(args);
     const manifests = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest);
-    const names = wholePacks(packAliases(manifests), packs).filter((name) => name !== "base");
+    const aliases = packAliases(manifests);
+    const names = [...new Set(packs)].filter((name) => name !== "base" && !aliases.has(name));
     const picked = names.map((name) => manifests.find((manifest) => manifest.name === name) ?? name);
     const unknown = picked.filter((pick) => typeof pick === "string");
     if (unknown.length) throw new FlagError(`no pack named ${unknown.join(", ")}. Packs: ${manifests.map((manifest) => manifest.name).filter((name) => name !== "base").join(", ")}`);
