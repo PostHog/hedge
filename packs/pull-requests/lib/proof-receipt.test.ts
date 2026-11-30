@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -277,6 +277,7 @@ test("a field shows in the body as written, so markup and the body's link defini
 
 test("a dated model id of a reviewer passes the guard", async () => {
   const { pr } = await provedPr(reviewFixed);
+  inMode(pr, "auto");
   await pr.commit("feature.txt", "greet new members by first name\n");
   await reviewAgain(pr, 2, "claude-sonnet-4-5-20250929");
   expect((await pr.hedge("receipt")).code).toBe(0);
@@ -353,6 +354,7 @@ test("an unreachable hub ledger exits 3 and writes nothing", async () => {
 
 test("the gate names a receipt of an older head on the terminal only", async () => {
   const { pr, head } = await provedPr(reviewFixed);
+  inMode(pr, "auto");
   expect((await pr.hedge("receipt")).code).toBe(0);
   await pr.commit("feature.txt", "greet new members by first name\n");
   await reviewAgain(pr, 2);
@@ -500,6 +502,7 @@ test("the full receipt holds the header and its parts in order, and the body sec
 
 test("a new decision publishes the page again under the same id, and an unchanged page is current", async () => {
   const { pr, handler } = await pagePr();
+  inMode(pr, "auto");
   expect((await pr.hedge("receipt")).code).toBe(0);
   expect((await pr.hedge("receipt")).output.split("\n").at(-1)).toBe("receipt current");
   expect(handler.requests()).toHaveLength(1);
@@ -557,6 +560,7 @@ test("a local page over the publisher's budget is kept whole", async () => {
 
 test("commits are listed in the order they were proved or reviewed, HEAD last", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: template });
   const reviewed: string[] = [];
   for (const [round, text] of ["greet", "greet them", "greet them all", "greet them all by name"].entries()) {
@@ -575,6 +579,7 @@ test("commits are listed in the order they were proved or reviewed, HEAD last", 
 
 test("a commit with only reused evidence is listed by when the reuse was recorded", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: template });
   const ran = await pr.commit("feature.txt", "greet\n");
   await reviewHeadFixed(pr, "feature.txt:1", "greet");
