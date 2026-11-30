@@ -339,6 +339,15 @@ describe("T3 settings while T3 Code is stopped", () => {
     expect(existsSync(join(linux, desktopFile))).toBe(false);
   });
 
+  test("hedge apply on a Mac refuses to adopt the app's desktop settings, since Hedge no longer writes them", async () => {
+    const home = temp.make("home-");
+    const stopped = fakeServer({ up: false });
+    const adapter = t3Adapter({ run: runner(stopped).run, server: stopped.server, user: "octo", uid: 1000, env: {} });
+    await expect(apply(plan("darwin", base), { home, adapters: [adapter], adopt: [desktopFile] })).rejects.toThrow(`nothing to adopt at ${desktopFile}: no part of your profile writes it`);
+    expect(existsSync(join(home, desktopFile))).toBe(false);
+    expect((await apply(plan("darwin", base), { home, adapters: [adapter], adopt: [settingsFile] })).ok).toBe(true);
+  });
+
   test("a Mac that Hedge set to the nightly track keeps that track after an apply", async () => {
     const home = temp.make("home-");
     const track = { updateChannel: "nightly", updateChannelConfiguredByUser: true };
