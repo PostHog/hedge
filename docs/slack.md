@@ -130,7 +130,7 @@ signed in on the machine that runs the Slack trigger.
    the source URL. For a direct message or a private channel, the title
    says "a private conversation" and the description holds only the minutes
    and the link, so the name and the text stay in Slack. It then stops
-   judging that mention.
+   judging that mention. A call that fails is tried once more.
 4. It pages each channel at most once in 3 hours. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the
@@ -148,9 +148,33 @@ channel does not hold up another. The pager replaces secret-shaped text, such
 as tokens, before it sends text to Haiku or incident.io and before it writes
 its log.
 
+Haiku sees more in two cases:
+
+- In a channel whose name starts with `inc-`, it also sees the first 8
+  messages of the channel, when it can read back to them.
+- With `slack.pagerGithubLogin` and `slack.pagerGithubRepo` set, such as
+  `PostHog/posthog`, it learns which pull requests named in the conversation
+  you wrote and merged in the last 180 days. The pager reads them with
+  `gh api search/issues` and keeps them for 10 minutes. It reads each named
+  pull request that the search does not show, such as one merged a minute
+  ago, with `gh api repos/<owner>/<repo>/pulls/<number>`, at most 5 per
+  check. It tells Haiku that none of them are yours only when it could read
+  every one.
+
+When fewer than 2 calls of a check answer in an alert channel, it pages
+"Pager could not judge a mention in #<channel>", with the same limits. That
+page names the author and links the message, without its text. An alert
+channel has a name that starts with `inc-`, or that has one of the words
+`alert`, `alerts`, `security`, `incident`, or `incidents`. In other channels it
+only logs the failure and judges again at the next checkpoint.
+
+When a pager setting is wrong, such as an unknown time zone, the Slack trigger
+runs without the pager and logs `mention pager off:` with the reason.
+
 Each mention, check, answer, and page is one JSON line in
 `~/.local/state/hedge/slack/mention-pager.jsonl`. A check line holds all
-three answers, with the error and standard error of each call that failed.
+three answers. Each failed call is a `failure` line with its mention, its
+checkpoint, its error, and its standard error.
 
 The pager names each channel with `conversations.info`, which needs the user
 scopes `channels:read` and `groups:read`. An app made from an older manifest

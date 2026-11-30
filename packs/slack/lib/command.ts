@@ -6,7 +6,7 @@ import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret } from "./secret.ts";
-import { mentionPager, type Page, type Pager, type PagerSettings } from "./pager.ts";
+import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 
@@ -126,6 +126,8 @@ function hedgePage(env: Env, run: Run): Page {
 
 function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run): Pager | undefined {
   if (!deps.pager) return undefined;
+  const problem = pagerSettingsProblem(deps.pager);
+  if (problem) return trigger.log(`mention pager off: ${problem}`), undefined;
   trigger.log("mention pager on");
   return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: hedgePage(deps.env, run) });
 }
