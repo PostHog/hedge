@@ -256,6 +256,17 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.output).toContain("which GitHub now redirects to other/my-hedge, so Hedge writes nothing to it. Move other/my-hedge to nora/nora-hedge on GitHub. Then run hedge setup again.");
   });
 
+  test("says to rename back a clone's repo that was renamed in an org the team packs no longer name", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/nora-hedge-archive"));
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog"], [], { renamed: { "acme/nora-hedge": "acme/nora-hedge-archive" } });
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain("which GitHub now redirects to acme/nora-hedge-archive, so Hedge writes nothing to it. Rename acme/nora-hedge-archive back to acme/nora-hedge on GitHub. Then run hedge setup again.");
+  });
+
   test("stops, and writes nothing, when the clone's repo was renamed to a name that is no profile name", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);

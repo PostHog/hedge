@@ -184,7 +184,7 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const now = inUse && (await named(inUse));
   const kept = (repo: string) => same(owner(repo), login) || (owned !== "own" && same(owner(repo), org));
-  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, kept(inUse) ? inUse : `${login}/${name}`, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   let found = now || undefined;
   const privatePersonal = !found && owned === "own" && isPrivate(await visibility(personal));
   const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login) && (privatePersonal || !same(repo, personal))) : [];
