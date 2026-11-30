@@ -146,9 +146,10 @@ describe("the Integrations pack", () => {
     const stoppedT3: T3Server = { answering: async () => false, session: async () => Promise.reject(new Error("T3 Code is not running")) };
     const t3 = t3Adapter({ run: async () => ({ code: 1, stdout: "" }), server: stoppedT3, user: "octo", uid: 1000, env: {}, wait: async () => {} });
     const signInFindings = (findings: Finding[]) => findings.filter((finding) => finding.id === "check:antigravity-sign-in").map(({ todo, say, repair }) => ({ todo: todo ?? false, say, repair }));
-    type Snapshot = { instanceId: string; driver: string; enabled: boolean; installed: boolean; auth: { status: string } };
-    const antigravity = (installed: boolean, status: string, driver = "antigravity", enabled = true): Snapshot => ({ instanceId: "antigravity", driver, enabled, installed, auth: { status } });
-    const codex: Snapshot = { instanceId: "codex", driver: "codex", enabled: true, installed: true, auth: { status: "authenticated" } };
+    type Snapshot = { instanceId: string; driver: string; enabled: unknown; installed: unknown; status: string; message?: string; unavailableReason?: string; auth: { status: string } };
+    type Shown = { driver?: string; enabled?: unknown; status?: string; message?: string; unavailableReason?: string };
+    const antigravity = (installed: unknown, signIn: string, { driver = "antigravity", enabled = true, status = "ready", ...said }: Shown = {}): Snapshot => ({ instanceId: "antigravity", driver, enabled, installed, status, ...said, auth: { status: signIn } });
+    const codex: Snapshot = { instanceId: "codex", driver: "codex", enabled: true, installed: true, status: "ready", auth: { status: "authenticated" } };
 
     const resolveOn = (machine: typeof devbox, workflows: Record<string, boolean>) => resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan: "both", workflows }, machine);
 
@@ -216,8 +217,9 @@ describe("the Integrations pack", () => {
       expect(await doctorWhileT3Lists(signedOut, mac)).toEqual([]);
     });
 
-    test("doctor shows no finding once T3 Code reports the antigravity instance turned on, installed and signed in", async () => {
+    test("doctor shows no finding once T3 Code reports the antigravity instance turned on, installed and signed in, with a warning or without", async () => {
       expect(await said([codex, antigravity(true, "authenticated")])).toEqual({ findings: [], said: ["hedge antigravity: signed in"] });
+      expect(await said([codex, antigravity(true, "authenticated", { status: "warning" })])).toEqual({ findings: [], said: ["hedge antigravity: signed in"] });
     });
 
     test("doctor shows the To do, never a Fix, for every other state, and the status command says which one", async () => {
@@ -225,9 +227,14 @@ describe("the Integrations pack", () => {
         [[codex, antigravity(false, "authenticated")], "Antigravity is not installed"],
         [signedOut, "T3 Code shows the sign-in as unauthenticated"],
         [[codex, antigravity(true, "unknown")], "T3 Code shows the sign-in as unknown"],
-        [[codex, antigravity(false, "unknown", "antigravity", false)], "T3 Code's antigravity instance is turned off"],
+        [[codex, antigravity(false, "unknown", { enabled: false, status: "disabled" })], "T3 Code's antigravity instance is turned off"],
+        [[codex, antigravity(true, "authenticated", { enabled: false, status: "disabled", unavailableReason: "the binary path does not exist" })], "T3 Code's antigravity instance is turned off: the binary path does not exist"],
+        [[codex, antigravity(true, "authenticated", { status: "error", message: "this runtime version is no longer supported" })], "T3 Code shows Antigravity's status as error: this runtime version is no longer supported"],
+        [[codex, antigravity(true, "authenticated", { status: "disabled" })], "T3 Code shows Antigravity's status as disabled"],
+        [[codex, antigravity("false", "authenticated", { enabled: "false" })], "T3 Code's antigravity instance is turned off"],
+        [[codex, antigravity("false", "authenticated")], "Antigravity is not installed"],
         [[codex], "T3 Code lists no antigravity instance on the antigravity driver"],
-        [[codex, antigravity(true, "authenticated", "codex")], "T3 Code lists no antigravity instance on the antigravity driver"],
+        [[codex, antigravity(true, "authenticated", { driver: "codex" })], "T3 Code lists no antigravity instance on the antigravity driver"],
         ["not running", "T3 is not running on this machine"],
         ["refuses", "T3 RPC request failed"],
         ["drops the reply", "T3"],
