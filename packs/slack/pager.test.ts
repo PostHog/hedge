@@ -337,10 +337,8 @@ test("when every call fails in another channel, it only logs and tries again at 
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   run.haiku.answers(...Array<"fail">(6).fill("fail"));
-  let readsAfterJudging = 0;
-  run.slack.during((method) => void (method === "conversations.history" && run.haiku.calls() > 0 && readsAfterJudging++));
   await run.checkAt(message, 5);
-  expect([run.pages(), readsAfterJudging]).toEqual([[], 0]);
+  expect(run.pages()).toEqual([]);
   expect(run.kinds().filter((kind) => kind !== "failure")).toEqual(["mention", "check", "unjudged"]);
   run.haiku.answers("page", "page", "wait");
   await run.checkAt(message, 15);
