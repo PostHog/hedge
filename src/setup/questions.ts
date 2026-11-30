@@ -72,10 +72,8 @@ function fileAnswer(key: string, home: string) {
   const file = answerFiles[key];
   if (!file) return undefined;
   try {
-    const line = readFileSync(join(home, file), "utf8").split("\n")[0]!.trim();
-    const url = URL.parse(line);
-    const bare = url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && url.pathname === "/" && !/[?#]/.test(line);
-    return bare ? { answer: url.origin, file } : undefined;
+    const url = URL.parse(readFileSync(join(home, file), "utf8").split("\n")[0]!.trim());
+    return url && ["http:", "https:"].includes(url.protocol) ? { answer: url.origin, file } : undefined;
   } catch {
     return undefined;
   }

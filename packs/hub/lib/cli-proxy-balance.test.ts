@@ -467,6 +467,20 @@ test("hedge cli-proxy usage shows the windows of a subscription that the next ba
   expect(printed).not.toContain("The proxy holds no enabled Claude or Codex subscription.");
 });
 
+test("a live run that pauses the last enabled subscription says the pool holds none, and a paused one keeps showing its priority", async () => {
+  const pausedPath = join(temp.make(), "paused.json");
+  const files = [{ name: "full.json", provider: "claude", auth_index: "1", priority: 1 }];
+  const usage = { "1": { seven_day: { utilization: 100, resets_at: new Date(now + day).toISOString() }, extra_usage: { is_enabled: true } } };
+  const live = managementApi({ strategy: "fill-first", files, usage });
+  const lines: string[] = [];
+  await balance({ fetch: live.fetch, managementKey, now, dryRun: false, pausedPath, log: (line) => lines.push(line) });
+  expect(lines).toContain("The proxy holds no enabled Claude or Codex subscription.");
+  const after = managementApi({ strategy: "fill-first", files: [{ ...files[0], disabled: true }], usage });
+  const read: string[] = [];
+  await balance({ fetch: after.fetch, managementKey, now, dryRun: true, pausedPath, log: (line) => read.push(line) });
+  expect(read).toContain("Claude subscription 1: priority 1, paused, 7d 100% resets in 1d 0h, 5h unknown");
+});
+
 test("hedge cli-proxy usage runs only on the hub", async () => {
   const { machine } = proxyMachine(temp.make, { env: {} }, {}, { role: "devbox" });
   await expect(cliProxy("usage", machine)).rejects.toThrow("hedge cli-proxy usage runs only on the hub");
