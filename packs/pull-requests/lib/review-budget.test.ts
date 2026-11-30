@@ -641,6 +641,31 @@ test.each(["hedge-proof-checkout-", "hedge-proof-o'brien-"])("a budget lock whos
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", panel)).output).toContain(`"round":2`);
 });
 
+test("a read past the ceiling backs out when a round captured elsewhere turns into the latest counted review while it weighs the budget", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": "full" });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
+  const fix = await pr.commit("feature.txt", "greet the member\n");
+  await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
+  await finishRound(pr, "2");
+  markPanel(pr, "2");
+  const reviews = join(pr.pullRequest, "reviews");
+  const round = join(reviews, "2", "round.json");
+  const capturedBy = (by: string) => JSON.stringify({ ...JSON.parse(readFileSync(round, "utf8")), capturedBy: by });
+  const byHedge = capturedBy("hedge");
+  writeFileSync(round, capturedBy("fleet"));
+  await pr.commit("feature.txt", "greet the new member\n");
+  const git = (await spawnAsync(["sh", "-c", "command -v git"])).stdout.trim();
+  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "git"), `#!/bin/sh\nif [ -e "${join(reviews, "round.lock")}" ] && mkdir "${join(pr.home, "captured")}" 2>/dev/null; then printf '%s' '${byHedge}' > "${round}"; fi\nexec "${git}" "$@"\n`, { mode: 0o755 });
+
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", panel, "--agent", "The last fix renamed the member.")).rejects.toThrow("The reviews changed while this one weighed the budget. Run this command again to weigh it anew");
+  expect(readdirSync(reviews).filter((name) => !name.endsWith(".lock")).sort()).toEqual(["1", "2"]);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", panel, "--agent", "The last fix renamed the member.")).rejects.toThrow(`Final read base must be the latest reviewed commit ${fix}`);
+});
+
 test("a review while another command holds the budget lock stops before it reserves, and reserves once that command is done", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });

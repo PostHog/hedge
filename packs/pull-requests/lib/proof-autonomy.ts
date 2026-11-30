@@ -19,7 +19,7 @@ export function reviewAutonomy(env: Env, bodyAt: () => string | undefined, repos
   if (!decidesAll(env, repository)) return "ask";
   const body = bodyAt();
   if (body === undefined) return "unread";
-  const refusal = agentRefusal(gradeOf(body).tier, "review", [], true);
+  const refusal = agentRefusal(tierOf(body), "review", [], true);
   return refusal === "ungraded" ? "ungraded" : refusal ? "ask" : "end";
 }
 

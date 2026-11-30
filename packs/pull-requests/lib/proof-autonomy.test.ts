@@ -28,8 +28,14 @@ for (const mode of ["auto", "full"]) test(`in mode ${mode}, each read past the c
   expect((await pr.decide("list", "--class", "review")).output.match(/🤖 /g)).toHaveLength(4);
   await pr.hedge("gate");
   expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 6 rounds, 4 past the budget |");
-  await pr.commit("feature.txt", "fix 7\n");
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "One more.", "--council", "9, 9, 9: run it")).rejects.toThrow("Unknown option --council");
+});
+
+test("hedge proof review and review-start refuse --council as an unknown option", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.txt", "new\n");
+
+  for (const command of ["review", "review-start"]) await expect(pr.hedge(command, "--scope", "full", "--council", "9, 9, 9: run it")).rejects.toThrow("Unknown option --council");
 });
 
 async function ungradedAtCeiling(mode: string) {
