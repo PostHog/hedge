@@ -59,7 +59,7 @@ describe("the devbox over SSH", () => {
     expect(installed.stderr.toString()).toBe("");
     expect(installed.stdout.toString()).toStartWith(`${join(nodeHome, ".local/bin/hedge")}\nHedge: one setup for T3 Code, agents, and your workflows\n`);
     expect(installed.exitCode).toBe(0);
-    expect(JSON.parse(readFileSync(join(nodeHome, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "devbox", name: "node-1" });
+    expect(JSON.parse(readFileSync(join(nodeHome, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "devbox", name: "node-1", os: "linux" });
     expect(onTheBox).toContain("gh auth login --hostname github.com --git-protocol https --web --scopes repo,read:org,admin:public_key,admin:ssh_signing_key,workflow");
     expect(onTheBox).toContain("gh auth setup-git");
     expect(onTheBox).toContainEqual(expect.stringContaining(`gh repo clone https://github.com/nora/nora-hedge.git "$HOME/.local/share/hedge/profile" -- -q && sh "$HOME/.local/share/hedge/engine/get.sh" --ref main --profile "$HOME/.local/share/hedge/profile"`));
