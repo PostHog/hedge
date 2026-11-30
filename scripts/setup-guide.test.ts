@@ -623,17 +623,14 @@ describe("the Mac path of the agent setup guide", () => {
     }
   });
 
-  test("a Mac that joins a profile from another machine leaves out what Mac 1 names, and keeps the profile's packs and AI plan", async () => {
+  test("a Mac where Hedge is set up already reruns its setup command without what Mac 1 leaves out, and keeps its profile's packs and AI plan", async () => {
     const home = temp.make("home-");
-    const firstMachine = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
-    expect((await hedgeSetup(home, firstMachine, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
-    rmSync(join(home, ".config/hedge"), { recursive: true });
-    rmSync(profilePath(home), { recursive: true });
+    const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+    expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
     const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
     const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
-    const joining = asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!));
-    const joined = await hedgeSetup(home, joining, [], fakeMachine(home), undefined, 0, "darwin");
-    expect({ code: joined.code, prompts: joined.prompts, reused: joined.output.includes("Reusing your repo"), packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], reused: true, packs: ["pull-requests"], plan: "codex" });
+    const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
+    expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
   });
 
   test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
@@ -641,14 +638,19 @@ describe("the Mac path of the agent setup guide", () => {
     expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
   });
 
-  test("its check for an earlier Fleet's launchd jobs finds a job file that is not loaded, and a loaded job, as get.sh's retire step does", async () => {
-    const check = words(macStep("Mac 3. Install Hedge on this Mac")).match(/Look for them first, with `([^`]+)`/)![1]!;
-    const home = temp.make("home-");
-    mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
-    writeFileSync(join(home, "Library/LaunchAgents/dev.fleet.update.plist"), "");
-    const launchctl = fakeTools({ launchctl: 'printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.fleet.watch\\n"' });
-    const { stdout } = await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
-    expect({ notLoaded: stdout.includes("dev.fleet.update"), loaded: stdout.includes("com.fleet.watch") }).toEqual({ notLoaded: true, loaded: true });
+  test("its check for an earlier Fleet finds each Fleet folder, command and launchd job that get.sh would stop or import, and nothing on a new Mac", async () => {
+    const check = words(macStep("Mac 1. Check this Mac")).match(/Look for an earlier Fleet with `([^`]+)`/)![1]!;
+    const found = async (fleet: { path?: string; loaded?: string }) => {
+      const home = temp.make("home-");
+      mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+      writeFileSync(join(home, "Library/LaunchAgents/com.example.other.plist"), "");
+      if (fleet.path) mkdirSync(join(home, fleet.path), { recursive: true });
+      const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.example.agent\\n${fleet.loaded ? `-\\t0\\t${fleet.loaded}\\n` : ""}"` });
+      return (await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` })).stdout.trim() !== "";
+    };
+    const cases = { newMac: {}, config: { path: ".config/fleet" }, engine: { path: ".local/share/fleet" }, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" } };
+    const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
+    expect(results).toEqual({ newMac: false, config: true, engine: true, command: true, jobFile: true, loadedJob: true });
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {

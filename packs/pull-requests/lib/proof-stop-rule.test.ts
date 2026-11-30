@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -47,14 +47,11 @@ test("a fixed blocker or major in production code that the PR introduced buys th
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
 });
 
-test("past 1.5 times the production lines of the first review, the next round waits for a sanity pass at HEAD, which the end table shows", async () => {
+test("past 1.5 times the production lines of the first review, the next round runs, and the end table still shows the growth", async () => {
   const pr = await checkout();
   const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
   await pr.commit("feature.ts", lines(21, "greet"));
 
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(
-    "Production lines grew from 10 at round 1 to 21 at HEAD, past 1.5 times the first. A fresh judge, bloat-judge-under-test, reads 0% of HEAD's production lines as more than the problem needs and names no hunk. Before another round, cut the PR back to base behaviour, or justify the growth: hedge proof sanity --verdict cut|justified --reason '<why>'");
-  expect((await pr.hedge("sanity", "--verdict", "justified", "--reason", "The fix needs its own parser")).code).toBe(0);
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
 
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
@@ -63,33 +60,10 @@ test("past 1.5 times the production lines of the first review, the next round wa
   await pr.hedge("gate");
   const report = (await pr.decide("report", "--pr", "example/product#42")).output.split("\n");
   expect(report.filter((line) => line.startsWith("| PR | Review rounds") || line.startsWith("| example/product#42 | 2 rounds"))).toEqual([
-    "| PR | Review rounds | Production lines | Sanity pass | Skipped proofs |",
-    "| example/product#42 | 2 rounds | 10 → 21 (×2.1) | ×2.1, 0% cuttable; justified at HEAD: The fix needs its own parser | none |",
+    "| PR | Review rounds | Production lines | Skipped proofs |",
+    "| example/product#42 | 2 rounds | 10 → 21 (×2.1) | none |",
   ]);
 });
-
-test("the sanity pass starts just past 1.5 times the first round: 16 lines after 10 wait, 15 go on", async () => {
-  const pr = await checkout();
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(16, "greet"));
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("Production lines grew from 10 at round 1 to 16 at HEAD, past 1.5 times the first.");
-
-  await pr.commit("feature.ts", lines(15, "greet"));
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
-});
-
-test("a sanity pass covers the lines it saw: a later head that grows again waits for a new one, and a cut back under 1.5 times the first needs none", async () => {
-  const pr = await checkout();
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(21, "greet"));
-  await pr.hedge("sanity", "--verdict", "justified", "--reason", "The fix needs its own parser");
-  await pr.commit("feature.ts", lines(24, "greet"));
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("Production lines grew from 10 at round 1 to 24 at HEAD");
-
-  await pr.commit("feature.ts", lines(14, "greet"));
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
-});
-
 test("the reviewer reads that behaviour the base has too is no blocker, and that each finding says whether the PR introduced it", async () => {
   const pr = await checkout();
   await pr.commit("feature.ts", lines(10, "greet"));
@@ -111,21 +85,6 @@ test("the latest finished review decides: a final read that finds a production b
   writeFileSync(join(pr.repository, "responses.md"), "1. fixed: the greeting keeps the name\n");
   expect((await pr.hedge("respond", "--round", "final-1", "responses.md")).code).toBe(0);
   await pr.commit("feature.ts", lines(12, "greet"));
-
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
-});
-
-test("a first review that saw no production lines never asks for a sanity pass, as the table shows no ratio for it", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.test.ts", lines(10, "check"));
-  pr.pullRequestState({ body: graded("non-critical") });
-  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), "- major | the check never runs | anchor: check 0\n");
-  expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  writeFileSync(join(pr.repository, "responses.md"), "1. fixed: the check runs\n");
-  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  const reviewed = await pr.git("rev-parse", "HEAD");
-  await pr.commit("helper.ts", lines(5, "help"));
 
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
 });
@@ -177,34 +136,6 @@ test("the stop rule speaks before the scope of the next round, and names the que
   await expect(pr.hedge("review-start", "--scope", "full")).rejects.toThrow(`Question: "Run one more review round? example/product#42: ${stops}." Options: "Run one more round", "Stop here"`);
 });
 
-test("the user's override waits for a sanity pass too, and only the latest pass counts", async () => {
-  const pr = await checkout();
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(30, "greet"));
-  expect((await pr.hedge("sanity", "--verdict", "justified", "--reason", "The fix needs its own parser")).code).toBe(0);
-  pr.clock.now = new Date("2026-10-25T12:05:00Z");
-  await pr.commit("feature.ts", lines(21, "greet"));
-  expect((await pr.hedge("sanity", "--verdict", "cut", "--reason", "The parser went back to the base")).code).toBe(0);
-  await pr.commit("feature.ts", lines(25, "greet"));
-
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("Production lines grew from 10 at round 1 to 25 at HEAD");
-  pr.choose("Run one more round", `Run one more review round? example/product#42: ${stops}.`);
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).rejects.toThrow("Production lines grew from 10 at round 1 to 25 at HEAD");
-});
-
-test("a sanity pass needs a reason without figures, and a half-written pass file is skipped", async () => {
-  const pr = await checkout();
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(21, "greet"));
-
-  await expect(pr.hedge("sanity", "--verdict", "cut", "--reason", " ")).rejects.toThrow("--reason needs why");
-  await expect(pr.hedge("sanity", "--verdict", "cut", "--reason", "cut 40% of the growth")).rejects.toThrow("sanity reason");
-  mkdirSync(join(pr.pullRequest, "sanity"), { recursive: true });
-  writeFileSync(join(pr.pullRequest, "sanity", `${await pr.git("rev-parse", "HEAD")}.json.1234`), "{\"commit\":");
-  expect((await pr.hedge("sanity", "--verdict", "justified", "--reason", "The fix needs its own parser")).code).toBe(0);
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
-});
-
 test("a pipe inside code in a finding stays in its field, so a docs file buys no round and a production bug still does", async () => {
   const docs = await checkout();
   const docsReviewed = await firstRound(docs, ["- major | `docs/A|B.md:7` | the page names the wrong flag | anchor: greet 0"], ["1. fixed: the page names the flag"]);
@@ -217,42 +148,12 @@ test("a pipe inside code in a finding stays in its field, so a docs file buys no
   expect((await code.hedge("review-start", "--scope", "fixes", "--base", codeReviewed)).code).toBe(0);
 });
 
-test("past 1.5 times the first lines with GitHub's base commit missing here, the next round waits for the fetch, not a skipped sanity pass", async () => {
-  const pr = await checkout();
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(21, "greet"));
-  pr.pullRequestState({ baseSha: "0123456789abcdef0123456789abcdef01234567" });
-
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(
-    "Hedge cannot count the production lines at HEAD, since the base commit 0123456 that GitHub reports is not in this checkout. Run git fetch origin 0123456789abcdef0123456789abcdef01234567, then run this command again");
-});
-
 test("a [base] marker on the wrapped line of a finding still keeps it from buying a round", async () => {
   const pr = await checkout();
   const reviewed = await firstRound(pr, ["- major | feature.ts:2 |", "  [base] the base drops an empty name too, base feature.ts:2 | anchor: greet 1"], ["1. fixed: an empty name is kept now"]);
   await pr.commit("feature.ts", lines(11, "greet"));
 
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
-});
-
-test("a sanity reason the receipt would read as a figure is refused when it is recorded", async () => {
-  const pr = await checkout();
-  await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(21, "greet"));
-
-  await expect(pr.hedge("sanity", "--verdict", "justified", "--reason", "Compare 48   213 rows")).rejects.toThrow("looks like a production figure");
-});
-
-test("past round 1's count with HEAD's count unknown, the next round waits for a sanity pass at HEAD", async () => {
-  const pr = await checkout();
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(21, "greet"));
-  pr.pullRequestState({ baseSha: "main" });
-
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(
-    "Hedge cannot count the production lines at HEAD, so it cannot tell whether they grew past 1.5 times the 10 of round 1. Before another round, read the growth since round 1 by hand, then cut it back to base behaviour or justify it: hedge proof sanity --verdict cut|justified --reason '<why>'");
-  expect((await pr.hedge("sanity", "--verdict", "justified", "--reason", "The fix needs its own parser")).code).toBe(0);
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
 });
 
 test("a code span that holds a longer backtick run keeps its pipes, so a [base] inside it does not stop the round", async () => {
@@ -271,71 +172,12 @@ test("a docs-only major whose location sits in backticks before its line buys no
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
 });
 
-test("a round-one count git could not read waits for a sanity pass at HEAD before another round, as an unknown HEAD count does", async () => {
-  const pr = await checkout();
-  await pr.advanceBase("first.ts", lines(20, "first"));
-  await pr.advanceBase("second.ts", lines(20, "second"));
-  await pr.git("merge", "-q", "--no-edit", "refs/remotes/origin/main");
-  await pr.git("config", "diff.renameLimit", "1");
-  await pr.git("mv", "first.ts", "moved-first.ts");
-  await pr.git("mv", "second.ts", "moved-second.ts");
-  writeFileSync(join(pr.repository, "moved-first.ts"), lines(19, "first") + "edited\n");
-  writeFileSync(join(pr.repository, "moved-second.ts"), lines(19, "second") + "edited\n");
-  await pr.git("add", "moved-first.ts", "moved-second.ts");
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.commit("feature.ts", lines(11, "greet"));
-
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(
-    "Hedge cannot count the production lines at round 1, so it cannot tell whether they grew past 1.5 times those of round 1. Before another round, read the growth since round 1 by hand");
-  expect((await pr.hedge("sanity", "--verdict", "justified", "--reason", "The renames move code and add none")).code).toBe(0);
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
-});
-
 test("a docs-only major whose location sits in a double-backtick span buys no other round", async () => {
   const pr = await checkout();
   const reviewed = await firstRound(pr, ["- major | `` README.md:12 `` | the setting is named wrong | anchor: greet 1"], ["1. fixed: the docs name it right"]);
   await pr.commit("README.md", lines(3, "explain"));
 
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
-});
-
-test("with round 1's count unknown, a sanity pass covers only the HEAD count it saw, so a retarget that shows more lines asks again", async () => {
-  const pr = await checkout();
-  const before = await pr.git("rev-parse", "refs/remotes/origin/main");
-  await pr.advanceBase("first.ts", lines(20, "first"));
-  await pr.advanceBase("second.ts", lines(20, "second"));
-  const advanced = await pr.git("rev-parse", "refs/remotes/origin/main");
-  await pr.git("merge", "-q", "--no-edit", "refs/remotes/origin/main");
-  await pr.git("config", "diff.renameLimit", "1");
-  await pr.git("mv", "first.ts", "moved-first.ts");
-  await pr.git("mv", "second.ts", "moved-second.ts");
-  writeFileSync(join(pr.repository, "moved-first.ts"), lines(19, "first") + "edited\n");
-  writeFileSync(join(pr.repository, "moved-second.ts"), lines(19, "second") + "edited\n");
-  await pr.git("add", "moved-first.ts", "moved-second.ts");
-  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
-  await pr.git("mv", "moved-first.ts", "first.ts");
-  await pr.git("mv", "moved-second.ts", "second.ts");
-  await pr.commit("feature.ts", lines(11, "greet"));
-  expect((await pr.hedge("sanity", "--verdict", "justified", "--reason", "The renames move code and add none")).code).toBe(0);
-
-  pr.pullRequestState({ baseSha: before });
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("Hedge cannot count the production lines at round 1");
-  pr.pullRequestState({ baseSha: advanced });
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
-});
-
-test("a round 1 that read an empty range counts zero lines, so the next round needs no sanity pass", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical") });
-  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), "- major | feature.ts:2 | the greeting is missing | anchor: greet\n");
-  expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  writeFileSync(join(pr.repository, "responses.md"), "1. fixed: the greeting is there\n");
-  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  const reviewed = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.ts", lines(30, "greet"));
-
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
 });
 
 test("a docs-only major whose location is a Markdown link, bold or in backticks buys no other round", async () => {

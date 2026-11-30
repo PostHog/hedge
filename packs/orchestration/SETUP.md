@@ -105,7 +105,7 @@ The stop passes when any of these holds:
   side chat or a workflow agent step, or was delegated from another machine;
 - the hook runs in a model session that another one started, such as a review
   a lane runs with `codex exec`. The model sessions that Hedge starts (the
-  judge, reviewers, the arbiter, the eval judge, and `hedge context add`) get
+  judge, reviewers, the eval judge, and `hedge context add`) get
   no `T3CODE_THREAD_ID`, so the check never runs in them;
 - any read fails, or the check takes longer than 10 seconds. A check that
   answers after the deadline lets the stop pass, and the hook process exits

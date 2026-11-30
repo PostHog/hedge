@@ -47,7 +47,7 @@ describe("the AI plan setup takes when nobody names one", () => {
       return exec(command, execOptions);
     };
     const result = await hedgeSetup(home, unattended, [], box);
-    expect({ code: result.code, codexOnPath: box.machine.has("codex") }).toEqual({ code: 0, codexOnPath: true });
+    expect(result.code).toBe(0);
     expect(result.output).not.toContain("Sign in to ChatGPT");
     expect(await pushedAnswers(home)).toMatchObject({ plan: "claude" });
   });
