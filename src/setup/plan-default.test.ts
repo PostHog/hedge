@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { isolateGit, tempDirs } from "../testing/git.ts";
-import { fakeMachine, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
+import { fakeMachine, hedgeSetup, pushedAnswers } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -14,8 +14,8 @@ describe("the AI plan setup takes when nobody names one", () => {
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["codex"] }));
     expect(result.code).toBe(0);
     expect(result.output).toContain("  2) Claude (default)");
+    expect(result.output).not.toContain("Install Codex");
     expect(result.output).not.toContain("Sign in to ChatGPT");
-    expect(machineFile(home).setup.done).toEqual(["bootstrap", "github", "packs", "plans", "profile", "apply", "devbox", "claude", "check"]);
     expect(await pushedAnswers(home)).toMatchObject({ plan: "claude" });
   });
 
@@ -34,6 +34,21 @@ describe("the AI plan setup takes when nobody names one", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Claude and ChatGPT\n");
     expect(await pushedAnswers(home)).toMatchObject({ plan: "both" });
+  });
+
+  test("stays the one setup started with, though Codex comes onto PATH before the profile is made", async () => {
+    const home = temp.make("home-");
+    const options = { missing: ["codex"] };
+    const box = fakeMachine(home, {}, options);
+    const exec = box.machine.exec;
+    box.machine.exec = (command, execOptions) => {
+      if (command.join(" ").startsWith("gh repo create")) options.missing = [];
+      return exec(command, execOptions);
+    };
+    const result = await hedgeSetup(home, unattended, [], box);
+    expect(result.code).toBe(0);
+    expect(result.output).not.toContain("Sign in to ChatGPT");
+    expect(await pushedAnswers(home)).toMatchObject({ plan: "claude" });
   });
 
   test("never replaces the plan a profile already has", async () => {

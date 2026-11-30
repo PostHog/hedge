@@ -86,12 +86,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     return 2;
   }
   const appliedWhole = checked(progress.done) && !progress.done.includes("apply-codex");
+  const planDefault = defaultPlan(box);
   const context: QuestionContext = {
     terminal,
     flags,
     catalog,
     draft: progress.draft,
-    defaultPlan: defaultPlan(box),
+    defaultPlan: planDefault,
     timeZone: options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     draftMayBeBehind: Boolean(machine.profileDir),
     async answer(fields) {
@@ -134,6 +135,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     engineRoot: options.engineRoot,
     nonInteractive: flags.nonInteractive,
     draft: progress.draft,
+    defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
     async saved(dir) {
