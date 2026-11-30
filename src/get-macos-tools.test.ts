@@ -57,11 +57,23 @@ describe("get.sh tools step on macOS, behind the preview switch", () => {
       const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
       expect(result.code).toBe(1);
       expect(result.output).toEndWith("Hedge: the file at ~/.local/bin/gh is in the way: it is not a gh that runs. Move it aside, then run the same command again.\n");
-      expect(downloads(result.calls)).toEqual([]);
+      expect(result.calls).not.toMatch(/^curl /m);
       if (what === "a folder") expect(readdirSync(gh)).toEqual([]);
       else expect(readFileSync(gh, "utf8")).toBe("my own wrapper\n");
     });
   }
+
+  onLinuxHost("with the preview switch at 1, keeps a gh wrapper that appears at ~/.local/bin/gh while the gh download unpacks, and stops", () => {
+    const box = previewBox(sandbox, { gh: false, bun: false });
+    const gh = join(box.home, ".local/bin/gh");
+    box.stub("ditto", `mkdir -p "${join(box.home, ".local/bin")}"; [ -e "${gh}" ] || printf 'my own wrapper\\n' > "${gh}"
+python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$3" "$4"`);
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"], preview);
+    expect(result.code).toBe(1);
+    expect(result.output).toEndWith("Hedge: the file at ~/.local/bin/gh is in the way: it is not a gh that runs. Move it aside, then run the same command again.\n");
+    expect(readFileSync(gh, "utf8")).toBe("my own wrapper\n");
+    expect(readdirSync(join(box.home, ".local/bin"))).toEqual(["gh"]);
+  });
 
   onLinuxHost("with the preview switch at 1, stops on a gh download that does not match the pinned checksum, and installs no gh", () => {
     const box = previewBox(sandbox, { gh: false });

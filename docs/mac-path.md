@@ -80,7 +80,7 @@ file. Then it runs no setup. With `--profile <dir>` as well, it previews
 the apply.
 
 **Code.** `get.sh`: `retire_mac_jobs` and the `uname -s` check after it,
-`machine`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
+`chip`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
 
 **Tests.** `src/get-macos.test.ts`, in `get.sh on macOS` and
 `get.sh on Linux with the Mac preview switch`, and

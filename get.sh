@@ -232,9 +232,8 @@ developer_tools() {
 }
 
 mac_gh() {
-  if [ -e "$HOME/.local/bin/gh" ] || [ -L "$HOME/.local/bin/gh" ]; then
-    fail "the file at ~/.local/bin/gh is in the way: it is not a gh that runs. Move it aside, then run the same command again."
-  fi
+  in_the_way="the file at ~/.local/bin/gh is in the way: it is not a gh that runs. Move it aside, then run the same command again."
+  if [ -e "$HOME/.local/bin/gh" ] || [ -L "$HOME/.local/bin/gh" ]; then fail "$in_the_way"; fi
   case "$(chip)" in
     arm64) name="gh_${gh_mac_version}_macOS_arm64"; sum=22b2b723dfbc69b6022b1b08604ff51c0db5aa8b6774b4ced1a47b8413a995d6 ;;
     x86_64) name="gh_${gh_mac_version}_macOS_amd64"; sum=f43a04a5ffe0717e2e39d7591cbc50db24c6c38d09d0ea4998be27cd197758e3 ;;
@@ -245,8 +244,11 @@ mac_gh() {
   [ "$(sha256 "$work/gh.zip")" = "$sum" ] || fail "gh checksum mismatch."
   unzip_to "$work/gh.zip" "$work"
   mkdir -p "$HOME/.local/bin"
-  install -m 755 "$work/$name/bin/gh" "$HOME/.local/bin/gh"
+  staged="$HOME/.local/bin/.gh-from-hedge-$$"
+  install -m 755 "$work/$name/bin/gh" "$staged"
   rm -rf "$work"
+  if ! ln "$staged" "$HOME/.local/bin/gh" 2>/dev/null; then rm -f "$staged"; fail "$in_the_way"; fi
+  rm -f "$staged"
 }
 
 linux_gh() {
