@@ -38,14 +38,14 @@ async function memoryRepo() {
   return checkout;
 }
 
-type Session = { id: string; startedAt: string; reads?: string[]; mistakes: string[] };
+type Session = { id: string; startedAt: string; provider?: "claude" | "codex"; reads?: string[]; indexes?: string[]; mistakes: string[] };
 
 function dreamState(sessions: Session[], state = temp.make("hedge-dream-state-")) {
   const run = join(state, "2026-11-04");
   mkdirSync(join(run, "digests"), { recursive: true });
   mkdirSync(join(run, "findings"), { recursive: true });
   for (const session of sessions) {
-    const digest = { machine: "devbox-1", provider: "claude", session: session.id, cwd: "/x", repo: "app", model: "m", startedAt: session.startedAt, endedAt: session.startedAt, toolCalls: 1, skills: [], memoryReads: session.reads ?? [], memoryWrites: [], tokens: 5, entries: [] };
+    const digest = { machine: "devbox-1", provider: session.provider ?? "claude", session: session.id, cwd: "/x", repo: "app", model: "m", startedAt: session.startedAt, endedAt: session.startedAt, toolCalls: 1, skills: [], memoryReads: session.reads ?? [], memoryWrites: [], indexesLoaded: session.indexes ?? ["MEMORY.md"], tokens: 5, entries: [] };
     const findings = session.mistakes.map((topic) => ({ kind: "repeated-failure", topic, scope: "app", reach: "general", claim: "c", evidence: "e", memory: "", importance: 2 }));
     writeFileSync(join(run, "digests", `${session.id}.json`), JSON.stringify(digest));
     writeFileSync(join(run, "findings", `${session.id}.json`), JSON.stringify({ taskType: "fix", findings }));
@@ -54,7 +54,7 @@ function dreamState(sessions: Session[], state = temp.make("hedge-dream-state-")
 }
 
 const reader = (checkout: string) => async (args: string[]) => (await spawnGit(checkout, ...args)) + "\n";
-const card = (checkout: string, sessions: Session[]) => scorecardText(dreamState(sessions), checkout, reader(checkout), now);
+const card = (checkout: string, sessions: Session[], at = now) => scorecardText(dreamState(sessions), checkout, reader(checkout), at);
 
 test("recordRuns copies each analyzed session into the ledger without its text, and the scorecard counts a repeat on a remembered topic", async () => {
   const checkout = await memoryRepo();
@@ -70,7 +70,7 @@ test("recordRuns copies each analyzed session into the ledger without its text, 
   const text = await scorecardText(state, checkout, reader(checkout), now);
   expect(text).toContain(`| Week of | ${weekOf("2026-10-27").slice(5)} |`);
   expect(text).toContain("| 1. Repeat mistakes on remembered topics, per 100 sessions | 100.0 |");
-  expect(text).toEndWith("**Paid off least**\n1. `tech/run-tests.md`: recurs and was never opened (1): sharpen its index line\n");
+  expect(text).toEndWith("**Paid off least**\n1. `tech/run-tests.md`: recurs although its index line was loaded, never opened (1): sharpen its index line\n");
   expect(text).not.toContain("holdout");
 });
 
@@ -82,8 +82,8 @@ test("a commit's topics count only for the memory they name, and its other topic
     { id: "s-1", startedAt: "2026-10-27T10:00:00Z", mistakes: ["flaky-ci"] },
     { id: "s-2", startedAt: "2026-10-28T10:00:00Z", mistakes: ["alpha"] },
   ]);
-  expect(text).toContain("`alpha.md`: recurs and was never opened (1)");
-  expect(text).toContain("`beta.md`: recurs and was never opened (1)");
+  expect(text).toContain("`alpha.md`: recurs in sessions that loaded no index listing it (1)");
+  expect(text).toContain("`beta.md`: recurs in sessions that loaded no index listing it (1)");
 });
 
 test("a commit that deletes the memory its subject names gives its topics to no other memory", async () => {
@@ -112,7 +112,7 @@ test("a read under an old path counts for the memory that holds that path now", 
   await commit("Move: moved", "2026-10-10T00:00:00Z", {}, { rename: { "old.md": "moved.md" } });
   await commit("Add: old", "2026-10-12T00:00:00Z", { "old.md": "Another lesson\nwith its own words\n" });
   const text = await card(checkout, [{ id: "s-1", startedAt: "2026-10-27T10:00:00Z", reads: ["old.md"], mistakes: ["moved"] }]);
-  expect(text).toContain("`moved.md`: recurs and was never opened (1)");
+  expect(text).toContain("`moved.md`: recurs in sessions that loaded no index listing it (1)");
 });
 
 test("a session that started before a memory's commit, written in another time zone, is no repeat on it", async () => {
@@ -160,4 +160,65 @@ test("scorecard on a checkout of the memory repository names each memory by its 
   const { io, printed } = quietIo(home, { git: realGit });
   expect(await dreamCommand(["scorecard", repo], io)).toBe(0);
   expect(printed.join("\n")).toContain("1. `run-tests.md`: recurs although read (1)");
+});
+
+test("reach counts the sessions that opened a memory, and a memory a trigger once showed no longer counts as read", async () => {
+  const checkout = await memoryRepo();
+  const state = dreamState([{ id: "s-1", startedAt: "2026-10-27T10:00:00Z", reads: ["MEMORY.md", "tech/run-tests.md"], mistakes: [] }]);
+  const shownByTrigger = { machine: "devbox-1", provider: "claude", repo: "app", startedAt: "2026-10-28T10:00:00Z", endedAt: "2026-10-28T10:00:00Z", memoryReads: [], memoryShown: ["tech/run-tests.md"], parts: {} };
+  writeFileSync(join(state, "ledger.json"), JSON.stringify({ "claude:s-old": shownByTrigger }));
+  const text = await scorecardText(state, checkout, reader(checkout), now);
+  expect(text).toContain("| 2. Reach: sessions that opened a memory | 50% |");
+  expect(text).not.toContain("shown");
+});
+
+test("a repeat on a memory that an index the session loaded lists is a miss of its index line, and one that no loaded index lists is unlisted", async () => {
+  const { checkout, commit } = await gitRepo();
+  await commit("Import the memory", "2026-10-01T00:00:00Z", index);
+  await commit("Add: two memories", "2026-10-05T00:00:00Z", {
+    "MEMORY.md": "# Memory\n- [App](projects/app/INDEX.md)\n",
+    "projects/app/INDEX.md": "# app\n- [Deploys](deploys.md)\n",
+    "projects/app/deploys.md": "Deploy on Tuesdays.\n",
+    "projects/web/caching.md": "Clear the cache.\n",
+  });
+  const text = await card(checkout, [
+    { id: "s-1", startedAt: "2026-10-27T10:00:00Z", provider: "codex", indexes: ["MEMORY.md", "projects/app/INDEX.md"], mistakes: ["deploys"] },
+    { id: "s-2", startedAt: "2026-10-28T10:00:00Z", provider: "codex", indexes: ["MEMORY.md", "projects/app/INDEX.md"], mistakes: ["caching"] },
+    { id: "s-3", startedAt: "2026-10-29T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: [] },
+    { id: "s-4", startedAt: "2026-10-30T10:00:00Z", provider: "codex", indexes: ["MEMORY.md"], mistakes: [] },
+  ]);
+  expect(text).toContain("|    Misses: covered, its index line loaded, unopened, per 100 sessions | 25.0 |");
+  expect(text).toContain("|    Unlisted: covered, in no index the session loaded, per 100 sessions | 25.0 |");
+  expect(text).toContain("`projects/app/deploys.md`: recurs although its index line was loaded, never opened (1): sharpen its index line");
+  expect(text).toContain("`projects/web/caching.md`: recurs in sessions that loaded no index listing it (1): list it in an index those sessions load");
+});
+
+test("a session from before the ledger named its indexes counts MEMORY.md and its repo's INDEX.md as loaded, as the memory-index hook loads them", async () => {
+  const { checkout, commit } = await gitRepo();
+  await commit("Import the memory", "2026-10-01T00:00:00Z", index);
+  await commit("Add: deploys", "2026-10-05T00:00:00Z", { "projects/app/INDEX.md": "# app\n- [Deploys](deploys.md)\n", "projects/app/deploys.md": "Deploy on Tuesdays.\n" });
+  const state = temp.make("hedge-dream-state-");
+  const before = { machine: "devbox-1", provider: "codex", repo: "app", startedAt: "2026-10-27T10:00:00Z", endedAt: "2026-10-27T10:00:00Z", memoryReads: [], parts: { "a.json": [{ kind: "repeated-failure", reach: "general", memory: "", importance: 2, topic: "deploys" }] } };
+  writeFileSync(join(state, "ledger.json"), JSON.stringify({ "codex:s-old": before }));
+  const text = await scorecardText(state, checkout, reader(checkout), now);
+  expect(text).toContain("`projects/app/deploys.md`: recurs although its index line was loaded, never opened (1)");
+});
+
+test("the week that trigger recall ended in splits at 11-27, and the scorecard says the columns on each side are separate series", async () => {
+  const checkout = await memoryRepo();
+  const text = await card(checkout, [
+    { id: "s-1", startedAt: "2026-11-17T10:00:00Z", reads: ["tech/run-tests.md"], mistakes: [] },
+    { id: "s-2", startedAt: "2026-11-24T10:00:00Z", reads: ["tech/run-tests.md"], mistakes: [] },
+    { id: "s-3", startedAt: "2026-11-28T10:00:00Z", mistakes: [] },
+  ], Date.parse("2026-12-01T04:00:00Z"));
+  expect(text).toContain("| Week of | 11-27 | 11-23 | 11-16 |");
+  expect(text).toContain("| 2. Reach: sessions that opened a memory | 0% | 100% | 100% |");
+  expect(text).toContain("Trigger recall ended on 2026-11-27 (PostHog/hedge#367). The columns from 11-27 on are a new series: compare them only with each other.");
+});
+
+test("a scorecard with no column before 11-27 says nothing about trigger recall", async () => {
+  const checkout = await memoryRepo();
+  const text = await card(checkout, [{ id: "s-1", startedAt: "2026-12-01T10:00:00Z", mistakes: [] }], Date.parse("2026-12-08T04:00:00Z"));
+  expect(text).toContain("| Week of | 11-30 |");
+  expect(text).not.toContain("Trigger recall");
 });

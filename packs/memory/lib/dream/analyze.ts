@@ -73,7 +73,7 @@ const analystSchema = {
 export function render(item: Digest): string {
   const head = [`Machine: ${item.machine}`, `Agent: ${item.provider} ${item.model}`, `Repository: ${item.repo} (${item.cwd})`,
     `Time: ${item.startedAt} to ${item.endedAt}`, `Tool calls: ${item.toolCalls}`, `Skills: ${[...new Set(item.skills)].join(", ") || "none"}`,
-    `Memory read: ${[...new Set(item.memoryReads)].join(", ") || "none"}`, `Memory shown by trigger: ${(item.memoryShown ?? []).join(", ") || "none"}`, ""].join("\n");
+    `Memory opened: ${[...new Set(item.memoryReads)].join(", ") || "none"}`, `Memory indexes loaded: ${(item.indexesLoaded ?? []).join(", ") || "none"}`, ""].join("\n");
   const shown = item.entries.map((entry) => `[${entry.role}] ${entry.text}`);
   const text = shown.join("\n\n");
   if (head.length + text.length <= digestLimit) return head + text;

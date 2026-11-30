@@ -67,7 +67,7 @@ async function hubWithSyncedNotes(firstAt = "2026-11-03T10:00:00Z") {
   const home = await syncedNotesTemplate(firstAt)(temp.make("hedge-dream-audit-"));
   const state = ".local/state/hedge/dream";
   writeHome(home, {
-    [`${state}/2026-11-05/digests/s-1.json`]: JSON.stringify(digest({ memoryWrites: ["tech/trap.md"], memoryShown: ["tech/old-read.md"] })),
+    [`${state}/2026-11-05/digests/s-1.json`]: JSON.stringify(digest({ memoryWrites: ["tech/trap.md"], memoryReads: ["tech/old-read.md"] })),
     [`${state}/2026-11-05/findings/s-1.json`]: JSON.stringify({ taskType: "fix", findings: [] }),
     [`${state}/2026-11-03/digests/s-2.json`]: JSON.stringify(digest({ machine: "devbox-2", session: "s-2", memoryReads: ["tech/old-read.md"], entries: [{ at: "2026-11-03T09:00:00Z", role: "user", text: "We deploy on Tuesdays." }] })),
     [`${state}/2026-11-03/findings/s-2.json`]: JSON.stringify({ taskType: "ops", findings: [] }),
@@ -120,7 +120,7 @@ test("audit checks each note that the sync changed since the last audit against 
     "## Recheck",
     "",
     "The most-read notes that nobody wrote or verified for 30 days. Check each against the code or the machines.",
-    "- `tech/old-read.md`: read or shown in 2 sessions",
+    "- `tech/old-read.md`: opened in 2 sessions",
   ].join("\n"));
   expect(asked).toHaveLength(2);
   expect(asked.find((input) => input.includes("Memory: tech/trap.md"))).toContain("Always run the slow suite twice.");

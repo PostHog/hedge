@@ -22,6 +22,9 @@ export function markdownFiles(root: string, depth = 6): string[] {
 
 export const isIndex = (file: string) => basename(file) === "MEMORY.md" || basename(file) === "INDEX.md";
 
+export const indexLinks = (memory: string, index: string, text: string) => [...text.matchAll(/\]\(([^)#\s]+\.md)\)/g)]
+  .map((match) => ({ link: match[1]!, target: relative(memory, resolve(join(memory, index, ".."), match[1]!)) }));
+
 export function memoryRootIn(folder: string, subtree: unknown): string {
   if (typeof subtree !== "string" || !subtree) return folder;
   const root = resolve(folder, subtree);
@@ -95,10 +98,9 @@ export function budget(memory: string, usage: Record<string, string>, now: numbe
   for (const index of indexes) {
     const text = readFileSync(join(memory, index), "utf8");
     problems.push(...indexProblems(index, text));
-    for (const match of text.matchAll(/\]\(([^)#\s]+\.md)\)/g)) {
-      const target = relative(memory, resolve(join(memory, index, ".."), match[1]!));
+    for (const { link, target } of indexLinks(memory, index, text)) {
       linked.add(target);
-      if (!existsSync(join(memory, target))) problems.push({ file: index, problem: `links ${match[1]}, which does not exist` });
+      if (!existsSync(join(memory, target))) problems.push({ file: index, problem: `links ${link}, which does not exist` });
     }
   }
   let total = 0;
