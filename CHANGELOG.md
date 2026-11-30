@@ -14,7 +14,8 @@
   `hedge antigravity status` asks the running T3 Code whether its
   `antigravity` instance is installed and signed in. After T3 Code
   restarts, it shows the sign-in as unchecked until you start an
-  Antigravity session, and the To do stays until then.
+  Antigravity session, and the To do stays until then. When T3 Code does
+  not answer, the To do says to start it.
 - An `antigravity` instance you set up yourself, such as one with a binary
   path, stays as it is. Remove it in T3 Code's settings, then run
   `hedge apply`. `hedge apply --adopt .t3/userdata/settings.json` also

@@ -189,7 +189,7 @@ describe("the Integrations pack", () => {
 
     const signedOut = [codex, antigravity(true, "unauthenticated")];
     const todo = { todo: true, say: expect.stringContaining("Settings → Providers → Antigravity"), repair: undefined };
-    const cannotCheck = { todo: false, say: expect.stringContaining("T3 Code does not answer here, so start it"), repair: "apply" as const };
+    const noInstance = { todo: false, say: expect.stringContaining("T3 Code lists no antigravity instance"), repair: "apply" as const };
 
     test("is off by default: apply writes no Antigravity instance, and doctor shows no Antigravity finding", async () => {
       expect(await instanceAfterApply(devbox, {})).toBeUndefined();
@@ -223,10 +223,13 @@ describe("the Integrations pack", () => {
       expect(sessions).toEqual(["scope orchestration:read"]);
     });
 
-    test("doctor says it cannot check when T3 Code does not run, or its antigravity instance is missing or uses another driver", async () => {
-      expect(await doctorWhileT3Lists(undefined)).toEqual([cannotCheck]);
-      expect(await doctorWhileT3Lists([codex])).toEqual([cannotCheck]);
-      expect(await doctorWhileT3Lists([codex, antigravity(true, "authenticated", "codex")])).toEqual([cannotCheck]);
+    test("when T3 Code does not answer, doctor's To do tells the person to start it", async () => {
+      expect(await doctorWhileT3Lists(undefined)).toEqual([{ ...todo, say: expect.stringContaining("If T3 Code is not running, start it.") }]);
+    });
+
+    test("doctor asks for hedge apply when T3 Code lists no antigravity instance on the antigravity driver", async () => {
+      expect(await doctorWhileT3Lists([codex])).toEqual([noInstance]);
+      expect(await doctorWhileT3Lists([codex, antigravity(true, "authenticated", "codex")])).toEqual([noInstance]);
     });
   });
 
