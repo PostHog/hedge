@@ -33,7 +33,6 @@ expected=${HEDGE_PROOF_COMMIT:-$commit}
 [ "$commit" = "$expected" ] || die "HEDGE_PROOF_ENGINE is at $commit, not at HEDGE_PROOF_COMMIT $expected."
 taken=$(launchctl print "$domain" 2>/dev/null | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true)
 [ -z "$taken" ] || die "launchd runs Hedge jobs already ($(printf '%s' "$taken" | tr '\n' ' ')), so the proof could not tell its own jobs apart. Run it on a Mac without Hedge."
-runner_gh=$(command -v gh || true)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/hedge-mac-proof.XXXXXX")
 work=$(CDPATH='' cd -- "$work" && pwd -P)
@@ -126,7 +125,6 @@ fresh_home() {
   release_launchd
   mkdir -p "$home/.proof/bin" "$home/.ssh"
   chmod 700 "$home/.ssh"
-  [ -z "$runner_gh" ] || ln -s "$runner_gh" "$home/.proof/bin/gh"
   cat >"$home/.proof/bin/t3" <<'EOF'
 #!/bin/sh
 case "${1:-}" in
@@ -255,6 +253,23 @@ check_launch_agents() {
   fi
 }
 
+check_installed_tools() {
+  home=$1
+  note "get.sh installed into ~/.local/bin: $(ls "$home/.local/bin" 2>/dev/null | tr '\n' ' ')"
+  note "get.sh installed into ~/.bun/bin: $(ls "$home/.bun/bin" 2>/dev/null | tr '\n' ' ')"
+  note "~/.zprofile: $(cat "$home/.zprofile" 2>/dev/null || echo none)"
+  pinned=$(sed -n 's/^gh_mac_version=//p' "$work/get.sh")
+  gh_line=$(in_home "$home" "$home/.local/bin/gh" --version 2>&1 | head -n 1 || true)
+  note "~/.local/bin/gh --version: ${gh_line:-nothing}"
+  case "$gh_line" in
+    "gh version $pinned "*) pass "gh install" "get.sh installed gh $pinned from the release into ~/.local/bin, and setup's signed-out stop came from it" ;;
+    *) fail "gh install" "expected gh $pinned in ~/.local/bin, got: ${gh_line:-no gh}" ;;
+  esac
+  bun_line=$(in_home "$home" "$home/.bun/bin/bun" --version 2>&1 | head -n 1 || true)
+  pinned_bun=$(sed -n 's/^bun_version=//p' "$work/get.sh")
+  if [ "$bun_line" = "$pinned_bun" ]; then pass "bun install" "get.sh installed Bun $pinned_bun into ~/.bun/bin"; else fail "bun install" "expected Bun $pinned_bun in ~/.bun/bin, got: ${bun_line:-no bun}"; fi
+}
+
 check_t3_app() {
   fresh_home t3-app
   note "reserved for the T3 Code app check"
@@ -275,8 +290,19 @@ say "Tool inventory"
 for tool in gh bun git curl claude codex t3 brew node python3; do
   note "$tool: on the runner's PATH $(command -v "$tool" || echo none); on the proof's PATH $(PATH=$base_path command -v "$tool" || echo none)"
 done
-[ -n "$runner_gh" ] || die "gh is not installed, and get.sh needs it on a Mac."
-note "the proof links the runner's gh $runner_gh into each home's ~/.proof/bin, signed out"
+[ -z "$(PATH=$base_path command -v gh)" ] || die "the proof's PATH holds a gh, so get.sh would not install its own."
+note "the proof's PATH has no gh, so get.sh installs gh from its pinned release"
+say "What get.sh reads to pick the builds"
+note "uname -m: $(uname -m)"
+for name in sysctl.proc_translated hw.optional.arm64 hedge.proof.unknown; do
+  set +e
+  value=$(sysctl -n "$name" 2>"$work/sysctl.err")
+  code=$?
+  set -e
+  note "sysctl -n $name: exit $code, out '${value}', err '$(cat "$work/sysctl.err")'"
+done
+developer=$(xcode-select -p 2>/dev/null || true)
+note "\$(xcode-select -p)/usr/bin/git --version: $([ -n "$developer" ] && "$developer/usr/bin/git" --version 2>&1 || echo 'no developer folder')"
 
 mkdir -p "$github/remotes/hedge-proof" "$work/tmp"
 for file in calls.log keys-authentication keys-signing; do : >"$github/$file"; done
@@ -300,6 +326,7 @@ else
   fail "signed-out stop" "expected setup to stop at the GitHub sign-in with exit 2, got exit $code"
 fi
 check_commit "$home"
+check_installed_tools "$home"
 
 say "The newcomer signs in to GitHub (the sandbox account) and runs the one-liner again"
 sign_in "$home"
