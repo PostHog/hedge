@@ -317,22 +317,21 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toBe("Mode: Supervised for repository *. A thread's own or inherited grant still comes first, and so do the grants for own/tools (full).");
   });
 
-  test("a bold question counts as written, and a scope counts only as plain text", async () => {
+  test("a repository card counts only as a plain question, so no emphasis can hide part of its scope", async () => {
     const printed: string[] = [];
     const setRepo = setRepoIn(context([
-      card("mode full", "**Which mode should repository own/tools run in?** Full merges alone.", "bold-question"),
-      card("mode full", "**Which mode should repository own/docs run in? Full merges alone.**", "bold-all"),
-      card("mode full", "“**Which mode should repository own/site run in?**”", "quoted-bold"),
+      card("mode full", "“Which mode should repository own/site run in?” Full merges alone.", "quoted"),
       card("mode full", "Which mode should repository `own/*` run in?", "code-scope"),
+      card("mode full", "**Which mode should repository own/tools run in?** Full merges alone.", "bold-question"),
+      card("mode full", "*Which mode should repository example/* run in?", "italic-star"),
       card("mode full", "Which mode should repository **own/*** run in?", "bold-scope"),
       card("mode full", "Which mode should repository own/**tools** run in?", "bold-name"),
       card("mode full", "Which mode should repository `example/***` run in?", "stars"),
-      card("mode full", "**Which mode should repository example/*** run in?**", "bold-stars"),
       card("mode full", "Which mode should repository ***** run in?", "five-stars"),
       card("mode full", "Which mode should repository `own/**` run in?", "code-stars"),
     ], threads, printed));
-    for (const [message, scope] of [["bold-question", "own/tools"], ["bold-all", "own/docs"], ["quoted-bold", "own/site"], ["code-scope", "own/*"]]) expect(await setRepo("full", message!, scope!)).toBe(0);
-    for (const [message, scope] of [["bold-scope", "own/*"], ["bold-name", "own/tools"], ["stars", "example/*"], ["bold-stars", "example/*"], ["five-stars", "*"], ["code-stars", "own/*"]]) {
+    for (const [message, scope] of [["quoted", "own/site"], ["code-scope", "own/*"]]) expect(await setRepo("full", message!, scope!)).toBe(0);
+    for (const [message, scope] of [["bold-question", "own/tools"], ["italic-star", "example/*"], ["bold-scope", "own/*"], ["bold-name", "own/tools"], ["stars", "example/*"], ["five-stars", "*"], ["code-stars", "own/*"]]) {
       await expect(setRepo("full", message!, scope!)).rejects.toThrow(`does not start with "Which mode should repository ${scope} run in?"`);
     }
   });
