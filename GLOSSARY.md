@@ -132,10 +132,6 @@ _Avoid_: Expiry, revoke
 The user's own words in a T3 thread, a message they typed in the T3 app or their answer to a question tool, that replace a decision's answer. A GitHub comment never counts, since agents post on GitHub as the user. A reversed decision prints as 👤 with the replaced answer struck through, and counts no more. A reversal takes the time the user wrote their words, and those words must be newer than the decision. One answer reverses one decision. A gap the user keeps owed and a voided decision take no reversal.
 _Avoid_: Undo, override
 
-**Brake**:
-Two reversals of the agent's decisions in one ask class within 28 days. The brake holds from the later reversal. While it holds, an agent decides nothing alone in that class. Only the user's answer to a question that names the brake and the class lifts it, and only when it comes after the brake. An answer that starts with "Lift" lifts it. A "Yes" lifts it only when the question starts with "Lift the brake on <class>". One answer lifts one brake or records one decision, never both.
-_Avoid_: Lock, freeze
-
 **Proof summary**:
 The proof state of a pull request at HEAD that the gate builds: each owed kind, the review, the head, CI, the open bot findings, the tier, the judge's verdict, and the lapsed and voided decisions. The gate prints its lines from it, and `hedge proof gate --json` prints it. Each `hedge proof gate` saves its summary for its commit, with the pull request's head, base and base SHA on GitHub, the tier, `--landed`, and a fingerprint of the pull request's proof files, the standing rules and the ledger decisions that cover it. The end-of-run report uses a saved summary for its judge's verdict only while all of these still match.
 _Avoid_: Proof status, gate result
