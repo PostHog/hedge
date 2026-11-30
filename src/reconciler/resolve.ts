@@ -8,6 +8,7 @@ import type {
   KnownMachine,
   LoadedPack,
   MachineFile,
+  MachineRole,
   ModelRow,
   Need,
   Os,
@@ -26,7 +27,7 @@ import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
-import { placedMachine } from "../profile/profile.ts";
+import { isMember, kindOf, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
 import { asHedgeLine } from "./engine-command.ts";
 
@@ -47,7 +48,7 @@ const contextPathSetting = "context.path";
 type Candidate = LoadedPack & { source: AvailableSource };
 
 export function resolve(profile: Profile, known: KnownMachine, sources: FetchedSource[]): Plan {
-  const machine = placedMachine(known, profile.hub);
+  const machine = placedMachine(known, profile);
   const os = machine.os;
   const { order, packs, aliases, byOldName } = choosePacks(profile, sources);
   checkUniqueIds(order);
@@ -81,6 +82,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
   const onceRunner = profile.devboxes?.find((name) => name !== profile.hub) ?? profile.hub;
+  const kinds = new Set<MachineRole | "solo">([machine.role, ...(machine.role === "hub" && isMember(profile, machine) ? [kindOf(os, machine.coder, true)] : [])]);
   if (machine.role === "hub" || solo) plan.onHub = true;
   const declared = declaredWorkflows(sources);
   const fits = (pack: string, item: Scope, label: string) => {
@@ -90,7 +92,9 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     const reason =
       item.on && !item.on.includes(os) ? `not on ${os}`
       : elected === false ? `runs on one of your machines only, ${onceRunner}`
-      : !elected && item.roles && !item.roles.includes(machine.role) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
+      : !elected && item.roles && !item.roles.some((role) => kinds.has(role)) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
+      : item.notOnHub && machine.role === "hub" ? "it reaches the hub from another machine"
+      : item.whenServed && !plan.catalog?.some((entry) => `${entry.pack}/${entry.id}` === item.whenServed) ? `the hub does not serve ${item.whenServed}`
       : item.plans && !item.plans.includes(profile.plan) ? `not for plan ${profile.plan}`
       : byOldName.has(pack) && !(item.workflow && byOldName.get(pack)!.has(item.workflow)) ? `your profile names ${pack} only by an old name`
       : item.workflow && !active.has(item.workflow) ? `workflow ${item.workflow} is off`
@@ -100,7 +104,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     return !reason;
   };
 
-  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, "linux");
+  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, hubSystem(profile, machine));
   const packFiles: DesiredFile[] = [];
   const unfit: Plan["config"] = [];
   for (const { manifest, dir } of order) {
@@ -176,16 +180,22 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
 
 function serviceCatalog(order: Candidate[], profile: Profile, active: Set<string>, byOldName: ByOldName, hubOs: Os) {
   const ports = new Map<number, string>();
-  return order.flatMap(({ manifest }) =>
+  const served = order.flatMap(({ manifest }) =>
     (manifest.served ?? []).flatMap(({ id, port, health, after, ...scope }) => {
-      if ((scope.on && !scope.on.includes(hubOs)) || (scope.plans && !scope.plans.includes(profile.plan)) || (byOldName.has(manifest.name) && !scope.workflow) || (scope.workflow && !active.has(scope.workflow))) return [];
+      if ((scope.plans && !scope.plans.includes(profile.plan)) || (byOldName.has(manifest.name) && !scope.workflow) || (scope.workflow && !active.has(scope.workflow))) return [];
       const name = `${manifest.name}/${id}`;
       const other = ports.get(port);
       if (other) throw new ResolveError(`port ${port} is claimed by both ${other} and ${name}`);
       ports.set(port, name);
-      return [{ pack: manifest.name, id, port, health, ...(after ? { after } : {}), ...(scope.workflow ? { workflow: scope.workflow } : {}) }];
+      return [{ on: scope.on, entry: { pack: manifest.name, id, port, health, ...(after ? { after } : {}), ...(scope.workflow ? { workflow: scope.workflow } : {}) } }];
     }),
   );
+  return served.filter(({ on }) => !on || on.includes(hubOs)).map(({ entry }) => entry);
+}
+
+function hubSystem(profile: Pick<Profile, "hub" | "systems">, machine: KnownMachine): Os {
+  if (machine.role === "hub") return machine.os;
+  return profile.hub !== undefined && profile.systems && Object.hasOwn(profile.systems, profile.hub) ? profile.systems[profile.hub]! : "linux";
 }
 
 /** A node that the profile names, other than the hub, reaches the hub's services through its own forward. The Mac and boxes keep today's forwards. */
