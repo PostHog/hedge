@@ -348,21 +348,19 @@ describe("T3 settings while T3 Code is stopped", () => {
     expect((await apply(plan("darwin", base), { home, adapters: [adapter], adopt: [settingsFile] })).ok).toBe(true);
   });
 
-  test("a Mac that Hedge set to the nightly track keeps that track after an apply", async () => {
+  test("a Mac that Hedge set to the nightly track keeps that track after an apply, and Hedge still removes a settings.json key the profile drops", async () => {
     const home = temp.make("home-");
+    await seed(plan("darwin", base), home);
+    const record = ".config/hedge/t3-settings.json";
     const track = { updateChannel: "nightly", updateChannelConfiguredByUser: true };
-    write(home, desktopFile, { mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
-    write(home, ".config/hedge/t3-settings.json", { [desktopFile]: [{ path: ["updateChannel"], value: "nightly", pack: "engine" }, { path: ["updateChannelConfiguredByUser"], value: true, pack: "engine" }] });
-    const result = await seed(plan("darwin", base), home);
-    expect(read(home, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
-    expect(result.actions.map((action) => action.target)).not.toContain(desktopFile);
-    const fresh = temp.make("home-");
-    await seed(plan("darwin", base), fresh);
-    expect(read(home, ".config/hedge/t3-settings.json")).toEqual(read(fresh, ".config/hedge/t3-settings.json"));
-    expect(Object.keys(read(home, ".config/hedge/t3-settings.json"))).toEqual([settingsFile]);
-    const again = await seed(plan("darwin", base), home);
-    expect(read(home, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
-    expect(again.actions).toEqual([]);
+    const desktop = { mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track };
+    write(home, desktopFile, desktop);
+    write(home, record, { ...read(home, record), [desktopFile]: [{ path: ["updateChannel"], value: "nightly", pack: "engine" }, { path: ["updateChannelConfiguredByUser"], value: true, pack: "engine" }] });
+    const dropped = await seed(plan("darwin", base.slice(0, 2)), home);
+    expect(dropped.actions).toEqual([{ target: settingsFile, operation: "replace", reason: "remove storageCleanup" }]);
+    expect(read(home, settingsFile)).toEqual({ defaultThreadEnvMode: "worktree", sidebarAutoSettleAfterDays: 3 });
+    expect(read(home, desktopFile)).toEqual(desktop);
+    expect((await seed(plan("darwin", base.slice(0, 2)), home)).actions).toEqual([]);
   });
 
   test("keeps T3's sparse copy of an owned setting while T3 is stopped, since a reset and a stripped default look the same", async () => {
