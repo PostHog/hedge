@@ -10,7 +10,12 @@
   checks it, and keeps it up to date. Hedge downloads nothing.
 - `hedge doctor` shows a To do until Antigravity is signed in for T3 Code:
   install it and sign in under Settings → Providers → Antigravity, with a
-  Google account that has Antigravity access.
+  Google account that has Antigravity access. The new command
+  `hedge antigravity status` asks the running T3 Code whether its
+  `antigravity` instance is installed and signed in.
+- An `antigravity` instance you set up yourself, such as one with a binary
+  path, stays as it is. Run
+  `hedge apply --adopt .t3/userdata/settings.json` to let Hedge manage it.
 - Antigravity cannot use the hub's model proxy. It uses the quota of the
   Google account it signs in with.
 - A Mac is left alone: the T3 Code app offers Antigravity there already.
