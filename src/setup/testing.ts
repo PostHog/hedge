@@ -99,7 +99,7 @@ export const onBox = (command: string[]) => (command[0] === "ssh" ? command.at(-
  * of 2 s polls: 0 means already signed in, and a sign-in that is never
  * started never passes. Its gh makes repos as bare repos under the home,
  * except in the org named by createFails (createFailsAfterMaking makes the
- * repo, then reports a 502; lookupFails answers a lookup of a repo that
+ * repo, then reports a 502; lookupFails, an owner or one repo, answers a lookup of a repo that
  * exists there with a 502; topicFails refuses every topic edit; gh repo list
  * answers the topics that markRepo or a topic edit set), and
  * git runs for real with github.com rewritten to them. Its ssh reaches a fake
@@ -441,7 +441,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "gh api user --jq .login") return result(true, "nora\n");
       if (line === "gh api --hostname github.com meta --jq .ssh_keys[]") return result(true, `${fakeGitHubHostKeys.join("\n")}\n`);
       if (line === "gh api meta --jq .ssh_keys[]") return result(true, `${enterpriseHostKeys.join("\n")}\n`);
-      if (line.startsWith("gh repo view ") && existsSync(githubRepo(home, command[3]!)) && command[3]!.split("/")[0] === options.lookupFails) return result(false, "HTTP 502: Bad Gateway");
+      if (line.startsWith("gh repo view ") && existsSync(githubRepo(home, command[3]!)) && (command[3]!.split("/")[0] === options.lookupFails || command[3] === options.lookupFails)) return result(false, "HTTP 502: Bad Gateway");
       if (line.startsWith("gh repo view ")) return repoView(command);
       if (line.startsWith("gh repo edit ") && options.topicFails) return result(false, "HTTP 403: Resource not accessible by integration");
       if (line.startsWith("gh repo edit ") && command[4] === "--add-topic") return existsSync(githubRepo(home, command[3]!)) ? (markRepo(home, command[3]!, command[5]!), result(true)) : result(false, "Could not resolve to a Repository");

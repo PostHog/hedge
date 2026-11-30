@@ -233,6 +233,29 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.output).toContain("which GitHub now redirects to other/my-hedge, so Hedge writes nothing to it. Move other/my-hedge back to acme/nora-hedge on GitHub. Then run hedge setup again.");
   });
 
+  test("own looks up no legacy profile when the machine's clone already resolves", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"])).code).toBe(0);
+    await bareRepo(home, "nora/hedge-profile");
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"], [], fakeMachine(home, {}, { org: true, lookupFails: "nora/hedge-profile" }), teamSource({ profileOrg: "acme" }));
+    expect(rerun.code).toBe(0);
+    expect(rerun.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
+  });
+
+  test("own says to move a team clone's repo that left for another owner into the person's account, not back to the org", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    mkdirSync(join(githubRepo(home, "other/my-hedge"), ".."), { recursive: true });
+    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "other/my-hedge"));
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"], [], { renamed: { "acme/nora-hedge": "other/my-hedge" } });
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain("which GitHub now redirects to other/my-hedge, so Hedge writes nothing to it. Move other/my-hedge to nora/nora-hedge on GitHub. Then run hedge setup again.");
+  });
+
   test("stops, and writes nothing, when the clone's repo was renamed to a name that is no profile name", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
