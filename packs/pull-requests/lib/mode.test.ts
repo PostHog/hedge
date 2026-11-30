@@ -3,10 +3,13 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
-import type { LedgerEvent, ModeGrant } from "./decision-ledger.ts";
+import type { Env, LedgerEvent, ModeGrant } from "./decision-ledger.ts";
 import { modeCommand, threadModeEnv, type ModeContext } from "./mode-cli.ts";
-import { configuredMode, decidesAlone, fullHeldAtAuto, grantedBy, lineage, modeQuestion, resolveMode, withHeardFull, withThreadMode } from "./mode.ts";
+import { configuredMode, decidesAlone, fullHeldAtAuto, grantedBy, lineage, modeQuestion, threadMode, unreadLedger, withHeardFull, withThreadMode, type Lineage } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
+
+const resolveMode = (env: Env, events: LedgerEvent[], chain: Lineage, repository?: string) => threadMode(env, { events, lineage: chain }, { unread: unreadLedger }).of(repository);
+const startupSettings = (env: Env, events: LedgerEvent[], chain: Lineage) => withThreadMode(env, threadMode(env, { events, lineage: chain }, { unread: unreadLedger }).own);
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -71,7 +74,7 @@ describe("where a mode comes from", () => {
     expect(resolveMode(env, [], broken, "own/tools").mode).toBe("supervised");
     expect(resolveMode(env, [], broken, "own/strict").mode).toBe("supervised");
     expect(resolveMode(env, [grant("full", "lane")], broken, "own/tools").mode).toBe("full");
-    for (const repository of ["own/strict", "own/tools", "else/where"]) expect(configuredMode(withThreadMode(env, [], broken), repository).mode).toBe("supervised");
+    for (const repository of ["own/strict", "own/tools", "else/where"]) expect(configuredMode(startupSettings(env, [], broken), repository).mode).toBe("supervised");
   });
 
   test("full defaults from settings the hook did not apply are held at auto", () => {
@@ -104,8 +107,8 @@ describe("where a mode comes from", () => {
 
   test("the proof commands decide alone by the thread's grant, never by a grant the environment brings in", () => {
     const env = settings({ "pull-requests.mode": "auto", "pull-requests.threadMode": "full" });
-    expect(decidesAlone(withThreadMode(env, [grant("supervised", "lane")], { threads: ["lane"], complete: true }))).toBe(false);
-    expect(configuredMode(withThreadMode(env, [], { threads: ["lane"], complete: true })).mode).toBe("auto");
+    expect(decidesAlone(startupSettings(env, [grant("supervised", "lane")], { threads: ["lane"], complete: true }))).toBe(false);
+    expect(configuredMode(startupSettings(env, [], { threads: ["lane"], complete: true })).mode).toBe("auto");
   });
 });
 

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, isStandingOrderEntry, prRef, standingOrderEnd, standingOrderRuns, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, lastGateResult, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
-import { fullHeldAtAuto, heardLedger, resolveMode, stricter, t3Reader, type HeardLedger, type Mode, type T3Reader } from "../../pull-requests/lib/mode.ts";
+import { heardLedger, t3Reader, threadMode, unreadLedger, type HeardLedger, type Mode, type T3Reader } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { githubSlug } from "./git.ts";
@@ -602,12 +602,8 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
     localGate: (repository, pr, commit) => lastGateResult(home, { repository, pr, commit }).catch(() => ({ passed: false, at: Infinity })),
     ledger: () => hubLedger(home, env).read(),
     mode: async (repository, events) => {
-      const { lineage, events: kept } = await (heard ??= heardLedger(thread, events, reader));
-      events = kept;
-      const applied = resolveMode({ ...env, HEDGE_SETTINGS: appliedSettings }, events, lineage, repository).mode;
-      if (processSettings === undefined) return applied;
-      const fromProcess = (settings: string) => { try { return resolveMode({ ...env, HEDGE_SETTINGS: settings }, events, lineage, repository).mode; } catch { return "supervised" as const; } };
-      return fromProcess(processSettings) === applied ? applied : stricter(applied, fromProcess(fullHeldAtAuto(processSettings)));
+      const read = await (heard ??= heardLedger(thread, events, reader));
+      return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, read, { unread: unreadLedger, session: processSettings }).of(repository).mode;
     },
     thread,
     now: () => Date.now(),
