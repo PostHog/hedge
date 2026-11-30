@@ -167,6 +167,21 @@ describe("the start route in a browser", () => {
     expect([copy !== undefined, window.location.hash, states(window)]).toEqual([true, "#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
   });
 
+  test("after the skip link, Copy prompt still opens step 3", async () => {
+    const window = route("#prompt");
+    window.location.hash = "#main";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    press(window, "prompt", "Copy prompt");
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
+  });
+
+  test("a step title keeps its own size inside the band", () => {
+    const window = route();
+    const style = window.getComputedStyle(window.document.querySelector("#download .step-title")!);
+    expect([style.marginBottom, style.fontSize]).toEqual(["0px", "20.8px"]);
+  });
+
   test("a step opens directly from its address, with the steps before it shrunk", () => {
     expect(states(route("#how-it-works"))).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
     expect(states(route("#nothing-here"))).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
