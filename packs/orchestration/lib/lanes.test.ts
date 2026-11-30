@@ -86,7 +86,7 @@ const expected = (host: string) => [
   "  #6 task finished: ended its turn with the ticket open. Read its result and act on it. Thread linked-finished on devbox-2.",
   "  #7 task gone: no box has its thread mcp:nowhere. Reconcile the ticket as an orphaned lane.",
   "  #10 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. Thread mcp:linked-finished on devbox-2.",
-  "  #12 implement parked: waits on the human, and no lane record names a thread, so this thread holds it. Read its park comment and ask them with the question tool, then continue the ticket in this thread.",
+  "  #12 implement parked: waits on the human, and no lane record of its assignee names its thread. Read its park comment and ask them with the question tool, then read its comments to find who holds the ticket.",
   "  #13 task parked: waits on the human, and its thread is archived or deleted. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor. Thread mcp:linked-archived on devbox-2.",
   "  #14 task parked: waits on the human. Read its park comment and ask them with the question tool, then send the answer to its thread. It also waits on an approval or an answer nobody sees in thread mcp:linked-waiting. Thread mcp:linked-waiting on devbox-2.",
   "  #15 task parked: waits on the human, and no box has its thread mcp:nowhere. Read its park comment and ask them with the question tool, then reconcile the ticket as an orphaned lane and give the answer to its successor.",
@@ -211,7 +211,7 @@ test("a row names a ticket of another repository with its owner and repository",
   const { output } = await laneLines([
     { number: 3, repository: "acme/app", labels: ["wayfinder:implement", "wayfinder:awaiting-human"] },
     { number: 4, repository: "acme/app", thread: "mcp:linked-waiting" },
-  ], async (_owner, _repo, number) => discussion({ number, thread: number === 3 ? "mcp:linked-finished" : "mcp:linked-waiting" }));
+  ], async (owner, repo, number) => (`${owner}/${repo}` === "acme/app" ? discussion({ number, thread: number === 3 ? "mcp:linked-finished" : "mcp:linked-waiting" }) : { body: "", comments: [] }));
 
   expect(output).toBe([
     "Lanes of acme/maps#1 that need attention:",
@@ -252,6 +252,19 @@ test("a lane record is a comment that starts with the marker, so an indented exa
   const { output } = await laneLines([{ number: 2 }, { number: 3 }], async (_owner, _repo, number) => ({ body: "", comments: comments[number]! }));
 
   expect(output).toBe("Lanes of acme/maps#1 that need attention:\n  #2 task needs the human: pick a name. Ask them with the question tool, then send the answer to its thread. Thread mcp:local-lane on this-box.");
+});
+
+test("a parked ticket with no lane record of its assignee is not one this thread holds", async () => {
+  const { output } = await laneLines([
+    { number: 2, thread: "mcp:linked-finished", labels: ["wayfinder:task", "wayfinder:awaiting-human"], assignees: [] },
+    { number: 3, thread: "mcp:linked-finished", labels: ["wayfinder:task", "wayfinder:awaiting-human"], assignees: ["ada"] },
+  ], async (_owner, _repo, number) => discussion({ number, thread: "mcp:linked-finished" }));
+
+  expect(output).toBe([
+    "Lanes of acme/maps#1 that need attention:",
+    "  #2 task parked: waits on the human, and no lane record of its assignee names its thread. Read its park comment and ask them with the question tool, then read its comments to find who holds the ticket.",
+    "  #3 task parked: waits on the human, and no lane record of its assignee names its thread. Read its park comment and ask them with the question tool, then read its comments to find who holds the ticket.",
+  ].join("\n"));
 });
 
 test("a parked ticket takes its thread only from a lane record its assignee wrote", async () => {
