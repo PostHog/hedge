@@ -16,8 +16,6 @@ import { gitCommitReader, quietCommitIn, testOnlyRange } from "./proof-delta.ts"
 import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf, decidesAll } from "./proof-autonomy.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
-import { readSanity } from "./proof-sanity.ts";
-import { inputsDigest, readBloat } from "./proof-bloat.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
@@ -67,7 +65,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const judged: Judged = checked.code === 0 ? await judgeHead(head, checked, context, pull as PullRequest | undefined) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   const shown = pull === undefined ? undefined : receiptMarker((pull as PullRequest).body);
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
-  const growth = await grownBy(home, head, run, pull);
+  const growth = await measureGrowth(home, head, run, pull?.baseSha);
   const reason = judged.code === 0 ? "pass" : judged.reason?.replace(/\s*[\r\n]+\s*/g, " ").trim() || `exit ${judged.code} without a named check`;
   const gate = {
     code: judged.code,
@@ -94,12 +92,6 @@ function unmeasured(head: ProofIdentity, run: Run, pull: PullRequest | undefined
   if (growth.final || !isCommitSha(pull?.baseSha) || run(["env", "GIT_NO_LAZY_FETCH=1", "git", "cat-file", "-e", `${pull.baseSha}^{commit}`]).code === 0) return [];
   const remote = remotesOf(head.repository, run)[0] ?? `<a remote of ${head.repository}>`;
   return [`growth: unknown at HEAD, since the base commit ${pull.baseSha.slice(0, 7)} that GitHub reports is not in this checkout. Run git fetch ${remote} ${pull.baseSha}, then hedge proof gate${landed ? " --landed" : ""} again`];
-}
-
-async function grownBy(home: string, head: ProofIdentity, run: Run, pull: PullRequest | undefined): Promise<Growth> {
-  const growth = await measureGrowth(home, head, run, pull?.baseSha);
-  const [sanity, bloat] = [(await readSanity(home, head)).at(-1), await readBloat(home, head, () => inputsDigest(head, run, growth, pull?.body ?? ""))];
-  return { ...growth, ...sanity ? { sanity } : {}, ...bloat ? { bloat } : {} };
 }
 
 const botFindingsOf = (head: PrRef, run: Run) => () => openBotFindings({ repo: head.repository, pr: head.pr }, ghThrough(run));

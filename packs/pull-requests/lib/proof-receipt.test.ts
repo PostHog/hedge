@@ -87,9 +87,9 @@ test("the body section shows each owed proof, the review and the judge in the te
     `| Review | 1-lens panel (gpt-6.1-sol), round 1 | 0 findings: 0 fixed, 0 rejected, 0 other | \`${short(head)}\` |`,
     `| Proof judge | an independent model reads the evidence against the diff | ✅ passed at \`${short(head)}\` | |`,
     "",
-    "| PR | Review rounds | Production lines | Sanity pass | Skipped proofs |",
-    "| --- | --- | --- | --- | --- |",
-    expect.stringMatching(/^\| example\/product#42 \| 1 round \| 1 → 1 \(×1\.0\) \| not run \| cross-version: The old client is retired \(👤 the user d-[0-9a-f]+\) \|$/),
+    "| PR | Review rounds | Production lines | Skipped proofs |",
+    "| --- | --- | --- | --- |",
+    expect.stringMatching(/^\| example\/product#42 \| 1 round \| 1 → 1 \(×1\.0\) \| cross-version: The old client is retired \(👤 the user d-[0-9a-f]+\) \|$/),
     "",
     "**Not checked:** Safari; the mobile layout",
   ]);
