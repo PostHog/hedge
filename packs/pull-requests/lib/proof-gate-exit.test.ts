@@ -294,7 +294,9 @@ test("a pass that the ledger refuses to take exits 1, since the merge gate count
   expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
   expect(gate.output).not.toContain("merge card:");
   hub.state.hub = "loses the acknowledgement of appends";
-  const json = JSON.parse((await pr.hedge("gate", "--json")).output);
+  const asJson = await pr.hedge("gate", "--json");
+  expect(asJson.code).toBe(1);
+  const json = JSON.parse(asJson.output);
   expect(json).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger may not have taken the pass \(/) });
   expect(json).not.toHaveProperty("mergeCard");
 });
