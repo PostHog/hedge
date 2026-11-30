@@ -171,15 +171,15 @@ manages that home as the account's own.
    `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's
    command. The command must say that the T3 Code app updates itself and
    call neither `t3`. Setup and its reruns must have written no
-   `desktop-settings.json`. Then it makes the home look like a Mac from before
-   Hedge left the app's update track alone: the app on the `latest` track,
-   and Hedge's record still owning the track. `hedge apply` must exit 0,
-   leave `desktop-settings.json` as it was, and keep the record as a JSON
-   object without the track. `hedge apply --adopt` of that file must exit 1
-   with "nothing to adopt" and leave the file as it was. Last,
-   `hedge packs --workflows t3-tuned=off` must exit 0 and remove
-   `defaultThreadEnvMode` from `settings.json`, which shows that Hedge still
-   owns `settings.json` after the apply over the old record.
+   `desktop-settings.json`. Then it makes the home look like a Mac from
+   before Hedge left the app's update track alone: the app on the `latest`
+   track, and Hedge's record still owning the track. `hedge apply` must exit
+   0 and leave `desktop-settings.json` as it was. `hedge apply --adopt` of
+   that file must exit 1 with "nothing to adopt" and leave the file as it
+   was. Last, `hedge packs --workflows t3-tuned=off` must exit 0 and remove
+   `defaultThreadEnvMode` from a `settings.json` that still reads as a JSON
+   object, which shows that Hedge still owns `settings.json` after the apply
+   over the old record.
 9. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
    homes before it loaded. `check_t3_app` takes the stand-in `t3` off

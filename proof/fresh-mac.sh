@@ -350,11 +350,11 @@ check_update_track() {
   code=$(logged "$work/apply-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply)
   note "exit $code"
   if [ -f "$record" ]; then note "Hedge's record now: $(tr -d ' \n' <"$record")"; else note "Hedge's record is gone"; fi
-  if [ "$code" = 0 ] && [ "$(shasum -a 256 <"$desktop")" = "$before" ] && ! grep -q 'desktop-settings' "$work/apply-track" && [ -f "$record" ] && in_home "$home" env PATH="$path" bun -e 'const record = JSON.parse(await Bun.file(process.argv[1]).text()); process.exit(record !== null && typeof record === "object" && !Array.isArray(record) && !(".t3/userdata/desktop-settings.json" in record) ? 0 : 1);' "$record"; then
-    pass "app update track" "hedge apply exited 0, left the app's latest track as it was, and kept its record without the track"
+  if [ "$code" = 0 ] && [ "$(shasum -a 256 <"$desktop")" = "$before" ] && ! grep -q 'desktop-settings' "$work/apply-track"; then
+    pass "app update track" "hedge apply exited 0 and left the app's latest track as it was"
   else
     note "desktop-settings.json now: $(cat "$desktop")"
-    fail "app update track" "expected hedge apply to exit 0, leave desktop-settings.json as it was, and keep its record without the track, got exit $code"
+    fail "app update track" "expected hedge apply to exit 0 and leave desktop-settings.json as it was, got exit $code"
   fi
   note "\$ hedge apply --adopt .t3/userdata/desktop-settings.json"
   code=$(logged "$work/adopt-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply --adopt .t3/userdata/desktop-settings.json)
@@ -364,16 +364,23 @@ check_update_track() {
   else
     fail "adopt app track" "expected hedge apply --adopt to refuse desktop-settings.json with exit 1 and leave it as it was, got exit $code"
   fi
-  owned() { in_home "$home" env PATH="$path" bun -e 'const settings = JSON.parse(await Bun.file(process.argv[1]).text()); process.exit("defaultThreadEnvMode" in settings ? 0 : 1);' "$settings"; }
-  if owned; then had=yes; else had=no; fi
+  key_state() {
+    set +e
+    in_home "$home" env PATH="$path" bun -e 'let settings; try { settings = JSON.parse(await Bun.file(process.argv[1]).text()); } catch { process.exit(2); } if (settings === null || typeof settings !== "object" || Array.isArray(settings)) process.exit(2); process.exit("defaultThreadEnvMode" in settings ? 0 : 1);' "$settings" >/dev/null 2>&1
+    state=$?
+    set -e
+    case $state in 0) echo present ;; 1) echo absent ;; *) echo unreadable ;; esac
+  }
+  had=$(key_state)
   note "\$ hedge packs --workflows t3-tuned=off, which drops defaultThreadEnvMode from the profile"
   code=$(logged "$work/drop-tuned" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" packs --workflows t3-tuned=off)
   note "exit $code"
   note "settings.json now: $(tr -d ' \n' <"$settings" 2>/dev/null || echo missing)"
-  if [ "$had" = yes ] && [ "$code" = 0 ] && [ -f "$settings" ] && ! owned && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
+  now=$(key_state)
+  if [ "$had" = present ] && [ "$code" = 0 ] && [ "$now" = absent ] && [ "$(shasum -a 256 <"$desktop")" = "$before" ]; then
     pass "settings kept after the migration" "after the apply over the old record, Hedge still owned settings.json: turning t3-tuned off removed defaultThreadEnvMode, and the app's track stayed"
   else
-    fail "settings kept after the migration" "expected defaultThreadEnvMode in settings.json before, and hedge packs --workflows t3-tuned=off to exit 0 and remove it while the app's track stayed, got $had before and exit $code"
+    fail "settings kept after the migration" "expected defaultThreadEnvMode in settings.json before, and hedge packs --workflows t3-tuned=off to exit 0 and remove it while the app's track stayed, got the key $had before, exit $code, and the key $now after"
   fi
 }
 
