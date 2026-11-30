@@ -205,7 +205,7 @@ const stop = (message: string): never => {
 function movedClone(dir: string, was: string, now: string, back: string, backTaken: boolean, profileName: string, nameFree: boolean, privateProfile: boolean) {
   const url = `https://github.com/${now}.git`;
   const toProfileName = nameFree && !same(owner(now), owner(back));
-  const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : backTaken ? `move ${quote(dir)} away, so Hedge uses your profile ${back}` : undefined;
+  const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : backTaken ? `move ${quote(dir)} away, then run git clone https://github.com/${back}.git ${quote(dir)}` : undefined;
   const rename = arrived ?? (toProfileName ? `rename ${now} to ${profileName} on GitHub` : `${same(owner(now), owner(back)) ? "rename" : "move"} ${now} ${same(back, was) ? "back " : ""}to ${back} on GitHub`);
   const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
   return `${dir} is a clone of ${was}, which GitHub now redirects to ${now}, so Hedge pushes nothing to it. ${point} Then run hedge setup again.`;

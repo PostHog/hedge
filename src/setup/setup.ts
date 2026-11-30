@@ -121,7 +121,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), (progress.draft.packs ?? catalog.teamPacks).filter((name) => !flags.remove.includes(name)), flags.set[ownerSetting]?.trim() ?? progress.draft.settings?.[ownerSetting]);
+    const owned = flags.set[ownerSetting]?.trim() ?? progress.draft.settings?.[ownerSetting];
+    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), (progress.draft.packs ?? catalog.teamPacks).filter((name) => owned !== "own" || !flags.remove.includes(name)), owned);
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];

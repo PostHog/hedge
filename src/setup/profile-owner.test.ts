@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { identityAdapter } from "../adapters/identity/adapter.ts";
 import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
@@ -427,16 +427,38 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.output).toContain("which GitHub now redirects to acme/nora-hedge-archive, so Hedge pushes nothing to it. Move acme/nora-hedge-archive to nora/nora-hedge on GitHub. Then run hedge setup again.");
   });
 
-  test("own says to move the clone away, not to move the repo onto a taken name, when the person already has a profile", async () => {
+  test("own says to swap the clone for the person's existing profile, and following that on a configured machine gets setup going again", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    mkdirSync(join(githubRepo(home, "nora/nora-hedge"), ".."), { recursive: true });
+    cpSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "nora/nora-hedge"), { recursive: true });
     renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/nora-hedge-archive"));
-    await bareRepo(home, "nora/nora-hedge");
-    rmSync(join(home, ".config/hedge"), { recursive: true });
+    const moved = { renamed: { "acme/nora-hedge": "acme/nora-hedge-archive" } };
+    const args = ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=own"];
 
-    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=own"], [], { renamed: { "acme/nora-hedge": "acme/nora-hedge-archive" } });
+    const rerun = await teamSetup(home, args, [], moved);
     expect(rerun.code).toBe(1);
-    expect(rerun.output).toContain(`which GitHub now redirects to acme/nora-hedge-archive, so Hedge pushes nothing to it. Move ${profilePath(home)} away, so Hedge uses your profile nora/nora-hedge. Then run hedge setup again.`);
+    expect(rerun.output).toContain(`which GitHub now redirects to acme/nora-hedge-archive, so Hedge pushes nothing to it. Move ${profilePath(home)} away, then run git clone https://github.com/nora/nora-hedge.git ${profilePath(home)}. Then run hedge setup again.`);
+
+    renameSync(profilePath(home), `${profilePath(home)}-old`);
+    const printed = /then run (git clone .*?)\. Then run hedge setup again/.exec(rerun.output)![1]!.replace("https://github.com/nora/nora-hedge.git", githubRepo(home, "nora/nora-hedge"));
+    expect(await Bun.spawn(["sh", "-c", printed], { env: gitEnv, stdout: "ignore", stderr: "ignore" }).exited).toBe(0);
+    await spawnGit(profilePath(home), "remote", "set-url", "origin", "https://github.com/nora/nora-hedge.git");
+    const working = await teamSetup(home, args, [], moved);
+    expect(working.code).toBe(0);
+    expect(working.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
+  });
+
+  test("with the team pack removed but org chosen, setup still finds the person's profile in the org on a fresh machine", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"]);
+    expect(rerun.code).toBe(0);
+    expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
   test("own never picks a public legacy profile, even with the team pack removed", async () => {
