@@ -168,19 +168,26 @@ describe("the Integrations pack", () => {
 
     const envWithoutHedge = (home: string) => ({ ...Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !name.startsWith("HEDGE_"))), HOME: home });
 
-    async function doctorWhileT3Lists(providers: Snapshot[] | "refuses" | undefined, machine = devbox, workflows: Record<string, boolean> = { antigravity: true }, sessions: string[] = [], tokenT3Saved?: string) {
-      const t3Code = providers ? await startT3Stub({ shell: { projects: [], threads: [] }, rpc: (tag) => (tag === "server.getConfig" && providers !== "refuses" ? { providers, settings: {} } : undefined) }) : undefined;
+    type T3Answer = Snapshot[] | "refuses" | "drops the reply" | "not running";
+    type Seen = { said: string[]; sessions: string[] };
+
+    async function doctorWhileT3Lists(answer: T3Answer, machine = devbox, workflows: Record<string, boolean> = { antigravity: true }, seen: Seen = { said: [], sessions: [] }) {
+      const t3Code = answer === "not running" ? undefined : await startT3Stub({
+        shell: { projects: [], threads: [] },
+        rpc: (tag) => (tag === "server.getConfig" && Array.isArray(answer) ? { providers: answer, settings: {} } : undefined),
+        loseAnswer: (tag) => tag === "server.getConfig" && answer === "drops the reply",
+      });
       const home = t3Code?.home ?? temp.make("home-");
       linuxProfileIn(home);
-      if (tokenT3Saved !== undefined) {
-        const acp = join(home, ".t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp");
-        mkdirSync(acp, { recursive: true });
-        writeFileSync(join(acp, "acp_token.json"), tokenT3Saved);
-      }
       try {
-        const run: Runner = async (command) => (command.slice(-2).join(" ") === "antigravity status" ? Bun.spawn(command, { stdout: "ignore", stderr: "ignore", env: envWithoutHedge(home) }).exited : 0);
+        const run: Runner = async (command) => {
+          if (command.slice(-2).join(" ") !== "antigravity status") return 0;
+          const status = Bun.spawn(command, { stdout: "ignore", stderr: "pipe", env: envWithoutHedge(home) });
+          seen.said.push((await new Response(status.stderr).text()).trim());
+          return status.exited;
+        };
         const findings = signInFindings((await check(resolveOn(machine, workflows), { home, adapters: [], run })).findings);
-        sessions.push(...((await t3Code?.cliCalls()) ?? []).filter((call) => call.startsWith("auth session issue")).map((call) => call.split(" --").filter((part) => part.startsWith("scope ")).join(", ")));
+        seen.sessions.push(...((await t3Code?.cliCalls()) ?? []).filter((call) => call.startsWith("auth session issue")).map((call) => call.split(" --").filter((part) => part.startsWith("scope ")).join(", ")));
         return findings;
       } finally {
         await t3Code?.stop();
@@ -188,8 +195,12 @@ describe("the Integrations pack", () => {
     }
 
     const signedOut = [codex, antigravity(true, "unauthenticated")];
-    const todo = { todo: true, say: expect.stringContaining("Settings → Providers → Antigravity"), repair: undefined };
-    const noInstance = { todo: false, say: expect.stringContaining("T3 Code lists none enabled on the antigravity driver, or refused the request"), repair: "apply" as const };
+    const todo = { todo: true, say: expect.stringContaining("Settings → Providers → Antigravity, turn it on, install it, and sign in"), repair: undefined };
+
+    async function said(answer: T3Answer) {
+      const seen: Seen = { said: [], sessions: [] };
+      return { findings: await doctorWhileT3Lists(answer, devbox, { antigravity: true }, seen), said: seen.said };
+    }
 
     test("is off by default: apply writes no Antigravity instance, and doctor shows no Antigravity finding", async () => {
       expect(await instanceAfterApply(devbox, {})).toBeUndefined();
@@ -205,33 +216,33 @@ describe("the Integrations pack", () => {
       expect(await doctorWhileT3Lists(signedOut, mac)).toEqual([]);
     });
 
-    test("doctor asks the person to install and sign in until T3 Code reports the antigravity instance installed and signed in", async () => {
-      expect(await doctorWhileT3Lists([codex, antigravity(false, "authenticated")])).toEqual([todo]);
-      expect(await doctorWhileT3Lists(signedOut)).toEqual([todo]);
-      expect(await doctorWhileT3Lists([codex, antigravity(true, "authenticated")])).toEqual([]);
+    test("doctor shows no finding once T3 Code reports the antigravity instance turned on, installed and signed in", async () => {
+      expect(await said([codex, antigravity(true, "authenticated")])).toEqual({ findings: [], said: ["hedge antigravity: signed in"] });
     });
 
-    test("while T3 Code has not checked the sign-in, doctor shows the To do, which tells a person who signed in before how T3 Code checks again", async () => {
-      const unchecked = [{ ...todo, say: expect.stringContaining("start an Antigravity session, and T3 Code checks the sign-in again") }];
-      expect(await doctorWhileT3Lists([codex, antigravity(true, "unknown")])).toEqual(unchecked);
-      expect(await doctorWhileT3Lists([codex, antigravity(true, "unknown")], devbox, { antigravity: true }, [], "{")).toEqual(unchecked);
+    test("doctor shows the To do, never a Fix, for every other state, and the status command says which one", async () => {
+      const cases: Array<[T3Answer, string]> = [
+        [[codex, antigravity(false, "authenticated")], "Antigravity is not installed"],
+        [signedOut, "T3 Code shows the sign-in as unauthenticated"],
+        [[codex, antigravity(true, "unknown")], "T3 Code shows the sign-in as unknown"],
+        [[codex, antigravity(false, "unknown", "antigravity", false)], "T3 Code's antigravity instance is turned off"],
+        [[codex], "T3 Code lists no antigravity instance on the antigravity driver"],
+        [[codex, antigravity(true, "authenticated", "codex")], "T3 Code lists no antigravity instance on the antigravity driver"],
+        ["not running", "T3 is not running on this machine"],
+        ["refuses", "T3 RPC request failed"],
+        ["drops the reply", "T3"],
+      ];
+      for (const [answer, reason] of cases) expect(await said(answer)).toEqual({ findings: [todo], said: [expect.stringContaining(`hedge antigravity: ${reason}`)] });
+    });
+
+    test("the To do tells a person who signed in before T3 Code last started how T3 Code checks again", async () => {
+      expect(await doctorWhileT3Lists([codex, antigravity(true, "unknown")])).toEqual([{ ...todo, say: expect.stringContaining("start an Antigravity session, and T3 Code checks the sign-in again") }]);
     });
 
     test("the status command asks T3 Code for a read-only session", async () => {
-      const sessions: string[] = [];
-      await doctorWhileT3Lists([codex, antigravity(true, "authenticated")], devbox, { antigravity: true }, sessions);
-      expect(sessions).toEqual(["scope orchestration:read"]);
-    });
-
-    test("when T3 Code does not answer, doctor's To do tells the person to start it", async () => {
-      expect(await doctorWhileT3Lists(undefined)).toEqual([{ ...todo, say: expect.stringContaining("If T3 Code is not running, start it.") }]);
-    });
-
-    test("doctor asks for hedge apply when T3 Code lists no enabled antigravity instance on the antigravity driver, or refuses the request", async () => {
-      expect(await doctorWhileT3Lists([codex])).toEqual([noInstance]);
-      expect(await doctorWhileT3Lists([codex, antigravity(true, "authenticated", "codex")])).toEqual([noInstance]);
-      expect(await doctorWhileT3Lists([codex, antigravity(false, "unknown", "antigravity", false)])).toEqual([noInstance]);
-      expect(await doctorWhileT3Lists("refuses")).toEqual([noInstance]);
+      const seen: Seen = { said: [], sessions: [] };
+      await doctorWhileT3Lists([codex, antigravity(true, "authenticated")], devbox, { antigravity: true }, seen);
+      expect(seen.sessions).toEqual(["scope orchestration:read"]);
     });
   });
 

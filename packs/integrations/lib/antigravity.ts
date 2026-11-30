@@ -1,33 +1,24 @@
-import { discoverT3Server, withT3Session, type T3Client, type T3Server } from "../../base/lib/t3/index.ts";
+import { withT3Session, type T3Client } from "../../base/lib/t3/index.ts";
 
 type ProviderSnapshot = { instanceId: string; driver: string; enabled: boolean; installed: boolean; auth: { status: "authenticated" | "unauthenticated" | "unknown" } };
 
 const signedIn = 0;
-const cannotRead = 1;
 const usage = 2;
 const waitsForPerson = 4;
 const antigravity = "antigravity";
 
-export async function antigravitySignIn(client: Pick<T3Client, "call">, print: (line: string) => void): Promise<number> {
+export async function antigravityState(client: Pick<T3Client, "call">): Promise<string> {
   const { providers } = await client.call<{ providers: ProviderSnapshot[] }>("server.getConfig", {});
   const instance = providers.find((provider) => provider.instanceId === antigravity && provider.driver === antigravity);
-  if (!instance?.enabled) return print("hedge antigravity: T3 Code lists no enabled antigravity instance on the antigravity driver."), cannotRead;
-  return instance.installed && instance.auth.status === "authenticated" ? signedIn : waitsForPerson;
+  if (!instance) return "T3 Code lists no antigravity instance on the antigravity driver";
+  if (!instance.enabled) return "T3 Code's antigravity instance is turned off";
+  if (!instance.installed) return "Antigravity is not installed";
+  return instance.auth.status === "authenticated" ? "signed in" : `T3 Code shows the sign-in as ${instance.auth.status}`;
 }
 
 export async function antigravityCommand(args: string[], home: string, print: (line: string) => void): Promise<number> {
   if (args.join(" ") !== "status") return print("Usage: hedge antigravity status"), usage;
-  let server: T3Server;
-  try {
-    server = discoverT3Server(home);
-  } catch (error) {
-    print(`hedge antigravity: ${(error as Error).message}`);
-    return waitsForPerson;
-  }
-  try {
-    return await withT3Session((client) => antigravitySignIn(client, print), { home, server, scopes: ["orchestration:read"] });
-  } catch (error) {
-    print(`hedge antigravity: ${(error as Error).message}`);
-    return cannotRead;
-  }
+  const state = await withT3Session(antigravityState, { home, scopes: ["orchestration:read"] }).catch((error: Error) => error.message);
+  print(`hedge antigravity: ${state}`);
+  return state === "signed in" ? signedIn : waitsForPerson;
 }

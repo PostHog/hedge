@@ -206,8 +206,8 @@
         "antigravity",
         "status"
       ],
-      "say": "Hedge cannot read T3 Code's antigravity instance: T3 Code lists none enabled on the antigravity driver, or refused the request, and hedge antigravity status prints why. Hedge writes the instance on apply; if you set up your own instance with that name, remove it in T3 Code's settings first.",
-      "todo": "T3 Code does not show Antigravity installed and signed in on this machine. If T3 Code is not running, start it. In T3 Code, open Settings → Providers → Antigravity, install it, and sign in with a Google account that has Antigravity access. T3 Code downloads Google's runtime, checks it, and keeps it up to date. If you signed in before T3 Code last started, start an Antigravity session, and T3 Code checks the sign-in again.",
+      "say": "Hedge could not run hedge antigravity status.",
+      "todo": "T3 Code does not show Antigravity turned on, installed and signed in on this machine; hedge antigravity status says why. Make sure T3 Code runs. In T3 Code, open Settings → Providers → Antigravity, turn it on, install it, and sign in with a Google account that has Antigravity access. T3 Code downloads Google's runtime, checks it, and keeps it up to date. If you signed in before T3 Code last started, start an Antigravity session, and T3 Code checks the sign-in again.",
       "workflow": "antigravity",
       "on": [
         "linux"

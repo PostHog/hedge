@@ -8,14 +8,13 @@
   `antigravity` provider instance on a Linux machine. It is off by default.
   It sets no binary path, so T3 Code installs Google's Antigravity runtime,
   checks it, and keeps it up to date. Hedge downloads nothing.
-- `hedge doctor` shows a To do until Antigravity is signed in for T3 Code:
-  install it and sign in under Settings → Providers → Antigravity, with a
-  Google account that has Antigravity access. The new command
-  `hedge antigravity status` asks the running T3 Code whether its
-  `antigravity` instance is installed and signed in. After T3 Code
-  restarts, it shows the sign-in as unchecked until you start an
-  Antigravity session, and the To do stays until then. When T3 Code does
-  not answer, the To do says to start it.
+- `hedge doctor` shows a To do until T3 Code shows Antigravity turned on,
+  installed and signed in: under Settings → Providers → Antigravity, turn
+  it on, install it, and sign in with a Google account that has
+  Antigravity access. The new command `hedge antigravity status` asks the
+  running T3 Code and prints why the To do shows. After T3 Code restarts,
+  it shows the sign-in as unchecked until you start an Antigravity
+  session, and the To do stays until then.
 - An `antigravity` instance you set up yourself, such as one with a binary
   path, stays as it is. Remove it in T3 Code's settings, then run
   `hedge apply`. `hedge apply --adopt .t3/userdata/settings.json` also
