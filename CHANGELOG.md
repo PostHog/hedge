@@ -10,9 +10,13 @@
   `--set base.profileOwner=<org|own>` and create nothing until it is
   answered. A name you type for a profile in your account now wins.
 - Setup no longer reuses a profile name that GitHub redirects to a renamed
-  repo. It makes a new profile under that name.
-- The note on how to move a personal profile to the org prints only until
-  you set `base.profileOwner`, and it says how to stop it.
+  repo. It says which repo took the new name, then makes a new profile under
+  the old one. A profile clone whose repo moved to another profile name
+  follows it, and a clone whose repo was renamed to any other name stops
+  setup with the steps to fix it.
+- With `base.profileOwner=own`, setup skips a profile repo in the team org.
+- The note on how to move a personal profile to the org prints until you set
+  `base.profileOwner=own`, and it says so.
 - Setup puts Hedge's Git commit signer in place before its first profile
   commit, so a `~/.gitconfig` that signs with a key only an SSH agent holds
   no longer fails it.
