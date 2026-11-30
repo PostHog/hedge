@@ -30,7 +30,7 @@ const runnerReason = (runner: string, name: string, person: string) => `Hedge bl
 const gitBypassReason = (person: string) => "Hedge blocked this command: it changes how Git maps or allows URLs, which goes around the Git allowlist. "
   + `Use the URL as it is. If its owner is blocked, stop and ask ${person} to add it to the list.`;
 
-function readsProgramFromStdin(command: Command): boolean {
+export function readsProgramFromStdin(command: Command): boolean {
   const input = shellInput(command);
   if (input) return "stdin" in input;
   if (!stdinInterpreters.has(command.name)) return false;
@@ -52,7 +52,7 @@ function lastProgramArgument(command: Command): number {
   return inlineFlag >= 0 ? inlineFlag + 1 : command.args.findIndex((arg) => arg === "-" || !arg.startsWith("-"));
 }
 
-function programSubstitutions(command: Command): string[] {
+export function programSubstitutions(command: Command): string[] {
   const fromStdin = command.stdin && readsProgramFromStdin(command) ? command.stdin.substitutions : [];
   return [...command.leadingSubstitutions, ...command.argSubstitutions.slice(0, lastProgramArgument(command) + 1).flat(), ...fromStdin];
 }

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The shell guards refuse encoded code
+
+- The `shell-guards` workflow refuses a command that decodes base64, hex, or
+  a similar encoding and runs the result. Examples are
+  `python -c "exec(base64.b64decode('…'))"`, `manage.py shell -c` with the
+  same code, and `base64 -d | sh`. Security scanners report such a run as an
+  attack. The refusal tells the agent to write the script to a named file and
+  run it by path, or to write a committed test.
+- Decoding that runs nothing still works, such as `base64 -d > image.png`.
+- The shell guards read the command after `flox activate --`, as they read
+  the command after `hedge heavy --`.
+
 ### A machine knows its system
 
 - The machine file records the system Hedge runs on, `darwin` or `linux`,

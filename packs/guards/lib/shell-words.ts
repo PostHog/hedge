@@ -63,6 +63,8 @@ const wrappers: Record<string, { valued: string[]; operands?: number; chdir?: st
   builtin: { valued: [] },
 };
 
+const runsAfterDashes: Record<string, string> = { hedge: "heavy", fleet: "heavy", flox: "activate" };
+
 const unclosed = (what: string) => new Error(`it has ${what} that does not close`);
 const wordBreak = /[\s;&|()]/;
 
@@ -436,7 +438,7 @@ function skipWrapper(texts: string[], start: number, env: Map<string, string>): 
 }
 
 /** The simple commands of one shell program, grouped by pipeline in the order they run. Wrappers such as `sudo -u root`,
- * `env A=1`, `timeout 5`, `hedge heavy --` and keywords such as `then` are taken off, so `name` is the command that runs. */
+ * `env A=1`, `timeout 5`, `hedge heavy --`, `flox activate --` and keywords such as `then` are taken off, so `name` is the command that runs. */
 export function parse(program: string, context: Context = { env: new Map(), inLoop: false }): Command[][] {
   const env = new Map(context.env);
   const expandsHere = (expands: boolean | undefined, raw: string) => expands === true || (context.expands === true && outerSite.test(raw));
@@ -480,7 +482,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
         index = wrapper.index;
         chdir = wrapper.chdir ?? chdir;
       }
-      else if (["hedge", "fleet"].includes(basename(text)) && texts[index + 1] === "heavy" && texts.includes("--", index)) index = texts.indexOf("--", index) + 1;
+      else if (runsAfterDashes[basename(text)] === texts[index + 1] && texts.includes("--", index)) index = texts.indexOf("--", index) + 1;
       else break;
     }
     const name = texts[index] === undefined ? "" : basename(texts[index]);
@@ -573,7 +575,7 @@ function printed([format = "", ...values]: string[]): string {
 
 /** The text a pipeline's command writes when the command line spells it out: `echo` and `printf` arguments, and `cat`
  * or `tee` passing on a heredoc, a here-string, or the text piped into them. Escapes count as `echo -e` reads them. */
-function output(pipeline: Command[], index: number): string | undefined {
+export function output(pipeline: Command[], index: number): string | undefined {
   const command = pipeline[index];
   if (!command) return undefined;
   const { name, args } = command;
