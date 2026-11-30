@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { cpSync, existsSync } from "node:fs";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import { fakeMachine, githubRepo, hedgeSetup, pushedAnswers } from "./testing.ts";
 
@@ -50,6 +50,25 @@ describe("the AI plan setup takes when nobody names one", () => {
     expect(result.code).toBe(0);
     expect(result.output).not.toContain("Sign in to ChatGPT");
     expect(await pushedAnswers(home)).toMatchObject({ plan: "claude" });
+  });
+
+  test("takes the plan of a profile another machine made after setup first looked for one, and signs in to what that plan needs", async () => {
+    const other = temp.make("other-");
+    expect((await hedgeSetup(other, [...unattended, "--plan", "both"])).code).toBe(0);
+    const home = temp.make("home-");
+    const box = fakeMachine(home, {}, { missing: ["codex"] });
+    const exec = box.machine.exec;
+    let looked = false;
+    box.machine.exec = async (command, execOptions) => {
+      const result = await exec(command, execOptions);
+      if (!looked && command.join(" ").startsWith("gh repo list")) {
+        looked = true;
+        cpSync(githubRepo(other, "nora/nora-hedge"), githubRepo(home, "nora/nora-hedge"), { recursive: true });
+      }
+      return result;
+    };
+    const result = await hedgeSetup(home, unattended, [], box);
+    expect({ looked, reused: result.output.includes("Reusing your repo"), chatgpt: result.output.includes("ChatGPT"), plan: (await pushedAnswers(home)).plan }).toEqual({ looked: true, reused: true, chatgpt: true, plan: "both" });
   });
 
   test("never replaces the plan a profile already has", async () => {
