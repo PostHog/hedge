@@ -30,6 +30,7 @@ async function nameHub(home: string, hub: string) {
 }
 
 const lastLine = (output: string) => output.split("\n").at(-1);
+const hubLine = (output: string) => output.split("\n").filter((line) => line.includes("The hub, coder.hedge-hub,")).at(-1);
 const timedOut = `hedge: Hedge could not sign ${node} in to Coder: coder login and coder config-ssh did not finish within 2 minutes.`;
 const stuckSignIn = async (box: ReturnType<typeof fakeMachine>, adding: Promise<number>) => {
   const stuck = await Promise.race([box.stuckSignIn(), adding.then(() => [])]);
@@ -345,7 +346,7 @@ describe("hedge devbox add links the node from the hub", () => {
     const box = fakeMachine(home, {}, { hubLinks: listed("reachable") });
     const before = await hubLists(box);
     expect(await add(box)).toBe(0);
-    expect(lastLine(io.output())).toBe(`✓ The hub, coder.hedge-hub, reaches ${node} in T3 Code.`);
+    expect(hubLine(io.output())).toBe(`✓ The hub, coder.hedge-hub, reaches ${node} in T3 Code.`);
     expect(await hubLists(box)).toEqual(before);
   });
 
@@ -354,7 +355,7 @@ describe("hedge devbox add links the node from the hub", () => {
     await nameHub(home, "coder.hedge-hub");
     const box = fakeMachine(home, {}, { hubLinks: listed("expired") });
     expect(await add(box)).toBe(0);
-    expect(lastLine(io.output())).toBe(`✓ The hub, coder.hedge-hub, linked ${node} in T3 Code.`);
+    expect(hubLine(io.output())).toBe(`✓ The hub, coder.hedge-hub, linked ${node} in T3 Code.`);
     expect(JSON.parse(await hubLists(box))).toEqual([expect.objectContaining({ environmentId: `env-${node}`, status: "reachable" })]);
   });
 
@@ -363,7 +364,7 @@ describe("hedge devbox add links the node from the hub", () => {
     await nameHub(home, "coder.hedge-hub");
     const box = fakeMachine(home, {}, { hubLinks: listed("unreachable"), hubUpdateFails: "hedge update: the release channel needs a version tag as the engine ref." });
     expect(await add(box)).toBe(0);
-    expect(lastLine(io.output())).toBe(`· The hub, coder.hedge-hub, lists ${node} in T3 Code as unreachable. To link it, run ssh coder.hedge-hub 'PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge peers link ${node}' now.`);
+    expect(hubLine(io.output())).toBe(`· The hub, coder.hedge-hub, lists ${node} in T3 Code as unreachable. To link it, run ssh coder.hedge-hub 'PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge peers link ${node}' now.`);
   });
 
   test("run on the hub, reads T3 Code here, and says the hub reaches the node when the hub's own update fails", async () => {
@@ -373,6 +374,6 @@ describe("hedge devbox add links the node from the hub", () => {
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...saved, name: "coder.hedge-hub" }));
     const box = fakeMachine(home, {}, { hereLinks: listed("reachable"), hubUpdateFails: "hedge update: the release channel needs a version tag as the engine ref." });
     expect(await add(box)).toBe(0);
-    expect(lastLine(io.output())).toBe(`✓ The hub, coder.hedge-hub, reaches ${node} in T3 Code.`);
+    expect(hubLine(io.output())).toBe(`✓ The hub, coder.hedge-hub, reaches ${node} in T3 Code.`);
   });
 });

@@ -526,7 +526,7 @@ export const linkId = (host: string) => `devbox:${host}:link`;
 export const isStepOf = (host: string, id: string) => id.startsWith(`devbox:${host}:`);
 export const stepHost = (id: string) => /^devbox:(.+):[^:]+$/.exec(id)?.[1];
 const hubLinkId = (host: string) => `devbox:${host}:hub-link`;
-export const waitsOnHub = (host: string) => [registerId(host), `devbox:${host}:profile`, hubLinkId(host)];
+const waitsOnHub = (host: string) => [registerId(host), `devbox:${host}:profile`, hubLinkId(host)];
 
 export const notTakenByHub = (id: string, took: Map<string, boolean>) => [...took].some(([host, taken]) => !taken && waitsOnHub(host).includes(id));
 
