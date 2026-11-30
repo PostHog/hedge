@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
@@ -217,12 +217,22 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toBe("Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised");
   });
 
-  test("show prints supervised and exits 0 while the decision ledger cannot be read, even when the checkout's repository cannot be found", async () => {
-    const printed: string[] = [];
-    const run = { ...context([], threads, printed), repository: () => { throw new Error("git remote get-url origin failed"); } };
-    mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
-    expect(await modeCommand(["show", "--thread", "lane"], run)).toBe(0);
-    expect(printed.at(-1)).toBe("Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised");
+  test("show runs Git for the checkout's repository only once the decision ledger reads", async () => {
+    const said: [string, boolean][] = [];
+    for (const unreadable of [true, false]) {
+      const printed: string[] = [];
+      const { repository: _, ...run } = context([], threads, printed);
+      Bun.spawnSync(["git", "init", "-q", run.cwd]);
+      Bun.spawnSync(["git", "-C", run.cwd, "remote", "add", "origin", "https://github.com/own/strict"]);
+      if (unreadable) mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
+      const trace = join(run.home, "git-trace");
+      expect(await modeCommand(["show", "--thread", "side-fix"], { ...run, env: { ...run.env, GIT_TRACE: trace } })).toBe(0);
+      said.push([printed.join("\n").split("\n").slice(0, 2).join("\n"), existsSync(trace)]);
+    }
+    expect(said).toEqual([
+      ["Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by", false],
+      ["Mode: Supervised\nfrom: the default of own/strict", true],
+    ]);
   });
 
   test("show takes --repo over the checkout's repository", async () => {
