@@ -55,6 +55,8 @@ hub, and it starts with no servers.
 A repo that needs its own account on an MCP server, such as a second
 workspace of the same app, gets a local-scope entry in that project: run
 `claude mcp add --scope local <name> ...` in the project's folder. Claude
-Code uses it only in that folder, where it wins over the user-scope entry of
+Code uses it only in that folder, where it wins over a user-scope entry of
 the same name. Hedge writes MCP servers at user scope only, so
-`hedge apply` leaves the local entry alone.
+`hedge apply` leaves the local entry alone. A server that the gateway serves
+sits inside the one `hedge-hub` entry, so the local entry does not replace
+it: both stay. Say in the repo's `AGENTS.md` which server agents use there.

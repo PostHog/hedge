@@ -10,8 +10,8 @@ questions together with the questions of the other notes.
    Codex's ChatGPT sign-in.
    - **`gh` already covers GitHub** (recommended): add `github=off` to
      `--workflows` of the setup command in step 7.
-   - **The plugin too**: `hedge doctor` lists the token as a `To do:` line
-     on each machine.
+   - **The plugin too**: on the Claude and both plans, `hedge doctor` lists
+     the token as a `To do:` line on each machine.
 2. **Context7.** Agents look up current library docs through Context7
    before they write code. Each machine signs in once: Claude Code with
    `/mcp`, and Codex with `codex mcp login context7` or a
@@ -25,6 +25,7 @@ GitHub's, with `codex plugin add`. Codex fetches them from ChatGPT with its
 own sign-in, also when its requests go through the hub's proxy. So while
 the `github` or `convex` workflow is on, `hedge doctor` shows
 `To do: Sign Codex in to ChatGPT with codex login` on each machine where
-Codex is not signed in. Say why when you relay it. With `github=off`, and
+Codex is not signed in and the plugin is not installed yet. Say why when
+you relay it. With `github=off`, and
 Convex off as it starts, Codex has no plugin to install, and the line does
 not show.

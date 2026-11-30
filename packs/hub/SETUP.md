@@ -35,7 +35,11 @@ a usage limit or an outage. Provider recovery turns on own-account balancing,
 which puts the person's own subscriptions in a proxy on the hub. So before
 you ask, show the `risk` text of `own-account-balancing` in
 `packs/hub/pack.json` as it is written: it quotes the provider terms that
-apply. The answer is their choice after they read it. When they should:
+apply. On the Codex or both plans, also link OpenAI's terms for their plan:
+the Terms of Use (https://openai.com/policies/terms-of-use/) for a personal
+plan, or the Business terms (https://openai.com/policies/business-terms/)
+for a workspace. The answer is their choice after they read them. When they
+should:
 
 A thread that stops on a usage limit or a provider outage continues by
 itself once the provider answers again. Provider recovery asks the provider through

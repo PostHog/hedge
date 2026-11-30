@@ -462,13 +462,14 @@ Every command in this step runs on the hub over SSH. Wait until
    already. Check first:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; coder whoami && { [ -x "$c" ] || { mkdir -p "$HOME/.local/bin" && cp "$(command -v coder)" "$c"; }; } && "$c" config-ssh --yes'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; coder whoami && { { [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && cp "$(command -v coder)" "$c.new" && mv -f "$c.new" "$c"; }; } && "$c" config-ssh --yes'
    ```
 
    `coder config-ssh` writes the path of the `coder` that runs it into each
    SSH entry. In a Coder workspace, the `coder` on the `PATH` can be the
    workspace agent's copy in `/tmp`, which is gone after a restart. So the
-   command copies it to `~/.local/bin/coder` first, and runs that copy.
+   command copies it to `~/.local/bin/coder` first, also over a link there,
+   and runs that copy.
 
    When it passes, the hub is signed in: go on with item 2. Otherwise check
    which Coder address the hub reaches:
@@ -477,17 +478,19 @@ Every command in this step runs on the hub over SSH. Wait until
    ssh coder.<hub> 'curl -fsS -m 10 -o /dev/null <coder address>/healthz && echo reachable; cat ~/.config/coderv2/url 2>/dev/null'
    ```
 
-   When it prints `reachable`, use `<coder address>` below. When it does
-   not, and the last line is the address of the workspace agent, such as
-   `http://coder.internal`, use that address in place of `<coder address>`
-   below: the workspace's own Coder sign-in uses it already. With neither,
-   stop, and tell the person that the hub does not reach Coder.
+   `<hub coder address>` below is the address the hub reaches. When it
+   prints `reachable`, that is `<coder address>`. When it does not, and the
+   last line is the address of the workspace agent, such as
+   `http://coder.internal`, use that address: the workspace's own Coder
+   sign-in uses it already. With neither, stop, and tell the person that the
+   hub does not reach Coder. The person's browser opens `<coder address>`
+   in every case.
 
    Make a token here and send it on standard input, so it never shows in the
    chat:
 
    ```sh
-   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { [ -x "$c" ] || { mkdir -p "$HOME/.local/bin" && if command -v coder >/dev/null; then cp "$(command -v coder)" "$c"; else case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; curl -fsSL "<coder address>/bin/coder-linux-$a" -o "$c" && chmod +x "$c"; fi; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <coder address> && "$c" config-ssh --yes'
+   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && if command -v coder >/dev/null; then cp "$(command -v coder)" "$c.new"; else case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; curl -fsSL "<hub coder address>/bin/coder-linux-$a" -o "$c.new" && chmod +x "$c.new"; fi && mv -f "$c.new" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <hub coder address> && "$c" config-ssh --yes'
    ```
 
    When `coder tokens create` prints `rbac: forbidden`, the Coder deployment
@@ -874,15 +877,17 @@ only the projects its packs name, such as a team pack's repo. List the
 Mac's T3 Code projects with T3 Code's `t3_project_list` tool, and ask with a
 multi-select question which of them the nodes should have. Recommend the
 projects they work in every day. For each project they pick, read its
-GitHub repo on the Mac with `git -C <project folder> remote get-url origin`,
+GitHub repo on the Mac with `git -C "<project folder>" remote get-url origin`,
 then clone it into `~/dev` on each node and add it to T3 Code there:
 
 ```sh
-ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/dev && { [ -d ~/dev/<name> ] || gh repo clone <owner>/<repo> ~/dev/<name>; } && t3 project add --title <name> ~/dev/<name>'
+ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && if [ -d "$d" ]; then case "$(git -C "$d" remote get-url origin 2>/dev/null)" in *[/:]<owner>/<repo>|*[/:]<owner>/<repo>.git) ;; *) echo "$d holds another repo." >&2; exit 1 ;; esac; else gh repo clone <owner>/<repo> "$d"; fi && t3 project add --title "<name>" "$d"'
 ```
 
-`<name>` is the project's folder name on the Mac. Skip a project whose
-remote is not on GitHub, and tell the person to clone it on the node
+`<name>` is the project's folder name on the Mac. When the command says
+that the folder holds another repo, such as when two projects share a
+folder name, run it again with `<owner>-<name>` as `<name>`. Skip a project
+whose remote is not on GitHub, and tell the person to clone it on the node
 themselves. When `t3 project add` says that the project exists, the node has
 it already.
 
