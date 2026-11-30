@@ -4,12 +4,13 @@
 
 ### The setup guide covers what a Coder setup needs
 
-- `scripts/template-parameters.sh` no longer marks a parameter as secret
-  because its name or description says "author", such as a Git author name.
-  "Authorization", "authorise" and "authority" still count as secret.
-- Step 7 of `SETUP.md` signs the hub in to Coder at an address it reaches,
-  and runs `coder config-ssh` from a copy in `~/.local/bin`, so the SSH
-  config does not point at the workspace agent's copy in `/tmp`.
+- `scripts/template-parameters.sh` no longer marks a Git author name or
+  email field as secret. Any other field with "auth" in its words, such as
+  `author_pin`, "authorization" or "authority", still counts as secret.
+- Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
+  reaches Coder over HTTPS. Otherwise the person signs the hub in from
+  inside the box. It runs `coder config-ssh` from a copy in `~/.local/bin`,
+  so the SSH config does not point at the workspace agent's copy in `/tmp`.
 - Step 10 says that the Mac pairs with every box, and clones the projects
   the person picks onto each node, so threads can start there.
 - The Hub note shows the provider terms before the Provider recovery

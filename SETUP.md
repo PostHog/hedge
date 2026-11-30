@@ -477,26 +477,28 @@ Every command in this step runs on the hub over SSH. Wait until
    and runs that copy.
 
    When it passes, the hub is signed in: go on with item 2. Otherwise check
-   which Coder address the hub reaches:
+   that the hub reaches Coder over HTTPS. `--proto =https` makes `curl`
+   refuse any other protocol:
 
    ```sh
-   ssh coder.<hub> 'curl -fsS -m 10 -o /dev/null <coder address>/healthz && echo reachable; cat ~/.config/coderv2/url 2>/dev/null'
+   ssh coder.<hub> 'curl -fsS --proto =https -m 10 -o /dev/null <coder address>/healthz && echo reachable'
    ```
 
-   `<hub coder address>` below is the address the hub reaches. When it
-   prints `reachable`, that is `<coder address>`. When it does not, and the
-   last line is the address of the workspace agent, such as
-   `http://coder.internal`, use that address: the workspace's own Coder
-   sign-in uses it already. With neither, stop, and tell the person that the
-   hub does not reach Coder. The person's browser opens `<coder address>`
-   in every case.
+   When it does not print `reachable`, make no token. Stop, and tell the
+   person that the hub does not reach Coder over HTTPS, so it needs its own
+   sign-in from inside the box: they open a terminal on the hub in Coder
+   and run `coder login <coder address>` there. Then run the first command
+   of this item again. A new token never goes to Coder over plain HTTP.
 
-   Make a token here and send it on standard input, so it never shows in the
-   chat:
+   When it prints `reachable`, make a token here and send it on standard
+   input, so it never shows in the chat:
 
    ```sh
-   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && if command -v coder >/dev/null; then cp "$(command -v coder)" "$n"; else case $(uname -m) in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) exit 1;; esac; curl -fsSL "<hub coder address>/bin/coder-linux-$a" -o "$n"; fi && chmod +x "$n" && mv -fT "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <hub coder address> && "$c" config-ssh --yes'
+   coder tokens create | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; c="$HOME/.local/bin/coder"; { { [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; } || { command -v coder >/dev/null || { echo "The hub has no coder command." >&2; exit 1; }; mkdir -p "$HOME/.local/bin" && n=$(mktemp "$c.XXXXXX") && cp "$(command -v coder)" "$n" && chmod +x "$n" && mv -fT "$n" "$c"; }; } && token=$(tr -d "[:space:]") && { [ -n "$token" ] || { echo "No Coder token came in." >&2; exit 1; }; } && CODER_SESSION_TOKEN="$token" "$c" login --use-token-as-session <coder address> && "$c" config-ssh --yes'
    ```
+
+   When the hub prints `The hub has no coder command.`, stop, and tell the
+   person to install `coder` on the hub from `<coder address>`.
 
    When `coder tokens create` prints `rbac: forbidden`, the Coder deployment
    forbids its members to make tokens, and the hub prints
