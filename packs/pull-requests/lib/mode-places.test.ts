@@ -73,7 +73,7 @@ type At = Awaited<ReturnType<typeof machine>>;
 const unreadHub = " The decision ledger could not be read (EISDIR: illegal operation on a directory, read), so only this machine's gate records counted.";
 const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the hub answers.`;
 const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
-const changedText = "Hedge blocked this merge: the gate results or a thread's mode changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
+const changedText = "Hedge blocked this merge: the gate results, a thread's mode, or a gap an agent accepted changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
 
 const heldAt = (target: Target, head: string, supervised = false) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`, supervised);
 const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;

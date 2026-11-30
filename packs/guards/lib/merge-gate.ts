@@ -496,7 +496,7 @@ const heldReason = (held: string[], person: string, supervised: boolean) => `Hed
   + `Show it on a merge card: ask ${person} with the question tool, naming the PR, its full head sha, and each held decision as this message names it, such as \`d-1a2b3c4d for live-run/prod-shape\`, with the options "${mergeCardChoice}" and "Keep it open". When they choose "${mergeCardChoice}", record the answer with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, then merge again. The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
 
 const decidedBy = (events: LedgerEvent[]) => JSON.stringify(events.filter((event) => event.type === "gate" || event.type === "mode"));
-const changedReason = "Hedge blocked this merge: the gate results or a thread's mode changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
+const changedReason = "Hedge blocked this merge: the gate results, a thread's mode, or a gap an agent accepted changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
 
 const unreadReason = (repositories: string[]) => `Hedge blocked this merge: the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in ${repositories.join(", ")} itself, and such a gap holds a merge until the person's word. Try again when the hub answers.`;
 
@@ -508,16 +508,17 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   let hubError: string | undefined;
   const missing: string[] = [];
   const held: string[] = [];
-  let heldSupervised = false;
+  const supervisedLayers: { results: GateResult[]; layer: Layer }[] = [];
+  let missingSupervised = false;
   const now = () => io.now?.() ?? Date.now();
   const order = () => decisions.find((decision) => orderCovers(decision, io.thread, now()));
   const modeOf = async (repository: string): Promise<Mode> => io.mode ? io.mode(repository, events ?? []) : "supervised";
   const hold = async (results: GateResult[], layer: Layer) => {
     const mode = await modeOf(layer.repository);
-    const lines = mode === "full" ? [] : heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread));
-    held.push(...lines);
-    heldSupervised ||= mode === "supervised" && lines.length > 0;
+    if (mode === "supervised") supervisedLayers.push({ results, layer });
+    if (mode !== "full") held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
   };
+  const heldSupervised = () => supervisedLayers.some(({ results, layer }) => heldGaps(results, decisions, layer, io.thread).length > 0);
   const readLedger = async () => {
     if (events !== undefined || hubError !== undefined) return;
     try { events = await io.ledger(); decisions = fold(events); } catch (error) { hubError = (error as Error).message; }
@@ -531,7 +532,9 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
       for (const layer of await layersOf(target, io)) {
         await readLedger();
         const results = await resultsAt(layer);
-        if (overrideIn(decisions, layer) || latestPassed(results, await modeOf(layer.repository) !== "supervised")) { await hold(results, layer); continue; }
+        const supervised = await modeOf(layer.repository) === "supervised";
+        if (overrideIn(decisions, layer) || latestPassed(results, !supervised)) { await hold(results, layer); continue; }
+        missingSupervised ||= supervised;
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
         missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
       }
@@ -546,17 +549,19 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     return `Hedge blocked this merge: the merge gate could not check it (${(error as Error).message}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
   }
   if (!missing.length && hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))]);
-  const standing = held.length && !heldSupervised ? order() : undefined;
+  const standing = held.length && !heldSupervised() ? order() : undefined;
   if (!missing.length && standing) {
     let fresh: LedgerEvent[];
     try { fresh = await io.ledger(); } catch { return unreadReason([...new Set([...intent.targets, ...intent.exempt ?? []].map((target) => target.repository))]); }
     if (decidedBy(fresh) !== decidedBy(events ?? [])) return changedReason;
     decisions = fold(fresh);
+    if (heldSupervised()) return changedReason;
     if (order()) return undefined;
   }
-  if (!missing.length) return held.length ? heldReason(held, person, heldSupervised) + (heldSupervised ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
+  const supervised = heldSupervised();
+  if (!missing.length) return held.length ? heldReason(held, person, supervised) + (supervised ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
   const hub = hubError ? ` The decision ledger could not be read (${hubError}), so only this machine's gate records counted.` : "";
-  const covering = order();
+  const covering = missingSupervised ? undefined : order();
   const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";
   return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${hub}${ordered} `
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;

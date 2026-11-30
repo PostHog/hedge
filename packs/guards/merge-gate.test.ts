@@ -674,9 +674,27 @@ describe("a standing order of the person's", () => {
     const before = [gap, onEnd, order()];
     expect(await risk(one(9), reads(before, before))).toBeUndefined();
     const refusal = await risk(one(9), reads(before, [...before, supervised]));
-    expect(refusal).toContain("the gate results or a thread's mode changed while the merge gate read the ledger");
+    expect(refusal).toContain("changed while the merge gate read the ledger");
     const failed = gatePass(9, head, false, "2026-11-28T00:30:00Z");
-    expect(await risk(one(9), reads(before, [...before, failed]))).toContain("the gate results or a thread's mode changed while the merge gate read the ledger");
+    expect(await risk(one(9), reads(before, [...before, failed]))).toContain("changed while the merge gate read the ledger");
+  });
+
+  test("an order lifts no hold that the fresh ledger read shows on a PR in mode supervised", async () => {
+    const tools = { ...gatePass(9, head), repository: "example/tools" } as LedgerEvent;
+    const toolsGap = structuredClone(gap);
+    if (toolsGap.type === "decide") Object.assign(toolsGap.decision, { id: "d-tools", question: "Accept the live-run gap? example/tools#9: only a run from main proves it", scope: { prs: ["example/tools#9"], kinds: ["live-run"] } });
+    const reads = (...ledgers: LedgerEvent[][]): GateIO => {
+      let read = 0;
+      return { ...gate(), ledger: async () => ledgers[Math.min(read++, ledgers.length - 1)]!, mode: async (repository) => repository === "example/tools" ? "supervised" : "auto", thread: conductor, now: () => Date.parse("2026-11-28T01:00:00Z") };
+    };
+    const both: MergeIntent = { targets: [{ repository: "example/product", pr: 9, via: "gh pr merge" }, { repository: "example/tools", pr: 9, via: "gh pr merge" }] };
+    const before = [gap, pass, tools, order()];
+    expect(await risk(both, reads(before, before))).toBeUndefined();
+    expect(await risk(both, reads(before, [...before, toolsGap]))).toContain("changed while the merge gate read the ledger");
+    expect(await risk(both, reads([...before, toolsGap]))).toContain("A standing order lifts no hold in mode supervised");
+    const unproven = await risk(both, reads([gap, pass, order()]));
+    expect(unproven).toContain("has not passed at the head of example/tools#9");
+    expect(unproven).not.toContain("standing order d-order");
   });
 
   test("a ledger entry counts as an order only with the person's choice on the exact standing-order question", async () => {
