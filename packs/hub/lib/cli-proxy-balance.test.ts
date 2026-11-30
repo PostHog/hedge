@@ -464,6 +464,7 @@ test("hedge cli-proxy usage shows the windows of a subscription that the next ba
   const { machine } = proxyMachine(temp.make, { home, fetch, now: () => now, env: {}, print: (line) => printed.push(line) });
   expect(await cliProxy("usage", machine)).toBe(0);
   expect(printed).toContain("Claude subscription 1: priority 1 -> paused, 7d 100% resets in 1d 0h, 5h unknown");
+  expect(printed).not.toContain("The proxy holds no enabled Claude or Codex subscription.");
 });
 
 test("hedge cli-proxy usage runs only on the hub", async () => {

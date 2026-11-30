@@ -196,6 +196,7 @@ describe("the hub's Coder address", () => {
 
   test("takes the address with or without a trailing slash, as the Coder CLI writes it", async () => {
     expect((await askCoderUrl(signedIn("http://coder.internal/\n"))).draft.settings).toEqual({ "hub.coderUrl": "http://coder.internal" });
+    expect((await askCoderUrl(signedIn("https://coder.example.com:443\n"))).draft.settings).toEqual({ "hub.coderUrl": "https://coder.example.com" });
   });
 
   test("is not asked in an unattended setup either", async () => {

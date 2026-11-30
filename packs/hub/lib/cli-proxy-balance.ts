@@ -131,7 +131,7 @@ export async function balance(options: Balance): Promise<void> {
     if (paused.length !== pausedBefore.size) writeStateFile(options.pausedPath, paused);
   }
   const claude = credentials.filter((credential) => credential.provider === "claude");
-  if (!credentials.length) options.log("The proxy holds no enabled Claude or Codex subscription.");
+  if (!credentials.length && !pause.length) options.log("The proxy holds no enabled Claude or Codex subscription.");
   const planned = new Map([...credentials.map((credential) => [credential.name, credential.priority] as const), ...priorities(claude)]);
   const changed = claude.filter((credential) => !fallbackResumes.has(credential) && planned.get(credential.name) !== credential.priority);
   if (options.dryRun || changed.length || credentials.some((credential) => !credential.usage)) {
