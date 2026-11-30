@@ -3,7 +3,7 @@ import { saveMachine, validHost } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
-import { addressHere, devboxSteps, isStepOf, type LeftStep, linkFromHub, linkId, listInProfile, overSsh, printLeftForYou, profileForBox, registerId, startedId, stepHost, tellHub } from "../setup/devbox.ts";
+import { addressHere, devboxSteps, isStepOf, type LeftStep, linkFromHub, linkId, listInProfile, overSsh, printLeftForYou, profileForBox, registerId, startedId, stepHost, tellHub, waitsOnHub } from "../setup/devbox.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
@@ -70,6 +70,10 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
       terminal.print("");
       terminal.print(notAddedYet(host));
       return 2;
+    }
+    if (hub && !hubTook) {
+      machineFile.setup = { ...machineFile.setup, done: (machineFile.setup?.done ?? []).filter((id) => !waitsOnHub(host).includes(id)) };
+      await remember();
     }
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);

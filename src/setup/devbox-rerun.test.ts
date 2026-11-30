@@ -170,6 +170,24 @@ describe("hedge devbox add is safe to run again", () => {
     expect(io.output()).toContain("node-2 is your hub.");
   });
 
+  test("hedge devbox remove run again pushes the removal its first run could not push", async () => {
+    const { home, io, add } = await withHub();
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await add(failing)).toBe(1);
+    const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
+    writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, devboxes: ["node-2"] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-q", "-am", "Another machine adds node-2");
+    await spawnGit(profilePath(home), "push", "-q");
+    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
+    const remove = () => main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } });
+
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
+    expect(await remove()).toBe(1);
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
+    expect(await remove()).toBe(0);
+    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+  });
+
   test("hedge devbox remove forgets an add that stopped before the machine was registered while the profile remote is gone", async () => {
     const { home, io, add, list } = await withHub();
     const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
@@ -206,6 +224,15 @@ describe("hedge devbox add and hedge setup share what is done", () => {
     const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
 
     expect(again.output).toContain("▶ Install Hedge on node-2");
+  });
+
+  test("hedge setup after an add whose hub did not answer has the hub take the machine", async () => {
+    const { home, add } = await withHub();
+    expect(await add(fakeMachine(home, {}, { hubDown: true }))).toBe(0);
+
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+
+    expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
   });
 
   test("hedge setup after a finished add does not set the machine up again", async () => {
