@@ -69,6 +69,14 @@ describe("hedge setup --source", () => {
     expect(result.output).toContain("  Keep --source acme=acme-corp/hedge-pack@main in the command: setup fetches it after the GitHub sign-in.");
   });
 
+  test("an --add typo saved while the GitHub sign-in waits is refused once the passed source is in", async () => {
+    const home = temp.make("home-");
+    const typo = ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", "--add", "acme-typo", ...passed];
+    expect((await hedgeSetup(home, typo, [], fakeMachine(home, { github: 1 }), teamSource())).code).toBe(2);
+    const result = await hedgeSetup(home, typo, [], fakeMachine(home), teamSource());
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([2, [expect.stringContaining("no pack named acme-typo")]]);
+  });
+
   test("a source that cannot be fetched is named, and setup goes on without it", async () => {
     const home = temp.make("home-");
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "could not fetch main from acme-corp/hedge-pack: not found" });
@@ -218,6 +226,23 @@ describe("a profile that already lists a team source", () => {
     expect(fetched).toEqual([teamRef]);
     expect(result.output).toContain("? Which region?");
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme"], settings: { "acme.region": "us" } });
+  });
+
+  test("wins over a --source of the same name at another ref on a new machine, so setup asks the questions of the profile's ref", async () => {
+    const home = temp.make("home-");
+    const saved = { name: "acme", settings: [{ key: "acme.region", question: "Which region?", type: "string", default: "us", ask: "setup" }] };
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource([], saved))).code).toBe(0);
+    forgetMachine(home);
+    const atMain = teamSource([], saved);
+    const atNext = teamSource([], { name: "acme", settings: [{ key: "acme.zone", question: "Which zone?", type: "string", default: "a", ask: "setup" }] });
+    const fetched: SourceRef[] = [];
+    const byRef = (ref: SourceRef) => (fetched.push(ref), ref.ref === "main" ? atMain(ref) : atNext(ref));
+    const result = await hedgeSetup(home, ["--devbox", "skip", "--source", "acme=acme-corp/hedge-pack@next"], Array(8).fill(""), fakeMachine(home), byRef);
+    expect(result.code).toBe(0);
+    expect(fetched.at(-1)).toEqual(teamRef);
+    expect(result.output).toContain("? Which region?");
+    expect(result.output).not.toContain("? Which zone?");
+    expect((await pushedAnswers(home)).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([teamRef]);
   });
 
   test("keeps resolving it in a rerun without --source", async () => {

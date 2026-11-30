@@ -21,6 +21,7 @@ export type Catalog = {
   teamPacks: string[];
   teamsKnown: boolean;
   add(source: AvailableSource): void;
+  drop(name: string): void;
 };
 
 /** True when some flag names a workflow or setting that only a team pack, still to be fetched, can have. */
@@ -101,10 +102,11 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   if (!preset) throw new FlagError(`--preset ${presetId}: choose ${catalog.presets.map((item) => item.id).join(", ")}`);
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
-  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...(saved.packs ?? [])]);
-  for (const name of [...flags.add, ...flags.remove]) {
+  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys()]);
+  const removable = new Set([...names, ...(saved.packs ?? [])]);
+  for (const [name, known] of [...flags.add.map((name) => [name, names] as const), ...flags.remove.map((name) => [name, removable] as const)]) {
     if (name === "base") throw new FlagError("the base pack is always on");
-    if (!names.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
+    if (!known.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
   const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add, flags.remove);
   const [unmet] = unmetNeeds(packs, catalog);

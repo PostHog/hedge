@@ -58,7 +58,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const fetchListed = async () => {
     for (const ref of teamRefs(progress.draft)) {
-      if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
+      const loaded = catalog.sources.find((source) => source.ref.name === ref.name)?.ref;
+      if (loaded?.repo === ref.repo && loaded.ref === ref.ref) continue;
+      catalog.drop(ref.name);
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
       else catalog.add(fetched);
@@ -382,6 +384,14 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
       catalog.sources.push(source);
       catalog.packs.push(...source.packs);
       catalog.teamPacks.push(...source.packs.map((pack) => pack.manifest.name));
+    },
+    drop(name) {
+      const source = catalog.sources.find((available) => available.ref.name === name);
+      if (!source) return;
+      const names = source.packs.map((pack) => pack.manifest.name);
+      catalog.sources.splice(catalog.sources.indexOf(source), 1);
+      catalog.packs.splice(0, Infinity, ...catalog.packs.filter((pack) => !source.packs.includes(pack)));
+      catalog.teamPacks.splice(0, Infinity, ...catalog.teamPacks.filter((pack) => !names.includes(pack)));
     },
   };
   for (const ref of team) {
