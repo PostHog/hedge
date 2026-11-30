@@ -447,10 +447,10 @@ command only once step 7 has named the hub.
 
 | Pack | What it does | Offer it | Setup note |
 | --- | --- | --- | --- |
-| `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | None |
+| `pull-requests` | Every change passes proof, a second-model review and a QA swarm before it merges, and a nightly loop you turn on improves one area. | Always | `packs/pull-requests/SETUP.md` |
 | `orchestration` | Type /build and say what you want: small work goes straight to a pull request, big work becomes a map that the thread you wrote in shapes with you and then builds on its own, and side work gets its own thread. | Always | `packs/orchestration/SETUP.md` |
-| `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | None |
-| `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | None |
+| `communication` | Agents write in your voice, give short updates, and share plans and previews as links. | Always | `packs/communication/SETUP.md` |
+| `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
 | `slack` | Your own message, reaction, or mention in Slack starts a T3 thread about it. | Always | `packs/slack/SETUP.md` |
@@ -1038,6 +1038,11 @@ After **Hedge**, offer the three-minute lesson "What Hedge is" with your
 question tool: "Show me the lesson now" or "Not now" (recommended). It shows
 Hedge on cloud boxes, where agents keep working while the Mac sleeps. Say so
 in one line when you show it, as "While something runs" says.
+
+When they picked The packs, give one pack more at each later wait, after
+**T3 Code**: the section "What this pack does for you" at the end of its
+setup note, as it is written, under the pack's name. Give them in the order
+of the step 6 table, and only for the packs the person picked.
 
 #### Hedge: the setup around your agents
 

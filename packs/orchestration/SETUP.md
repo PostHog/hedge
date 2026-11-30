@@ -139,3 +139,11 @@ names another one:
   path, so two coordinators on one machine that share a checkout never get
   the same id. Two checkouts are like two machines: write the row and push the
   ledger right after.
+
+## What this pack does for you
+
+You type /build and say what you want. The agent sizes the work first. A
+small change goes straight to a draft pull request. A feature gets one issue
+as its plan. A large change becomes a map: the thread you wrote in shapes it
+with you, then builds it with one subthread per ticket. You talk to that one
+thread only. A side fix starts in its own thread.

@@ -28,3 +28,10 @@ Wiz. Tell them this before they turn it on.
 4. **Check it.** In a new agent session on any machine, ask the agent to
    call the `wiz-discover` tool of `hedge-hub`. It lists Wiz's domains, such as
    threats and vulnerabilities.
+
+## What this pack does for you
+
+A Wiz threat alert comes in. You give its link to an agent. It reads the
+threat, the resource, and who touched it from Wiz, through the hub. Then it
+tells you what it looks like. It can only read: it cannot resolve, assign,
+or file anything in Wiz.

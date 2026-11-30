@@ -51,3 +51,10 @@ app step below runs on the hub.
 
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.
+
+## What this pack does for you
+
+A teammate reports a bug in a Slack thread. You react with your trigger
+emoji. A T3 thread starts, with the whole Slack thread as its context. It
+needs your own Slack app, and it runs on your hub, so it works while your
+Mac sleeps.

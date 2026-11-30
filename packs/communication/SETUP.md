@@ -1,0 +1,11 @@
+# Setup note: Communication
+
+Read this when the person picks the Communication pack. It asks nothing at
+setup.
+
+## What this pack does for you
+
+Agents write the way you write. A message, a pull request description, or a
+doc comes back in your voice, short and plain. An update starts with the
+outcome. A plan or a running app reaches other people as a link. Anyone with
+the link can read it.

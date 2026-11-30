@@ -75,3 +75,10 @@ instructions. The ephemeral reply links each thread that got it. Later replies
 only update the note; Wispr notes that arrive late go out once more, with only
 what is new. `hedge context share <note> [--dry-run]` and
 `hedge context add <url> --share` do the same by hand.
+
+## What this pack does for you
+
+One private repo holds what your agents learn. An agent hits a trap and
+writes a note. The next agent reads it, on any of your machines. You save a
+plan or a decision there too. Mention it in a prompt later, and the agent
+gets a link to it before it starts.

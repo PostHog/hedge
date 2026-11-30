@@ -632,4 +632,20 @@ describe("the Mac path of the agent setup guide", () => {
     expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
     for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
+
+  test("gives each pack the person picked its own explainer at a later wait, from the end of its setup note", () => {
+    expect(words(macStep("Mac: while something runs"))).toContain('When they picked The packs, give one pack more at each later wait, after **T3 Code**: the section "What this pack does for you" at the end of its setup note');
+  });
+
+  test("ends the setup note of every pack setup can turn on with a short explainer of what it does for the person", () => {
+    const heading = "\n## What this pack does for you\n";
+    const explainers = packRows().map(({ name }) => {
+      const path = join(root, "packs", name, "SETUP.md");
+      const note = existsSync(path) ? readFileSync(path, "utf8") : "";
+      const text = note.includes(heading) ? note.slice(note.indexOf(heading) + heading.length) : "";
+      return { name, sections: note.split(heading).length - 1, last: !text.includes("\n#"), code: text.includes("```"), words: text.split(/\s+/).filter(Boolean).length, design: /\b(modes?|autonomy|standing orders?|brake|arbiter|council|bloat judge)\b/i.test(text) };
+    });
+    expect(explainers.length).toBeGreaterThan(10);
+    expect(explainers.filter((item) => item.sections !== 1 || !item.last || item.code || item.words < 20 || item.words > 90 || item.design)).toEqual([]);
+  });
 });

@@ -51,3 +51,9 @@ hub, and it starts with no servers.
    settings, under **Apps**. Then turn the workflow on with
    `--workflows gmail=on`, and run `hedge mcp-gateway sign-in gmail` on the
    hub as in item 4.
+
+## What this pack does for you
+
+MCP servers give agents tools, such as your issue tracker or your docs. The
+hub signs in to each one once. Agents on every machine reach them through
+the hub. So you sign in once, not on each machine.

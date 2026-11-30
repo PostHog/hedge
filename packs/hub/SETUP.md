@@ -93,3 +93,10 @@ provider recovery never knows that a provider has capacity, and continues nothin
    Read the `To do:` and `Fix:` lines that `hedge apply` prints for the
    node. If connect fails, it runs no `hedge apply` and changes nothing:
    fix what it prints, then run the same command again.
+
+## What this pack does for you
+
+The hub is the one devbox that looks after your others. A thread on one
+devbox can start work on another. The hub cleans a devbox's disk before it
+fills, and keeps your pack secrets. Every machine keeps working when the hub
+is down.

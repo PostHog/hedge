@@ -70,3 +70,10 @@ explains how it works and its risks. Tell them the risks before step 3.
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge page --key setup-check --title "Setup check" --description "A test page they asked for."'
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge page --key setup-check --resolve'
    ```
+
+## What this pack does for you
+
+You roll out a risky change and go to dinner. An agent watches it. When the
+error rate crosses the tripwire you named, your phone rings, with the title
+and the undo step. Only you are paged, through your own incident.io alert
+source. Nobody on the on-call rotation is.
