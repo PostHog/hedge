@@ -554,7 +554,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
     decisions = fold(fresh);
     if (order()) return undefined;
   }
-  if (!missing.length) return held.length ? heldReason(held, person) + (heldSupervised && order() ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
+  if (!missing.length) return held.length ? heldReason(held, person) + (heldSupervised ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
   const hub = hubError ? ` The decision ledger could not be read (${hubError}), so only this machine's gate records counted.` : "";
   const covering = order();
   const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";

@@ -332,9 +332,10 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     expect(gate.code).toBe(0);
     const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
     const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
+    const supervisedNote = " A standing order lifts no hold in mode supervised: only a merge card that names the decision does.";
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": heldUnnamed, "local auto": heldUnnamed, "local full": "merges",
-      "shared supervised": held, "shared auto": held, "shared full": "merges",
+      "local supervised": heldUnnamed + supervisedNote, "local auto": heldUnnamed, "local full": "merges",
+      "shared supervised": held + supervisedNote, "shared auto": held, "shared full": "merges",
     });
   });
 
