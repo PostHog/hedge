@@ -367,6 +367,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
   const box = async (line: string, input: string | undefined, host: string): Promise<ExecResult> => {
     const hub = await onTheHub(line, host);
     if (hub) return hub;
+    if (line.startsWith("sudo -n loginctl ") || line.startsWith("loginctl ")) return forReal(line, host, input, undefined, { PATH: targetBin(home, host, options.target ?? {}) }, "/bin/sh");
     if (line === preflightLine || line === "uname -s") return forReal(line, host, input, undefined, { PATH: targetBin(home, host, options.target ?? {}) }, "/bin/sh");
     if (["coder whoami", "coder whoami -o json", "coder config-ssh --yes"].includes(line)) {
       const signedIn = boxCoderSession(host);
@@ -492,7 +493,7 @@ const renewedUntil = "2099-01-01T00:00:00.000Z";
 
 const sshLostExit = 255;
 
-export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no"; sudo?: boolean };
+export type Target = { system?: string; arch?: string; uid?: number; missing?: string[]; systemd?: string | "none"; manager?: boolean; linger?: "yes" | "no" | "unreadable"; sudo?: boolean; user?: string; banner?: string };
 
 const preflightLine = ["sh", "-c", preflightScript].map(quote).join(" ");
 
@@ -503,19 +504,21 @@ function targetBin(home: string, host: string, target: Target) {
   rmSync(bin, { recursive: true, force: true });
   mkdirSync(bin, { recursive: true });
   const write = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  for (const tool of ["sh", ...neededTools.filter((tool) => !target.missing?.includes(tool))]) write(tool, `exec ${Bun.which(tool)} "$@"`);
+  for (const tool of neededTools.filter((tool) => !target.missing?.includes(tool))) write(tool, `exec ${Bun.which(tool)} "$@"`);
+  write("sh", `${target.banner === undefined ? "" : `echo ${quote(target.banner)}\n`}exec ${Bun.which("sh")} "$@"`);
   const uid = target.uid ?? 1000;
   const state = target.systemd ?? "running";
-  const user = uid === 0 ? "root" : "nora";
+  const user = target.user ?? (uid === 0 ? "root" : "nora");
   write("uname", `case "$1" in -s) echo ${quote(target.system ?? "Linux")} ;; -m) echo ${quote(target.arch ?? "x86_64")} ;; *) exec /usr/bin/uname "$@" ;; esac`);
-  write("id", `case "$1" in -u) echo ${uid} ;; -un) echo ${user} ;; *) exec /usr/bin/id "$@" ;; esac`);
+  write("id", `case "$1" in -u) echo ${uid} ;; -un) printf '%s\\n' ${quote(user)} ;; *) exec /usr/bin/id "$@" ;; esac`);
   if (state === "none") return bin;
   const manager = target.manager ?? true ? "echo HOME=$HOME" : 'echo "Failed to connect to bus: No medium found" >&2\nexit 1';
   write("systemctl", `if [ "$1" = is-system-running ]; then echo ${quote(state)}; [ ${quote(state)} = running ]; exit; fi\nif [ "$1 $2" = "--user show-environment" ]; then ${manager}; exit; fi\nexit 1`);
   const lingered = lingerFile(home, host);
   mkdirSync(dirname(lingered), { recursive: true });
   write("sudo", target.sudo ? '[ "$1" != -n ] || shift\nexec "$@"' : 'echo "sudo: a password is required" >&2\nexit 1');
-  write("loginctl", `[ "$1 $2" != "enable-linger ${user}" ] || { ${Bun.which("touch")} ${quote(lingered)}; exit 0; }\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n[ ! -f ${quote(lingered)} ] || { echo yes; exit 0; }\necho ${target.linger ?? "yes"}`);
+  const linger = target.linger === "unreadable" ? 'echo "Failed to get user: access denied" >&2\nexit 1' : `echo ${target.linger ?? "yes"}`;
+  write("loginctl", `[ "$1 $2" != ${quote(`enable-linger ${user}`)} ] || { ${Bun.which("touch")} ${quote(lingered)}; exit 0; }\n[ "$1 $3 $4 $5" = "show-user -p Linger --value" ] || exit 1\n[ ! -f ${quote(lingered)} ] || { echo yes; exit 0; }\n${linger}`);
   return bin;
 }
 
