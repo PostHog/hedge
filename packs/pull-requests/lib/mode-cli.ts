@@ -89,7 +89,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   const words = parsed.options.get("--words");
   const thread = parsed.options.get("--thread");
   if (!words || !thread) throw new Error("Pass --thread and --words: only the user's answer switches a mode. Run hedge mode --help");
-  if (parsed.options.has("--repo")) return setRepo(mode, parsed.options.get("--repo")!.toLowerCase(), words, thread, parsed, context);
+  if (parsed.options.has("--repo")) return setRepo(mode, parsed.options.get("--repo")!, words, thread, parsed, context);
   const target = parsed.options.get("--for") ?? thread;
   const { heard, ask } = await heardAnswer(mode, words, thread, modeQuestion(target), (answered) => { const asked = askedFor(answered); return asked !== undefined && sameThread(asked, target); }, parsed, context);
   let lost = false;
@@ -113,10 +113,11 @@ async function set(parsed: Parsed, context: ModeContext) {
   return 0;
 }
 
-async function setRepo(mode: Mode, scope: string, words: string, thread: string, parsed: Parsed, context: ModeContext) {
+async function setRepo(mode: Mode, named: string, words: string, thread: string, parsed: Parsed, context: ModeContext) {
   if (parsed.options.has("--for")) throw new Error("Pass --for or --repo, not both. Run hedge mode --help");
-  if (!isScope(scope)) throw new Error(`--repo takes owner/name, owner/* or *, not ${scope}`);
-  const { heard, ask } = await heardAnswer(mode, words, thread, repoModeQuestion(scope), (answered) => repoAskedFor(answered)?.toLowerCase() === scope, parsed, context);
+  if (!isScope(named)) throw new Error(`--repo takes owner/name, owner/* or *, not ${named}`);
+  const scope = named.toLowerCase();
+  const { heard, ask } = await heardAnswer(mode, words, thread, repoModeQuestion(scope), (answered) => { const asked = repoAskedFor(answered); return asked !== undefined && isScope(asked) && asked.toLowerCase() === scope; }, parsed, context);
   const ledger = ledgerOf(context);
   const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await readModeLedger(context.env, () => ledger.read());

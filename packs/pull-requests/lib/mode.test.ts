@@ -330,12 +330,24 @@ describe("hedge mode", () => {
       card("mode full", "Which mode should repository `own/**` run in?", "code-stars"),
       card("mode full", "Which mode should repository `*****` run in?", "five-stars"),
       card("mode full", "Which mode should repository `own/..` run in?", "dots"),
+      card("mode full", "Which mode should repository `\u212Aite/*` run in?", "kelvin"),
     ], threads, printed));
+    await expect(setRepo("full", "kelvin", "kite/*")).rejects.toThrow('does not start with "Which mode should repository `kite/*` run in?"');
+    await expect(setRepo("full", "kelvin", "\u212Aite/*")).rejects.toThrow("--repo takes owner/name, owner/* or *, not \u212Aite/*");
     for (const [message, scope] of [["code", "own/site"], ["quoted", "own/*"], ["underscores", "own/_tools_"]]) expect(await setRepo("full", message!, scope!)).toBe(0);
     for (const [message, scope] of [["plain", "own/tools"], ["emphasis", "own/_tools_"], ["bold-question", "own/tools"], ["italic-star", "example/*"], ["code-stars", "own/*"], ["five-stars", "*"]]) {
       await expect(setRepo("full", message!, scope!)).rejects.toThrow(`does not start with "Which mode should repository \`${scope}\` run in?"`);
     }
     await expect(setRepo("full", "dots", "own/..")).rejects.toThrow("--repo takes owner/name, owner/* or *, not own/..");
+  });
+
+  test("without a known repository, a grant for * only lowers the mode the settings give", async () => {
+    const printed: string[] = [];
+    const run = context([card("mode supervised", "Which mode should repository `*` run in?", "every")], threads, printed);
+    expect(await setRepoIn(run)("supervised", "every", "*")).toBe(0);
+    const { repository: _, ...outside } = run;
+    await modeCommand(["show", "--thread", "side-fix"], outside);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted for repository * 2026-11-27 in thread conductor\nrepository: unknown");
   });
 
   test("show matches a grant for * only for a named repository", async () => {

@@ -109,10 +109,12 @@ const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 
 
 export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.filter(isRepoGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map((grant) => [grant.repo.toLowerCase(), { ...grant, repo: grant.repo.toLowerCase() }])).values()];
 
+const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `granted for repository ${grant.repo} ${grant.at.slice(0, 10)} in thread ${grant.thread}` });
+
 export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
   const grant = events.filter(isRepoGrant).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo.toLowerCase(), repository)))
     .sort((a, b) => reach(a.repo) - reach(b.repo) || Date.parse(a.at) - Date.parse(b.at)).at(-1);
-  return grant && { mode: grant.mode, from: `granted for repository ${grant.repo} ${grant.at.slice(0, 10)} in thread ${grant.thread}` };
+  return grant && resolvedGrant(grant);
 }
 
 export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & { inherited: boolean }) | undefined {
@@ -141,7 +143,9 @@ const unreadSession: ResolvedMode = { mode: "supervised", from: "the session's s
 export function threadMode(env: Env, own: ResolvedMode | undefined, { session, events = [] }: { session?: string; events?: LedgerEvent[] } = {}): ThreadMode {
   const of = (repository?: string) => {
     const granted = own ?? repoGrantOf(events, repository);
-    const configured = (settings: string | undefined) => granted ?? configuredMode({ ...env, HEDGE_SETTINGS: settings }, repository);
+    const everywhere = own || repository !== undefined ? undefined : newestRepoGrants(events).find((grant) => grant.repo === "*");
+    const capped = (mode: ResolvedMode) => everywhere && stricter(everywhere.mode, mode.mode) !== mode.mode ? resolvedGrant(everywhere) : mode;
+    const configured = (settings: string | undefined) => granted ?? capped(configuredMode({ ...env, HEDGE_SETTINGS: settings }, repository));
     const applied = configured(env.HEDGE_SETTINGS);
     if (session === undefined) return applied;
     const held = (settings: string) => { try { return configured(settings); } catch { return unreadSession; } };
