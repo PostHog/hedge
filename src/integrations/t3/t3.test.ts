@@ -253,6 +253,97 @@ test("only the user's own messages and question answers in T3 count as their wor
   expect(new Set(words.map((word) => word.at))).toEqual(new Set(["2026-10-25T07:02:00Z"]));
 });
 
+test("question answers stored as option values resolve to their option labels while preserving free-text and label-only answers", async () => {
+  const at = "2026-11-30T14:00:35Z";
+  const t3 = await stub({
+    shell: { projects: [], threads: [{ id: "mcp:thread-ag", title: "Antigravity", projectId: "project", status: "idle" }] },
+    turnItems: {
+      "mcp:thread-ag": [
+        {
+          item: {
+            id: "elicitation-1",
+            requestId: "req-1",
+            type: "user_input_request",
+            startedAt: at,
+            updatedAt: at,
+            questions: [
+              {
+                id: "q1",
+                options: [
+                  { label: "Override the gate (Recommended)", value: "1" },
+                  { label: "Keep the gate closed", value: "2" },
+                ],
+              },
+              {
+                id: "q2",
+                options: [
+                  { label: "First fix", value: "1" },
+                  { label: "Second fix", value: "2" },
+                  { label: "Third fix", value: "3" },
+                ],
+              },
+              {
+                id: "q3",
+                options: [
+                  { label: "Merge (Recommended)", value: "1" },
+                  { label: "Keep it open", value: "2" },
+                ],
+              },
+            ],
+            questionAnswer: {
+              questionTextById: {
+                q1: "Override the gate for example/product#42?",
+                q2: "Which fixes should start?",
+                q3: "Any notes?",
+              },
+              answers: {
+                q1: "1",
+                q2: ["1", "3", "Custom fix"],
+                q3: "toString",
+              },
+            },
+          },
+        },
+        {
+          item: {
+            id: "claude-1",
+            requestId: "req-2",
+            type: "user_input_request",
+            startedAt: at,
+            updatedAt: at,
+            questions: [
+              {
+                id: "0",
+                options: [{ label: "Accept both (Recommended)" }, { label: "Keep open" }],
+              },
+            ],
+            questionAnswer: {
+              questionTextById: { "0": "Accept both gaps?" },
+              answers: { "0": "Accept both (Recommended)" },
+            },
+          },
+        },
+      ],
+    },
+    resolutions: [
+      { thread: "mcp:thread-ag", request: "req-1", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000010" },
+      { thread: "mcp:thread-ag", request: "req-2", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000011" },
+    ],
+  });
+
+  const words = await withT3Session(
+    (client) => readThreadWords(client, "thread-ag", join(t3.home, ".t3", "userdata", "statev2.sqlite")),
+    { home: t3.home },
+  );
+
+  expect(words.map((word) => [word.id, word.text, word.answered, word.source])).toEqual([
+    ["elicitation-1:0", "Override the gate (Recommended)", "Override the gate for example/product#42?", "question"],
+    ["elicitation-1:1", "First fix, Third fix, Custom fix", "Which fixes should start?", "question"],
+    ["elicitation-1:2", "toString", "Any notes?", "question"],
+    ["claude-1:0", "Accept both (Recommended)", "Accept both gaps?", "question"],
+  ]);
+});
+
 test("a linked thread whose next page does not move forward stops the words export with an error", async () => {
   const item = { position: 5, itemId: "u1", type: "user_message", text: "Again", createdBy: "user", creationSource: "web", updatedAt: "2026-10-25T07:02:00Z" };
   const asked: unknown[] = [];
