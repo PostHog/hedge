@@ -1126,14 +1126,24 @@ describe("a pack that a profile names only by its old name", () => {
   });
 });
 
-test("a Linux hub that the profile lists plans an item scoped to devbox alone, an unlisted hub drops it, and notOnHub keeps an item off the hub only, not off a solo machine", () => {
-  const nodes = validPack({ schema: 1, name: "nodes", summary: "Nodes.", steps: [{ id: "node-only", run: ["true"], roles: ["devbox"] }, { id: "reach-hub", run: ["true"], roles: ["hub", "devbox", "solo"], notOnHub: true }] });
-  const steps = (overrides: Partial<Profile>, machine: KnownMachine) => plan({ packs: ["nodes"], ...overrides }, machine, [engine, nodes]).steps.filter((step) => step.pack === "nodes").map((step) => step.id);
+describe("a hub that the profile lists", () => {
+  const steps = (step: NonNullable<PackManifest["steps"]>[number], overrides: Partial<Profile>, machine: KnownMachine) =>
+    plan({ packs: ["nodes"], ...overrides }, machine, [engine, validPack({ schema: 1, name: "nodes", summary: "Nodes.", steps: [step] })]).steps.filter((planned) => planned.pack === "nodes").map((planned) => planned.id);
   const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
-  expect(steps({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual(["node-only"]);
-  expect(steps({ hub: "hub-1", devboxes: ["node-1"] }, hub)).toEqual([]);
-  expect(steps({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, { schema: 1, role: "devbox", os: "linux", name: "node-1" })).toEqual(["node-only", "reach-hub"]);
-  expect(steps({}, { schema: 1, role: "linux", os: "linux" })).toEqual(["reach-hub"]);
+  const node: KnownMachine = { schema: 1, role: "devbox", os: "linux", name: "node-1" };
+
+  test("plans an item scoped to devbox alone, and an unlisted hub drops it", () => {
+    const nodeOnly = { id: "node-only", run: ["true"], roles: ["devbox" as const] };
+    expect(steps(nodeOnly, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual(["node-only"]);
+    expect(steps(nodeOnly, { hub: "hub-1", devboxes: ["node-1"] }, hub)).toEqual([]);
+  });
+
+  test("drops a notOnHub item, which a node and a solo machine still plan", () => {
+    const reachHub = { id: "reach-hub", run: ["true"], roles: ["hub" as const, "devbox" as const, "solo" as const], notOnHub: true };
+    expect(steps(reachHub, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual([]);
+    expect(steps(reachHub, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, node)).toEqual(["reach-hub"]);
+    expect(steps(reachHub, {}, { schema: 1, role: "linux", os: "linux" })).toEqual(["reach-hub"]);
+  });
 });
 
 test("a listed hub takes its own entry when a hub-only and a devbox-only entry share one config key, and a node takes the devbox one", () => {
