@@ -24,7 +24,7 @@ const optionsByFamily: [RegExp, Options][] = [
   [/^pwsh$/, { inline: "c", valued: "", valuedLong: [], stopsAtInline: true }],
 ];
 const ignoresStdin = new Set(["echo", "printf", "true", "false", ":", "seq", "yes", "date"]);
-const dataTools = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "gh", "echo", "printf", "cat", "tee"]);
+const dataTools = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "gh", "echo", "printf", "cat", "tee", "jq", "yq"]);
 const decodeCall = new RegExp([
   String.raw`\b(?:b64|b32|b32hex|b16|a85|b85|z85|urlsafe_b64|standard_b64)decode\b`,
   String.raw`\bdecode(?:bytes|string)\b`,
@@ -95,8 +95,29 @@ function executedArgument(text: string, match: RegExpExecArray): string {
 
 const literal = /("""|''')[\s\S]*?\1|(['"])(?:\\.|(?!\2)[^\\\n])*\2/g;
 const encodingName = /^(['"])(?:base64|base64url|hex|rot13|rot_13|zlib|bz2)\1$/;
+const formatPrefix = /(?<![\w])(?:[fF][rR]?|[rR][fF])$/;
+
+function blankOutsideFields(quoted: string): string {
+  let depth = 0;
+  return [...quoted].map((char, index) => {
+    if (index === 0 || index === quoted.length - 1) return char;
+    if (char === "{" && depth === 0 && quoted[index + 1] === "{") return " ";
+    if (char === "{") depth++;
+    if (char === "}" && depth > 0) {
+      depth--;
+      return char;
+    }
+    return depth > 0 ? char : " ";
+  }).join("");
+}
+
 const blankLiterals = (text: string) =>
-  text.replace(literal, (quoted) => (encodingName.test(quoted) ? quoted : quoted[0] + " ".repeat(quoted.length - 2) + quoted[0]));
+  text.replace(literal, (quoted: string, ...rest: unknown[]) => {
+    if (encodingName.test(quoted)) return quoted;
+    const offset = rest.at(-2) as number;
+    if (formatPrefix.test(text.slice(Math.max(0, offset - 2), offset))) return blankOutsideFields(quoted);
+    return quoted[0] + " ".repeat(quoted.length - 2) + quoted[0];
+  });
 
 function topLevelEnds(text: string): number[] {
   const ends: number[] = [];
@@ -122,6 +143,7 @@ function decodedNames(text: string): Set<string> {
     while (next < ends.length && ends[next] < start) next++;
     const end = Math.min(ends[next] ?? text.length, assignments[index + 1]?.index ?? text.length);
     if (usesDecoded(text.slice(start, end), names)) names.add(match[1]);
+    else names.delete(match[1]);
   });
   return names;
 }

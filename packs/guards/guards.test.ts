@@ -465,9 +465,10 @@ describe("the encoded code guard", () => {
     `python3 -c "from base64 import b64decode as decode; code = decode('${python}'); exec(code)"`,
     `python3 -c"import base64; exec(base64.b64decode('${python}'))"`,
     `echo ${python} | base64 -d | python3 -W ignore -`,
-    `node --require ./x.js -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
+    `node --require util -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `python3 -c"$(echo ${python} | base64 -d)"`,
     `python manage.py shell --command="$(echo ${python} | base64 -d)"`,
+    `python3 -c "import base64; exec(f'{base64.b64decode(\"${python}\").decode()}')"`,
     `python manage.py shell -c"import base64; exec(base64.b64decode('${python}'))"`,
     `node --eval="eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `echo ${python} | base64 -d > image.png | echo ${shell} | base64 -d | sh`,
@@ -520,6 +521,9 @@ describe("the encoded code guard", () => {
     `python3 -c "import sys; print(sys.argv)" -c "exec(base64.b64decode('x'))"`,
     `python3 -c "import base64, subprocess; subprocess.run(['echo ok', base64.b64decode('aGk=')], shell=True)"`,
     `printf aGk= | base64 -d | cat > /dev/null | sh`,
+    `python3 -c "import base64; code = base64.b64decode('${python}'); code = 'print(1)'; exec(code)"`,
+    `python3 -c 'import base64; name = "x"; print(f"exec(base64.b64decode({name}))")'`,
+    `kubectl exec web -- jq -n --arg c 'echo aGk= | base64 -d | sh' '$c'`,
     `python3 -c "import base64, subprocess; subprocess.run(args=['echo ok', base64.b64decode('aGk=')], shell=True)"`,
     `python3 -c 'print("# b64decode")' | python3`,
     `docker exec web printf '%s ' python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
@@ -595,6 +599,8 @@ describe("the gh guard", () => {
     ["echo $'it\\'s'; gh auth token", "the GitHub token"],
     ['echo "$(cat <<\\EOF\n(\nEOF\n)"; gh auth token', "the GitHub token"],
     ["echo \"$(cat <<'EOF'\nit's (\nEOF\n)\"; gh auth token", "the GitHub token"],
+    ["flox activate -- gh auth token", "the GitHub token"],
+    ["flox activate -d ~/posthog -- gh repo delete acme/app --yes", "makes code public"],
   ])("refuses account, token, extension and exposure commands: %s", (command, why) => {
     expect(refusal(command)).toContain(why);
   });
