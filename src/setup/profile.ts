@@ -210,7 +210,7 @@ function movedClone(dir: string, was: string, now: string, back: string, profile
 async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, owned?: SettingValue) {
   const located = await locate(machine, home, packs, picked, current, owned);
   const { found, dir, personal, login } = located;
-  if (found && !same(found, personal)) await requirePrivate(machine, found);
+  if (found && (owned === "own" || !same(found, personal))) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
   return { ...located, movable };

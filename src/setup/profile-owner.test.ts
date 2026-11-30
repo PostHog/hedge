@@ -7,8 +7,8 @@ import { main } from "../cli.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { gitEnv, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { profilePath } from "./profile.ts";
-import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripted } from "./testing.ts";
+import { profilePath, profileTopic } from "./profile.ts";
+import { engineRoot, fakeMachine, githubRepo, hedgeSetup, markRepo, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -405,6 +405,18 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.code).toBe(0);
     expect(rerun.output).toContain("  ✓ Created the private repo nora/nora-hedge");
     expect(await spawnGit(githubRepo(home, "nora/hedge-profile"), "branch", "--list")).toBe("");
+  });
+
+  test.each([[[]], [["--remove", "posthog"]]])("own refuses a public legacy profile that carries the profile topic, and writes nothing, with extra flags %p", async (extra: string[]) => {
+    const home = temp.make("home-");
+    await bareRepo(home, "acme/nora-hedge");
+    await bareRepo(home, "nora/hedge-profile");
+    markRepo(home, "nora/hedge-profile", profileTopic("nora"));
+    const result = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", ...extra, "--set", "base.profileOwner=own"], [], fakeMachine(home, {}, { org: true, publicRepos: ["nora/hedge-profile"] }), teamSource({ profileOrg: "acme" }));
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("nora/hedge-profile is not private. Make it private, then run hedge setup again.");
+    expect(await spawnGit(githubRepo(home, "nora/hedge-profile"), "branch", "--list")).toBe("");
+    expect(await spawnGit(githubRepo(home, "acme/nora-hedge"), "branch", "--list")).toBe("");
   });
 
   test("says to move back, not rename to a taken profile name, when the repo moved to the person's account beside an existing profile", async () => {
