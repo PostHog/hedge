@@ -57,7 +57,7 @@ function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: stri
     if (command[0] === "git" && command.includes("user.name")) return { code: 0, stdout: "Nora Quill\n" };
     if (command[0] === "git" && command.includes("describe")) return { code: 0, stdout: "v1.4.0-3-gabc1234\n" };
     if (command[0] === "git" && command.includes("get-url")) return { code: 0, stdout: "https://github.com/nora/team-dotfiles.git\n" };
-    const version = versions[command[0]!];
+    const version = versions[command[0]!.split("/").at(-1)!];
     return version ? { code: 0, stdout: version } : { code: 1, stdout: "", stderr: "not found" };
   };
 }
@@ -119,7 +119,9 @@ function failedMachine(home: string, leaked = secrets()) {
 
 async function triage(home: string, args: string[], replies: string[], sent: Sent[] = [], gh?: Parameters<typeof capture>[1]) {
   const io = scripted(replies);
-  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: capture(sent, gh), hostname: () => "noras-mbp.local", run: async () => 0 });
+  const bin = temp.make("bin-");
+  script(join(bin, "t3"), "exit 0");
+  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env: { PATH: bin }, print: io.terminal.print, terminal: io.terminal, capture: capture(sent, gh), hostname: () => "noras-mbp.local", run: async () => 0 });
   return { code, output: io.output(), prompts: io.prompts, sent };
 }
 
@@ -130,12 +132,12 @@ const script = (path: string, body: string) => {
   writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 };
 
-async function triageOnMac(home: string, path: string) {
+async function triageOnMac(home: string, path: string, passed?: string) {
   const child = join(temp.make("child-"), "triage.ts");
   writeFileSync(child, `import { main } from ${JSON.stringify(join(import.meta.dir, "../cli.ts"))};
 import { engineRoot, scripted } from ${JSON.stringify(join(import.meta.dir, "../setup/testing.ts"))};
 const io = scripted([]);
-const code = await main(["triage", "--print"], { home: ${JSON.stringify(home)}, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, hostname: () => "a-mac.local", run: async () => 0 });
+const code = await main(["triage", "--print"], { home: ${JSON.stringify(home)}, engineRoot, platform: "darwin", ${passed === undefined ? "" : `env: { PATH: ${JSON.stringify(passed)} }, `}print: io.terminal.print, terminal: io.terminal, hostname: () => "a-mac.local", run: async () => 0 });
 console.log(io.output());
 process.exit(code);
 `);
@@ -207,6 +209,18 @@ describe("hedge triage", () => {
     const home = temp.make("home-");
     script(join(home, ".t3/bin/t3"), '[ "$1" = --version ] && echo "t3 0.0.43"');
     expect(await triageOnMac(home, temp.make("bin-"))).toContain("- T3 Code: t3 0.0.43");
+  });
+
+  test("names the version of the t3 on the PATH it is given, not of the t3 on its own PATH", async () => {
+    const home = temp.make("home-");
+    const own = temp.make("bin-");
+    const given = temp.make("bin-");
+    script(join(own, "t3"), '[ "$1" = --version ] && echo "t3 0.0.41"');
+    script(join(given, "t3"), '[ "$1" = --version ] && echo "t3 0.0.42"');
+    const shown = await triageOnMac(home, own, given);
+    expect(shown).toContain("- T3 Code: t3 0.0.42");
+    expect(shown).not.toContain("0.0.41");
+    expect(await triageOnMac(home, temp.make("bin-"), given)).toContain("- T3 Code: t3 0.0.42");
   });
 
   test("on a Mac whose t3 on PATH fails, names no version, even when the app's launcher runs", async () => {
