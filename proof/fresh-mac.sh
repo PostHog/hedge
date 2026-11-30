@@ -216,9 +216,13 @@ check_marker() {
     tries=$((tries + 1))
   done
   after=$(job_runs "$label")
-  exit_line=$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*last exit code = //p' | head -n 1)
-  running=no
-  ! launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running' || running=yes
+  running=unknown
+  exit_line=
+  if job_status=$(launchctl print "$domain/$label" 2>/dev/null); then
+    running=no
+    ! printf '%s\n' "$job_status" | grep -q 'state = running' || running=yes
+    exit_line=$(printf '%s\n' "$job_status" | sed -n 's/^[[:space:]]*last exit code = //p' | head -n 1)
+  fi
   if [ -e "$marker" ] && [ -n "$after" ] && [ "$after" != "$before" ] && [ "$running" = no ]; then
     pass "launchd job $when" "launchd ran $label (runs ${before:-0} to $after, last exit ${exit_line:-unknown}) and it wrote its marker ~/${marker#"$home"/}"
   else

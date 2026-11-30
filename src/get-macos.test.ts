@@ -71,21 +71,26 @@ case "$1" in
   print) grep -qx "$label" "${loaded}" || exit 113 ;;
   print-disabled) echo 'disabled services = {'; while read -r off; do printf '\\t"%s" => disabled\\n' "$off"; done < "${disabled}"; echo '}'; ${options.printDisabledFails ? "exit 1" : ":"} ;;
 esac`);
+    const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean).sort();
     const login = () => {
-      for (const plist of readdirSync(agents)) {
-        const label = plist.replace(/\.plist$/, "");
-        const on = readFileSync(loaded, "utf8").split("\n").filter(Boolean);
-        if (!readFileSync(disabled, "utf8").split("\n").includes(label) && !on.includes(label)) writeFileSync(loaded, [...on, label, ""].join("\n"));
-      }
-      return readFileSync(loaded, "utf8").split("\n").filter(Boolean).sort();
+      const off = lines(disabled);
+      const fresh = readdirSync(agents).map((plist) => plist.replace(/\.plist$/, "")).filter((label) => !off.includes(label)).sort();
+      writeFileSync(loaded, [...fresh, ""].join("\n"));
+      return fresh;
     };
-    return { loaded, agents, login };
+    const state = () => ({ loaded: lines(loaded), off: lines(disabled) });
+    return { loaded, agents, login, state };
+  }
+
+  function expectJobs(jobs: ReturnType<typeof launchd>, now: { loaded: string[]; off: string[] }, nextLogin: string[]) {
+    expect(jobs.state()).toEqual(now);
+    expect(jobs.login()).toEqual(nextLogin);
   }
 
   function earlierJobs(box: Sandbox, options: { failDisable?: string[]; keepRunning?: string[]; printDisabledFails?: boolean } = {}) {
     const jobs = launchd(box, options);
     mkdirSync(jobs.agents, { recursive: true });
-    for (const label of ["dev.fleet.nightly", "dev.hedge.update", "com.apple.other"]) writeFileSync(join(jobs.agents, `${label}.plist`), "<plist/>\n");
+    for (const label of ["dev.fleet.nightly", "dev.hedge.update", "com.apple.other", "com.fleet.mcphub"]) writeFileSync(join(jobs.agents, `${label}.plist`), "<plist/>\n");
     writeFileSync(jobs.loaded, "dev.fleet.nightly\ndev.hedge.update\ncom.fleet.mcphub\ncom.apple.other\n");
     return jobs;
   }
@@ -105,9 +110,9 @@ esac`);
       ].join("\n"),
     );
     expect(result.calls).not.toMatch(/^(curl|xcode-select|brew|open|bun|git) /m);
-    expect(readdirSync(jobs.agents).sort()).toEqual(["com.apple.other.plist", "dev.fleet.nightly.plist", "dev.hedge.update.plist"]);
+    expect(readdirSync(jobs.agents).sort()).toEqual(["com.apple.other.plist", "com.fleet.mcphub.plist", "dev.fleet.nightly.plist", "dev.hedge.update.plist"]);
     expect(existsSync(join(box.home, ".local/state"))).toBe(false);
-    expect(jobs.login()).toEqual(["com.apple.other", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] }, ["com.apple.other", "dev.hedge.update"]);
   });
 
   onLinuxHost("with --dry-run, names each launchd job of an earlier Fleet it would stop and turn off, and leaves every job as it was", () => {
@@ -122,7 +127,7 @@ esac`);
         "",
       ].join("\n"),
     );
-    expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
   });
 
   for (const [why, args, stub] of [
@@ -144,7 +149,7 @@ esac`);
       const result = getSh(box, [...args]);
       expect(result.code).toBe(1);
       expect(result.output).not.toContain("launchd job");
-      expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
+      expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
     });
   }
 
@@ -163,7 +168,7 @@ esac`);
         "",
       ].join("\n"),
     );
-    expect(jobs.login()).toEqual(["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
   });
 
   onLinuxHost("does not take a job as turned off when launchctl print-disabled lists it but fails", () => {
@@ -194,7 +199,7 @@ esac`);
     expect(result.code).toBe(1);
     expect(result.output).toBe(stop);
     expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
-    expect(jobs.login()).toEqual(["dev.hedge.update", "dev.hedge.worktree-prune"]);
+    expectJobs(jobs, { loaded: ["dev.hedge.update", "dev.hedge.worktree-prune"], off: [] }, ["dev.hedge.update", "dev.hedge.worktree-prune"]);
   });
 
   onLinuxHost("with the preview switch at 1, stops and turns off an earlier Fleet's jobs and leaves the current Hedge's jobs running", () => {
@@ -204,7 +209,7 @@ esac`);
     expect(result.code).toBe(0);
     expect(result.output).toContain("Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.");
     expect(result.output).not.toContain("dev.hedge.update");
-    expect(jobs.login()).toEqual(["com.apple.other", "dev.hedge.update"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] }, ["com.apple.other", "dev.hedge.update"]);
   });
 });
 
