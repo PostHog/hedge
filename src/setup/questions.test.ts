@@ -55,7 +55,7 @@ async function ask(timeZone: string | undefined, args: string[] = []) {
   const lines: string[] = [];
   const draft: Draft = {};
   const terminal = { print: (line: string) => void lines.push(line), ask: async () => "" };
-  const context = { terminal, flags: parseSetupFlags(args), catalog: {} as Catalog, draft, timeZone, home: temp.make("home-"), answer: async (fields: Draft) => void Object.assign(draft, fields) };
+  const context = { terminal, flags: parseSetupFlags(args), catalog: {} as Catalog, draft, timeZone, answer: async (fields: Draft) => void Object.assign(draft, fields) };
   await settingSteps(context, [region])[0]!.run();
   return { settings: draft.settings, output: lines.join("\n") };
 }
@@ -165,64 +165,5 @@ describe("a pack's name in setup", () => {
   test("is its title, or its capitalised name without one", () => {
     const packs = [{ dir: "/team/packs/posthog", manifest: { schema: 1 as const, name: "posthog", title: "PostHog", summary: "Team rules." } }, { dir: "/packs/memory", manifest: { schema: 1 as const, name: "memory", summary: "Memory." } }];
     expect(packList(["posthog", "memory", "later"], { packs } as Catalog)).toBe("PostHog, Memory, later");
-  });
-});
-
-describe("the hub's Coder address", () => {
-  const coderUrl = async () => (await loadPacks(engineRoot)).flatMap((pack) => pack.manifest.settings ?? []).find((setting) => setting.key === "hub.coderUrl")!;
-
-  async function askCoderUrl(home: string, args: string[] = [], draft: Draft = {}) {
-    const lines: string[] = [];
-    const asked: string[] = [];
-    const terminal = { print: (line: string) => void lines.push(line), ask: async (prompt: string) => (asked.push(prompt), "https://typed.example.com") };
-    const context = { terminal, flags: parseSetupFlags(args), catalog: {} as Catalog, draft, timeZone: "UTC", home, answer: async (fields: Draft) => void Object.assign(draft, fields) };
-    const outcome = await settingSteps(context, [await coderUrl()])[0]!.run();
-    return { outcome, asked, draft, output: lines.join("\n") };
-  }
-
-  const signedIn = (url: string) => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".config/coderv2"), { recursive: true });
-    writeFileSync(join(home, ".config/coderv2/url"), url);
-    return home;
-  };
-
-  test("is not asked when the Coder CLI is signed in, and comes from its url file", async () => {
-    const result = await askCoderUrl(signedIn("https://coder.example.com\n"));
-    expect(result.asked).toEqual([]);
-    expect(result.draft).toEqual({ settings: { "hub.coderUrl": "https://coder.example.com" }, inferred: ["hub.coderUrl"] });
-    expect(result.output).toContain("✓ https://coder.example.com (from ~/.config/coderv2/url)");
-  });
-
-  test("takes a bare address, with a port and without a trailing slash", async () => {
-    expect((await askCoderUrl(signedIn("http://coder.internal/\n"))).draft.settings).toEqual({ "hub.coderUrl": "http://coder.internal" });
-    expect((await askCoderUrl(signedIn("https://coder.example.com:8443\n"))).draft.settings).toEqual({ "hub.coderUrl": "https://coder.example.com:8443" });
-    for (const line of ["http://0xabc", "https://1234", "https://Coder.Example.com:443"]) expect((await askCoderUrl(signedIn(`${line}\n`))).draft.settings).toEqual({ "hub.coderUrl": line });
-  });
-
-  test("is not asked in an unattended setup either", async () => {
-    const result = await askCoderUrl(signedIn("https://coder.example.com\n"), ["--non-interactive"]);
-    expect(result.outcome).toBeUndefined();
-    expect(result.draft.settings).toEqual({ "hub.coderUrl": "https://coder.example.com" });
-  });
-
-  test("keeps a saved answer in an unattended setup without reading the url file", async () => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".config/coderv2/url"), { recursive: true });
-    const result = await askCoderUrl(home, ["--non-interactive"], { settings: { "hub.coderUrl": "https://saved.example.com" } });
-    expect(result.outcome).toBeUndefined();
-    expect(result.output).toContain("✓ https://saved.example.com");
-  });
-
-  test("is still asked without a url file that holds a bare web address, and prints nothing of the file", async () => {
-    const unreadable = temp.make("home-");
-    mkdirSync(join(unreadable, ".config/coderv2/url"), { recursive: true });
-    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), unreadable, ...["https://coder.example.com//", "https://coder.example.com/cli-auth", "https://coder.example.com/?source=cli", "https://coder.example.com#", "https://me:pretend@coder.example.com", "https://co\tder.example.com", "https:coder.example.com", "https://coder.example.com:65536"].map((line) => signedIn(`${line}\n`))]) {
-      const result = await askCoderUrl(home);
-      expect(result.asked).toEqual(["Type a value: "]);
-      expect(result.output).not.toContain("pretend");
-      expect(result.draft.settings).toEqual({ "hub.coderUrl": "https://typed.example.com" });
-      expect((await askCoderUrl(home, ["--non-interactive"])).outcome).toBe("unanswered");
-    }
   });
 });
