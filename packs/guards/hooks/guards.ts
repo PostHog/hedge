@@ -52,7 +52,7 @@ function check(call: ToolCall, { person, owners, mainPushRepos, allowRules, unre
   if (unreadable) return unreadableReason(unreadable, person);
   const command = shellCommand(call.tool_input);
   const cwd = call.cwd ?? "/";
-  return downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, cwd, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
+  return downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
     ?? gitRisk(command, cwd, person, mainPushRepos);
 }
 
