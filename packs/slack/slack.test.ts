@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AvailableSource } from "../../src/pack/types.ts";
 import { gitEnv, spawnGit, tempDirs } from "../../src/testing/git.ts";
@@ -1002,14 +1002,14 @@ describe("where the trigger runs", () => {
   });
 
   test("runs on the hub when the Hub pack is on, and not on the Mac or a devbox", () => {
-    expect(runsHere(resolve({ packs: ["slack", "hub"] }, { schema: 1, role: "hub" }))).toBe(true);
+    expect(runsHere(resolve({ packs: ["slack", "hub"] }, { schema: 1, role: "hub", os: "linux" }))).toBe(true);
     expect(runsHere(resolve({ packs: ["slack", "hub"] }, mac))).toBe(false);
     expect(runsHere(resolve({ packs: ["slack", "hub"] }, devbox))).toBe(false);
   });
 
   test("never runs on a devbox without a hub, even when the devbox lists no devboxes of its own", () => {
     expect(runsHere(resolve({ packs: ["slack"] }, devbox))).toBe(false);
-    expect(runsHere(resolve({ packs: ["slack"] }, { schema: 1, role: "linux" }))).toBe(true);
+    expect(runsHere(resolve({ packs: ["slack"] }, { schema: 1, role: "linux", os: "linux" }))).toBe(true);
   });
 
   test("runs nowhere without a hub when the profile has devboxes", () => {
@@ -1024,8 +1024,65 @@ describe("where the trigger runs", () => {
     expect(unset.unanswered).toEqual([]);
   });
 
+  test("keeps the mention pager off, and the trigger running, until its time zone is set", () => {
+    const pagerOn = (settings: Record<string, string>) => resolve({ packs: ["slack", "incident-io"], workflows: { "slack-thread": true, "page-owner": true, "mention-pager": true }, settings: { "slack.userId": ownerId, ...settings } });
+    const unset = pagerOn({});
+    expect([unset.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(unset), unset.settings["slack.pagerFrom"]]).toEqual([false, true, undefined]);
+    const set = pagerOn({ "slack.pagerTimeZone": "Europe/Berlin" });
+    expect([set.workflows.find((flow) => flow.id === "mention-pager")?.active, runsHere(set), set.settings["slack.pagerFrom"]]).toEqual([true, true, 5]);
+  });
+
   test("is on with the pack, and off once turned off", () => {
     expect(runsHere(resolve({ packs: ["slack"], workflows: {} }))).toBe(true);
     expect(runsHere(resolve({ packs: ["slack"], workflows: { "slack-thread": false } }))).toBe(false);
+  });
+});
+
+describe("the mention pager in the Slack trigger", () => {
+  const pager = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [], ignoredChannels: ["github"], githubLogin: "", githubRepo: "" };
+  const pagerLog = (home: string) => join(home, ".local/state/hedge/slack/mention-pager.jsonl");
+
+  async function mentionOverSocket(extra: Partial<SlackCommandDeps>) {
+    const slack = slackStub([{ user: "U0OTHER", ts: "400.1", text: `<@${ownerId}> checkout is down` }]);
+    const home = await homeWithTokens();
+    const stop = new AbortController();
+    const deps = commandDeps(home, { slackBase: slack.base, stop: stop.signal, run: processes().run, ...extra });
+    const running = listen(deps);
+    await slack.connected();
+    slack.send({ type: "message", user: "U0OTHER", channel: "C1", channel_type: "channel", ts: "400.1", text: `<@${ownerId}> checkout is down` });
+    await slack.until(() => slack.acked.length === 1);
+    stop.abort();
+    await running;
+    return { home, printed: deps.printed };
+  }
+
+  test("while its workflow is on, a person's mention reaches the pager's log", async () => {
+    const { home, printed } = await mentionOverSocket({ pager });
+    expect(readFileSync(pagerLog(home), "utf8").trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([{ kind: "mention", channel: "C1", ts: "400.1", author: "Sam" }]);
+    expect(printed.some((line) => line.endsWith("mention pager on"))).toBe(true);
+  });
+
+  test("while its workflow is off, or its settings are wrong, the trigger runs without it", async () => {
+    const off = await mentionOverSocket({});
+    const wrong = await mentionOverSocket({ pager: { ...pager, timeZone: "Mars/Olympus" } });
+    expect([existsSync(pagerLog(off.home)), existsSync(pagerLog(wrong.home)), off.printed.some((line) => line.includes("mention pager"))]).toEqual([false, false, false]);
+    expect(wrong.printed.some((line) => line.endsWith("mention pager off: slack.pagerTimeZone is not a time zone such as Europe/Berlin. Set it with hedge set slack.pagerTimeZone=<zone>.") && !line.includes("Mars"))).toBe(true);
+  });
+
+  test.each([
+    ["slack.pagerFrom and slack.pagerUntil", { from: 22, until: 6 }],
+    ["slack.pagerFrom and slack.pagerUntil", { from: 5, until: 25 }],
+    ["slack.pagerFrom and slack.pagerUntil", { from: 5.5, until: 21 }],
+    ["slack.pagerIgnoredUsers", { ignoredUsers: ["U0SAM", "sam"] }],
+    ["slack.pagerGithubLogin", { githubLogin: "nora example" }],
+    ["slack.pagerGithubRepo", { githubRepo: "octo-repo" }],
+  ])("runs the trigger without the pager and names %s when it is wrong", async (named, wrong) => {
+    const { home, printed } = await mentionOverSocket({ pager: { ...pager, ...wrong } });
+    expect([existsSync(pagerLog(home)), printed.filter((line) => line.includes("mention pager")).map((line) => line.slice(line.indexOf("mention pager")).startsWith(`mention pager off: ${named} `))]).toEqual([false, [true]]);
+  });
+
+  test("keeps the pager on with paging hours from 0 to 24 and GitHub facts set", async () => {
+    const { home } = await mentionOverSocket({ pager: { ...pager, from: 0, until: 24, ignoredUsers: ["U0SAM", "W0BOT"], githubLogin: "nora-example", githubRepo: "octo-org/octo.repo" } });
+    expect(existsSync(pagerLog(home))).toBe(true);
   });
 });

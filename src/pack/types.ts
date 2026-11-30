@@ -187,6 +187,7 @@ export type SourceRef = { name: string; repo: string; ref: string };
 export type PackCode = {
   settingKey(handle: unknown): string;
   serviceId(handle: unknown): string;
+  workflowId(handle: unknown): string;
   repairs: Record<string, (ctx: Context) => Promise<void>>;
   commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
   services: Record<string, (ctx: Context) => Promise<void>>;
@@ -220,7 +221,9 @@ export type Profile = ProfileFile & { dir: string; aboutMe?: string };
 export type SetupProgress = { done: string[]; draft?: Partial<ProfileFile>; inferred?: Record<string, SettingValue> };
 
 /** coder: this machine is a Coder workspace. Saved once seen, because cron and services lack the Coder variables. name: this machine's SSH name, which the profile's hub names. */
-export type MachineFile = { schema: 1; role: MachineRole; name?: string; coder?: true; profileDir?: string; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
+export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
+
+export type KnownMachine = MachineFile & { os: Os };
 
 import type { Action, DesiredFile } from "../files/install.ts";
 import type { Context } from "../sdk/index.ts";
@@ -232,7 +235,7 @@ export type Owned<T> = T & { pack: string };
 export type ResolvedPack = { name: string; source: string; ref: string; available: boolean; reason?: string };
 
 export type Plan = {
-  machine: MachineFile;
+  machine: KnownMachine;
   /** The profile's hub, when it names one. */
   hub?: string;
   /** This machine runs the hub's items: it is the hub, or the only machine. */

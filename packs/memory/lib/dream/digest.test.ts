@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { analyze, render } from "./analyze.ts";
-import { budget } from "./budget.ts";
+import { dreamCommand } from "./command.ts";
+import { quietIo } from "./testing.ts";
 import { collect } from "./collect.ts";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
@@ -340,7 +341,9 @@ test("final finding 3: with HEDGE_MEMORY_DIR set, both parsers record reads and 
   const env = { HEDGE_MEMORY_DIR: memory };
   const cwd = join(home, "dev/app");
   writeHome(home, {
-    "notes/memory/MEMORY.md": "# Memory\n- [Rule](tech/rule.md)\n- [Tip](tech/tip.md)\n",
+    "notes/memory/MEMORY.md": "# Memory\n- [Rule](tech/rule.md)\n- [Tip](tech/tip.md)\n- [New](tech/new.md)\n- [Old](tech/old.md)\n",
+    "notes/memory/tech/new.md": "---\nname: new\ndescription: A new note\nmetadata:\n  type: reference\nmodified: 2026-01-01\n---\nNew.\n",
+    "notes/memory/tech/old.md": "---\nname: old\ndescription: An unread note\nmetadata:\n  type: reference\nmodified: 2026-01-01\n---\nOld.\n",
     "notes/memory/tech/rule.md": "---\nname: rule\ndescription: A rule\nmetadata:\n  type: reference\nmodified: 2026-01-01\n---\nA rule.\n",
     "notes/memory/tech/tip.md": "---\nname: tip\ndescription: A tip\nmetadata:\n  type: reference\nmodified: 2026-01-01\n---\nA tip.\n",
   });
@@ -363,10 +366,14 @@ test("final finding 3: with HEDGE_MEMORY_DIR set, both parsers record reads and 
   expect([claude.memoryReads, claude.memoryWrites]).toEqual([["tech/rule.md"], ["tech/new.md"]]);
   expect([codex.memoryReads, codex.memoryWrites]).toEqual([["tech/tip.md"], ["tech/rule.md"]]);
   const git = async () => ({ code: 0, stdout: "", stderr: "" });
-  await collect("1d", { home, env, self: "devbox-1", now: () => now, peers: [], onPeer: git, boxes: () => undefined, git, say: () => {} });
+  const legacy = { ...claude, machine: "devbox-old", session: "s-legacy", memoryReads: [], memoryWrites: [], memoryShown: ["tech/shown.md"] };
+  const onPeer = async () => ({ code: 0, stdout: `${JSON.stringify(legacy)}\n`, stderr: "" });
+  await collect("1d", { home, env, self: "devbox-1", now: () => now, peers: ["devbox-old"], onPeer, boxes: () => undefined, git, say: () => {} });
   const usage = JSON.parse(readFileSync(join(home, ".local/state/hedge/dream/usage.json"), "utf8"));
   expect(Object.keys(usage).sort()).toEqual(["tech/new.md", "tech/rule.md", "tech/tip.md"]);
-  expect(budget(memory, usage, now).filter((problem) => problem.problem.startsWith("stale"))).toEqual([]);
+  const { io, printed } = quietIo(home, { env: { ...env, HEDGE_SETTINGS: JSON.stringify({ "memory.repo": "me/notes" }) } });
+  expect(await dreamCommand(["budget", memory], io)).toBe(1);
+  expect(printed).toEqual(["tech/old.md: stale: not written, verified, or read since 2026-01-01; delete it or set verified after checking it"]);
 });
 
 const filesUnder = (root: string): string[] => readdirSync(root).flatMap((name) => statSync(join(root, name)).isDirectory() ? filesUnder(join(root, name)) : [join(root, name)]);

@@ -181,7 +181,7 @@ describe("account home lookup", () => {
 
 function plan(): Plan {
   return {
-    machine: { schema: 1, role: "devbox" },
+    machine: { schema: 1, role: "devbox", os: "linux" },
     os: "linux",
     ai: "both",
     packs: [{ name: "base", source: "engine", ref: "main", available: true }],
