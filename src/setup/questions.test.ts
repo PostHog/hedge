@@ -194,13 +194,9 @@ describe("the hub's Coder address", () => {
     expect(result.output).toContain("✓ https://coder.example.com (from ~/.config/coderv2/url)");
   });
 
-  test("takes only the origin of the address, so no path, query, user, or password is printed or saved", async () => {
+  test("takes a bare address, with a port and without a trailing slash", async () => {
     expect((await askCoderUrl(signedIn("http://coder.internal/\n"))).draft.settings).toEqual({ "hub.coderUrl": "http://coder.internal" });
-    for (const line of ["https://coder.example.com:443", "https://coder.example.com//", "https://coder.example.com/cli-auth", "https://coder.example.com/?source=cli", "https://coder.example.com#", "https://me:pretend@coder.example.com"]) {
-      const result = await askCoderUrl(signedIn(`${line}\n`));
-      expect([line, result.asked, result.draft.settings]).toEqual([line, [], { "hub.coderUrl": "https://coder.example.com" }]);
-      expect(result.output).not.toContain("pretend");
-    }
+    expect((await askCoderUrl(signedIn("https://coder.example.com:8443\n"))).draft.settings).toEqual({ "hub.coderUrl": "https://coder.example.com:8443" });
   });
 
   test("is not asked in an unattended setup either", async () => {
@@ -217,12 +213,13 @@ describe("the hub's Coder address", () => {
     expect(result.output).toContain("✓ https://saved.example.com");
   });
 
-  test("is still asked without a url file that holds a web address", async () => {
+  test("is still asked without a url file that holds a bare web address, and prints nothing of the file", async () => {
     const unreadable = temp.make("home-");
     mkdirSync(join(unreadable, ".config/coderv2/url"), { recursive: true });
-    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), unreadable]) {
+    for (const home of [temp.make("home-"), signedIn("\n"), signedIn("not an address\n"), signedIn("ftp://coder.example.com\n"), unreadable, ...["https://coder.example.com//", "https://coder.example.com/cli-auth", "https://coder.example.com/?source=cli", "https://coder.example.com#", "https://me:pretend@coder.example.com", "https://co\tder.example.com", "https:coder.example.com"].map((line) => signedIn(`${line}\n`))]) {
       const result = await askCoderUrl(home);
       expect(result.asked).toEqual(["Type a value: "]);
+      expect(result.output).not.toContain("pretend");
       expect(result.draft.settings).toEqual({ "hub.coderUrl": "https://typed.example.com" });
       expect((await askCoderUrl(home, ["--non-interactive"])).outcome).toBe("unanswered");
     }

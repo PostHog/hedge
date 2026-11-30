@@ -475,6 +475,7 @@ test("a live run that pauses the last enabled subscription says the pool holds n
   const lines: string[] = [];
   await balance({ fetch: live.fetch, managementKey, now, dryRun: false, pausedPath, log: (line) => lines.push(line) });
   expect(lines).toContain("The proxy holds no enabled Claude or Codex subscription.");
+  expect(lines).toContain("Claude subscription 1: priority 1 -> paused, 7d 100% resets in 1d 0h, 5h unknown");
   const read: string[] = [];
   await balance({ fetch: live.fetch, managementKey, now, dryRun: true, pausedPath, log: (line) => read.push(line) });
   expect(read).toContain("Claude subscription 1: priority 1, paused, 7d 100% resets in 1d 0h, 5h unknown");
@@ -483,12 +484,12 @@ test("a live run that pauses the last enabled subscription says the pool holds n
 test("a dry run marks a paused subscription that the next run resumes with an arrow", async () => {
   const pausedPath = join(temp.make(), "paused.json");
   writeFileSync(pausedPath, JSON.stringify(["back.json"]));
-  const files = [{ name: "back.json", provider: "claude", auth_index: "1", priority: 1, disabled: true }];
+  const files = [{ name: "back.json", provider: "claude", auth_index: "1", priority: 7, disabled: true }];
   const usage = { "1": { seven_day: { utilization: 20, resets_at: new Date(now + day).toISOString() }, extra_usage: { is_enabled: true } } };
   const { fetch } = managementApi({ strategy: "fill-first", files, usage });
   const lines: string[] = [];
   await balance({ fetch, managementKey, now, dryRun: true, pausedPath, log: (line) => lines.push(line) });
-  expect(lines).toContain("Claude subscription 1: paused -> priority 1, 7d 20% resets in 1d 0h, 5h unknown");
+  expect(lines).toContain("Claude subscription 1: priority 7, paused -> priority 1, 7d 20% resets in 1d 0h, 5h unknown");
 });
 
 test("hedge cli-proxy usage runs only on the hub", async () => {

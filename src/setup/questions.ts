@@ -72,8 +72,8 @@ function fileAnswer(key: string, home: string) {
   const file = answerFiles[key];
   if (!file) return undefined;
   try {
-    const url = URL.parse(readFileSync(join(home, file), "utf8").split("\n")[0]!.trim());
-    return url && ["http:", "https:"].includes(url.protocol) ? { answer: url.origin, file } : undefined;
+    const line = readFileSync(join(home, file), "utf8").split("\n")[0]!.trim();
+    return /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\/?$/.test(line) ? { answer: line.replace(/\/$/, ""), file } : undefined;
   } catch {
     return undefined;
   }
