@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { providerConfigAdapter } from "../adapters/provider-config/adapter.ts";
 import { main, type CliOptions } from "../cli.ts";
 import { loadPacks } from "../pack/manifest.ts";
-import type { AiPlan, MachineFile, Plan, Profile } from "../pack/types.ts";
+import type { AiPlan, KnownMachine, Plan, Profile } from "../pack/types.ts";
 import { tempDirs } from "../testing/git.ts";
 import { engineSteps } from "../testing/packs.ts";
 import { filesAdapter } from "./apply.ts";
@@ -26,11 +26,11 @@ function engine(extra: Record<string, string> = {}) {
   return dir;
 }
 
-const hub: MachineFile = { schema: 1, role: "linux", name: "hub-1" };
-const node: MachineFile = { schema: 1, role: "devbox", coder: true, name: "node-2" };
-const mac: MachineFile = { schema: 1, role: "mac", name: "laptop" };
+const hub: KnownMachine = { schema: 1, role: "linux", os: "linux", name: "hub-1" };
+const node: KnownMachine = { schema: 1, role: "devbox", os: "linux", coder: true, name: "node-2" };
+const mac: KnownMachine = { schema: 1, role: "mac", os: "darwin", name: "laptop" };
 
-async function plan(dir: string, machine: MachineFile, fields: { plan?: AiPlan; workflows?: Record<string, boolean>; packs?: string[]; devboxes?: string[]; settings?: Profile["settings"] } = {}): Promise<Plan> {
+async function plan(dir: string, machine: KnownMachine, fields: { plan?: AiPlan; workflows?: Record<string, boolean>; packs?: string[]; devboxes?: string[]; settings?: Profile["settings"] } = {}): Promise<Plan> {
   const profile: Profile = { schema: 1, dir: "/profile", engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: fields.packs ?? ["served"], plan: fields.plan ?? "claude", settings: fields.settings ?? {}, workflows: fields.workflows ?? {}, hub: "hub-1", devboxes: fields.devboxes ?? ["node-2"] };
   return resolve(profile, machine, [{ ref: { name: "engine", repo: "example/engine", ref: "main" }, dir, packs: await loadPacks(dir) }]);
 }
@@ -60,7 +60,7 @@ describe("the service catalog", () => {
 
   test("a workflow that needs a devbox counts as the hub sees it, so a node that is no devbox lists the same catalog", async () => {
     const dir = engine({ boxed: packSource("boxed", `const boxes = hedge.workflow({ id: "boxed", name: "Boxed", sentence: "The hub serves boxes.", default: true, needs: ["devbox"] }); hedge.service({ on: "hub", id: "boxed-api", when: boxes, serve: { port: 4600, health: "/health", credential: async () => "x" } });`) });
-    const plainNode: MachineFile = { schema: 1, role: "linux", name: "build-3" };
+    const plainNode: KnownMachine = { schema: 1, role: "linux", os: "linux", name: "build-3" };
     const choices = { packs: ["boxed"], devboxes: [] };
     expect(catalog(await plan(dir, hub, choices))).toEqual(["boxed/boxed-api 4600 /health"]);
     expect(catalog(await plan(dir, plainNode, choices))).toEqual(["boxed/boxed-api 4600 /health"]);
@@ -95,7 +95,7 @@ describe("register refuses a service it cannot place", () => {
 });
 
 describe("hedge.config", () => {
-  function machine(saved: MachineFile) {
+  function machine(saved: KnownMachine) {
     const dir = engine();
     const home = temp.make("home-");
     const profile = temp.make("profile-");

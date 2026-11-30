@@ -30,7 +30,7 @@ test("an analyst that outlives its limit is stopped with its whole process group
   readers.push(Number(await ready()));
   expect(readers[0]).toBeGreaterThan(0);
   fire();
-  expect(await answer).toEqual({ code: 137, stdout: "", timedOut: true });
+  expect(await answer).toEqual({ code: 137, stdout: "", stderr: "", timedOut: true });
   expect(limits).toEqual([600_000]);
 }, 2000);
 
@@ -38,6 +38,20 @@ test("an analyst that finishes in time returns its exit code and output, and cle
   const dir = temp.make("hedge-dream-spawn-");
   let cleared = 0;
   const spawn = boundedSpawn(() => () => void cleared++);
-  expect(await spawn(["/bin/cat"], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, stdin: "hello", timeoutMs: 1000 })).toEqual({ code: 0, stdout: "hello", timedOut: false });
+  expect(await spawn(["/bin/cat"], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, stdin: "hello", timeoutMs: 1000 })).toEqual({ code: 0, stdout: "hello", stderr: "", timedOut: false });
   expect(cleared).toBe(1);
+});
+
+test("an analyst that fails returns what it wrote to its error output", async () => {
+  const dir = temp.make("hedge-dream-spawn-");
+  const spawn = boundedSpawn(() => () => {});
+  expect(await spawn(["/bin/sh", "-c", "echo overloaded >&2; exit 3"], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, stdin: "", timeoutMs: 1000 })).toEqual({ code: 3, stdout: "", stderr: "overloaded\n", timedOut: false });
+});
+
+test("an analyst that floods its error output keeps only the end of it", async () => {
+  const dir = temp.make("hedge-dream-spawn-");
+  const spawn = boundedSpawn(() => () => {});
+  const { stderr = "" } = await spawn(["/bin/sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x >&2; echo last words >&2; exit 1"], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, stdin: "", timeoutMs: 1000 });
+  expect(stderr).toEndWith("xlast words\n");
+  expect(stderr.length).toBeLessThanOrEqual(65_536);
 });

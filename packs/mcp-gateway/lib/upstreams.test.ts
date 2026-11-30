@@ -243,7 +243,7 @@ test("two Google sign-ins that overlap each finish, and the one that finishes la
   const [started, release] = [join(home, "started"), join(home, "release")];
   expect(await Bun.spawn(["mkfifo", started, release]).exited).toBe(0);
   const codex = join(home, ".local/share/hedge/codex/current/bin/codex");
-  writeFileSync(codex, `#!/bin/sh\nif mkdir "${home}/first" 2>/dev/null; then\n  echo first > "$CODEX_HOME/auth.json"\n  echo > "${started}"\n  read go < "${release}"\nelse\n  echo second > "$CODEX_HOME/auth.json"\nfi\n`);
+  writeFileSync(codex, `#!/bin/sh\nif (set -C; : > "${home}/first") 2>/dev/null; then\n  echo first > "$CODEX_HOME/auth.json"\n  echo > "${started}"\n  read go < "${release}"\nelse\n  echo second > "$CODEX_HOME/auth.json"\nfi\n`);
   chmodSync(codex, 0o755);
   const first = signInApp(hub, gmail);
   await readFile(started);

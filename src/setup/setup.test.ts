@@ -24,6 +24,7 @@ describe("hedge setup questions", () => {
     expect(machine(home)).toEqual({
       schema: 1,
       role: "linux",
+      os: "linux",
       name: hostname(),
       profileDir: profilePath(home),
       devboxes: [],

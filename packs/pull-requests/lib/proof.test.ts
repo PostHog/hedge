@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
 
-import { cleanFixtures, fixture, settings, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, ledgerDecisions } from "./proof-testing.ts";
+import { cleanFixtures, fixture, settings, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, inMode, ledgerDecisions } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -69,6 +69,7 @@ test("a clean merge of the base carries the review of the PR forward and records
 
 test("commits that change only test files carry the final read, and a final read of them needs a decision", async () => {
   const pr = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
   await pr.commit("README.md", "Run `bun test feature.test.ts` before a release.\n");
@@ -366,7 +367,7 @@ test("at the review budget a supervised thread asks the user for a fixes round, 
 
   const refusal = pr.hedge(...fourth);
   await expect(refusal).rejects.toThrow("The review budget of 3 reviews is spent. Ask the user with your question tool. Question: \"Run one more review round? example/product#42: The review budget of 3 reviews is spent.\" Options: \"Run one more round\", \"Stop here\". When they choose \"Run one more round\", run this command again with --override '<date> \"Run one more round\"'. When they choose \"Stop here\": For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body");
-  await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 3 reviews is spent");
+  await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
   expect(ledgerDecisions(pr)).toEqual([]);
   pr.choose("Run one more round");
   expect((await pr.hedge(...fourth, "--override", `2026-11-14 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);

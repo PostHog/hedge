@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, graded, hubAt, type Checkout } from "./proof-testing.ts";
+import { checkout as anyCheckout, cleanFixtures, graded, hubAt, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
+const checkout = async () => { const pr = await anyCheckout(); inMode(pr, "auto"); return pr; };
 const idIn = (output: string) => /\[(d-[0-9a-f]+)\]/.exec(output)![1]!;
 const ledgerFile = (pr: Checkout) => join(pr.home, ".local/state/hedge/decisions.jsonl");
 const on = (pr: Checkout, day: string, time = "10:00") => { pr.clock.now = new Date(`${day}T${time}:00Z`); };

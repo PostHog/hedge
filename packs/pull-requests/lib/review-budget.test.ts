@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { answeredFindings, reviewedFindings, startReview } from "./proof.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -1007,7 +1007,7 @@ test("at the ceiling a final read of a production fix after the last read asks t
   const stopped = await refusal(pr.hedge("review-start", "--scope", "final", "--base", fix));
   const lead = `The review budget of 2 reviews is spent, and no read checks the production changes since ${fix.slice(0, 7)}.`;
   expect(stopped).toStartWith(`${lead} Ask the user with your question tool. Question: "Run one more review round? example/product#42: ${lead}" Options: "Run one more round", "Stop here". When they choose "Run one more round", run this command again with --override '<date> "Run one more round"'. When they choose "Stop here": Revert each commit of the PR since ${fix.slice(0, 7)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit. When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them.`);
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix.")).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
 
   await pr.git("revert", "--no-edit", after);
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${fix.slice(0, 7)}: revert of a PR commit`);
@@ -1048,12 +1048,13 @@ test("a test-only commit after a clean final read at the ceiling needs no final 
 
   await pr.commit("feature.test.ts", "test(\"greets every member\", () => {});\n");
   expect((await pr.hedge("gate")).output).toContain("test-only delta");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "One more read checks the test.")).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "One more read checks the test.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
 });
 
 test("a HEAD that the gate carries across a revert of the latest reviewed fix has nothing to read, with or without --agent, and offers no retry, while a --base that is not the latest reviewed commit is refused first", async () => {
   const pr = await checkout();
   const { panel, fix } = await atCeiling(pr);
+  inMode(pr, "auto");
   await pr.git("revert", "--no-edit", fix);
 
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${panel.slice(0, 7)}: revert of a PR commit`);
