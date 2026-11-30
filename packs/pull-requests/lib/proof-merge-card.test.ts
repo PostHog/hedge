@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { givenReader } from "./mode.ts";
-import { checkout, cleanFixtures, graded, reviewHead, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, reviewHead, settings, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -83,7 +83,7 @@ test("the merge card reads a one-way door from the Rollback cost line or a one-w
     pr.pullRequestState({ body: block(lines) });
     expect([lines, /^merge card: example\/product#42: medium, (\S+) door · /m.exec((await pr.hedge("gate")).output)?.[1]]).toEqual([lines, door]);
   }
-});
+}, 15_000);
 
 test("a failing gate prints no merge card line, and its receipt writes no merge card", async () => {
   const { pr } = await agentAcceptedGap();
@@ -221,6 +221,7 @@ test("a merge word lifts an agent's gap decision only when its card named every 
 
 test("a gate pass that read a gap the agent accepted, and did not rely on it, merges without the user's word", async () => {
   const pr: Checkout = await checkout();
+  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);

@@ -63,12 +63,11 @@ here". Only their choice of "Run one more round" there counts, quoted with the d
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
 answer lands in the decision ledger as a 👤 review decision; one answer records one decision and starts one round.
---agent takes your own reason for a round that the arbiter escalates, or, in mode auto or full, for a read past the review
+--agent takes your own reason, in mode auto or full only, for a round that the arbiter escalates or for a read past the review
 budget: 3 run on your reason alone, and each one after them runs only when the arbiter answers CONTINUE. In mode full,
 when the arbiter escalates such a read, ask the council skill instead of the user, and pass its scores and answer with
---council beside --agent; mode full refuses --override, since it asks the user nothing. It lands in the ledger as a 🤖 review decision, refused on a PR whose merge-risk callout has no Tier line at HEAD.
-In mode auto or full, an escalation tells you to decide the round with --agent, one-way doors and
-critical PRs included, unless the PR is ungraded. --standing is its old name. The round keeps the decision and the arbiter's verdict. List decisions with hedge decision list.
+--council beside --agent; mode full refuses --override, since it asks the user nothing. It lands in the ledger as a 🤖 review decision, refused in mode supervised and on a PR whose merge-risk callout has no Tier line at HEAD.
+In mode auto or full, an escalation tells you to decide the round with --agent, unless the PR is ungraded. --standing is its old name. The round keeps the decision and the arbiter's verdict. List decisions with hedge decision list.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
 ledger is dropped when the next round starts: its decision never counted. It stays reserved while the hub is down or
@@ -406,14 +405,14 @@ list the standing rules.`,
 options "Accept the gap" and "Keep the gap open". Ask it with your question tool. When the user chooses "Accept the
 gap", record their answer with hedge decision record --mark 👤 --class proof-gap --kind <kind> --pr <owner/repo#n>:
 it lands in the decision ledger and the gate counts it. A gap recorded again, such as with another reason, keeps
-its acceptance. An agent's own 🤖 decision covers a gap when the PR's tier lets it, never a panel gap in mode supervised. In
-mode auto or full, it covers every kind on a graded PR. A standing
+its acceptance. An agent's own 🤖 decision covers every kind on a graded PR in mode auto or
+full, and none in mode supervised. A standing
 rule (hedge proof standing) covers the kinds it still takes. The user's acceptance settles the kind: the gate then
 ignores that kind's evidence, and the judge does not see it. Kind ci records that CI cannot run on HEAD, such as on
 a fork PR. Kind panel records that the PR runs no qa-swarm panel under an exception in the user's rules; once
 accepted, any finished review at HEAD covers it. A judge gap counts only decisions made after it was recorded on
 HEAD. In mode auto or full, it prints the hedge decision record --mark 🤖
-command instead for every kind, panel and critical PRs included, unless the PR is ungraded or the user keeps the gap owed.`,
+command instead, unless the PR is ungraded or the user keeps the gap owed.`,
     examples: ["hedge proof gap --kind prod-shape --reason 'No production read access'"],
     options: ["--kind", "--reason", "--accept", "--thread"],
     run: async ({ options }, identity, context) => {
@@ -422,7 +421,7 @@ command instead for every kind, panel and critical PRs included, unless the PR i
       const reason = required(options, "--reason", "gap");
       const gap = await recordGap(context.home, identity(), kind, reason, context.now?.());
       context.print(JSON.stringify(gap));
-      const autonomy = autonomyOf(context.env, () => gradeAt(identity(), context), "proof-gap", [kind], identity().repository);
+      const autonomy = autonomyOf(context.env, () => gradeAt(identity(), context), identity().repository);
       const decisions = autonomy === "end" ? await readDecisions(ledgerOf(context)) : [];
       const afterGap = Array.isArray(decisions) ? decisions.filter((decision) => kind !== "judge" || decision.at >= gap.recordedAt) : undefined;
       const owed = afterGap && keptOwed(afterGap, identity(), kind) && !usersAcceptance(afterGap, identity(), kind);
@@ -464,7 +463,7 @@ and in the ledger, and the merge-gate hook then holds that head until the user c
 names the PR, its full head sha, and each held decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, recorded with
 hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full head sha>: merge card'. The answer lifts the hold only in
 the T3 thread that asked it, so that thread merges or enqueues the PR. A live standing order of the user's, their card answer recorded with
---kind standing-order, lifts that hold for every PR merged from the T3 thread they answered in. Own tooling
+--kind standing-order, lifts that hold for every PR merged from the T3 thread they answered in, outside mode supervised. Own tooling
 and repositories that skip the gate are held too. --wait
 <minutes>, at most 120, waits up to that long for running CI to finish, reading CI every 30 seconds, and stops early
 when a read of GitHub fails, with a "ci: --wait stopped early" line that names the error. Then it runs the gate
@@ -524,7 +523,7 @@ standing rule. A gate holds
 the lock of the PR's judge directory while it asks the judge, and a second gate of that PR that finds no saved verdict for its
 inputs stops, names the process that holds it, and keeps no run record and shares nothing to the decision ledger. A gate run with --wait keeps the failure it shared when it read CI as running, and its failing run record; run the gate again once the first ends. A gate whose process ended leaves its lock to the next gate. A judge gap on HEAD (gap
 --kind judge) lets the gate pass once a decision in the ledger accepts it: the user's answer, recorded with hedge
-decision record --mark 👤, or your own 🤖 decision when the PR's tier lets you. A refusal or a typed message never
+decision record --mark 👤, or your own 🤖 decision in mode auto or full. A refusal or a typed message never
 accepts it. The judge reads the condition of each accepted gap and fails one that HEAD breaks; the setting
 pull-requests.criticalPathFiles gives it the repository's critical-path list. The gate reads the decision ledger on
 the hub and the tier from the merge-risk callout at HEAD; with the hub unreachable, no ledger decision counts and the
@@ -1136,7 +1135,7 @@ function roundOption(options: Map<string, string>) {
 }
 
 async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ arbiter: Arbiter; autonomy: () => Autonomy; councilDecides: () => boolean; council?: string; limits: { free: number; ceiling: number }; decision?: Decision }> {
-  const autonomy = () => autonomyOf(context.env, () => gradeAt(head, context), "review", undefined, head.repository);
+  const autonomy = () => autonomyOf(context.env, () => gradeAt(head, context), head.repository);
   const full = () => configuredMode(context.env, head.repository).mode === "full";
   const councilDecides = () => full() && autonomy() === "end";
   const council = options.get("--council");
@@ -1152,6 +1151,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;
   if (reason !== undefined && !reason.trim()) throw new Error("--agent needs your reason for this review");
+  if (reason !== undefined && !decidesAll(context.env, head.repository)) throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
   const ledger = ledgerOf(context);
   const decision = words !== undefined
     ? await hearUser({ ...ask, mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, lead, [runOption, stopOption], "Stop the review loop") }, context, ledger)

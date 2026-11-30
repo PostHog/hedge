@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type { MachineFile, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
+import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
 import { configEntryProblem, isModelRow } from "../pack/manifest.ts";
 import { sourceName } from "../pack/sources.ts";
 import { withoutCredentials } from "../credentials.ts";
@@ -200,21 +200,26 @@ export function coderSshName(env: Record<string, string | undefined>): string | 
   return workspace && validHost(workspace) && !isKeptForBoxes(workspace) ? `coder.${workspace}` : undefined;
 }
 
-/** This machine as saved, or its defaults: a Mac, a devbox in a Coder workspace, or a Linux machine. A Coder workspace saved as linux becomes a devbox. Its name is the saved one, then its Coder SSH name, then the host name when that is an SSH name. */
-export function thisMachine(saved: MachineFile | undefined, platform: NodeJS.Platform, env: Record<string, string | undefined>, host = hostname()): MachineFile {
-  const coder = saved?.coder ?? (platform !== "darwin" && inCoderWorkspace(env) ? true : undefined);
-  const fallback = platform === "darwin" ? "mac" : coder ? "devbox" : "linux";
-  const role = !saved || (saved.role === "linux" && coder) ? fallback : saved.role;
+export function thisMachine(saved: MachineFile | undefined, platform: NodeJS.Platform, env: Record<string, string | undefined>, host = hostname()): KnownMachine {
+  const os: Os = platform === "darwin" ? "darwin" : "linux";
+  const coder = saved?.coder ?? (os === "linux" && inCoderWorkspace(env) ? true : undefined);
+  const role = saved?.role === "hub" ? "hub" : kindOf(os, coder, saved?.role);
   const name = saved?.name ?? (coder ? coderSshName(env) : undefined) ?? (validHost(host) ? host : undefined);
-  return { ...saved, schema: 1, role, ...(coder ? { coder } : {}), ...(name ? { name } : {}) };
+  return { ...saved, schema: 1, role, os, ...(coder ? { coder } : {}), ...(name ? { name } : {}) };
 }
 
-/** A profile that names a hub decides the role: the machine it names is the hub, and a machine saved as the hub that it does not name is a devbox or a Linux machine again. */
-export function placedMachine(machine: MachineFile, hub: string | undefined): MachineFile {
+function kindOf(os: Os, coder: true | undefined, saved: MachineRole | undefined): MachineRole {
+  if (os === "darwin") return "mac";
+  return coder || saved === "devbox" ? "devbox" : "linux";
+}
+
+export function placedMachine(machine: KnownMachine, hub: string | undefined): KnownMachine {
   if (hub === undefined) return machine;
   if (machine.name === hub) return { ...machine, role: "hub" };
-  return machine.role === "hub" ? { ...machine, role: machine.coder ? "devbox" : "linux" } : machine;
+  return machine.role === "hub" ? { ...machine, role: kindOf(machine.os, machine.coder, machine.role) } : machine;
 }
+
+export const asDevbox = (machine: KnownMachine): KnownMachine => ({ ...machine, role: "devbox", os: "linux" });
 
 export async function saveMachine(home: string, machine: MachineFile) {
   if (machine.profileDir) refuseLegacyPath(machine.profileDir);

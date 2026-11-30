@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
 import type { Env } from "../../../hub/lib/coder.ts";
 import { memoryCheckout, stateDir, type Digest } from "./digest.ts";
+import { redactCredentials } from "./redact.ts";
 import { recordRuns } from "./scorecard.ts";
 
 export type Finding = { kind: string; scope: string; reach: "one-off" | "general"; claim: string; evidence: string; memory: string; importance: number; topic?: string };
@@ -73,7 +74,7 @@ const analystSchema = {
 export function render(item: Digest): string {
   const head = [`Machine: ${item.machine}`, `Agent: ${item.provider} ${item.model}`, `Repository: ${item.repo} (${item.cwd})`,
     `Time: ${item.startedAt} to ${item.endedAt}`, `Tool calls: ${item.toolCalls}`, `Skills: ${[...new Set(item.skills)].join(", ") || "none"}`,
-    `Memory read: ${[...new Set(item.memoryReads)].join(", ") || "none"}`, `Memory shown by trigger: ${(item.memoryShown ?? []).join(", ") || "none"}`, ""].join("\n");
+    `Memory opened: ${[...new Set(item.memoryReads)].join(", ") || "none"}`, `Memory indexes the hook loaded: ${item.indexesLoaded?.join(", ") || "none recorded"}`, ""].join("\n");
   const shown = item.entries.map((entry) => `[${entry.role}] ${entry.text}`);
   const text = shown.join("\n\n");
   if (head.length + text.length <= digestLimit) return head + text;
@@ -104,18 +105,37 @@ export function analystCommand(row: ModelRow, scratch: string, prompt = analystP
 export type FailureReason = "timed out" | `exit ${number}` | "bad answer" | "not started";
 
 export class AnalystFailure extends Error {
-  constructor(readonly reason: FailureReason) {
+  constructor(readonly reason: FailureReason, readonly detail = "") {
     super(reason);
   }
 }
 
 export const reasonOf = (error: unknown): FailureReason => error instanceof AnalystFailure ? error.reason : "not started";
+export function failureOf(error: unknown) {
+  if (error instanceof AnalystFailure) return error.detail ? `${error.reason}: ${error.detail}` : error.reason;
+  return error instanceof Error ? error.message : "not started";
+}
 
-export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: string; timeoutMs: number }) => Promise<{ code: number; stdout: string; timedOut?: boolean }>;
+type Answer = { code: number; stdout: string; stderr?: string; timedOut?: boolean };
+export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: string; timeoutMs: number }) => Promise<Answer>;
 
-function checked(answer: { code: number; timedOut?: boolean }) {
-  if (answer.timedOut) throw new AnalystFailure("timed out");
-  if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`);
+const errorTail = 400;
+
+function errorOf(stdout: string) {
+  try {
+    const parsed = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
+    return parsed.is_error === true ? { result: typeof parsed.result === "string" ? parsed.result.trim() : "" } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const detailOf = (answer: Answer, envelope: boolean) => redactCredentials((envelope && errorOf(answer.stdout)?.result) || answer.stderr || "").trim().slice(-errorTail).trim();
+
+function checked(answer: Answer, envelope: boolean) {
+  const detail = detailOf(answer, envelope);
+  if (answer.timedOut) throw new AnalystFailure("timed out", detail);
+  if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
 }
 
 function answerIn<T>(read: () => T | undefined): T {
@@ -136,7 +156,8 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     if (row.provider === "claude") {
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
-      checked(answer);
+      checked(answer, true);
+      if (errorOf(answer.stdout)) throw new AnalystFailure("bad answer", detailOf(answer, true));
       return answerIn(() => {
         const parsed = JSON.parse(answer.stdout) as { is_error?: boolean; structured_output?: T };
         return parsed.is_error ? undefined : parsed.structured_output;
@@ -146,7 +167,7 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     try {
       writeFileSync(join(scratch, "schema.json"), JSON.stringify(schema));
       const answer = await spawn(analystCommand(row, scratch, prompt, schema), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
-      checked(answer);
+      checked(answer, false);
       return answerIn(() => JSON.parse(readFileSync(join(scratch, "answer.json"), "utf8")) as T);
     } finally {
       rmSync(scratch, { recursive: true, force: true });

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
-import type { AvailableSource, FetchedSource, MachineFile, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
+import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
 import { tempDirs } from "../testing/git.ts";
 import { apply, check } from "./apply.ts";
 import { resolve, ResolveError } from "./resolve.ts";
@@ -31,8 +31,8 @@ function profile(overrides: Partial<Profile> = {}): Profile {
   };
 }
 
-const mac: MachineFile = { schema: 1, role: "mac" };
-const devbox: MachineFile = { schema: 1, role: "devbox" };
+const mac: KnownMachine = { schema: 1, role: "mac", os: "darwin" };
+const devbox: KnownMachine = { schema: 1, role: "devbox", os: "linux" };
 
 function plan(overrides: Partial<Profile> = {}, machine = mac, sources = [engine, agentSkills]) {
   return resolve(profile(overrides), machine, sources);
@@ -408,7 +408,7 @@ describe("resolve", () => {
     const flow = { id: "boxes", name: "Boxes", sentence: "Boxes.", default: false };
     const rules = withPack({ schema: 1, name: "rules", summary: "Rules.", workflows: [flow], codexRules: [{ path: "all.rules" }, { path: "devbox.rules", roles: ["devbox"] }, { path: "boxes.rules", workflow: "boxes" }] }, { "all.rules": "# all\n", "devbox.rules": "# devbox", "boxes.rules": "# boxes\n" });
     const target = ".codex/rules/hedge-rules.rules";
-    const rulesOf = (fields: Partial<Profile>, machine: MachineFile) => plan({ packs: ["rules"], ...fields }, machine, [engine, rules]).files.filter((item) => item.target.startsWith(".codex/rules/"));
+    const rulesOf = (fields: Partial<Profile>, machine: KnownMachine) => plan({ packs: ["rules"], ...fields }, machine, [engine, rules]).files.filter((item) => item.target.startsWith(".codex/rules/"));
     expect(rulesOf({}, mac)).toEqual([{ target, content: "# all\n" }]);
     expect(rulesOf({ workflows: { boxes: true } }, devbox)).toEqual([{ target, content: "# all\n# devbox\n# boxes\n" }]);
     expect(rulesOf({ plan: "codex" }, mac)).toHaveLength(1);
@@ -501,7 +501,8 @@ describe("resolve without the hub pack", () => {
     for (let run = 0; run < 200; run++) {
       const packs = optional.filter(() => next() < 0.6);
       const workflows = Object.fromEntries(workflowIds.filter(() => next() < 0.5).map((id) => [id, next() < 0.5]));
-      const machine: MachineFile = { schema: 1, role: roles[Math.floor(next() * roles.length)] ?? "mac" };
+      const role = roles[Math.floor(next() * roles.length)] ?? "mac";
+      const machine: KnownMachine = { schema: 1, role, os: role === "mac" ? "darwin" : "linux" };
       const started = performance.now();
       const result = plan({ packs, workflows, devboxes: next() < 0.5 ? ["box"] : [] }, machine);
       expect(performance.now() - started).toBeLessThan(50);
@@ -1112,8 +1113,8 @@ describe("a pack that a profile names only by its old name", () => {
     const job = (id: string, workflow?: string) => ({ id, command: ["hedge", "run", `notes/${id}`], schedule: { every: "always" }, roles: ["hub", "solo"], ...(workflow ? { workflow } : {}) });
     const serving = withPack({ ...renamed.packs[0]!.manifest, served: [service("recall-api", 4700, "recall"), service("sweep-api", 4701)], jobs: [job("recall-api", "recall"), job("sweep-api")] } as PackManifest);
     const sources = [engine, serving];
-    const onHub = plan({ packs: ["library"], hub: "hub-1", settings: {} }, { schema: 1, role: "linux", name: "hub-1" }, sources);
-    const onNode = plan({ packs: ["library"], hub: "hub-1", settings: {} }, { schema: 1, role: "linux", name: "node-2" }, sources);
+    const onHub = plan({ packs: ["library"], hub: "hub-1", settings: {} }, { schema: 1, role: "linux", os: "linux", name: "hub-1" }, sources);
+    const onNode = plan({ packs: ["library"], hub: "hub-1", settings: {} }, { schema: 1, role: "linux", os: "linux", name: "node-2" }, sources);
     expect(onHub.jobs.filter((item) => item.pack === "notes").map((item) => item.id)).toEqual(["recall-api"]);
     expect([onHub, onNode].map((result) => (result.catalog ?? []).map((entry) => `${entry.pack}/${entry.id}`))).toEqual([["notes/recall-api"], ["notes/recall-api"]]);
   });

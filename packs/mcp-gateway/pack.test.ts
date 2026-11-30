@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { providerConfigAdapter } from "../../src/adapters/provider-config/adapter.ts";
 import { main, type CliOptions } from "../../src/cli.ts";
-import type { AvailableSource, MachineFile, Profile } from "../../src/pack/types.ts";
+import type { AvailableSource, KnownMachine, Profile } from "../../src/pack/types.ts";
 import { filesAdapter } from "../../src/reconciler/apply.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, engineSteps, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
@@ -30,7 +30,7 @@ beforeAll(async () => {
 
 describe("the plan", () => {
   const hubAnswers = { "hub.alias": "my-hub" };
-  const keys = (fields: Partial<Profile>, machine: MachineFile = devbox) => resolveEngine(sources, { packs: ["mcp-gateway"], ...fields }, machine).config.map((entry) => `${entry.provider}:${entry.key}`).filter((key) => gatewayKeys.includes(key));
+  const keys = (fields: Partial<Profile>, machine: KnownMachine = devbox) => resolveEngine(sources, { packs: ["mcp-gateway"], ...fields }, machine).config.map((entry) => `${entry.provider}:${entry.key}`).filter((key) => gatewayKeys.includes(key));
 
   test("every node's catalog holds the hub's gateway at loopback port 3317, and its MCP entries start hedge mcp-connect with no host or key", () => {
     for (const machine of [devbox, mac]) {
@@ -54,8 +54,8 @@ describe("the plan", () => {
   });
 
   test("the Slack bridge stays off until the profile turns it on, and then only the hub registers it and asks for its sign-in", () => {
-    const hub: MachineFile = { schema: 1, role: "hub", name: "hub-1" };
-    const bridgeSteps = (machine: MachineFile, workflows: Record<string, boolean> = {}) =>
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
+    const bridgeSteps = (machine: KnownMachine, workflows: Record<string, boolean> = {}) =>
       resolveEngine(sources, { packs: ["mcp-gateway"], hub: "hub-1", workflows }, machine).human.filter((step) => step.workflow === "slack-bridge").map((step) => step.id);
     expect(bridgeSteps(hub)).toEqual([]);
     expect(bridgeSteps(hub, { "slack-bridge": true })).toEqual(["slack-bridge", "slack-bridge-sign-in"]);
@@ -64,9 +64,9 @@ describe("the plan", () => {
   });
 
   test("the Slack bridge turns native Codex's Slack app off on every machine, and leaves it alone while the bridge is off", () => {
-    const hub: MachineFile = { schema: 1, role: "hub", name: "hub-1" };
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
     const slackApp = "apps.asdk_app_69a1d78e929881919bba0dbda1f6436d.enabled";
-    const off = (machine: MachineFile, fields: Partial<Profile>) => resolveEngine(sources, { packs: ["mcp-gateway"], hub: "hub-1", ...fields }, machine).config.filter((entry) => entry.key === slackApp).map((entry) => [entry.provider, entry.value]);
+    const off = (machine: KnownMachine, fields: Partial<Profile>) => resolveEngine(sources, { packs: ["mcp-gateway"], hub: "hub-1", ...fields }, machine).config.filter((entry) => entry.key === slackApp).map((entry) => [entry.provider, entry.value]);
     for (const machine of [hub, devbox, mac]) {
       expect(off(machine, { workflows: { "slack-bridge": true } })).toEqual([["codex", false]]);
       expect(off(machine, {})).toEqual([]);
@@ -75,11 +75,11 @@ describe("the plan", () => {
   });
 
   test("each Google app stays off until the profile turns it on; then the hub registers it and asks for one Google sign-in, and native Codex on every machine turns the app off", () => {
-    const hub: MachineFile = { schema: 1, role: "hub", name: "hub-1" };
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
     const native = { gmail: "connector_2128aebfecb84f64a069897515042a44", "google-calendar": "connector_947e0d954944416db111db556030eea6", "google-drive": "connector_5f3c8c41a1e54ad7a76272c89e2554fa" };
-    const plan = (machine: MachineFile, workflows: Record<string, boolean> = {}) => resolveEngine(sources, { packs: ["mcp-gateway"], hub: "hub-1", workflows }, machine);
-    const steps = (machine: MachineFile, workflows: Record<string, boolean> = {}) => plan(machine, workflows).human.filter((step) => step.workflow && step.workflow in native).map((step) => step.id);
-    const off = (machine: MachineFile, workflows: Record<string, boolean> = {}) => plan(machine, workflows).config.filter((entry) => entry.provider === "codex" && entry.key.startsWith("apps.")).map((entry) => [entry.key, entry.value]);
+    const plan = (machine: KnownMachine, workflows: Record<string, boolean> = {}) => resolveEngine(sources, { packs: ["mcp-gateway"], hub: "hub-1", workflows }, machine);
+    const steps = (machine: KnownMachine, workflows: Record<string, boolean> = {}) => plan(machine, workflows).human.filter((step) => step.workflow && step.workflow in native).map((step) => step.id);
+    const off = (machine: KnownMachine, workflows: Record<string, boolean> = {}) => plan(machine, workflows).config.filter((entry) => entry.provider === "codex" && entry.key.startsWith("apps.")).map((entry) => [entry.key, entry.value]);
     expect(steps(hub)).toEqual([]);
     expect(off(devbox)).toEqual([]);
     expect(steps(hub, { gmail: true, "google-drive": true })).toEqual(["gmail", "gmail-sign-in", "google-drive", "google-drive-sign-in"]);
@@ -92,9 +92,9 @@ describe("the plan", () => {
   });
 
   test("mail watch stays off until the profile turns it on, needs the Gmail route, and then runs only on the hub", () => {
-    const hub: MachineFile = { schema: 1, role: "hub", name: "hub-1" };
-    const plan = (machine: MachineFile, workflows: Record<string, boolean>) => resolveEngine(sources, { packs: ["mcp-gateway"], hub: "hub-1", workflows }, machine);
-    const watch = (machine: MachineFile, workflows: Record<string, boolean>) => plan(machine, workflows).jobs.filter((job) => job.id === "mail-watch").map((job) => job.id);
+    const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
+    const plan = (machine: KnownMachine, workflows: Record<string, boolean>) => resolveEngine(sources, { packs: ["mcp-gateway"], hub: "hub-1", workflows }, machine);
+    const watch = (machine: KnownMachine, workflows: Record<string, boolean>) => plan(machine, workflows).jobs.filter((job) => job.id === "mail-watch").map((job) => job.id);
     expect(watch(hub, { gmail: true })).toEqual([]);
     expect(plan(hub, { "mail-watch": true }).workflows.find((state) => state.id === "mail-watch")).toMatchObject({ active: false, reason: "needs workflow gmail" });
     expect(watch(hub, { "mail-watch": true })).toEqual([]);
@@ -138,7 +138,7 @@ function gatewayServer(fields: Parameters<typeof fakeMcpHub>[0] = {}) {
   return { state, bridged, spawned, dockerHomes };
 }
 
-function machine(saved: MachineFile, fields: Partial<Profile> = {}, hosts: Record<string, Host | "down"> = {}, platform: NodeJS.Platform = "linux") {
+function machine(saved: KnownMachine, fields: Partial<Profile> = {}, hosts: Record<string, Host | "down"> = {}, platform: NodeJS.Platform = "linux") {
   const home = temp.make("home-");
   const profile = temp.make("profile-");
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["mcp-gateway"], plan: "codex", settings: {}, workflows: {}, hub: "hub-1", devboxes: ["node-2"], ...fields }));
@@ -170,9 +170,9 @@ function machine(saved: MachineFile, fields: Partial<Profile> = {}, hosts: Recor
 }
 
 const initialize = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent", version: "1" } } })}\n`;
-const hubMachine: MachineFile = { schema: 1, role: "linux", name: "hub-1" };
-const nodeMachine: MachineFile = { schema: 1, role: "devbox", coder: true, name: "node-2" };
-const macMachine: MachineFile = { schema: 1, role: "mac", name: "laptop-3" };
+const hubMachine: KnownMachine = { schema: 1, role: "linux", os: "linux", name: "hub-1" };
+const nodeMachine: KnownMachine = { schema: 1, role: "devbox", os: "linux", coder: true, name: "node-2" };
+const macMachine: KnownMachine = { schema: 1, role: "mac", os: "darwin", name: "laptop-3" };
 
 describe("on the hub", () => {
   test("apply issues the hub's own key, writes the client file from it, and the bridge reaches the gateway with it", async () => {
@@ -267,7 +267,7 @@ describe("on the hub", () => {
   });
 
   test("a solo machine, with no hub in the profile, is its own hub and issues its own key", async () => {
-    const { home, hedge } = machine({ schema: 1, role: "linux", name: "only-1" }, { hub: undefined, devboxes: undefined });
+    const { home, hedge } = machine({ schema: 1, role: "linux", os: "linux", name: "only-1" }, { hub: undefined, devboxes: undefined });
     writeMcpHubSettings(home);
     const { state } = gatewayServer({ home });
     expect((await hedge(["apply"])).code).toBe(0);

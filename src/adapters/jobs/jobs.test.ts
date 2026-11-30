@@ -15,7 +15,7 @@ const engine = "/opt/fleet-engine";
 
 function plan(os: "darwin" | "linux", jobs: Array<PackJob & { pack?: string }>): Plan {
   return {
-    machine: { schema: 1, role: os === "darwin" ? "mac" : "devbox" },
+    machine: { schema: 1, role: os === "darwin" ? "mac" : "devbox", os },
     os,
     ai: "both",
     packs: [{ name: "base", source: "engine", ref: "main", available: true }],

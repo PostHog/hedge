@@ -13,7 +13,7 @@ afterEach(() => temp.cleanup());
 
 function plan(overrides: Partial<Plan> = {}): Plan {
   return {
-    machine: { schema: 1, role: "linux" },
+    machine: { schema: 1, role: "linux", os: "linux" },
     os: "linux",
     ai: "both",
     packs: [{ name: "base", source: "engine", ref: "main", available: true }],
@@ -45,7 +45,7 @@ describe("apply", () => {
     const saved = process.env.FLEET_PROFILE_DIR;
     process.env.FLEET_PROFILE_DIR = old;
     try {
-      await apply(plan({ machine: { schema: 1, role: "linux", profileDir: current }, steps: [{ id: "mark", pack: "team", run: ["/bin/sh", "-c", 'touch "$FLEET_PROFILE_DIR/marked"'] }] }), { home, adapters: [] });
+      await apply(plan({ machine: { schema: 1, role: "linux", os: "linux", profileDir: current }, steps: [{ id: "mark", pack: "team", run: ["/bin/sh", "-c", 'touch "$FLEET_PROFILE_DIR/marked"'] }] }), { home, adapters: [] });
     } finally {
       if (saved === undefined) delete process.env.FLEET_PROFILE_DIR;
       else process.env.FLEET_PROFILE_DIR = saved;

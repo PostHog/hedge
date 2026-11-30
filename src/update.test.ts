@@ -111,7 +111,7 @@ async function updateOnMac(engineRoot: string, profile?: object | string) {
 
 function expectMacNoticeOnce(output: string) {
   expect(output.split("Set up your hub at https://posthog.github.io/hedge/#start.").length).toBe(2);
-  expect(output.split("To stop the jobs of an earlier Fleet or Hedge on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh").length).toBe(2);
+  expect(output.split("To stop the jobs of an earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh").length).toBe(2);
 }
 
 async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = []) {
