@@ -124,6 +124,21 @@ describe("hedge setup --source", () => {
     expect(refused.output).toContain("hedge setup: --workflows: no workflow named team-reviews");
   });
 
+  test.each([
+    [["--add", "acme"], "no pack named acme. Packs: "],
+    [["--remove", "acme"], "no pack named acme. Packs: "],
+    [["--set", "acme.region=eu"], "--set acme.region"],
+    [["--workflows", "team-reviews=off"], "--workflows: no workflow named team-reviews"],
+  ])("%p, which needs a source that cannot be fetched, is refused with the source named", async (flag, refusal) => {
+    const home = temp.make("home-");
+    const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "not found" });
+    const result = await hedgeSetup(home, [...passed, ...flag, "--plan", "claude"], ["", ""], fakeMachine(home), offline);
+    const refused = result.output.split("\n").filter((line) => line.startsWith("hedge setup:"));
+    expect([result.code, refused.length]).toEqual([2, 1]);
+    expect(refused[0]).toStartWith(`hedge setup: ${refusal}`);
+    expect(refused[0]).toEndWith(". The acme source could not be fetched, so setup cannot use the flags that need it.");
+  });
+
   test("--remove takes the passed source's pack before it is fetched, and setup does not call it ticked", async () => {
     const home = temp.make("home-");
     const result = await hedgeSetup(home, [...passed, "--remove", "acme", "--plan", "claude"], ["", ""], fakeMachine(home), teamSource());

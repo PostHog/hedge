@@ -109,11 +109,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const tickedBySource = new Map<string, string[]>();
   const addTeamSources = async () => {
+    const unfetched: string[] = [];
     for (const ref of newSources(flags, progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) {
         terminal.print(`  · The ${ref.name} source from ${ref.repo} could not be fetched (${fetched.error}). Setup goes on without it.`);
+        unfetched.push(ref.name);
         continue;
       }
       catalog.add(fetched);
@@ -126,10 +128,15 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     catalog.teamsKnown = true;
     if (!machine.profileDir) await startFromExisting();
     await fetchListed();
-    const picks = picksFrom(flags, catalog, progress.draft);
-    if (progress.draft.packs && hasPicks(flags)) await context.answer(picks);
-    const fromFlags = settingsFrom(flags, catalog);
-    if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
+    try {
+      const picks = picksFrom(flags, catalog, progress.draft);
+      if (progress.draft.packs && hasPicks(flags)) await context.answer(picks);
+      const fromFlags = settingsFrom(flags, catalog);
+      if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
+    } catch (error) {
+      if (!(error instanceof FlagError) || !unfetched.length) throw error;
+      throw new FlagError(`${error.message}. The ${unfetched.join(", ")} source could not be fetched, so setup cannot use the flags that need it.`);
+    }
   };
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
