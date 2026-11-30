@@ -414,11 +414,21 @@ describe("the Own-account balancing workflow", () => {
     expect(result.config.filter(onRoute).map((entry) => [`${entry.provider}:${entry.key}`, entry.pack])).toEqual([["claude:env.ANTHROPIC_BASE_URL", "profile"], ["codex:model_providers", "profile"]]);
     expect(result.dropped.filter((entry) => entry.reason.endsWith("leaves as one unit"))).toEqual([
       { pack: "hub", item: "config claude:apiKeyHelper", reason: "your profile sets claude:env.ANTHROPIC_BASE_URL, so Hedge's Claude Code proxy route leaves as one unit" },
-      { pack: "hub", item: "config claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", reason: "your profile sets claude:env.ANTHROPIC_BASE_URL, so Hedge's Claude Code proxy route leaves as one unit" },
       { pack: "hub", item: "config codex:model_provider", reason: "your profile sets codex:model_providers, so Hedge's Codex proxy route leaves as one unit" },
       { pack: "hub", item: "config codex:model_providers.hedge-proxy", reason: "your profile sets codex:model_providers, so Hedge's Codex proxy route leaves as one unit" },
     ]);
     expect(plan({ ...balancing, plan: "both" }, devbox).config.filter(onRoute)).toHaveLength(4);
+  });
+
+  test("the hub's Haiku model leaves with Hedge's Claude route, also when the profile sets every part of the route", () => {
+    const gateway = { provider: "claude" as const, key: "env.ANTHROPIC_BASE_URL", value: "https://gateway.example.com" };
+    const helper = { provider: "claude" as const, key: "apiKeyHelper", value: "my-helper" };
+    const stranded = { pack: "hub", item: "config claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", reason: "Hedge's Claude Code proxy route is not in the plan, so the settings that go with it leave too" };
+    for (const config of [[gateway], [gateway, helper]]) {
+      const result = plan({ ...balancing, overrides: { config } }, devbox);
+      expect(result.config.some((entry) => entry.key === "env.ANTHROPIC_DEFAULT_HAIKU_MODEL")).toBe(false);
+      expect(result.dropped).toContainEqual(stranded);
+    }
   });
 
   test("a profile Haiku model of your own replaces Hedge's and keeps the rest of the Claude route", () => {

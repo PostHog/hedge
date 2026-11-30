@@ -698,9 +698,24 @@ test("disconnect removes only Hedge's own values: a base URL, key helper or Haik
   expect(readJson(settingsFile(home))).toEqual(mine);
 });
 
+test("disconnect takes off the Haiku model that hedge apply wrote with the route", async () => {
+  const { machine, home, connectAndApply } = connecting();
+  expect((await connectAndApply()).code).toBe(0);
+  expect(readJson(settingsFile(home)).env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(haikuModel);
+  expect(await cliProxy("disconnect", machine)).toBe(0);
+  expect(existsSync(settingsFile(home)) ? readJson(settingsFile(home)) : {}).toEqual({});
+});
+
+test("disconnect keeps a Haiku model with Hedge's value that you set yourself", async () => {
+  const { machine, home } = client();
+  connected(home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
+  expect(await cliProxy("disconnect", machine)).toBe(0);
+  expect(readJson(settingsFile(home)).env).toEqual({ MY_FLAG: "1", ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel });
+});
+
 test("disconnect removes Hedge's Claude settings and the key, and says how to sign in again; the hub keeps its key", async () => {
   const { machine, home, printed } = client();
-  connected(home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
+  connected(home);
   expect(await cliProxy("disconnect", machine)).toBe(0);
   expect(readJson(settingsFile(home))).toEqual({ model: "opus", env: { MY_FLAG: "1" } });
   expect(existsSync(keyFile(home))).toBe(false);

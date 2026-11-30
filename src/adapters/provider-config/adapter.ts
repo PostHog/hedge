@@ -6,7 +6,7 @@ import { spawnRunner, type CommandRunner } from "../run.ts";
 import { codexHookTrust, isTrustOf } from "./codex-hooks.ts";
 import { checkPath, get, json, keyPath, overlaps, remove, same, samePath, set, toml, type Document, type Field, type Format } from "./fields.ts";
 import { declaredMarketplaces, reconcilePlugins } from "./plugins.ts";
-import { proxyRoute, travelsWith } from "./proxy-route.ts";
+import { isCompanion, proxyRoute } from "./proxy-route.ts";
 import { claudeJson, isMcpServer, reconcileServers, wantedServers } from "./claude-servers.ts";
 import { linkOnPath, optional, readState, withLock, writeWithBackups, type Write } from "./store.ts";
 
@@ -129,11 +129,19 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
     return !same(value, field.value) && value !== undefined && !(old && same(value, old.value)) && !adopt;
   };
   const routeHeld = wanted.some((field) => onRoute(field) && keeps(field));
+  const heldCompanion = (field: Field) => routeHeld && !!route && isCompanion(route, field) && !keeps(field);
   const reconcile = (fields: Field[]) => {
     const applied: Field[] = [];
     for (const field of fields) {
       const old = oldOf(field);
-      if (keeps(field) || (routeHeld && route && travelsWith(route, field.path, field.value))) {
+      if (heldCompanion(field)) {
+        if (old && same(get(current, field.path), old.value)) {
+          remove(current, field.path);
+          removed.push(field.path.join("."));
+        }
+        continue;
+      }
+      if (keeps(field) || (routeHeld && onRoute(field))) {
         if (keeps(field)) kept.push(field.path.join("."));
         if (old) record.push(old);
         continue;

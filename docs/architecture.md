@@ -315,7 +315,12 @@ and Hedge does not wrap it in a unit.
     leaves the plan. `wholeRoutes` applies this rule in resolve, after the
     profile overrides, and in apply, after the checks, so `hedge apply`
     and `hedge doctor` see the same plan. The adapter writes the route
-    keys of a provider together or not at all, and removes them together. Each time the route leaves,
+    keys of a provider together or not at all, and removes them together.
+    A route can have companions: settings that go on with the route and
+    leave with it, but never take it off. Claude's
+    `env.ANTHROPIC_DEFAULT_HAIKU_MODEL` is one: behind the proxy, Claude
+    Code otherwise runs its helper calls on the session's main model. A
+    value of your own for a companion keeps the route on. Each time the route leaves,
     for any reason, the settings beside it that only work through it leave
     too: a Claude credential such as `ANTHROPIC_AUTH_TOKEN` beside Hedge's
     proxy address, or a Codex `model_provider = "hedge-proxy"` beside
