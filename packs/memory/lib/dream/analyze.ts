@@ -130,10 +130,10 @@ function errorOf(stdout: string) {
   }
 }
 
-const detailOf = (answer: Answer) => redactCredentials(errorOf(answer.stdout)?.result || answer.stderr || "").trim().slice(-errorTail).trim();
+const detailOf = (answer: Answer, envelope: boolean) => redactCredentials((envelope && errorOf(answer.stdout)?.result) || answer.stderr || "").trim().slice(-errorTail).trim();
 
-function checked(answer: Answer) {
-  const detail = detailOf(answer);
+function checked(answer: Answer, envelope: boolean) {
+  const detail = detailOf(answer, envelope);
   if (answer.timedOut) throw new AnalystFailure("timed out", detail);
   if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
 }
@@ -156,8 +156,8 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     if (row.provider === "claude") {
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
-      checked(answer);
-      if (errorOf(answer.stdout)) throw new AnalystFailure("bad answer", detailOf(answer));
+      checked(answer, true);
+      if (errorOf(answer.stdout)) throw new AnalystFailure("bad answer", detailOf(answer, true));
       return answerIn(() => {
         const parsed = JSON.parse(answer.stdout) as { is_error?: boolean; structured_output?: T };
         return parsed.is_error ? undefined : parsed.structured_output;
@@ -167,7 +167,7 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     try {
       writeFileSync(join(scratch, "schema.json"), JSON.stringify(schema));
       const answer = await spawn(analystCommand(row, scratch, prompt, schema), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
-      checked(answer);
+      checked(answer, false);
       return answerIn(() => JSON.parse(readFileSync(join(scratch, "answer.json"), "utf8")) as T);
     } finally {
       rmSync(scratch, { recursive: true, force: true });

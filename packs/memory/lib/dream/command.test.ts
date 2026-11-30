@@ -319,6 +319,7 @@ test("a failed Codex check keeps the redacted tail of its error output", async (
 
 test("a failed check never keeps the model's answer from stdout", async () => {
   expect((await failureFrom("codex", { code: 1, stdout: "partial answer from the note", stderr: "" })).detail).toBe("");
+  expect((await failureFrom("codex", { code: 1, stdout: JSON.stringify({ is_error: true, result: "the model's answer" }), stderr: "" })).detail).toBe("");
   expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ is_error: false, result: "the model's answer" }), stderr: "" })).detail).toBe("");
 });
 

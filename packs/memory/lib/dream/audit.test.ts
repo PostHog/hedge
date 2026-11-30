@@ -397,6 +397,20 @@ test("a checked note waits again only after a session changes it, never after a 
   expect(third.text).toContain("0 notes changed by sessions since");
 });
 
+test("a note whose sessions added no line that still stands asks no checker and leaves the queue", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => checker().check }).io)).toBe(0);
+  commitAt(join(home, "writer"), "2026-11-05T02:00:00Z", "memory: devbox-1", { "memory/tech/trap.md": note("trap", {}, "") });
+  const { asked, check } = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  expect(asked).toEqual([]);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("1 notes changed by sessions since ");
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 0 checked. 1 had no line left that a session added.\n");
+  expect(JSON.parse(readFileSync(join(home, ".local/state/hedge/dream/audit.json"), "utf8")).pending).toEqual([]);
+});
+
 test("a note whose check failed waits behind the notes that did not fail", async () => {
   const { home } = await hubWithSyncedNotes();
   const failing = async (input: string) => {
@@ -451,6 +465,13 @@ test("a git failure on a note is reported and the note waits for the next run", 
   expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => again.check }).io)).toBe(0);
 
   expect(named(again.asked)).toEqual(["tech/trap.md"]);
+});
+
+test("a git failure without error output still names the git command", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const broken = async (args: string[]) => (args.includes("ls-tree") && args.at(-1) === "tech/trap.md" ? { code: 128, stdout: "", stderr: "" } : realGit(args));
+  expect(await dreamCommand(["audit"], quietIo(home, { git: broken, checker: () => checker().check }).io)).toBe(0);
+  expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("Checks failed on:\n- tech/trap.md: git ls-tree failed with exit 128\n");
 });
 
 test("a git failure stops the run from picking more notes", async () => {

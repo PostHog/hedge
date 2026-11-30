@@ -99,7 +99,8 @@ async function notesAt(git: (...args: string[]) => Promise<Result>, head: string
 
 async function read(git: (...args: string[]) => Promise<Result>, ...args: string[]) {
   const answer = await git(...args);
-  if (answer.code !== 0) throw new Error(`git ${args[0]} failed: ${answer.stderr.trim().split("\n").at(-1) ?? ""}`);
+  const reason = answer.stderr.trim().split("\n").at(-1);
+  if (answer.code !== 0) throw new Error(`git ${args[0]} failed${reason ? `: ${reason}` : ` with exit ${answer.code}`}`);
   return answer.stdout;
 }
 
@@ -144,7 +145,7 @@ function recheck(state: string, checkout: string, now: number) {
   }).slice(0, 5);
 }
 
-type Tally = { fresh: number; carried: number; left: number };
+type Tally = { fresh: number; carried: number; left: number; empty: number };
 
 function report(run: string, since: string, tally: Tally, results: Checked[], failed: string[], rechecks: Array<{ path: string; sessions: number }>) {
   const groups = verdictOrder.flatMap((verdict) => {
@@ -158,7 +159,7 @@ function report(run: string, since: string, tally: Tally, results: Checked[], fa
   });
   return [
     `# Write audit ${basename(run)}`, "",
-    `${tally.fresh} notes changed by sessions since ${since ? since.slice(0, 12) : "the start"}${tally.carried ? `, and ${tally.carried} carried from earlier runs` : ""}; ${results.length} checked.${tally.left ? ` ${tally.left} wait for the next run.` : ""}`,
+    `${tally.fresh} notes changed by sessions since ${since ? since.slice(0, 12) : "the start"}${tally.carried ? `, and ${tally.carried} carried from earlier runs` : ""}; ${results.length} checked.${tally.empty ? ` ${tally.empty} had no line left that a session added.` : ""}${tally.left ? ` ${tally.left} wait for the next run.` : ""}`,
     failed.length ? `Checks failed on:\n${failed.map((line) => `- ${oneLine(line)}`).join("\n")}` : "", "",
     ...groups,
     "## Recheck", "",
@@ -189,6 +190,7 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
   const done = new Set<string>();
   const failedAt = new Date(io.now()).toISOString();
   const retried = new Set<string>();
+  let empty = 0;
   const chosen: PendingNote[] = [];
   const deleted = new Set<string>();
   for (const note of list) {
@@ -209,8 +211,13 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
       const memory = note.path;
       try {
         const text = await read(git, "show", `${note.last}:./${memory}`);
-        const writer = writerOf(digests, note, frontmatterField(text, "originSessionId"));
         const lines = await linesAdded(git, note, text);
+        if (!lines) {
+          empty++;
+          done.add(memory);
+          continue;
+        }
+        const writer = writerOf(digests, note, frontmatterField(text, "originSessionId"));
         const verdict: Checked["verdict"] = writer
           ? redactValue(await io.checker(question(memory, lines, text, writer), run)) as Verdict
           : { verdict: "no session", reason: "No digest of the writing session is on the hub: a Mac session, or one older than the runs.", evidence: "", correction: "" };
@@ -226,7 +233,7 @@ export async function audit(run: string, io: AuditIo): Promise<string> {
   }));
   const alive = list.filter((note) => !deleted.has(note.path));
   const pending = alive.filter((note) => !done.has(note.path)).map((note) => retried.has(note.path) ? { ...note, waitingSince: failedAt } : note);
-  const tally = { fresh: alive.filter((note) => freshPaths.has(note.path)).length, carried: alive.filter((note) => !freshPaths.has(note.path)).length, left: pending.length };
+  const tally = { fresh: alive.filter((note) => freshPaths.has(note.path)).length, carried: alive.filter((note) => !freshPaths.has(note.path)).length, left: pending.length, empty };
   writeFileSync(statePath, JSON.stringify({ audited: head, pending }), { mode: 0o600 });
   writeFileSync(join(run, "audit.md"), report(run, since, tally, results, failed, recheck(state, checkout, io.now())), { mode: 0o600 });
   io.say(`Hedge dream: audited ${results.length} of ${alive.length} notes waiting for a check. Audit: ${join(run, "audit.md")}`);
