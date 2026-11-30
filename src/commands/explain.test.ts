@@ -78,11 +78,12 @@ describe("hedge explain packs", () => {
     expect(colored.output).toContain(`${yellow}A pack adds one way of working`);
   });
 
-  test("a profile name longer than a line still keeps the text within 50 columns", async () => {
+  test("a profile name longer than a line stays whole on a line of its own, and every other line fits 50 columns", async () => {
     const login = "a-very-long-github-login-for-tests";
-    const { code, output } = await explain([...everyday, "--profile", `${login}/${login}-hedge`]);
+    const profile = `${login}/${login}-hedge`;
+    const { code, output } = await explain([...everyday, "--profile", profile]);
     expect(code).toBe(0);
-    expect(output.split("\n").filter((line) => line.length > 50)).toEqual([]);
+    expect(output.split("\n").filter((line) => line.length > 50).map((line) => line.trim())).toEqual([`${profile},`, profile]);
   });
 
   test("each picked pack shows once, and base is not a pick", async () => {
@@ -92,7 +93,10 @@ describe("hedge explain packs", () => {
   });
 
   test("a pack the engine does not have, or no profile, is a usage error", async () => {
-    expect(await explain(["orchestration", "made-up", "--profile", "ada/ada-hedge"])).toMatchObject({ code: 2, output: expect.stringContaining("made-up") });
+    const unknown = await explain(["orchestration", "made-up", "--profile", "ada/ada-hedge"]);
+    expect(unknown.code).toBe(2);
+    expect(unknown.output).toMatch(/no pack named made-up\. Packs: .*orchestration/);
+    expect(unknown.output).not.toMatch(/\bbase\b/);
     expect(await explain(["orchestration"])).toMatchObject({ code: 2, output: expect.stringContaining("--profile") });
   });
 });

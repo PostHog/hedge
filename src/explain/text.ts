@@ -12,13 +12,11 @@ const words = (phrase: string) =>
     .filter(Boolean)
     .map((word) => word.replaceAll(keepTogether, " "));
 
-const pieces = (word: string, room: number) => Array.from({ length: Math.ceil(word.length / room) }, (_, index) => word.slice(index * room, (index + 1) * room));
-
 function wrap(phrase: string, first = "", rest = first) {
   const lines: string[] = [];
   let line = first;
   let empty = true;
-  for (const word of words(phrase).flatMap((word) => pieces(word, textWidth - rest.length))) {
+  for (const word of words(phrase)) {
     if (!empty && line.length + 1 + word.length > textWidth) {
       lines.push(line);
       line = rest;

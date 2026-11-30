@@ -33,7 +33,7 @@ export async function explainCommand(args: string[], options: ExplainOptions): P
     const manifests = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest);
     const picked = packs.map((name) => manifests.find((manifest) => manifest.name === name) ?? name);
     const unknown = picked.filter((pick) => typeof pick === "string");
-    if (unknown.length) throw new FlagError(`no pack named ${unknown.join(", ")}. Packs: ${manifests.map((manifest) => manifest.name).join(", ")}`);
+    if (unknown.length) throw new FlagError(`no pack named ${unknown.join(", ")}. Packs: ${manifests.map((manifest) => manifest.name).filter((name) => name !== "base").join(", ")}`);
     const explainer = packsExplainer(picked.filter((pick) => typeof pick !== "string"), profile);
     options.print(card ? explainerCard(explainer, options.engineRoot) : explainerText(explainer, options.color));
     return 0;
