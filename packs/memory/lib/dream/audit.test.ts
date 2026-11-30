@@ -71,6 +71,8 @@ async function hubWithSyncedNotes(firstAt = "2026-11-03T10:00:00Z") {
     [`${state}/2026-11-05/findings/s-1.json`]: JSON.stringify({ taskType: "fix", findings: [] }),
     [`${state}/2026-11-03/digests/s-2.json`]: JSON.stringify(digest({ machine: "devbox-2", session: "s-2", memoryReads: ["tech/old-read.md"], entries: [{ at: "2026-11-03T09:00:00Z", role: "user", text: "We deploy on Tuesdays." }] })),
     [`${state}/2026-11-03/findings/s-2.json`]: JSON.stringify({ taskType: "ops", findings: [] }),
+    [`${state}/2026-11-03/digests/s-3.json`]: JSON.stringify({ ...digest({ machine: "devbox-2", session: "s-3", memoryReads: [] }), memoryShown: ["tech/old-read.md"] }),
+    [`${state}/2026-11-03/findings/s-3.json`]: JSON.stringify({ taskType: "ops", findings: [] }),
   });
   return { home, run: join(home, state, "2026-11-05") };
 }

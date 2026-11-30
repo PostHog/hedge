@@ -199,7 +199,8 @@ export function scorecard(ledger: Ledger, memories: Memory[], usage: Record<stri
   });
 
   const thisWeek = weekOf(new Date(now).toISOString());
-  const weeks = [...new Set(sessions.map((session) => session.week))].filter((week) => weekOf(week) < thisWeek).sort().reverse().slice(0, 4);
+  const calendarWeeks = [...new Set(sessions.map((session) => weekOf(session.week)))].filter((week) => week < thisWeek).sort().reverse().slice(0, 4);
+  const weeks = [...new Set(sessions.map((session) => session.week))].filter((week) => calendarWeeks.includes(weekOf(week))).sort().reverse();
   const weekly = weeks.map((week) => ({ week, ...measure(sessions.filter((session) => session.week === week)) }));
 
   const perMemory = memories.map((memory) => {

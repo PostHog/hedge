@@ -184,6 +184,14 @@ test("the week that trigger recall ended in splits at 11-27, and the scorecard s
   expect(text).toContain("Trigger recall ended on 2026-11-27 (PostHog/hedge#367). The columns from 11-27 on are a new series: compare them only with each other.");
 });
 
+test("the split week still counts as one of the four calendar weeks the scorecard shows", async () => {
+  const checkout = await memoryRepo();
+  const text = await card(checkout, ["2026-10-27", "2026-11-03", "2026-11-10", "2026-11-17", "2026-11-24", "2026-11-28"].map((day, at) => (
+    { id: `s-${at}`, startedAt: `${day}T10:00:00Z`, mistakes: [] }
+  )), Date.parse("2026-12-01T04:00:00Z"));
+  expect(text).toContain("| Week of | 11-27 | 11-23 | 11-16 | 11-09 | 11-02 |");
+});
+
 test("a scorecard with no column before 11-27 says nothing about trigger recall", async () => {
   const checkout = await memoryRepo();
   const text = await card(checkout, [{ id: "s-1", startedAt: "2026-12-01T10:00:00Z", mistakes: [] }], Date.parse("2026-12-08T04:00:00Z"));
