@@ -56,7 +56,7 @@ test("through hedge, plan and install on a hub without the proxy binary yet name
   expect([plan.code, plan.stderr, plan.stdout]).toEqual([0, "", expect.stringContaining(`  Install CLIProxyAPI 8.0.46 at ${join(home, ".local/share/hedge-cli-proxy/cli-proxy-api")}.\n`)]);
 });
 
-function fakeProxy(dir: string) {
+function fakeProxy(dir: string, offline = false) {
   const log = join(dir, "proxy-calls.log");
   const preload = join(dir, "fake-proxy.ts");
   writeFileSync(preload, `import { appendFileSync } from "node:fs";
@@ -64,7 +64,11 @@ const real = globalThis.fetch;
 const usage = { seven_day: { utilization: 20, resets_at: "2099-01-01T00:00:00Z" } };
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input));
-  if (url.origin !== "http://127.0.0.1:8317") return real(input, init);
+  if (url.origin !== "http://127.0.0.1:8317") {
+    if (!${offline}) return real(input, init);
+    appendFileSync(${JSON.stringify(log)}, \`OUTBOUND \${url.origin}\\n\`);
+    throw new Error("offline");
+  }
   const path = url.pathname.replace("/v0/management/", "");
   const forwarded = path === "api-call" ? \` \${JSON.parse(String(init?.body)).method}\` : "";
   appendFileSync(${JSON.stringify(log)}, \`\${init?.method ?? "GET"} \${url.pathname}\${forwarded}\\n\`);
@@ -102,7 +106,7 @@ test("through hedge, cli-proxy usage on the hub prints each subscription and onl
   writeFileSync(join(home, ".local/share/hedge-cli-proxy/management.env"), `MANAGEMENT_PASSWORD=${"d2".repeat(32)}\n`);
   const profilePath = join(home, "profile/hedge.json");
   writeFileSync(profilePath, JSON.stringify({ ...JSON.parse(readFileSync(profilePath, "utf8")), workflows: { "own-account-balancing": true, "proxy-panel": true } }));
-  const proxy = fakeProxy(temp.make("hedge-fake-proxy-"));
+  const proxy = fakeProxy(temp.make("hedge-fake-proxy-"), true);
   const before = listing(join(home, ".local/share/hedge-cli-proxy"));
   const run = await runHedge(["cli-proxy", "usage"], { HOME: home, ...proxy.env });
   expect([run.code, run.stderr]).toEqual([0, ""]);
