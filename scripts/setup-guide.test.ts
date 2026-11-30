@@ -634,7 +634,7 @@ describe("the Mac path of the agent setup guide", () => {
   });
 
   test("gives each pack the person picked its own explainer at a later wait, from the end of its setup note", () => {
-    expect(words(macStep("Mac: while something runs"))).toContain('When they picked The packs, give one pack more at each later wait, after **T3 Code**: the section "What this pack does for you" at the end of its setup note');
+    expect(words(macStep("Mac: while something runs"))).toContain('When they picked Packs, the pack explainers come next in the same queue, after the explainers above: for each pack the person picked, in the order of the step 6 table, the section "What this pack does for you" at the end of its setup note, as it is written, under the pack\'s name. Give the ones left when the waits end before Mac 5');
   });
 
   test("ends the setup note of every pack setup can turn on with a short explainer of what it does for the person", () => {
