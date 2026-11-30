@@ -40,14 +40,19 @@ retire_mac_jobs() {
   uid=$(id -u)
   old_jobs=$({
     for plist in "$HOME"/Library/LaunchAgents/*.plist; do [ -e "$plist" ] && basename "$plist" .plist; done
-    launchctl list 2>/dev/null | sed 's/.*[[:space:]]//'
-  } | grep -E '^(dev[.]fleet|com[.]fleet|dev[.]hedge)[.]' | sort -u)
+    launchctl list 2>/dev/null | cut -f 3-
+  } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
   if [ -n "$preview" ]; then
-    for label in $old_jobs; do say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet or Hedge. Without --dry-run, get.sh stops it and turns it off."; done
+    while IFS= read -r label; do
+      [ -z "$label" ] || say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off."
+    done <<EOF_JOBS
+$old_jobs
+EOF_JOBS
     return
   fi
   not_off=
-  for label in $old_jobs; do
+  while IFS= read -r label <&3; do
+    [ -n "$label" ] || continue
     target="gui/$uid/$label"
     launchctl bootout "$target" >/dev/null 2>&1 || :
     launchctl disable "$target" >/dev/null 2>&1 || :
@@ -55,33 +60,37 @@ retire_mac_jobs() {
     loaded=0
     launchctl print "$target" >/dev/null 2>&1 || loaded=$?
     if [ "$loaded" -ne 113 ]; then
-      say "the launchd job $label of an earlier Fleet or Hedge still runs. Stop it with: launchctl bootout $target"
+      say "the launchd job $label of an earlier Fleet still runs. Stop it with: launchctl bootout $target"
       off=
     fi
     listed=$(launchctl print-disabled "gui/$uid" 2>/dev/null) && listed_ok=yes || listed_ok=
     if [ -z "$listed_ok" ] || ! printf '%s\n' "$listed" | grep -F "\"$label\" =>" | grep -Eq '=> (disabled|true)$'; then
-      say "launchd still has the job $label of an earlier Fleet or Hedge turned on, so it starts again at the next login. Turn it off with: launchctl disable $target"
+      say "launchd still has the job $label of an earlier Fleet turned on, so it starts again at the next login. Turn it off with: launchctl disable $target"
       off=
     fi
     if [ -n "$off" ]; then
-      say "stopped and turned off the launchd job $label of an earlier Fleet or Hedge, and kept its files."
+      say "stopped and turned off the launchd job $label of an earlier Fleet, and kept its files."
     else
       not_off="$not_off${not_off:+, }$label"
     fi
-  done
+  done 3<<EOF_JOBS
+$old_jobs
+EOF_JOBS
   if [ -n "$not_off" ]; then
-    say "these launchd jobs of an earlier Fleet or Hedge are not off yet: $not_off. Run the commands above, then run get.sh again."
+    say "these launchd jobs of an earlier Fleet are not off yet: $not_off. Run the commands above, then run get.sh again."
     exit 1
   fi
 }
 
-if [ "$(uname -s)" = Darwin ]; then
+os=$(uname -s)
+if [ "$os" = Darwin ] && [ "${HEDGE_MAC_PREVIEW:-}" != 1 ]; then
   for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac, get.sh takes only --dry-run after --, not $arg."; done
   retire_mac_jobs
   say "Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start"
   [ -n "$old_jobs" ] || exit 1
   exit 0
 fi
+[ "$os" != Darwin ] || retire_mac_jobs
 
 engine_slug=PostHog/hedge
 default_engine_dir=$HOME/.local/share/hedge/engine
@@ -204,11 +213,11 @@ download() {
 }
 
 sha256() {
-  sha256sum "$1" | cut -c1-64
+  if [ "$os" = Darwin ]; then shasum -a 256 "$1" | cut -c1-64; else sha256sum "$1" | cut -c1-64; fi
 }
 
 unzip_to() {
-  python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$1" "$2"
+  if [ "$os" = Darwin ]; then ditto -x -k "$1" "$2"; else python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$1" "$2"; fi
 }
 
 linux_gh() {
@@ -231,9 +240,11 @@ linux_gh() {
 }
 
 direct_bun() {
-  case "$(uname -m)" in
-    aarch64|arm64) target=linux-aarch64; sum=baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e ;;
-    x86_64|amd64) target=linux-x64; sum=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c ;;
+  case "$os $(uname -m)" in
+    "Linux aarch64"|"Linux arm64") target=linux-aarch64; sum=baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e ;;
+    "Linux x86_64"|"Linux amd64") target=linux-x64; sum=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c ;;
+    "Darwin arm64") target=darwin-aarch64; sum=c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510 ;;
+    "Darwin x86_64") target=darwin-x64; sum=50a3491f73abc2fe81673171a85762d3bc2cc1680ccecadd983de99adf77977e ;;
     *) fail "no Bun build for $(uname -m). Install Bun from https://bun.sh." ;;
   esac
   work=$(mktemp -d)
@@ -342,12 +353,19 @@ login_path() {
   say "Open a new terminal to use hedge. ~/$file now puts ~/.local/bin and ~/.bun/bin on your PATH."
 }
 
-[ "$(uname -s)" = Linux ] || fail "Hedge runs on Linux cloud boxes."
-for tool in curl git tar sha256sum python3; do has "$tool" || fail "install $tool first."; done
-has gh || linux_gh
-has bun || direct_bun
-ended tools
-t3_cli
+if [ "$os" = Darwin ]; then
+  for tool in curl git shasum ditto; do has "$tool" || fail "install $tool first."; done
+  has gh || fail "install gh first, from https://cli.github.com."
+  has bun || direct_bun
+  ended tools
+else
+  [ "$os" = Linux ] || fail "Hedge runs on Linux cloud boxes."
+  for tool in curl git tar sha256sum python3; do has "$tool" || fail "install $tool first."; done
+  has gh || linux_gh
+  has bun || direct_bun
+  ended tools
+  t3_cli
+fi
 ended t3
 has git || fail "git is missing."
 fetch_engine
