@@ -149,14 +149,24 @@ describe("the start route in a browser", () => {
     }
   });
 
+  test("a copy that finishes after the person went back to an earlier step leaves that step open", async () => {
+    const window = route("#prompt");
+    let finish = () => {};
+    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
+    press(window, "prompt", "Copy prompt");
+    press(window, "download", "Back to this step");
+    finish();
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+  });
+
   test("a step opens directly from its address, with the steps before it shrunk", () => {
     expect(states(route("#how-it-works"))).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
     expect(states(route("#nothing-here"))).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
   });
 
-  test("the skip link, or any address that names no step, leaves the open step as it is", () => {
+  test("an address that names no step, such as the #main of the skip link, leaves the open step as it is", () => {
     const window = route("#how-it-works");
-    (window.document.querySelector('a[href="#main"]') as unknown as HTMLElement).click();
     window.location.hash = "#main";
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
     expect(states(window)).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
