@@ -2,7 +2,7 @@ import type { MachineFile } from "../pack/types.ts";
 import { loadProfile, pullProfile, saveAnswers, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { forgetWeight } from "./devbox-balance.ts";
-import { boxEnvironmentId, isStepOf, stepHost, t3Links, type T3Link as Link } from "./devbox.ts";
+import { boxEnvironmentId, isStepOf, t3Links, type T3Link as Link } from "./devbox.ts";
 import type { Terminal } from "./terminal.ts";
 
 export type RemoveContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile };
@@ -16,8 +16,9 @@ export async function removeDevbox(host: string, context: RemoveContext) {
   if (profile?.hub === host) throw new Error(`${host} is your hub. Run hedge hub here on the new hub first, then hedge devbox remove ${host}.`);
   const recorded = { ...machineFile.t3Environments };
   const steps = machineFile.setup?.done ?? [];
-  const listed = [...(profile?.devboxes ?? []), ...(machineFile.devboxes ?? []), ...Object.keys(recorded), ...steps.flatMap((id) => stepHost(id) ?? [])].includes(host);
-  if (!listed) throw new Error(`${host} is not one of your devboxes. hedge devbox lists them.`);
+  const listed = [...(profile?.devboxes ?? []), ...(machineFile.devboxes ?? []), ...Object.keys(recorded)].includes(host);
+  if (!listed && !steps.some((id) => isStepOf(host, id))) throw new Error(`${host} is not one of your devboxes. hedge devbox lists them.`);
+  if (!listed) return forgetUnfinishedAdd(host, context, steps);
   const links = await t3Links(context.machine);
   const id = await environmentOf(host, recorded, links, context.machine);
   const linked = id !== undefined && links.some((link) => link.environmentId === id);
@@ -36,6 +37,13 @@ export async function removeDevbox(host: string, context: RemoveContext) {
   if (linked) return terminal.print(`✓ Removed ${host} from your profile and unlinked it in T3 Code here. ${hubStops}`);
   terminal.print(`✓ Removed ${host} from your profile. ${hubStops}`);
   terminal.print(`· T3 Code here has no link to ${host} that Hedge can find. When T3 Code still lists it, remove it in Settings → Environments.`);
+}
+
+/** An add that stopped before the machine was registered left only its steps here, so removing it touches nothing in T3 Code or the profile. */
+async function forgetUnfinishedAdd(host: string, context: RemoveContext, steps: string[]) {
+  context.machineFile.setup = { ...context.machineFile.setup, done: steps.filter((id) => !isStepOf(host, id)) };
+  await saveMachine(context.home, context.machineFile);
+  context.terminal.print(`✓ Forgot the unfinished add of ${host}.`);
 }
 
 /** The id Hedge recorded for the host when it last answered; else the id the host reports, unless Hedge recorded it for another host; else the one link here labelled with its name. */

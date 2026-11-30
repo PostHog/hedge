@@ -112,6 +112,16 @@ describe("hedge devbox add is safe to run again", () => {
     expect(await list(failing)).toBe(0);
     expect(io.output().slice(before)).not.toContain(unfinished);
   });
+
+  test("hedge devbox remove of an add that stopped before the machine was registered unlinks nothing in T3 Code here", async () => {
+    const { home, io, add } = await withHub();
+    expect(await add(fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } }))).toBe(1);
+    const other = fakeMachine(home, {}, { hereLinks: [{ environmentId: "env-other", label: "node-2" }], unreachable: ["node-2"] });
+
+    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: other.machine } })).toBe(0);
+    expect(other.hereLinks().map((link) => link.environmentId)).toEqual(["env-other"]);
+    expect(io.output()).toContain("✓ Forgot the unfinished add of node-2.");
+  });
 });
 
 describe("hedge devbox add and hedge setup share what is done", () => {
