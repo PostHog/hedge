@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The sanity pass and the bloat judge are gone
+
+- A review round no longer waits for a sanity pass when the production
+  lines grow past 1.5 times those of the first review, and no bloat judge
+  scores the growth. `hedge proof sanity` is gone.
+- The end table drops its Sanity pass column. Its Production lines column
+  still shows the lines at the first review and at HEAD, with the growth.
+- A sanity pass or a bloat verdict stored by an older engine stays on disk.
+  Nothing reads what it holds, and the gate and the end table show what
+  they would without it.
+
 ### See your subscription usage without the proxy panel
 
 - `hedge cli-proxy usage` on the hub prints each enabled subscription in the
