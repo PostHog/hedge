@@ -17,7 +17,7 @@ function claudeSession(home: string, session: string, cwd: string, said: string,
   writeHome(home, { [`.claude/projects/-dev-app/${session}.jsonl`]: lines.map((line) => JSON.stringify(line)).join("\n") });
 }
 
-test("digest names the indexes that the memory-index hook loaded for a session, and MEMORY.md, which Claude loads by itself", async () => {
+test("digest names only the indexes that the memory-index hook logged for a session", async () => {
   const home = temp.make("hedge-dream-logs-");
   hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });
   claudeSession(home, "s-1", `${home}/dev/app`, "Prove the PR.", "Proved.");
@@ -29,10 +29,10 @@ test("digest names the indexes that the memory-index hook loaded for a session, 
   expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
 
   const [item] = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
-  expect([item.session, item.indexesLoaded]).toEqual(["s-1", ["MEMORY.md", "projects/app/INDEX.md"]]);
+  expect([item.session, item.indexesLoaded]).toEqual(["s-1", ["projects/app/INDEX.md"]]);
 });
 
-test("without a hook log of an index, digest leaves a session's indexes unknown, and the analyst still reads that Claude loaded MEMORY.md", async () => {
+test("without a hook log of an index, the analyst reads that no index was recorded, for Claude as for Codex", async () => {
   const home = temp.make("hedge-dream-logs-");
   hubWithSubtree(home, { "MEMORY.md": "# Memory index\n" });
   claudeSession(home, "s-1", `${home}/dev/app`, "Prove the PR.", "Proved.");
@@ -49,7 +49,7 @@ test("without a hook log of an index, digest leaves a session's indexes unknown,
   expect(await dreamCommand(["digest", "--since", "2d"], io)).toBe(0);
 
   const items = printed.join("").trim().split("\n").map((line) => JSON.parse(line));
-  expect(items.map((item) => [item.session, /Memory indexes loaded: (.*)/.exec(render(item))![1]])).toEqual([["s-1", "MEMORY.md, the rest unknown"], ["c-1", "unknown"]]);
+  expect(items.map((item) => [item.session, /Memory indexes the hook loaded: (.*)/.exec(render(item))![1]])).toEqual([["s-1", "none recorded"], ["c-1", "none recorded"]]);
 });
 
 test("logs prints the Dream's own sessions on this machine and leaves the other sessions out", async () => {
