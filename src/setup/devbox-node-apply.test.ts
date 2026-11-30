@@ -123,12 +123,12 @@ describe("hedge devbox add applies the profile on the node", () => {
     expect(io.output()).not.toContain(`Left for you on ${node}:`);
   });
 
-  test("keeps the installed engine and its packages when the engine sits at this machine's commit, and applies the profile with it", async () => {
+  test("an add run again after the profile failed installs the engine and its packages again, and applies the profile", async () => {
     const { home, add } = await signedUp();
     expect(await add(fakeMachine(home, {}, notTheProfile))).toBe(1);
     writeFileSync(enginePath(home, "node_modules/kept"), "");
     expect(await add(fakeMachine(home, {}, { node: {} }))).toBe(0);
-    expect(existsSync(enginePath(home, "node_modules/kept"))).toBe(true);
+    expect(existsSync(enginePath(home, "node_modules/kept"))).toBe(false);
     expect(nodeEngine(home, node)).toMatchObject({ commit: thisCommit, runs: true });
     expect(profileApplied(home)).toBe(true);
   });
