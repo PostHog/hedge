@@ -187,6 +187,7 @@ export type SourceRef = { name: string; repo: string; ref: string };
 export type PackCode = {
   settingKey(handle: unknown): string;
   serviceId(handle: unknown): string;
+  workflowId(handle: unknown): string;
   repairs: Record<string, (ctx: Context) => Promise<void>>;
   commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
   services: Record<string, (ctx: Context) => Promise<void>>;

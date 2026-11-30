@@ -185,9 +185,11 @@ stops and turns off the launchd jobs of an earlier Fleet, and keeps their
 files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
 `sh ~/.cache/hedge-setup/get.sh` here. `get.sh` leaves the `dev.hedge.*`
 jobs of an earlier Hedge alone: stop each one with
-`launchctl bootout gui/$(id -u)/<label>` and turn it off with
-`launchctl disable gui/$(id -u)/<label>`. Tell them they can delete
-`~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
+`launchctl bootout gui/$(id -u)/<label>`, and move its
+`~/Library/LaunchAgents/<label>.plist` out of that folder so that it does
+not start at the next login. Do not run `launchctl disable` on it: a later
+Hedge on this Mac loads its jobs under the same labels. Tell them they can
+delete `~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
 
 ## 2. Ask everything in one call
 
