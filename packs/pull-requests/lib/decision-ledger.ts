@@ -291,5 +291,3 @@ export function tierOf(body: string): Tier {
   const line = callout && /^[\s>*-]*\**Tier\**:\**\s*\**\s*(non-critical|critical)\b/im.exec(callout);
   return line ? line[1]!.toLowerCase() as Tier : "ungraded";
 }
-
-export const agentRefusal = (tier: Tier, decidesAlone: boolean) => !decidesAlone ? "mode supervised" : tier === "ungraded" ? "ungraded" : undefined;

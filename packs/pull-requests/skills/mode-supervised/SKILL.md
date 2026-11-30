@@ -20,7 +20,7 @@ Build the work as `full-stop` says, with these changes:
 - Ask before each review round past the first, each proof gap, each design choice, and each hold or park. `hedge proof` tells you to ask the user; record their answer with `hedge decision record --mark 👤` or `--mark 👍`.
 - Keep each pull request a draft. Mark it ready, ask for a stamp, or merge only on the user's word for that pull request.
 
-`hedge decision record --mark 🤖` and `hedge proof review --agent` refuse in mode supervised. When the user lets you decide a part, such as "decide the review rounds yourself", or wants another mode for a sub task, ask "Which mode should thread <the sub task's thread> run in?", with the same three options. Describe "mode full" as "Merges every pull request on its own, also in repositories that want your approval for each one, unless your own instructions say otherwise", so that the answer is an informed approval. Record their choice with `hedge mode set <mode> --for <the sub task's thread>`; that sub task follows its own mode.
+`hedge decision record --mark 🤖` and `hedge proof review --agent` refuse in mode supervised. When the user lets you decide a part, such as "decide the review rounds yourself", ask "Which mode should thread <this thread> run in?" as **Start** says, and tell them that mode auto lets you decide every class, not only that part. Until they choose another mode, ask them about that part too. When they want another mode for a sub task, ask "Which mode should thread <the sub task's thread> run in?", with the same three options and the same description of "mode full". Record their choice with `hedge mode set <mode> --for <the sub task's thread>`; that sub task follows its own mode.
 
 ## Last line
 

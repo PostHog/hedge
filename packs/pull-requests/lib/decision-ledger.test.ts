@@ -35,7 +35,7 @@ test("a gap reason recorded again after the user's acceptance leaves the gap acc
   expect(gate.code).toBe(0);
 });
 
-test("in mode supervised an agent accepts no gap: record refuses it, and the gate lapses one already in the ledger", async () => {
+test("in mode supervised an agent accepts no gap, and the gate still counts one a thread in mode auto accepted", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
@@ -48,14 +48,14 @@ test("in mode supervised an agent accepts no gap: record refuses it, and the gat
   await expect(pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "panel", "--pr", "example/product#42", "--question", "Accept the panel gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "A prune lane")).rejects.toThrow("example/product#42: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone");
   expect(ledgerDecisions(pr)).toEqual([]);
 
-  const forged = { id: "d-0000feed", at: "2026-10-25T12:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the panel gap?", answer: "Accept it", rejected: "Ask the user", reason: "A prune lane", scope: { prs: ["example/product#42"], kinds: ["panel"] }, effect: "accept", where: { thread: "thread-1", machine: "box" } };
+  const fromAutoLane = { id: "d-0000feed", at: "2026-10-25T12:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the panel gap?", answer: "Accept it", rejected: "Ask the user", reason: "A prune lane", scope: { prs: ["example/product#42"], kinds: ["panel"] }, effect: "accept", where: { thread: "thread-1", machine: "box" } };
   mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ type: "decide", decision: forged }) + "\n");
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ type: "decide", decision: fromAutoLane }) + "\n");
   const gate = await pr.hedge("gate");
-  expect(gate.code).toBe(3);
+  expect(gate.code).toBe(0);
   expect(gate.output).toContain("panel gap from");
-  expect(gate.output).toContain("not accepted (🤖 decision d-0000feed lapsed: mode supervised): A prune lane runs no QA swarm");
-  expect(lineOf(gate.output, "lapsed:")).toBe("lapsed: 🤖 decision d-0000feed no longer counts; ask the user, or decide again once the reason is gone");
+  expect(gate.output).toContain("accepted by 🤖 decision d-0000feed");
+  expect(gate.output).not.toContain("lapsed");
 });
 
 test("one answer whose question names three PRs accepts the gap on each of them and no fourth", async () => {
@@ -647,7 +647,8 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const voided = idIn((await agent(pr, "ui-walk")).output);
   await pr.decide("void", voided, "--reason", "HEAD now changes the UI");
   pr.pullRequestState({ body: graded("critical") });
-  inMode(pr, "supervised");
+  pr.chooseGap("cross-version", "No older client to run", "Keep the gap open");
+  const kept = idIn((await acceptGap(pr, "cross-version", "--keep-owed")).output);
 
   const json = await pr.hedge("gate", "--json");
   expect(json.code).toBe(1);
@@ -657,7 +658,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
     { kind: "live-run", state: "ran", commit: head, directory: expect.stringContaining("live-run") },
     { kind: "ui-walk", state: "missing" },
     { kind: "prod-shape", state: "gap", accepted: true, gap: { commit: head, reason: "No production read access", accepted: { by: "the user", mark: "👤", id: users }, text: `accepted by 👤 decision ${users} (2026-10-25 "Accept the gap")` } },
-    { kind: "cross-version", state: "gap", accepted: false, gap: { commit: head, reason: "No older client to run", lapsed: { id: lapsed, reason: "mode supervised" }, text: `not accepted (🤖 decision ${lapsed} lapsed: mode supervised)` } },
+    { kind: "cross-version", state: "gap", accepted: false, gap: { commit: head, reason: "No older client to run", lapsed: { id: lapsed, reason: `the user keeps it owed, decision ${kept}` }, text: `not accepted (🤖 decision ${lapsed} lapsed: the user keeps it owed, decision ${kept})` } },
     { kind: "shadow-diff", state: "reused", from: earlier, reason: "The later commit only renames a variable", directory: expect.stringContaining("shadow-diff") },
     { kind: "post-deploy-watch", state: "pending" },
   ]);
@@ -669,7 +670,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   expect(gate.code).toBe(1);
   const lines = [summary.owed.line, ...summary.kinds.map((kind: { line: string }) => kind.line), summary.review.line, summary.head.line, summary.ci.line, summary.lapsedLine].filter(Boolean);
   expect(gate.output.split("\n")).toEqual([...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
-  expect(lineOf(gate.output, "cross-version:")).toBe(`cross-version: gap from ${head.slice(0, 7)}, not accepted (🤖 decision ${lapsed} lapsed: mode supervised): No older client to run`);
+  expect(lineOf(gate.output, "cross-version:")).toBe(`cross-version: gap from ${head.slice(0, 7)}, not accepted (🤖 decision ${lapsed} lapsed: the user keeps it owed, decision ${kept}): No older client to run`);
 });
 
 const ledgerFile = (pr: Checkout) => join(pr.home, ".local/state/hedge/decisions.jsonl");
@@ -869,7 +870,8 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   pr.chooseGap("prod-shape", "A side PR without a sandbox", "Accept the gap", 45);
   const inThread = idIn((await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#45")).output);
   pr.pullRequestState({ number: 42, body: graded("critical (a migration)") });
-  inMode(pr, "supervised");
+  pr.chooseGap("cross-version", "No older client to run", "Keep the gap open");
+  const kept = idIn((await acceptGap(pr, "cross-version", "--keep-owed")).output);
 
   await pr.hedge("require", "--none", "--reason", "docs only", "--repo", "example/product", "--pr", "43");
   await reviewPr(pr, 43);
@@ -894,14 +896,14 @@ test("the end-of-run report prints its six sections in order: still yours, narro
 
   expect(section("### Still yours")).toEqual([
     "- **Blocker:** example/product#42 is critical at HEAD and its prod-shape gap is not accepted: No sandbox.",
-    `- **Blocker:** example/product#42 is critical at HEAD and its cross-version gap is not accepted: No older client to run (🤖 decision ${lapsed} lapsed: mode supervised).`,
+    `- **Blocker:** example/product#42 is critical at HEAD and its cross-version gap is not accepted: No older client to run (🤖 decision ${lapsed} lapsed: the user keeps it owed, decision ${kept}).`,
     "- A question card waits for your answer in thread thread-1.",
     `- example/product#41: its proofs are not shown to pass at HEAD ${head.slice(0, 7)} as read now (gate exit 3). Run hedge proof gate --landed in its checkout to see why.`,
     "- Merge example/product#43: its proofs pass, and it waits on your merge word.",
   ]);
   expect(section("### Merged under the narrow grant")).toEqual(["- example/product#41 merged 2026-10-25 09:00 UTC (standing merge: narrow grant, card)", "- example/product#42 merged at an unknown time (standing merge: narrow grant)"]);
   const decisions = section("### Decisions");
-  expect(decisions.map((line) => [line.slice(2, 4).trim(), idIn(line)])).toEqual([["👤", users], ["👤", reversed], ["👤", inThread], ["👍", recommended], ["🤖", lapsed], ["🤖", side]]);
+  expect(decisions.map((line) => [line.slice(2, 4).trim(), idIn(line)])).toEqual([["👤", users], ["👤", reversed], ["👤", inThread], ["👤", kept], ["👍", recommended], ["🤖", lapsed], ["🤖", side]]);
   expect(decisions[1]).toContain("(reversed 2026-10-25 from ~~🤖 A new module Rejected: The shared parser.~~)");
   const short = head.slice(0, 7);
   expect(section("### Proofs")).toEqual([

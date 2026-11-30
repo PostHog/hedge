@@ -52,9 +52,9 @@ the map reaches its milestone, and with reverse when they withdraw it.
 Each option other than --pr and --kind is taken once.
 record with 🤖 records the agent's own decision with the option it rejected. In mode supervised (hedge mode show) it
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
-and refuses a PR whose merge-risk callout has no Tier line at HEAD. The gate counts a 🤖 acceptance by the same two
-rules, never one over CI that ran for a ci gap, nor one under the user's keep-owed, and prints each 🤖 acceptance that
-lapsed on a kind that stays open.
+and refuses a PR whose merge-risk callout has no Tier line at HEAD. The gate never counts a 🤖 acceptance on an
+ungraded PR, nor one over CI that ran for a ci gap, nor one under the user's keep-owed, and prints each 🤖 acceptance
+that lapsed on a kind that stays open.
 list prints the decisions as decision lines with their ids. Run it before you ask.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -356,11 +356,11 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   for (const [name, value] of Object.entries({ "--question": input.question, "--answer": input.answer, "--rejected": input.rejected, "--reason": input.reason })) {
     if (!value.trim()) throw new Error(`An agent decision needs ${name}`);
   }
+  const supervised = input.prs.filter((ref) => !decidesAll(context.env, ref.repository));
+  if (supervised.length) throw new Error(`${supervised.map(refText).join(", ")}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`);
   const thread = input.thread ?? context.env.T3CODE_THREAD_ID;
   if (!thread) throw new Error("An agent decision needs --thread with this lane's T3 thread id");
   if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
-  const supervised = input.prs.filter((ref) => !decidesAll(context.env, ref.repository));
-  if (supervised.length) throw new Error(`${supervised.map(refText).join(", ")}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`);
   const brake = brakeOf(await reachHub(() => ledger.read()), input.class);
   if (brake) throw new Error(`The ${input.class} class is braked: the user reversed decisions ${brake.ids[0]} and ${brake.ids[1]} within ${brakeDays} days. An agent decides no ${input.class} ask alone until the user lifts it with hedge decision lift; ask them`);
   for (const ref of input.prs) {
