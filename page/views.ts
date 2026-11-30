@@ -176,7 +176,7 @@ ${learnBand(root)}`;
   };
 
   const startStep = (id: string, title: string, body: string) => `<li class="step" id="${id}">
-      <h2 class="step-title">${title}</h2>
+      <h2 class="step-title" tabindex="-1">${title}</h2>
       <a class="step-back" href="#${id}">Back to this step</a>
       <div class="step-body">${body}</div>
     </li>`;
