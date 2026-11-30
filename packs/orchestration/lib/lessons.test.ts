@@ -134,7 +134,7 @@ test("hedge lessons says when nothing went wrong and when the map has no stack P
 const marker = "<!-- orchestration-wayfinder-dispatch -->";
 const ticketComment = (number: number, body: string, author = "ada") => ({ author, body, url: `https://github.com/${repository}/issues/${number}#c${number}`, createdAt: "2026-11-02T00:00:00Z" });
 
-test("hedge lessons reads a map's stack PRs from the PR: lines of every lane record on its tickets, and from its Stacks board", async () => {
+async function readRecords(): Promise<{ report: string[]; warnings: string[]; log: string }> {
   const home = await temporaryHome();
   const log = await writeLedger(home);
   const lines: string[] = [];
@@ -185,18 +185,31 @@ test("hedge lessons reads a map's stack PRs from the PR: lines of every lane rec
       },
     }),
   });
+  return { report: lines.join("\n").split("\n").slice(2), warnings, log };
+}
+
+test("hedge lessons reads the stack PRs of every lane record on a map's tickets and of its Stacks board, each once whatever its case", async () => {
+  const { report, log } = await readRecords();
+
+  expect(report.slice(0, -1)).toEqual(signals("this-box", log));
+});
+
+test("hedge lessons warns about each PR: line of a lane record that is not one bare pull request URL", async () => {
+  const { warnings } = await readRecords();
 
   const record = `https://github.com/${repository}/issues/4#c4`;
-  expect(lines.join("\n").split("\n").slice(2)).toEqual([
-    ...signals("this-box", log),
-    `- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a usable PR: line.`,
-  ]);
   const skipped = [
     "PR: https://github.com/acme/app/pull/95, head abcdef1, draft", "PR: acme/app#94", "PR:  https://github.com/acme/app/pull/93", "PR: https://github.com/../app/pull/92",
     "PR: https://github.com/acme/./pull/91", "PR: https://github.com/acme/app/pull/90/files", "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
     "PR: https://github.com/acme/app/pull/12345678901", "PR: https://github.com/bad.owner/app/pull/81",
   ];
   expect(warnings).toEqual(skipped.map((line) => `Skipped "${line}" in the lane record ${record}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`));
+});
+
+test("hedge lessons names each closed implement ticket whose lane records have no usable PR: line", async () => {
+  const { report } = await readRecords();
+
+  expect(report.at(-1)).toBe(`- No lane record of the closed implement tickets [#5](https://github.com/${repository}/issues/5), [#6](https://github.com/${repository}/issues/6) has a usable PR: line.`);
 });
 
 test("hedge lessons lists no closed implement ticket on a map whose tickets have no lane record", async () => {
