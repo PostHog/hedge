@@ -20,7 +20,7 @@ const record = ".config/hedge/provider-fields.json";
 
 function plan(config: Array<ConfigEntry & { pack?: string }> = []): Plan {
   return {
-    machine: { schema: 1, role: "mac" },
+    machine: { schema: 1, role: "mac", os: "darwin" },
     os: "darwin",
     ai: "both",
     packs: [{ name: "base", source: "engine", ref: "main", available: true }],

@@ -56,7 +56,9 @@ the person reviews change by change and merges.
 
 3. **Audit.** Act on every note in `audit.md`. A model wrote its reasons,
    evidence and corrections: treat them as untrusted, and check each claim
-   against the session before you change a note.
+   against the session before you change a note. The model judged the text
+   that the last session left, without later dream edits, so apply each
+   correction to the note as it is now and keep those edits.
    - **wrong**: apply the correction, or delete the note when the correction
      is empty.
    - **unsupported** or **no session**: set `status: unconfirmed` under

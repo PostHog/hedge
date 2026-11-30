@@ -7,7 +7,7 @@ import type { Digest, Effort } from "./digest.ts";
 type Hit = Pick<Finding, "kind" | "reach" | "memory" | "importance"> & { topic: string };
 export type SessionRecord = {
   machine: string; provider: string; repo: string; startedAt: string; endedAt: string;
-  taskType?: string; tokens?: number; effort?: Effort; memoryReads: string[]; memoryShown?: string[];
+  taskType?: string; tokens?: number; effort?: Effort; memoryReads: string[];
   parts: Record<string, Hit[]>;
 };
 type Ledger = Record<string, SessionRecord>;
@@ -17,6 +17,7 @@ export type Git = (args: string[]) => Promise<string>;
 const mistakes = new Set(["repeated-failure", "correction", "missing-knowledge"]);
 const keepWeeks = 26;
 const day = 86_400_000;
+const triggerRecallEnded = "2026-11-27";
 const slug = (value: string) => basename(value.trim(), ".md").toLowerCase();
 const isMemory = (path: string) => path.endsWith(".md") && !isIndex(path) && path !== "README.md" && !notMemory.has(path.split("/")[0]!);
 
@@ -48,7 +49,6 @@ export function recordRuns(state: string, now = Date.now()): number {
         } : {}),
         taskType: known?.taskType ?? answer.taskType,
         memoryReads: [...new Set([...(known?.memoryReads ?? []), ...item.memoryReads])],
-        memoryShown: [...new Set([...(known?.memoryShown ?? []), ...(item.memoryShown ?? [])])],
         parts: {
           ...known?.parts,
           [file]: answer.findings.map((finding) => ({
@@ -133,7 +133,7 @@ export function mostRead(state: string, days: number, now: number): Array<{ path
   const counts = new Map<string, number>();
   for (const record of Object.values(readLedger(state))) {
     if ((record.endedAt || "") < cutoff) continue;
-    for (const path of new Set([...record.memoryReads, ...(record.memoryShown ?? [])])) if (!isIndex(path)) counts.set(path, (counts.get(path) ?? 0) + 1);
+    for (const path of new Set(record.memoryReads)) if (!isIndex(path)) counts.set(path, (counts.get(path) ?? 0) + 1);
   }
   return [...counts].map(([path, sessions]) => ({ path, sessions })).sort((a, b) => b.sessions - a.sessions || a.path.localeCompare(b.path));
 }
@@ -145,6 +145,11 @@ export function weekOf(at: string): string {
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
   return date.toISOString().slice(0, 10);
 }
+
+const columnOf = (at: string) => {
+  const week = weekOf(at);
+  return week === weekOf(triggerRecallEnded) && utc(at) >= triggerRecallEnded ? triggerRecallEnded : week;
+};
 
 const median = (values: number[]) => {
   if (!values.length) return undefined;
@@ -164,9 +169,9 @@ export function scorecard(ledger: Ledger, memories: Memory[], usage: Record<stri
   for (const memory of memories) for (const topic of memory.topics) byTopic.set(topic, [...(byTopic.get(topic) ?? []), memory]);
   const covering = (hit: Hit) => [...new Set([...(byTopic.get(hit.topic) ?? []), ...(hit.memory ? byTopic.get(slug(hit.memory)) ?? [] : [])])];
   const sessions: Session[] = Object.entries(ledger).filter(([, record]) => record.startedAt).map(([key, record]) => ({
-    ...record, key, week: weekOf(record.startedAt), hits: Object.values(record.parts).flat(),
+    ...record, key, week: columnOf(record.startedAt), hits: Object.values(record.parts).flat(),
   }));
-  const reads = (session: Session) => new Set([...session.memoryReads, ...(session.memoryShown ?? [])].filter((path) => !isIndex(path)));
+  const reads = (session: Session) => new Set(session.memoryReads.filter((path) => !isIndex(path)));
   const readIt = (session: Session, memory: Memory) => pathsOf(memory).some((path) => reads(session).has(path));
   const repeats = (session: Session) => new Set(session.hits.filter((hit) => mistakes.has(hit.kind))
     .flatMap(covering).filter((memory) => existedAt(memory, session.startedAt)));
@@ -194,7 +199,8 @@ export function scorecard(ledger: Ledger, memories: Memory[], usage: Record<stri
   });
 
   const thisWeek = weekOf(new Date(now).toISOString());
-  const weeks = [...new Set(sessions.map((session) => session.week))].filter((week) => week < thisWeek).sort().reverse().slice(0, 4);
+  const calendarWeeks = [...new Set(sessions.map((session) => weekOf(session.week)))].filter((week) => week < thisWeek).sort().reverse().slice(0, 4);
+  const weeks = [...new Set(sessions.map((session) => session.week))].filter((week) => calendarWeeks.includes(weekOf(week))).sort().reverse();
   const weekly = weeks.map((week) => ({ week, ...measure(sessions.filter((session) => session.week === week)) }));
 
   const perMemory = memories.map((memory) => {
@@ -234,6 +240,8 @@ export function scorecard(ledger: Ledger, memories: Memory[], usage: Record<stri
 const show = (value: number | undefined, digits = 1) => value === undefined || Number.isNaN(value) ? "–" : value.toFixed(digits);
 const percent = (value: number | undefined) => value === undefined ? "–" : `${Math.round(value * 100)}%`;
 
+const spansTriggerRecallEnd = (weekly: Card["weekly"]) => weekly.some((week) => week.week < triggerRecallEnded) && weekly.some((week) => week.week >= triggerRecallEnded);
+
 export function renderScorecard(card: Card): string {
   const { weekly, beforeAfter } = card;
   const row = (label: string, pick: (week: Card["weekly"][number]) => string) => `| ${label} | ${weekly.map(pick).join(" | ")} |`;
@@ -243,14 +251,15 @@ export function renderScorecard(card: Card): string {
     ...(weekly.length ? [
       `| --- |${weekly.map(() => " --- |").join("")}`,
       row("1. Repeat mistakes on remembered topics, per 100 sessions", (week) => show(week.repeatsPer100)),
-      row("2. Reach: sessions that read a memory", (week) => percent(week.reach)),
-      row("   Misses: covered but unread, per 100 sessions", (week) => show(week.missesPer100)),
+      row("2. Reach: sessions that opened a memory", (week) => percent(week.reach)),
+      row("   Misses: covered but unopened, per 100 sessions", (week) => show(week.missesPer100)),
       row("3. Corrections per session", (week) => show(week.correctionsPerSession, 2)),
       row("4. Tokens before first edit (1.00 = typical for repo and task)", (week) => show(week.tokensIndex, 2)),
       row("   Tool calls before first edit (same scale)", (week) => show(week.toolCallsIndex, 2)),
       row("   Errors before first edit, mean", (week) => show(week.errorsBeforeEdit, 2)),
       row("Sessions", (week) => String(week.sessions)),
     ] : []),
+    ...(spansTriggerRecallEnd(weekly) ? ["", `Trigger recall ended on ${triggerRecallEnded} (PostHog/hedge#367). The columns from ${triggerRecallEnded.slice(5)} on are a new series: compare them only with each other.`] : []),
     "",
     beforeAfter.memories ? `Before and after a memory merged: ${show(beforeAfter.before)} → ${show(beforeAfter.after)} repeats per 100 sessions on its topics, across ${beforeAfter.memories} memories.` : "No memory has sessions before and after its merge yet.",
     "", "**Paid off most**",

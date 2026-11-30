@@ -6,7 +6,7 @@ import { tempDirs } from "../testing/git.ts";
 import { engineSource, resolveEngine } from "../testing/packs.ts";
 import { pageData } from "../../scripts/build-page.ts";
 import { loadPacks } from "./manifest.ts";
-import type { AvailableSource, MachineFile, Plan } from "./types.ts";
+import type { AvailableSource, KnownMachine, Plan } from "./types.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -25,7 +25,7 @@ function comparable(plan: Plan, source: AvailableSource) {
 }
 
 describe("a pack.ts", () => {
-  const machines: Record<string, MachineFile> = { solo: { schema: 1, role: "linux" }, devbox: { schema: 1, role: "devbox" }, mac: { schema: 1, role: "mac" } };
+  const machines: Record<string, KnownMachine> = { solo: { schema: 1, role: "linux", os: "linux" }, devbox: { schema: 1, role: "devbox", os: "linux" }, mac: { schema: 1, role: "mac", os: "darwin" } };
   const profiles = { off: {}, on: { workflows: { "twin-hello": true }, settings: { "twin.greeting": "hi" } }, unanswered: { workflows: { "twin-hello": true } } };
 
   for (const [machine, file] of Object.entries(machines)) {
