@@ -5,7 +5,7 @@
 ### The shell guards refuse encoded code
 
 - The `shell-guards` workflow refuses a command that decodes base64, hex, or
-  a similar encoding and runs the result. Examples are
+  a similar encoding and runs the result with Python or a shell. Examples are
   `python -c "exec(base64.b64decode('…'))"`, `manage.py shell -c` with the
   same code, and `base64 -d | sh`. Security scanners report such a run as an
   attack. The refusal tells the agent to write the script to a named file and
