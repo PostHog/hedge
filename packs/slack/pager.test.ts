@@ -118,28 +118,30 @@ exit 1
 function fakeIncidentIo() {
   const received: Array<Record<string, unknown>> = [];
   const failing = { next: 0 };
+  const hooks: { firing?: () => Promise<void> } = {};
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch: async (request) => {
       const event = await request.json();
+      if (event.status === "firing" && hooks.firing) await hooks.firing();
       if (failing.next > 0) return failing.next--, Response.json({ status: "error" }, { status: 500 });
       received.push(event);
       return Response.json({ status: "accepted" }, { status: 202 });
     },
   });
   stops.push(() => server.stop(true));
-  return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received, failing };
+  return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received, failing, hooks };
 }
 
 const defaultChannels = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts", CI: "inc-2026-11-24-checkout-down" };
 
-function fakeGh(rows: unknown[][], login = "nora-example", org = "octo-org") {
+function fakeGh(rows: unknown[], login = "nora-example", org = "octo-org") {
   const dir = temp.make("gh-");
   const bin = join(dir, "gh");
   writeFileSync(join(dir, "rows"), rows.map((row) => JSON.stringify(row)).join("\n"));
   writeFileSync(bin, `#!/bin/sh
 echo call >> '${dir}/calls'
-case " $* " in *" api -X GET search/issues -f q=author:${login} is:pr is:merged org:${org} merged:>="*" --paginate --jq "*) ;; *) echo "unexpected argv: $*" >&2; exit 2;; esac
+case " $* " in *" api -X GET search/issues -f q=author:${login} is:pr is:merged org:${org} merged:>="*" --paginate --jq "*"incomplete_results or .total_count > 1000"*) ;; *) echo "unexpected argv: $*" >&2; exit 2;; esac
 cat '${dir}/rows'
 `);
   chmodSync(bin, 0o755);
@@ -171,6 +173,7 @@ async function pagerAt(start: number, { channels = defaultChannels, github }: { 
     restart: () => void (pager = launch()),
     slack, haiku, clock,
     failPages: (count: number) => void (incident.failing.next = count),
+    whileFiring: (hook: () => Promise<void>) => void (incident.hooks.firing = hook),
     pages: () => incident.received,
     log: () => (existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>) : []),
     kinds() { return this.log().map((entry) => entry.kind); },
@@ -304,12 +307,23 @@ test("when every call fails in an alert channel, it pages that it could not judg
   expect(run.log().filter((entry) => entry.kind === "failure").map((entry) => `${entry.attempt} ${entry.stderr}`).sort()).toEqual([...Array(3).fill("1 API Error: 529 overloaded"), ...Array(3).fill("2 API Error: 529 overloaded")]);
 });
 
+test("pages that it could not judge for an author whose name starts with a dash", async () => {
+  const run = await pagerAt(tuesday);
+  const message = run.slack.post("CW", dash, `<@${ownerId}> is this your devbox?`);
+  await run.pager.onEvent(run.slack.event(message));
+  run.haiku.answers(...Array<"fail">(6).fill("fail"));
+  await run.checkAt(message, 5);
+  expect(run.pages()).toMatchObject([{ description: expect.stringMatching(/^-dash Example mentioned you/) }]);
+});
+
 test("when every call fails in another channel, it only logs and tries again at the next checkpoint", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   run.haiku.answers(...Array<"fail">(6).fill("fail"));
+  let reads = 0;
+  run.slack.during((method) => void (method === "conversations.history" && reads++));
   await run.checkAt(message, 5);
-  expect(run.pages()).toEqual([]);
+  expect([run.pages(), reads]).toEqual([[], 3]);
   expect(run.kinds().filter((kind) => kind !== "failure")).toEqual(["mention", "check", "unjudged"]);
   run.haiku.answers("page", "page", "wait");
   await run.checkAt(message, 15);
@@ -520,6 +534,54 @@ test("withdraws a page whose send had no answer, once the owner answers", async 
   expect(run.pages().map((event) => [event.status, event.deduplication_key])).toEqual([["resolved", `mention:C1:${message.ts}`]]);
 });
 
+test("a mention held back by the 3 hours pages at a later checkpoint once they pass", async () => {
+  const run = await pagerAt(tuesday);
+  const first = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(first, 5);
+  run.clock.now = tuesday + 5 * minute + 170 * minute;
+  const second = await run.mention("C1", `<@${ownerId}> still broken`);
+  run.haiku.answers("page", "page", "page", "page", "page", "page");
+  await run.checkAt(second, 5);
+  expect(run.pages().map((event) => event.deduplication_key)).toEqual([`mention:C1:${first.ts}`]);
+  await run.checkAt(second, 15);
+  expect(run.pages().map((event) => event.deduplication_key)).toEqual([`mention:C1:${first.ts}`, `mention:C1:${second.ts}`]);
+});
+
+test("an answer that arrives while the page is sent withdraws the page after it lands", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  run.whileFiring(() => run.ownerPosts("C1"));
+  await run.checkAt(message, 5);
+  expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
+});
+
+test("a page whose sends failed is withdrawn when Slack history shows the answer after the last checkpoint", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers(...Array(9).fill("page"));
+  run.failPages(3);
+  for (const minutes of [5, 15, 30, 60]) await run.checkAt(message, minutes);
+  run.slack.post("C1", ownerId, "sorry, was offline", { thread_ts: message.ts });
+  await run.checkAt(message, 95);
+  expect([run.haiku.calls(), run.pages().map((event) => event.status)]).toEqual([9, ["resolved"]]);
+});
+
+test("after the last checkpoint, Slack history is read once every 30 minutes", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  await run.checkAt(message, 60);
+  let reads = 0;
+  run.slack.during((method) => void (method === "conversations.history" && reads++));
+  for (let minutes = 61; minutes < 90; minutes++) await run.checkAt(message, minutes);
+  expect(reads).toBe(0);
+  await run.checkAt(message, 90);
+  expect(reads).toBe(1);
+});
+
 test("after the last checkpoint, an answer that the feed missed still withdraws the page", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
@@ -533,7 +595,7 @@ test("after the last checkpoint, an answer that the feed missed still withdraws 
   expect(run.pages().map((event) => event.status)).toEqual(["firing", "resolved"]);
 });
 
-test("reads Slack once more before it pages, so an answer posted while Haiku judged stops the page", async () => {
+test("reads Slack once more before it pages, so an answer posted after the first read stops the page", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   let posted = false;
@@ -553,7 +615,7 @@ test("a page for a private conversation names who and where, without its text", 
   await run.pager.onEvent({ ...run.slack.event(message), channel_type: "im" });
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
-  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in #direct message", description: `No reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}` }]);
+  expect(run.pages()).toMatchObject([{ title: "Sam Example needs you in a private conversation", description: `No reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}` }]);
 });
 
 test("pages for an author whose name starts with a dash", async () => {
@@ -582,6 +644,22 @@ test("redacts a token that stands alone on its line before Slack text reaches Ha
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(message, 5);
   expect([run.haiku.prompt(1).includes(token), run.haiku.prompt(1).includes("[redacted Coder session token]")]).toEqual([false, true]);
+});
+
+test("an incomplete PR search gives the PRs it found and claims nothing about the rest", async () => {
+  const merged = new Date(tuesday - 2 * 86_400_000).toISOString();
+  const gh = fakeGh(["incomplete", ["https://api.github.com/repos/octo-org/octo-repo", 12345, "Speed up checkout", merged]]);
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: gh.bin } });
+  const first = await run.mention("C1", `<@${ownerId}> did #23456 break checkout?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(first, 5);
+  const second = await run.mention("C1", `<@${ownerId}> or was it #12345?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(second, 5);
+  expect(run.haiku.prompt(1)).not.toContain("none of the PRs");
+  expect(run.haiku.prompt(4)).toContain('Fact: PR octo-repo#12345 ("Speed up checkout") was written by the recipient');
+  expect(run.haiku.prompt(4)).not.toContain("none of the PRs");
+  expect(gh.calls()).toBe(1);
 });
 
 test("judges without PR facts when gh is missing, and claims nothing about the PRs", async () => {
