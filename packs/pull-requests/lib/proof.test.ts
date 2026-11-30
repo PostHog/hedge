@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
 
-import { cleanFixtures, fixture, settings, lookup, checkout, reviewHead, finishRound, recordingModel, markPanel, graded, acceptGap, ledgerDecisions } from "./proof-testing.ts";
+import { cleanFixtures, fixture, settings, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, ledgerDecisions } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -335,7 +335,7 @@ test("in mode auto at the review ceiling an agent runs one more round on its own
 
   await expect(pr.hedge(...third, "--agent", reason)).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD");
   await expect(pr.hedge("standing", "--kind", "review", "--until", "2026-11-26", "--rule", "Decide review rounds yourself until the date.")).rejects.toThrow("A standing rule no longer takes review");
-  await expect(pr.hedge(...third)).rejects.toThrow("The review budget of 2 reviews is spent. Ask the user with your question tool");
+  await expect(pr.hedge(...third)).rejects.toThrow("The review budget of 2 reviews is spent. hedge reads no Tier line in the merge-risk callout of the PR body");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
   expect(ledgerDecisions(pr)).toEqual([]);
 
@@ -373,16 +373,14 @@ test("at the review budget a supervised thread asks the user for a fixes round, 
   expect(ledgerDecisions(pr)).toMatchObject([{ mark: "👤", class: "review" }]);
 });
 
-test("the review ceiling sets where the loop stops, and no model weighs the rounds before it", async () => {
+test("the review ceiling sets where the loop stops, and every review below it runs", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
-  recordingModel(pr, "claude", "ESCALATE: Round 1 contradicts itself.");
   const head = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
   await finishRound(pr, "1");
-  await pr.hedge("review-start", "--scope", "fixes", "--base", head);
+  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", head)).code).toBe(0);
   await finishRound(pr, "2");
-  expect(existsSync(join(pr.home, "claude-calls"))).toBe(false);
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 2 reviews is spent");
   await pr.commit("feature.txt", "fixed\n");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 2 reviews is spent");

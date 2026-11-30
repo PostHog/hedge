@@ -94,13 +94,12 @@ test("once the mechanical gate passes, the other family's judge weighs the evide
   expect(failed.output.split("\n").at(-1)).toBe("gate: fail (exit 1): judge review: fail: The findings ignore feature.txt");
 });
 
-test("a judge that keeps failing asks no model to weigh it, an escalation stored by an older engine still loads and prints, and only the user's accepted judge gap on HEAD lets the gate pass", async () => {
+test("a judge that keeps failing fails the gate each time, an escalation stored by an older engine still loads and prints, and only the user's accepted judge gap on HEAD lets the gate pass", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
-  const lookup = recordingModel(pr, "claude", "ESCALATE: The judge failed the owed kinds three times.");
   const gateAfterResponse = async (response: string) => {
     writeFileSync(join(pr.repository, "responses.md"), response);
     await pr.hedge("respond", "--round", "1", "responses.md");
@@ -111,7 +110,6 @@ test("a judge that keeps failing asks no model to weigh it, an escalation stored
   const third = await gateAfterResponse("Third answer.\n");
   expect(third.code).toBe(1);
   expect(third.output).toContain("judge owed: fail: feature.txt is code, not docs");
-  expect(() => lookup.calls()).toThrow("ENOENT");
   const judged = join(pr.pullRequest, "judge");
   const latest = readdirSync(judged).map((name) => join(judged, name)).sort((a, b) => JSON.parse(readFileSync(a, "utf8")).judgedAt.localeCompare(JSON.parse(readFileSync(b, "utf8")).judgedAt)).at(-1)!;
   writeFileSync(latest, JSON.stringify({ ...JSON.parse(readFileSync(latest, "utf8")), escalation: "The judge failed the owed kinds three times" }));

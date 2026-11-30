@@ -203,14 +203,19 @@ const revertSince = (latest: string) => `Revert each commit of the PR since ${sh
 const fixesUnread = ({ ceiling }: ReviewLimits, latest: string): Stop => ({ lead: `The review budget of ${ceiling} reviews is spent, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
 
 const decideAlone = (stop: Stop) => `${stop.lead} Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision, and ${endTableNote}. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
+const addTier = (stop: Stop) => `${stop.lead} hedge reads no Tier line in the merge-risk callout of the PR body, so the read is not yours to decide yet. Add the callout with its Tier line, then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
 const askUser = (identity: ProofIdentity, stop: Stop) => `${stop.lead} Ask the user with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop.lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${stop.next}`;
 
 type Permitted = { pastBudget?: true };
 
-function permitReview(identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, autonomy: (() => Autonomy) | undefined): Permitted {
+export type ReviewAutonomy = Autonomy | "ungraded";
+
+function permitReview(identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, autonomy: (() => ReviewAutonomy) | undefined): Permitted {
   if (!stop) return {};
   if (decision?.mark === "👤") return { pastBudget: true };
-  if (autonomy?.() !== "end") throw new Error(askUser(identity, stop));
+  const decides = autonomy?.();
+  if (decides === "ungraded") throw new Error(addTier(stop));
+  if (decides !== "end") throw new Error(askUser(identity, stop));
   if (!decision) throw new Error(decideAlone(stop));
   return { pastBudget: true };
 }
@@ -223,9 +228,9 @@ export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Autonomy; opening?: () => Promise<boolean>; sanity?: () => Promise<void>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
+export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => ReviewAutonomy; opening?: () => Promise<boolean>; sanity?: () => Promise<void>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
 export type Reserved = { round: number | "final"; id: string; directory: string };
-type Permit = { limits: ReviewLimits; autonomy?: () => Autonomy };
+type Permit = { limits: ReviewLimits; autonomy?: () => ReviewAutonomy };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
@@ -317,7 +322,10 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
     return permitReview(identity, spent >= ceiling ? budgetSpent(permit.limits) : undefined, decision, permit.autonomy);
   };
-  if (await nextRound(reviews) > 1) await sanity();
+  if (await nextRound(reviews) > 1) {
+    await permitRound(await snapshot());
+    await sanity();
+  }
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
     await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
     return { round, id: String(round), directory: join(reviews, String(round)) };

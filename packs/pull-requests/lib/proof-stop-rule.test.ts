@@ -67,6 +67,16 @@ test("past 1.5 times the production lines of the first review, the next round wa
   ]);
 });
 
+test("a round the last review did not buy stops with that reason before any sanity pass, even past 1.5 times the first round", async () => {
+  const pr = await checkout();
+  const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. rejected: the name is kept on line 3"]);
+  await pr.commit("feature.ts", lines(21, "greet"));
+
+  const refused = await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed).then(() => "", (error: Error) => error.message);
+  expect(refused).toContain(stops);
+  expect(refused).not.toContain("Production lines grew");
+});
+
 test("the sanity pass starts just past 1.5 times the first round: 16 lines after 10 wait, 15 go on", async () => {
   const pr = await checkout();
   const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);

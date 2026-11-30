@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { armOf } from "./proof-triage.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, recordingModel, settings, type Checkout } from "./proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -197,7 +197,7 @@ test("with triage on, a treated pull request on the standard path gets a hard bu
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
 });
 
-test("on end, each read past a spent treated budget runs on the agent's own reason, and no model weighs it", async () => {
+test("on end, each read past a spent treated budget runs on the agent's own reason", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
   await firstLine(pr, "--single");
@@ -208,11 +208,9 @@ test("on end, each read past a spent treated budget runs on the agent's own reas
   expect(spent).toContain("Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision");
   expect(spent).not.toContain("--override");
   expect(spent).toContain("Ask the user nothing about it. When no read is worth it: Revert each commit of the PR since");
-  recordingModel(pr, "claude", "ESCALATE: The final reads keep finding the same greeting bug.");
   const again = async () => pr.hedge("review", "--scope", "final", "--base", await latestReviewed(pr), "--agent", "The last fix changed the greeting.");
   expect((await again()).code).toBe(0);
   for (const answered of ["final-2", "final-3", "final-4"]) expect((await readAgain(pr, answered, "--agent", "The last fix changed the greeting.")).code).toBe(0);
-  expect(existsSync(join(pr.home, "claude-calls"))).toBe(false);
 
   const babysat = (answered: string, ...args: string[]) => readAgain(pr, answered, "--phase", "babysit", ...args);
   for (const answered of ["final-5", "final-6"]) expect((await babysat(answered)).code).toBe(0);

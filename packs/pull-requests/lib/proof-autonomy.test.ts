@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, recordingModel, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
@@ -30,6 +30,26 @@ for (const mode of ["auto", "full"]) test(`in mode ${mode}, each read past the c
   expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 6 rounds, 4 past the budget |");
   await pr.commit("feature.txt", "fix 7\n");
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "One more.", "--council", "9, 9, 9: run it")).rejects.toThrow("Unknown option --council");
+});
+
+for (const mode of ["auto", "full"]) test(`in mode ${mode}, a PR with no Tier line at the ceiling is told to add one, and the user is not asked`, async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": mode });
+  pr.pullRequestState({ body: "## Problem\n\nThe greeting drops the name.\n" });
+  const first = await pr.commit("feature.txt", "new\n");
+  await pr.hedge("review-start", "--scope", "full");
+  await finishRound(pr, "1");
+  const second = await pr.commit("feature.txt", "fix 2\n");
+  await pr.hedge("review-start", "--scope", "fixes", "--base", first);
+  await finishRound(pr, "2");
+  await pr.commit("feature.txt", "fix 3\n");
+
+  const refused = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);
+  expect(refused).toContain("The review budget of 2 reviews is spent. hedge reads no Tier line in the merge-risk callout of the PR body, so the read is not yours to decide yet. Add the callout with its Tier line, then run this command again with --agent '<your reason>'. Ask the user nothing about it.");
+  expect(refused).not.toContain("question tool");
+  expect(refused).not.toContain("--override");
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.")).code).toBe(0);
 });
 
 test("on end, a gap prints the agent's own decision, and the ledger takes it", async () => {
