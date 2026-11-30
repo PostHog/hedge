@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+### Antigravity in T3 Code on a Linux machine
+
+- The new workflow `antigravity` of the Integrations pack turns on T3 Code's
+  `antigravity` provider instance on a Linux machine. It is off by default.
+  It sets no binary path, so T3 Code installs Google's Antigravity runtime,
+  checks it, and keeps it up to date. Hedge downloads nothing.
+- `hedge doctor` shows a To do until T3 Code shows Antigravity turned on,
+  installed and signed in: under Settings → Providers → Antigravity, turn
+  it on, install it, and sign in with a Google account that has
+  Antigravity access. The new command `hedge antigravity status` asks the
+  running T3 Code and prints why the To do shows. After T3 Code restarts,
+  it shows the sign-in as unchecked until you start an Antigravity
+  session, and the To do stays until then.
+- An `antigravity` instance you set up yourself, such as one with a binary
+  path, stays as it is. Remove it in T3 Code's settings, then run
+  `hedge apply`. `hedge apply --adopt .t3/userdata/settings.json` also
+  works, but it hands Hedge every key it manages in that file.
+- Antigravity cannot use the hub's model proxy. It uses the quota of the
+  Google account it signs in with.
+- A Mac is left alone: the T3 Code app offers Antigravity there already.
+
+### The setup guide covers what a Coder setup needs
+
+- Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
+  has `coder` and gets a `200` from Coder's health check over HTTPS.
+  Otherwise it stops. It runs `coder config-ssh` from a copy in
+  `~/.local/bin`, so the SSH config does not point at the workspace
+  agent's copy in `/tmp`.
+- The Hub note shows the provider terms before the Provider recovery
+  question, and says how the proxy's Codex sign-in works.
+- A new Integrations note asks about GitHub's plugin and Context7, and says
+  why Codex needs `codex login` for its plugins, also behind the proxy. The
+  `To do:` line says it too.
+- The MCP gateway note says how a repo gets its own MCP account, and the
+  glossary names T3 Connect.
+
 ### The sanity pass and the bloat judge are gone
 
 - A review round no longer waits for a sanity pass when the production
@@ -42,12 +78,26 @@
   on the shell side of the pipe:
   `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
   It then installs Bun and the engine, puts `hedge` on the login shell's
-  `PATH`, and runs `hedge setup`. It needs `gh` and the T3 Code app's `t3`
-  on the Mac already. Without the switch a Mac gets the stop it got before,
+  `PATH`, and runs `hedge setup`. It needs the T3 Code app's `t3` on the
+  Mac already.
+- Behind the switch, `get.sh` checks Apple's Command Line Tools through
+  `xcode-select -p` and the `git` in that folder. When they are missing, it
+  asks macOS to install them and stops: finish the window, then run the same
+  command again. When macOS refuses, it shows why and says to repair the tools
+  or choose another folder. It stops when `~/.local/bin/gh` is in the way. It
+  installs `gh` 2.106.0 into `~/.local/bin` from the pinned
+  release zip when `gh` is missing, with no Homebrew and no `sudo`. It picks
+  the `gh` and Bun builds for the chip, also in a Rosetta shell on Apple
+  silicon. With `SHELL` empty, the `PATH` line goes into `~/.zprofile`. Without the switch a Mac gets the stop it got before,
   and on Linux the switch changes nothing.
 - `get.sh` on a Mac no longer stops or turns off the current Hedge's
   launchd jobs (`dev.hedge.*`), with or without the switch. It still stops
   and turns off the jobs of Fleet from before the rename.
+- The Mac messages of `get.sh` and `hedge` say what is true. Without the
+  switch, `get.sh` keeps the stop it had. On a Mac, several Fleet migration
+  errors say to run the same command again, and `hedge update`, `hedge apply` and
+  `hedge refresh` with no profile name `hedge setup`. A failed `hedge update`
+  on a Mac says that Hedge there is a preview and points at the hub page.
 - The new CI job `install-smoke-macos` runs `proof/fresh-mac.sh` on GitHub's
   `macos-26` runner for each pull request: a newcomer's one-liner from that
   commit, signed out and then signed in with a sandbox account, a rerun,
