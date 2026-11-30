@@ -113,7 +113,7 @@ function keptLines(dropped: string): string[] {
   return [`${kind === "human" ? kind : `${kind}s`} ${pack} ${item}`];
 }
 
-const macMemberLines = { lost: ["dropped hub human hub-https-trust: not on a hub", "dropped hub step hub-tunnel: not on a hub"], gained: ["human hub hub-https-trust", "dropped hub step hub-tunnel: it reaches the hub from another machine"] };
+const macMemberLines = { lost: ["dropped hub human hub-https-trust: not on a hub", "dropped hub step hub-tunnel: not on a hub"], gained: ["dropped hub human hub-https-trust: it reaches the hub from another machine", "dropped hub step hub-tunnel: it reaches the hub from another machine"] };
 
 function onAMac(linuxPlan: string[], macPlan: string[], member: boolean): string[] {
   const offDarwin = macPlan.filter((line) => line.endsWith(notOnDarwin));
@@ -183,7 +183,8 @@ test.each([
   expect(plan.jobs.map((job) => job.id)).toEqual(expect.arrayContaining(hubOnly.jobs.map((job) => job.id)));
   expect(plan.steps.map((step) => step.id)).toEqual(expect.arrayContaining(hubOnly.steps.map((step) => step.id)));
   if (machine.platform === "darwin") {
-    expect(plan.human.map((step) => step.id)).toContain("hub-https-trust");
+    expect(plan.human.map((step) => step.id)).not.toContain("hub-https-trust");
+    expect(plan.dropped).toContainEqual({ pack: "hub", item: "human hub-https-trust", reason: "it reaches the hub from another machine" });
     expect(plan.dropped).toContainEqual({ pack: "hub", item: "step hub-tunnel", reason: "it reaches the hub from another machine" });
   }
 });

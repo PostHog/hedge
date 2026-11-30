@@ -29,39 +29,20 @@ function savedMachine(home: string): MachineFile | undefined {
   catch { return undefined; }
 }
 
-export type ProfileRead = "lenient" | "strict";
-
-const unknownHub = "Hedge cannot read the profile that names the hub, so it cannot tell which machine is the hub.";
-
-function strictProfile(env: Env): Record<string, unknown> {
-  const path = env.HEDGE_PROFILE_DIR ? profileFile(env.HEDGE_PROFILE_DIR) : undefined;
-  let parsed: unknown;
-  try { parsed = path ? JSON.parse(readFileSync(path, "utf8")) : undefined; }
-  catch { throw new Error(unknownHub); }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error(unknownHub);
-  return parsed as Record<string, unknown>;
-}
-
-function profileHub(env: Env, read: ProfileRead): string | undefined {
+function profileHub(env: Env): string | undefined {
   let named: unknown;
-  try { named = (read === "strict" ? strictProfile(env) : profileFileOf(env)).hub; }
-  catch (error) {
-    if (read === "strict") throw error;
-    return undefined;
-  }
+  try { named = profileFileOf(env).hub; }
+  catch { return undefined; }
   if (named === undefined) return undefined;
   if (typeof named !== "string" || !validHost(named)) throw new Error("The profile's hub must be the SSH name of a machine.");
   return named;
 }
 
-export function remoteHub(home: string, env: Env, host = hostname(), read: ProfileRead = "lenient") {
+export function remoteHub(home: string, env: Env, host = hostname()) {
   const alias = optionalStringSetting("hub.alias", env);
-  if (!alias && read === "lenient") return undefined;
-  const hub = profileHub(env, read);
-  if (isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host))) return undefined;
-  const destination = hub ?? alias;
-  if (!destination) throw new Error("Neither the profile nor hub.alias names the hub.");
-  return destination;
+  if (!alias) return undefined;
+  const hub = profileHub(env);
+  return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : (hub ?? alias);
 }
 
 export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-1)!;

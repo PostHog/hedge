@@ -32,9 +32,12 @@ test.each([
   expect(remoteHub(home, env, "some-host") ?? "this machine").toBe(expected);
 });
 
-test("a hub whose machine file saves no name is the hub when the profile names it by its host name or its Coder SSH name, as the resolver places it", () => {
+test("a hub whose machine file saves no name is the hub when the profile names it by its host name, as the resolver places it", () => {
   const byHost = machineWith({ schema: 1, role: "hub" }, { hub: "hub-host" });
   expect(remoteHub(byHost.home, byHost.env, "hub-host")).toBeUndefined();
+});
+
+test.if(process.platform === "linux")("a hub whose machine file saves no name is the hub when the profile names it by its Coder SSH name, which only a Linux workspace has", () => {
   const byCoder = machineWith({ schema: 1, role: "hub" }, { hub: "coder.hub-box" });
   expect(remoteHub(byCoder.home, { ...byCoder.env, CODER_AGENT_URL: "https://coder.example.com", CODER_WORKSPACE_NAME: "hub-box" }, "some-host")).toBeUndefined();
 });

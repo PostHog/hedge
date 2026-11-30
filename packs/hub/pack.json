@@ -498,6 +498,7 @@
       "roles": [
         "mac"
       ],
+      "notOnHub": true,
       "workflow": "linked-hub"
     }
   ],

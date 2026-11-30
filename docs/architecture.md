@@ -106,10 +106,11 @@ flowchart LR
   Linux, `mac` on macOS. A `pack.json` item that reaches the hub from
   another machine, such as a tunnel or a pull over SSH, says
   `"notOnHub": true`, and the hub leaves it out. An item that waits for a
-  human step or a check with `notOnHub` says it too. An older engine ignores
-  `notOnHub`, but it also gives a listed hub no member roles, so it already
-  leaves a `devbox` or `mac` item off the hub. Only an item whose `roles`
-  include `hub` or `solo` needs an engine that knows `notOnHub`.
+  human step or a check with `notOnHub` says it too. A pack source that
+  uses `notOnHub` needs an engine that knows it: an older engine ignores the
+  field and plans the item on the hub wherever its other scopes let it, such
+  as an item with no `roles`, `roles` that name `hub` or `solo`, or an
+  elected `oncePerHedge` item.
 - **Node facts for a `pack.ts`.** `MachineRole` mixes three questions. A
   `pack.ts` asks them apart: `os`, `isHub`, and `name`.
 
