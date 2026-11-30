@@ -338,8 +338,8 @@ describe("hedge box grants, while Boxes is off", () => {
     const home = hubHome();
     const created: string[] = [];
     const tokens = [
-      { id: "k1", token_name: "hedge-devbox-1-202610010000-abcd", expires_at: new Date(now + day).toISOString() },
-      { id: "k2", token_name: "hedge-devbox-2-202610010000-abcd", expires_at: new Date(now + 30 * day).toISOString() },
+      { id: "k1", token_name: "hedge-coder.devbox-1-202610010000-abcd", expires_at: new Date(now + day).toISOString() },
+      { id: "k2", token_name: "hedge-coder.devbox-2-202610010000-abcd", expires_at: new Date(now + 30 * day).toISOString() },
     ];
     const coder = {
       env: { CODER_URL: "https://coder.example.com" },
@@ -349,26 +349,26 @@ describe("hedge box grants, while Boxes is off", () => {
     };
     const reached: string[] = [];
     const { machine, lines } = fakeMachine(home, {
-      self: "my-hub", isHub: true, devboxes: fields.devboxes ?? ["devbox-1", "devbox-2"],
-      onPeer: async (alias, command) => (reached.push(alias), { ...ok, code: alias === fields.failWriteOn && command.startsWith("umask") ? 255 : 0, stdout: command.startsWith("cut ") ? `${alias === "devbox-1" ? "k1" : "k2"}\n` : "" }),
+      self: "my-hub", isHub: true, devboxes: fields.devboxes ?? ["coder.devbox-1", "coder.devbox-2"],
+      onPeer: async (alias, command) => (reached.push(alias), { ...ok, code: alias === fields.failWriteOn && command.startsWith("umask") ? 255 : 0, stdout: command.startsWith("cut ") ? `${alias === "coder.devbox-1" ? "k1" : "k2"}\n` : "" }),
     });
     const deps: BoxDeps = { machine: boxesOff, coder: boxesOff, tokens: () => ({ here: machine, hub: "hub", coder }), print: (line) => lines.push(line), readStdin: async () => "", hooks: {} };
     return { deps, created, lines, reached };
   }
 
   test("grants no token to the hub, under its alias or its own name, nor to a box, when the profile lists them as devboxes", async () => {
-    const { deps, created, lines, reached } = grantsOn({ devboxes: ["devbox-1", "hub", "my-hub", "box-lane", "devbox-2"] });
+    const { deps, created, lines, reached } = grantsOn({ devboxes: ["coder.devbox-1", "hub", "my-hub", "box-lane", "coder.devbox-2"] });
     expect(await boxCommand(["grants"], deps)).toBe(0);
-    expect(lines.filter((line) => line.includes(" grant "))).toEqual([expect.stringMatching(/ grant devbox-1$/), expect.stringMatching(/ grant devbox-2$/)]);
-    expect([...new Set(reached)]).toEqual(["devbox-1", "devbox-2"]);
-    expect(created).toEqual([expect.stringMatching(/^hedge-devbox-1-/)]);
+    expect(lines.filter((line) => line.includes(" grant "))).toEqual([expect.stringMatching(/ grant coder.devbox-1$/), expect.stringMatching(/ grant coder.devbox-2$/)]);
+    expect([...new Set(reached)]).toEqual(["coder.devbox-1", "coder.devbox-2"]);
+    expect(created).toEqual([expect.stringMatching(/^hedge-coder\.devbox-1-/)]);
   });
 
   test("help and a mistyped token command print the usage, not that Boxes is off", async () => {
     const { deps, lines } = grantsOn();
     expect(await boxCommand(["help"], deps)).toBe(0);
     expect(lines.at(-1)).toStartWith("Usage: hedge box");
-    for (const args of [["grant"], ["grant", "--if-expiring"], ["grants", "devbox-1"], ["session", "now"]]) {
+    for (const args of [["grant"], ["grant", "--if-expiring"], ["grants", "coder.devbox-1"], ["session", "now"]]) {
       lines.length = 0;
       expect([args.join(" "), await boxCommand(args, deps)]).toEqual([args.join(" "), 2]);
       expect(lines).toEqual([expect.stringMatching(/^Usage: hedge box/)]);
@@ -378,33 +378,33 @@ describe("hedge box grants, while Boxes is off", () => {
   test("renews only the devbox token that expires within a week, after it checks the hub's Coder session", async () => {
     const { deps, created, lines } = grantsOn();
     expect(await boxCommand(["grants"], deps)).toBe(0);
-    expect(created).toEqual([expect.stringMatching(/^hedge-devbox-1-/)]);
-    expect(lines.findIndex((line) => line.includes("check the Coder session"))).toBeLessThan(lines.findIndex((line) => line.includes("grant devbox-1")));
-    expect(lines.some((line) => line.startsWith("hedge-devbox-2-202610010000-abcd: still valid"))).toBe(true);
+    expect(created).toEqual([expect.stringMatching(/^hedge-coder\.devbox-1-/)]);
+    expect(lines.findIndex((line) => line.includes("check the Coder session"))).toBeLessThan(lines.findIndex((line) => line.includes("grant coder.devbox-1")));
+    expect(lines.some((line) => line.startsWith("hedge-coder.devbox-2-202610010000-abcd: still valid"))).toBe(true);
   });
 
   test("still grants when the session check fails, and fails when the session or a grant failed", async () => {
     const rejected = grantsOn({ session: "rejected" });
     expect(await boxCommand(["grants"], rejected.deps)).toBe(1);
     expect(rejected.created).toHaveLength(1);
-    const failing = grantsOn({ failWriteOn: "devbox-1" });
+    const failing = grantsOn({ failWriteOn: "coder.devbox-1" });
     expect(await boxCommand(["grants"], failing.deps)).toBe(1);
-    expect(failing.lines.some((line) => line.startsWith("grant devbox-1 failed"))).toBe(true);
+    expect(failing.lines.some((line) => line.startsWith("grant coder.devbox-1 failed"))).toBe(true);
   });
 
   test("hedge box grant and hedge box session also run without the Boxes settings", async () => {
     const { deps, created } = grantsOn();
     expect(await boxCommand(["session"], deps)).toBe(0);
-    expect(await boxCommand(["grant", "devbox-2"], deps)).toBe(0);
-    expect(created).toEqual([expect.stringMatching(/^hedge-devbox-2-/)]);
+    expect(await boxCommand(["grant", "coder.devbox-2"], deps)).toBe(0);
+    expect(created).toEqual([expect.stringMatching(/^hedge-coder\.devbox-2-/)]);
   });
 });
 
-test("hedge box grants runs on a hub with Boxes off and only the Coder address set, and grants each devbox but the hub and boxes", async () => {
+async function grantsFromProfile(devboxes: string[]) {
   const home = temp.make("hedge-hub-");
   writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub", name: "my-hub" }) });
   const profile = temp.make("hedge-profile-");
-  writeHome(profile, { "hedge.json": JSON.stringify({ schema: 1, packs: ["hub"], workflows: {}, hub: "hub", devboxes: ["devbox-1", "hub", "my-hub", "box-lane"] }) });
+  writeHome(profile, { "hedge.json": JSON.stringify({ schema: 1, packs: ["hub"], workflows: { "devbox-tokens": true }, hub: "hub", devboxes }) });
   const bin = temp.make("hedge-bin-");
   const peers = temp.make("hedge-peers-");
   writeHome(bin, {
@@ -415,11 +415,22 @@ test("hedge box grants runs on a hub with Boxes off and only the Coder address s
   const { CODER_SESSION_TOKEN: _token, CODER_URL: _url, ...outer } = Bun.env;
   const env = { ...outer, HOME: home, PATH: `${bin}:${Bun.env.PATH}`, HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hub", "hub.coderUrl": "https://coder.example.com" }) };
   const ran = await spawnAsync(["bun", join(import.meta.dir, "../commands/box.ts"), "grants"], { env });
+  return { home, peers, ran };
+}
+
+test("hedge box grants runs on a hub with Boxes off and only the Coder address set, and grants each devbox but the hub and boxes", async () => {
+  const { home, peers, ran } = await grantsFromProfile(["coder.devbox-1", "hub", "my-hub", "box-lane"]);
   expect([ran.exitCode, `${ran.stdout}${ran.stderr}`]).toEqual([0, expect.not.stringContaining("Boxes is off")]);
-  expect(readdirSync(peers)).toEqual(["devbox-1"]);
-  expect(readFileSync(join(peers, "devbox-1/.config/hedge/coder-session"), "utf8")).toBe("new-secret\n");
-  expect(readFileSync(join(peers, "devbox-1/.config/hedge/coder-url"), "utf8")).toBe("https://coder.example.com\n");
+  expect(readdirSync(peers)).toEqual(["coder.devbox-1"]);
+  expect(readFileSync(join(peers, "coder.devbox-1/.config/hedge/coder-session"), "utf8")).toBe("new-secret\n");
+  expect(readFileSync(join(peers, "coder.devbox-1/.config/hedge/coder-url"), "utf8")).toBe("https://coder.example.com\n");
   expect(existsSync(join(home, ".config/hedge/coder-session"))).toBe(false);
+});
+
+test("hedge box grants gives no Coder token to an added machine that is not a Coder workspace", async () => {
+  const { peers, ran } = await grantsFromProfile(["coder.devbox-1", "node-2"]);
+  expect(ran.exitCode).toBe(0);
+  expect(readdirSync(peers)).toEqual(["coder.devbox-1"]);
 });
 
 test("hedge box token saves the pasted token with mode 0600, and refuses an empty paste", async () => {

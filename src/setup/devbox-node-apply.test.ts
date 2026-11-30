@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
-import { boxHome, boxMachineFile, engineRoot, fakeMachine, githubRepo, nodeEngine, nodeHas, setUpToAdd, throughSsh } from "./testing.ts";
+import { boxHome, boxMachineFile, engineRoot, fakeMachine, nodeEngine, nodeHas, setUpToAdd, throughSsh } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -113,7 +113,8 @@ describe("hedge devbox add applies the profile on the node", () => {
   test("takes the steps left from the node's own profile, not from this machine's", async () => {
     const { home, io, add } = await signedUp(guarded);
     const clone = join(boxHome(home, node), ".local/share/hedge/profile");
-    git(home, "clone", "-q", githubRepo(home, "nora/nora-hedge"), clone);
+    const rewrite = `url.${join(home, "github-remotes")}/.insteadOf=https://github.com/`;
+    git(home, "-c", rewrite, "clone", "--config", rewrite, "-q", "https://github.com/nora/nora-hedge.git", clone);
     const answers = JSON.parse(readFileSync(join(clone, "hedge.json"), "utf8"));
     writeFileSync(join(clone, "hedge.json"), JSON.stringify({ ...answers, packs: answers.packs.filter((pack: string) => pack !== "guards") }, null, 2) + "\n");
     git(clone, "commit", "-q", "-am", "The node's profile, before guards");

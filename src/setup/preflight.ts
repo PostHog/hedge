@@ -1,0 +1,88 @@
+import type { Machine } from "./commands.ts";
+import { repoName } from "./done.ts";
+
+export type System = "linux" | "darwin";
+
+export const neededTools = ["curl", "git", "tar", "sha256sum", "python3"];
+
+const boxProfile = "$HOME/.local/share/hedge/profile";
+const userBus = `export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}";`;
+
+export const preflightScript = [
+  `printf 'system=%s\\n' "$(uname -s)";`,
+  `[ "$(uname -s)" = Linux ] || exit 0;`,
+  `printf 'uid=%s\\nuser=%s\\n' "$(id -u)" "$(id -un)";`,
+  `for t in ${neededTools.join(" ")}; do command -v "$t" >/dev/null 2>&1 || printf 'missing=%s\\n' "$t"; done;`,
+  `printf 'systemd=%s\\n' "$(systemctl is-system-running 2>/dev/null)";`,
+  `${userBus} systemctl --user show-environment >/dev/null 2>&1 && echo manager=yes;`,
+  `printf 'linger=%s\\n' "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)";`,
+  `sudo -n true >/dev/null 2>&1 && echo sudo=yes;`,
+  `[ ! -d "${boxProfile}/.git" ] || printf 'profile=%s\\n' "$(git -C "${boxProfile}" config --get remote.origin.url)";`,
+  "exit 0",
+].join(" ");
+
+type Facts = { system: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; sudo: boolean; profile?: string };
+
+export type PreflightContext = { profileUrl?: string; rerun: string };
+
+export async function preflight(box: Machine, host: string, context: PreflightContext): Promise<System> {
+  const facts = await factsOf(box, host);
+  const system = systemOf(host, facts.system);
+  const refusal = linuxRefusal(host, facts, context);
+  if (refusal) throw new Error(`${refusal} Then run ${context.rerun} again.`);
+  return system;
+}
+
+export async function readSystem(box: Machine, host: string): Promise<System> {
+  return systemOf(host, (await factsOf(box, host)).system);
+}
+
+async function factsOf(box: Machine, host: string): Promise<Facts> {
+  const read = await box.exec(["sh", "-c", preflightScript]);
+  if (read.code !== 0) throw new Error(`Hedge could not reach ${host} over SSH: ${read.output.trim()}`);
+  const lines = read.stdout.split("\n").flatMap((line) => {
+    const at = line.indexOf("=");
+    return at > 0 ? [[line.slice(0, at), line.slice(at + 1).trim()] as const] : [];
+  });
+  const one = (key: string) => lines.find(([name]) => name === key)?.[1];
+  return {
+    system: one("system") ?? "",
+    uid: one("uid"),
+    user: one("user"),
+    missing: lines.filter(([name]) => name === "missing").map(([, value]) => value),
+    systemd: one("systemd"),
+    manager: one("manager") === "yes",
+    linger: one("linger"),
+    sudo: one("sudo") === "yes",
+    profile: one("profile"),
+  };
+}
+
+function systemOf(host: string, system: string): System {
+  if (system === "Linux") return "linux";
+  if (system === "Darwin") throw new Error(`${host} runs macOS. Adding a Mac is not built yet.`);
+  const named = /^[A-Za-z0-9._-]{1,40}$/.test(system) ? system : "a system Hedge does not know";
+  throw new Error(`${host} runs ${named}. Hedge adds only Linux machines.`);
+}
+
+const bootedStates = ["running", "degraded", "starting", "initializing", "maintenance"];
+
+function linuxRefusal(host: string, facts: Facts, context: PreflightContext): string | undefined {
+  const user = facts.user || "your user";
+  if (facts.uid === "0") return `Hedge logs in to ${host} as root, and Hedge runs as a person's own user. Give ${host} an SSH name that logs in as your user.`;
+  if (facts.missing.length) return `${host} has no ${and(facts.missing)}, which Hedge needs to install. Install ${facts.missing.length === 1 ? "it" : "them"} on ${host}.`;
+  if (!bootedStates.includes(facts.systemd ?? "")) return `${host} does not run systemd, which T3 Code needs to run as a service there.`;
+  if (facts.manager && facts.linger === "yes") return otherProfile(host, facts.profile, context.profileUrl);
+  if (facts.linger === "yes") return `systemd's user manager for ${user} on ${host} does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on ${host}.`;
+  if (!facts.sudo) return `Lingering is off for ${user} on ${host}, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on ${host}: sudo loginctl enable-linger ${user}.`;
+  return otherProfile(host, facts.profile, context.profileUrl);
+}
+
+function otherProfile(host: string, theirs: string | undefined, ours: string | undefined) {
+  if (!theirs || !ours || sameRepo(theirs, ours)) return undefined;
+  return `${host} already applies another profile, ${repoName(theirs)}, and Hedge does not replace it. Move ~/.local/share/hedge/profile on ${host} aside to add it to this Hedge.`;
+}
+
+const sameRepo = (one: string, other: string) => repoName(one).toLowerCase() === repoName(other).toLowerCase();
+
+const and = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);

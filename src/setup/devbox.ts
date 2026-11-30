@@ -3,13 +3,14 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import type { AiPlan, ModelRow } from "../pack/types.ts";
 import { restartCommand } from "../adapters/t3/service.ts";
-import { canBeDevbox } from "../hub/names.ts";
+import { canBeDevbox, isCoderName } from "../hub/names.ts";
 import { onHub, quote } from "../hub/ssh.ts";
 import { loadProfile, pullProfile, saveAnswers, validHost } from "../profile/profile.ts";
 import type { ExecResult, Machine } from "./commands.ts";
 import { engineRepo } from "./defaults.ts";
 import { type HumanContext, humanStep, pollMs, type SignIn } from "./human.ts";
 import type { Step, StepOutcome } from "./runner.ts";
+import { readSystem } from "./preflight.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn } from "./signins.ts";
 import type { Terminal } from "./terminal.ts";
 
@@ -116,7 +117,7 @@ export function devboxSteps(host: string, context: DevboxContext): Step[] {
   const chatgpt = chatgptSignIn(box, context.models);
   return [
     auto(host, "install", `Install Hedge on ${host}`, 4, context.terminal, () => install(box, host, context)),
-    ...(host.startsWith(coderPrefix) && context.machine.has("coder") ? [auto(host, "coder", `Sign in to Coder on ${host}`, 1, context.terminal, () => coderOnBox(host, box, context))] : []),
+    ...(isCoderName(host) && context.machine.has("coder") ? [auto(host, "coder", `Sign in to Coder on ${host}`, 1, context.terminal, () => coderOnBox(host, box, context))] : []),
     humanStep(on(githubSignIn(box, async () => {})), human),
     auto(host, "profile", `Apply your profile on ${host}`, 3, context.terminal, () => applyProfile(box, host, context)),
     ...(context.plan === "codex" ? [] : [claudeOnBox(host, box, context)]),
@@ -162,9 +163,10 @@ export async function nameBox(box: Machine, host: string) {
   if (read.code === refused) throw new Error(`~/.config/hedge or its machine.json on ${host} is a link, so Hedge does not write through it. Move the link away, then run hedge devbox add ${host} again.`);
   if (read.code !== 0) throw new Error(`Hedge could not reach ${host} over SSH: ${read.output.trim()}`);
   const saved = read.stdout.trim() ? roleOf(host, read.stdout) : undefined;
-  if (saved?.name === host) return;
-  if (saved?.name !== undefined) throw new Error(`${host} already calls itself ${String(saved.name)} in ~/.config/hedge/machine.json. Run hedge devbox add ${String(saved.name)} to keep that name, or set its name there to ${host} and run hedge devbox add ${host} again.`);
-  const named = { schema: 1, role: "devbox", ...saved, name: host };
+  if (saved?.name !== undefined && saved.name !== host) throw new Error(`${host} already calls itself ${String(saved.name)} in ~/.config/hedge/machine.json. Run hedge devbox add ${String(saved.name)} to keep that name, or set its name there to ${host} and run hedge devbox add ${host} again.`);
+  const os = await readSystem(box, host);
+  if (saved?.name === host && saved.os === os) return;
+  const named = { schema: 1, role: "devbox", ...saved, name: host, os };
   const written = await box.exec(["sh", "-c", `${linked} && mkdir -p ${roleFolder} && ${linked} && cat > ${roleFile}`], { input: `${JSON.stringify(named)}\n` });
   if (written.code !== 0) throw new Error(`Hedge could not write the role file on ${host}: ${written.output.trim()}`);
 }
@@ -179,8 +181,6 @@ function roleOf(host: string, text: string): Record<string, unknown> {
     throw unreadable;
   }
 }
-
-const coderPrefix = "coder.";
 
 /** The Coder address in what coder whoami prints: "Coder is running at <address>, You're authenticated as <user> !". */
 export function coderAddress(whoami: string): string | undefined {
