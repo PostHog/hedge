@@ -240,7 +240,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         catalog.packs.map((pack) => pack.manifest),
         (machine.devboxes ?? []).map((host) => ({ host, plan: planFor(context, asDevbox(machine)).plan })),
       ),
-      firstPrompt: firstPrompt(profile.packs, options.home),
+      firstPrompt: firstPrompt(profile.packs, options.home, profile.plan),
       usableSeconds: usableSeconds(readTimings(options.home)),
     };
     for (const line of doneScreen(summary)) terminal.print(line);

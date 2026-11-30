@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { defaultTime } from "../adapters/jobs/schedule.ts";
-import type { MachineRole, PackJob, PackManifest, Plan } from "../pack/types.ts";
+import type { AiPlan, MachineRole, PackJob, PackManifest, Plan } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 import { overSsh } from "./devbox.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
@@ -11,9 +11,16 @@ import type { Terminal } from "./terminal.ts";
 
 const firstWork = "Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.";
 
-const buildSkillIn = (home: string) => [".claude", ".agents"].some((dir) => existsSync(join(home, dir, "skills/build/SKILL.md")));
+const readableFile = (path: string) => {
+  try {
+    accessSync(path, constants.R_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
 
-export const firstPrompt = (packs: string[], home: string) => (packs.includes("orchestration") && buildSkillIn(home) ? `/build ${firstWork}` : firstWork);
+export const firstPrompt = (packs: string[], home: string, plan: AiPlan) => (packs.includes("orchestration") && plan !== "codex" && readableFile(join(home, ".claude/skills/build/SKILL.md")) ? `/build ${firstWork}` : firstWork);
 
 const signingCheck = 'd=$(mktemp -d) && cd "$d" && git init -q && git commit -q -S --allow-empty -m "Hedge signing check" && git verify-commit HEAD >/dev/null 2>&1; s=$?; cd / && rm -rf "$d"; exit $s';
 
