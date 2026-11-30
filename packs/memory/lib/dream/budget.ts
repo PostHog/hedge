@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, posix, relative, resolve } from "node:path";
 
 export const memoryLimits = {
@@ -58,9 +58,9 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
-const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!.replace(/^(?:\.\/+)+/, "")))];
+const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!))];
 const namedPaths = (text: string) => citedPaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => citedPaths(text, /`(?:\.\/+)*(packs(?:\/+[\w@.-]+){2,}\/*)`/g).filter((path) => posix.normalize(path).startsWith("packs/"));
+const packPaths = (text: string) => citedPaths(text, /`((?:\.\/+)*packs(?:\/+[\w@.-]+){2,}\/*)`/g);
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 
@@ -76,21 +76,24 @@ function indexProblems(index: string, text: string): Problem[] {
   ];
 }
 
-function isFolder(path: string): boolean {
+function entryInside(root: string, path: string) {
   try {
-    return statSync(path).isDirectory();
+    const top = realpathSync(root);
+    const real = realpathSync(join(root, path));
+    return real === top || real.startsWith(`${top}/`) ? statSync(real) : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-function checkPaths(paths: string[], checkout: string, anchorDepth: number, owner: string): string[] {
+function checkPaths(paths: string[], checkout: string, anchorDepth: number, owner: string, under = ""): string[] {
   return paths.flatMap((path) => {
     const plain = posix.normalize(path);
     const anchor = plain.split("/").filter(Boolean).slice(0, anchorDepth);
-    if (plain.startsWith("../") || anchor.length < anchorDepth || !isFolder(join(checkout, ...anchor))) return [];
-    if (plain !== path) return [`names \`${path}\`; write it as \`${plain}\`, then run the budget again`];
-    return existsSync(join(checkout, plain)) ? [] : [`names \`${path}\`, which ${owner} lacks; check it, then fix or delete the memory`];
+    if (!plain.startsWith(under) || plain.startsWith("../") || anchor.length < anchorDepth || !entryInside(checkout, anchor.join("/"))?.isDirectory()) return [];
+    if (path !== plain && path !== `./${plain}`) return [`names \`${path}\`, which is not a plain path; write the path it means without \`.\`, \`..\` or \`//\`, then run the budget again`];
+    const found = entryInside(checkout, plain);
+    return found && (found.isDirectory() || !plain.endsWith("/")) ? [] : [`names \`${path}\`, which ${owner} lacks; check it, then fix or delete the memory`];
   });
 }
 
@@ -99,7 +102,7 @@ function pathProblems(file: string, text: string, { checkouts, engine }: BudgetC
   const checkout = repo ? checkouts(repo) : undefined;
   if (checkout) return checkPaths(namedPaths(text), checkout, 1, `the hub's ${repo} checkout`);
   if (repo || !engine) return [];
-  return checkPaths(packPaths(text), engine, 2, "the installed engine");
+  return checkPaths(packPaths(text), engine, 2, "the installed engine", "packs/");
 }
 
 function noteProblems(file: string, text: string, names: Set<string>, context: BudgetContext): string[] {

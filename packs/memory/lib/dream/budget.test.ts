@@ -48,7 +48,7 @@ test("budget checks the one memory root of the subtree layout: repo indexes, sta
     "odd.md: status maybe; use confirmed or unconfirmed",
     "old.md: unconfirmed since 2026-10-01; confirm it against a session or the code, or delete it",
     "projects/app/INDEX.md: 102 lines; the limit is 100",
-    "projects/app/paths.md: names `removed/../src/old.ts`; write it as `src/old.ts`, then run the budget again",
+    "projects/app/paths.md: names `removed/../src/old.ts`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
     "projects/app/paths.md: names `src/gone.ts`, which the hub's app checkout lacks; check it, then fix or delete the memory",
   ]);
 });
@@ -132,33 +132,33 @@ test("budget never leaves the folder it was given for a memory.subtree that clim
   expect(await run(home, [worktree], { "memory.subtree": "../sibling" })).toEqual({ code: 1, lines: ["MEMORY.md: missing"] });
 });
 
-test("budget names each plain packs path outside a repo folder that the installed engine lacks, asks for the plain form of any other spelling, and skips paths outside the engine, packs it does not ship and another repo's packs", async () => {
+test("budget names each plain packs path outside a repo folder that the installed engine lacks or that leads out of it, asks to rewrite any other spelling, and skips paths outside the engine, packs it does not ship and another repo's packs", async () => {
   const home = subtreeHome({
     "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n",
     "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
-    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.` and `packs/guards/lib//git.ts`, through a gone folder as `packs/guards/old/../lib/git.ts`, its doubled-slash `packs/guards//hooks/old.ts`, `.//packs/guards/dotted.ts`, the outside `packs/guards/../../../outside.ts`, the bare `packs/gone/../`, a file as a pack `packs/catalog.ts/bin/old`, paths out of packs `packs/a/../../README.md/x/y` and `packs/a/../../scripts/lib/f.ts`, a link out as `packs/guards/link/../tool`, and the folder in `packs/guards/lib/`."),
+    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.`, `packs/guards/lib//git.ts`, `packs/guards/old/../lib/git.ts` and `.//packs/guards/lib/git.ts`, the outside `packs/guards/../../../outside.ts`, the bare `packs/gone/../`, a file as a pack `packs/catalog.ts/bin/old`, paths out of packs `packs/a/../../README.md/x/y` and `packs/a/../../scripts/lib/f.ts`, links out as `packs/guards/link/one.ts`, `packs/guards/link/../tool` and `packs/linked/one.ts`, and the folder in `packs/guards/lib/`."),
     "projects/other/INDEX.md": "# other\n- [Own](own.md) — o\n",
     "projects/other/own.md": note("own", fresh, "Its own `packs/guards/lib/own.ts`."),
   });
-  writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n", "engine/packs/catalog.ts": "export {};\n", "engine/README.md": "# Engine\n", "engine/scripts/lib/keep.ts": "export {};\n", "outside/tool": "x\n" });
-  mkdirSync(join(home, "outside/guards"));
+  writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n", "engine/packs/catalog.ts": "export {};\n", "engine/README.md": "# Engine\n", "engine/scripts/lib/keep.ts": "export {};\n", "outside/tool": "x\n", "outside/guards/one.ts": "x\n" });
   symlinkSync(join(home, "outside/guards"), join(home, "engine/packs/guards/link"));
+  symlinkSync(join(home, "outside/guards"), join(home, "engine/packs/linked"));
   const { io, printed } = quietIo(home, { env: { HEDGE_SETTINGS: JSON.stringify(dreamSettings), HEDGE_ENGINE_DIR: join(home, "engine") } });
 
   expect(await dreamCommand(["budget"], io)).toBe(1);
 
   expect(printed.join("\n").split("\n").sort()).toEqual([
-    "tech/cli/hook.md: names `packs/guards//hooks/old.ts`; write it as `packs/guards/hooks/old.ts`, then run the budget again",
+    "tech/cli/hook.md: names `.//packs/guards/lib/git.ts`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
+    "tech/cli/hook.md: names `./packs/guards/gone.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/bin/mask`, which the installed engine lacks; check it, then fix or delete the memory",
-    "tech/cli/hook.md: names `packs/guards/dotted.ts`, which the installed engine lacks; check it, then fix or delete the memory",
-    "tech/cli/hook.md: names `packs/guards/gone.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/hooks/exit-mask.ts`, which the installed engine lacks; check it, then fix or delete the memory",
-    "tech/cli/hook.md: names `packs/guards/lib//git.ts`; write it as `packs/guards/lib/git.ts`, then run the budget again",
-    "tech/cli/hook.md: names `packs/guards/lib/git.ts/.`; write it as `packs/guards/lib/git.ts`, then run the budget again",
+    "tech/cli/hook.md: names `packs/guards/lib//git.ts`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
+    "tech/cli/hook.md: names `packs/guards/lib/git.ts/.`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
     "tech/cli/hook.md: names `packs/guards/lib/git.ts/`, which the installed engine lacks; check it, then fix or delete the memory",
-    "tech/cli/hook.md: names `packs/guards/link/../tool`; write it as `packs/guards/tool`, then run the budget again",
+    "tech/cli/hook.md: names `packs/guards/link/../tool`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
+    "tech/cli/hook.md: names `packs/guards/link/one.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "tech/cli/hook.md: names `packs/guards/masks/`, which the installed engine lacks; check it, then fix or delete the memory",
-    "tech/cli/hook.md: names `packs/guards/old/../lib/git.ts`; write it as `packs/guards/lib/git.ts`, then run the budget again",
+    "tech/cli/hook.md: names `packs/guards/old/../lib/git.ts`, which is not a plain path; write the path it means without `.`, `..` or `//`, then run the budget again",
     "wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory",
   ]);
 });

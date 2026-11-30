@@ -102,7 +102,7 @@ the person reviews change by change and merges.
    - Check a stale memory, or one that names a path that its repository or
      the installed engine lacks, against the code or the machines. Delete it
      when it is wrong or no longer matters; rewrite the path when the code
-     moved or the budget gives its plain form, or drop its backticks when
+     moved or the budget asks for a plain path, or drop its backticks when
      the memory records the removal; set `verified: <date>` in its
      frontmatter when a stale memory still holds. Keep a path that is on the
      engine's `main` but not yet in the installed engine, and list the
