@@ -31,7 +31,15 @@ Every machine keeps working when the hub is down.
 ## Provider recovery
 
 Ask with your question tool whether threads should go on by themselves after
-a usage limit or an outage. When they should:
+a usage limit or an outage. Provider recovery turns on own-account balancing,
+which puts the person's own subscriptions in a proxy on the hub. So before
+you ask, show the `risk` text of `own-account-balancing` in
+`packs/hub/pack.json` as it is written: it quotes the provider terms that
+apply. On the Codex or both plans, also link OpenAI's terms for their plan:
+the Terms of Use (https://openai.com/policies/terms-of-use/) for a personal
+plan, or the Business terms (https://openai.com/policies/business-terms/)
+for a workspace. The answer is their choice after they read them. When they
+should:
 
 A thread that stops on a usage limit or a provider outage continues by
 itself once the provider answers again. Provider recovery asks the provider through
@@ -69,6 +77,14 @@ provider recovery never knows that a provider has capacity, and continues nothin
    ```sh
    ssh coder.<hub> 'sed "s/^/url = /" | curl -q --noproxy "*" -fsS -K -' < <file>
    ```
+
+   The Codex sign-in of the proxy, `-codex-login -no-browser`, works the
+   same way, with `localhost:1455` in place of `localhost:54545`. It waits
+   about five minutes for the browser, then stops, and the address it
+   printed no longer works. So ask for the address with the secret prompt as
+   soon as the link prints, together with the link, and send it with the
+   same command the moment the file comes in. When the five minutes run out,
+   run the sign-in again for a new link.
 3. After step 9 adds the node, connect it to the proxy. On the hub,
    `hedge cli-proxy doctor` prints one `Connect <node>:` command per node.
    Each one reads the hub's proxy key, so it runs on the hub. It saves the
