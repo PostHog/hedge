@@ -62,7 +62,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       if (loaded?.repo === ref.repo && loaded.ref === ref.ref) continue;
       catalog.drop(ref.name);
       const fetched = await fetchTeam(ref);
-      if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
+      if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
       else catalog.add(fetched);
     }
   };
@@ -107,41 +107,34 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
-  const tickedBySource = new Map<string, string[]>();
   const addTeamSources = async () => {
-    const unfetched: string[] = [];
     for (const ref of newSources(flags, progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) {
-        terminal.print(`  · The ${ref.name} source from ${ref.repo} could not be fetched (${fetched.error}). Setup goes on without it.`);
-        unfetched.push(ref.name);
+        terminal.print(`  · The ${ref.name} source from ${ref.repo} could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
         continue;
       }
       catalog.add(fetched);
       const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
-      tickedBySource.set(ref.name, ticked);
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
       terminal.print(ticked.length ? `  ✓ The ${ref.name} source brings the ${packList(ticked, catalog)} pack, so it is ticked` : `  ✓ Added the ${ref.name} source`);
     }
     catalog.teamsKnown = true;
+    await fetchListed();
     if (!machine.profileDir) await startFromExisting();
     await fetchListed();
-    try {
-      const picks = picksFrom(flags, catalog, progress.draft);
-      if (progress.draft.packs && hasPicks(flags)) await context.answer(picks);
-      const fromFlags = settingsFrom(flags, catalog);
-      if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
-    } catch (error) {
-      if (!(error instanceof FlagError) || !unfetched.length) throw error;
-      throw new FlagError(`${error.message.replace(/\.$/, "")}. The ${unfetched.join(" and ")} ${unfetched.length > 1 ? "sources" : "source"} could not be fetched, so setup cannot use the flags that need ${unfetched.length > 1 ? "them" : "it"}.`);
-    }
+    const picks = picksFrom(flags, catalog, progress.draft);
+    if (progress.draft.packs && hasPicks(flags)) await context.answer(picks);
+    const fromFlags = settingsFrom(flags, catalog);
+    if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return;
-    const passedPacks = [...tickedBySource].filter(([name]) => !existing.sources.some((listed) => listed.name === name)).flatMap(([, packs]) => packs);
+    const passed = catalog.sources.filter((source) => (progress.draft.sources ?? []).some((ref) => ref.name === source.ref.name) && !existing.sources.some((listed) => listed.name === source.ref.name));
+    const passedPacks = passed.flatMap((source) => source.packs.map((pack) => pack.manifest.name)).filter((name) => !flags.remove.includes(name));
     const saved = { ...profileDraft(existing), packs: [...new Set([...existing.packs, ...passedPacks])] };
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });

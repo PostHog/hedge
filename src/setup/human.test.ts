@@ -217,7 +217,7 @@ describe("hedge setup sign-ins", () => {
     expect(savedAnswers(removed).packs).not.toContain("posthog");
   });
 
-  test("a first run takes --set and --workflows for a team pack that --source passes, and refuses them, saving nothing, without it", async () => {
+  test("a first run takes --set and --workflows for a team pack that --source passes, and refuses them, saving no setting, without it", async () => {
     const withChoices = {
       ...teamPack,
       workflows: [{ id: "team-reviews", name: "Reviews", sentence: "Pull requests get a team review.", default: true }],

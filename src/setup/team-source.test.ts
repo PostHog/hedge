@@ -69,7 +69,7 @@ describe("hedge setup --source", () => {
     expect(result.output).toContain("  Keep --source acme=acme-corp/hedge-pack@main in the command: setup fetches it after the GitHub sign-in.");
   });
 
-  test("an --add typo saved while the GitHub sign-in waits is refused once the passed source is in", async () => {
+  test("an --add typo given while the GitHub sign-in waits is refused once the passed source is in", async () => {
     const home = temp.make("home-");
     const typo = ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", "--add", "acme-typo", ...passed];
     expect((await hedgeSetup(home, typo, [], fakeMachine(home, { github: 1 }), teamSource())).code).toBe(2);
@@ -91,7 +91,7 @@ describe("hedge setup --source", () => {
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "could not fetch main from acme-corp/hedge-pack: not found" });
     const result = await hedgeSetup(home, [...passed, "--plan", "claude"], ["", ""], fakeMachine(home), offline);
     expect(result.code).toBe(0);
-    expect(result.output).toContain("  · The acme source from acme-corp/hedge-pack could not be fetched (could not fetch main from acme-corp/hedge-pack: not found). Setup goes on without it.");
+    expect(result.output).toContain("  · The acme source from acme-corp/hedge-pack could not be fetched (could not fetch main from acme-corp/hedge-pack: not found). Setup goes on without it, and refuses a flag that needs it.");
     expect(savedAnswers(home).sources.map((source: SourceRef) => source.name)).toEqual(["agent-skills", "mattpocock-skills"]);
   });
 
@@ -138,24 +138,16 @@ describe("hedge setup --source", () => {
     [["--remove", "acme"], "no pack named acme. Packs: "],
     [["--set", "acme.region=eu"], "--set acme.region"],
     [["--workflows", "team-reviews=off"], "--workflows: no workflow named team-reviews"],
-  ])("%p, which needs a source that cannot be fetched, is refused with the source named", async (flag, refusal) => {
+  ])("%p, which needs a source that cannot be fetched, is refused after the line that says setup refuses it", async (flag, refusal) => {
     const home = temp.make("home-");
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "not found" });
     const result = await hedgeSetup(home, [...passed, ...flag, "--plan", "claude"], ["", ""], fakeMachine(home), offline);
-    const refused = result.output.split("\n").filter((line) => line.startsWith("hedge setup:"));
+    const lines = result.output.split("\n");
+    const refused = lines.filter((line) => line.startsWith("hedge setup:"));
     expect([result.code, refused.length]).toEqual([2, 1]);
     expect(refused[0]).toStartWith(`hedge setup: ${refusal}`);
-    expect(refused[0]).toEndWith(". The acme source could not be fetched, so setup cannot use the flags that need it.");
-  });
-
-  test("names every source that could not be fetched", async () => {
-    const home = temp.make("home-");
-    const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "not found" });
-    const args = [...passed, "--source", "beta=acme-corp/beta-pack@main", "--add", "acme", "--plan", "claude"];
-    const result = await hedgeSetup(home, args, ["", ""], fakeMachine(home), offline);
-    const refused = result.output.split("\n").filter((line) => line.startsWith("hedge setup:"));
-    expect([result.code, refused.length]).toEqual([2, 1]);
-    expect(refused[0]).toEndWith(". The acme and beta sources could not be fetched, so setup cannot use the flags that need them.");
+    expect(lines.indexOf("  · The acme source from acme-corp/hedge-pack could not be fetched (not found). Setup goes on without it, and refuses a flag that needs it.")).toBeLessThan(lines.indexOf(refused[0]!));
+    expect(lines).toContain("  · The acme source from acme-corp/hedge-pack could not be fetched (not found). Setup goes on without it, and refuses a flag that needs it.");
   });
 
   test("--remove takes the passed source's pack before it is fetched, and setup does not call it ticked", async () => {
@@ -226,6 +218,18 @@ describe("a new machine that finds an existing profile", () => {
     const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource());
     expect(result.code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme"], sources: expect.arrayContaining([teamRef]) });
+  });
+
+  test("keeps the pack of a new --source ticked on the rerun after a refused flag", async () => {
+    const home = temp.make("home-");
+    const manifest = { name: "acme", settings: [{ key: "acme.region", question: "Which region?", type: "string", default: "us", ask: "never" }] };
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    forgetMachine(home);
+    const refused = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", ...passed, "--set", "acme.regoin=eu"], [], fakeMachine(home), teamSource([], manifest));
+    expect(refused.code).toBe(2);
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", ...passed, "--set", "acme.region=eu"], [], fakeMachine(home), teamSource([], manifest));
+    expect(result.code).toBe(0);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme"], settings: { "acme.region": "eu" }, sources: expect.arrayContaining([teamRef]) });
   });
 
   test("takes --set for a pack of a source the profile lists, without --source", async () => {
