@@ -8,6 +8,7 @@ export type Shown = { at: string; event: "memoryShown"; session: string; agent?:
 
 export const memoryRoot = (home: string) => join(home, ".agents/memory");
 export const stateDir = (home: string) => join(home, ".local/state/hedge/memory");
+export const indexLimit = 16_000;
 export const repoIndexPath = (repo: string) => `projects/${repo}/INDEX.md`;
 
 const shownFile = (home: string, session: string) => join(stateDir(home), "shown", `${session.replace(/[^\w-]/g, "")}.jsonl`);

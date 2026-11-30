@@ -1,9 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runHook } from "../../base/lib/hook.ts";
-import { clip, contextHook, type HookInput, logShown, memoryRoot, type Provider, repoIndexPath, repoOf } from "../lib/notes.ts";
-
-const indexLimit = 16_000;
+import { clip, contextHook, type HookInput, indexLimit, logShown, memoryRoot, type Provider, repoIndexPath, repoOf } from "../lib/notes.ts";
 
 function header(path: string) {
   const folder = dirname(path) === "." ? "" : `${dirname(path)}/`;

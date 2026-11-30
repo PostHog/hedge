@@ -23,7 +23,7 @@ export function markdownFiles(root: string, depth = 6): string[] {
 export const isIndex = (file: string) => basename(file) === "MEMORY.md" || basename(file) === "INDEX.md";
 
 export const indexLinks = (memory: string, index: string, text: string) => [...text.matchAll(/\]\(([^)#\s]+\.md)\)/g)]
-  .map((match) => ({ link: match[1]!, target: relative(memory, resolve(join(memory, index, ".."), match[1]!)) }));
+  .map((match) => ({ link: match[1]!, end: match.index + match[0].length, target: relative(memory, resolve(join(memory, index, ".."), match[1]!)) }));
 
 export function memoryRootIn(folder: string, subtree: unknown): string {
   if (typeof subtree !== "string" || !subtree) return folder;

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { Finding, Findings } from "./analyze.ts";
-import { repoIndexPath } from "../notes.ts";
+import { indexLimit } from "../notes.ts";
 import { indexLinks, isIndex, markdownFiles, notMemory } from "./budget.ts";
 import type { Digest, Effort } from "./digest.ts";
 
@@ -14,7 +14,7 @@ export type SessionRecord = {
 type Ledger = Record<string, SessionRecord>;
 export type Memory = { path: string; name: string; aliases: Set<string>; addedAt?: string; firstCommitAt: string; topics: Set<string> };
 export type Git = (args: string[]) => Promise<string>;
-type Listings = Map<string, Set<string>>;
+type Listings = Map<string, Map<string, number>>;
 
 const mistakes = new Set(["repeated-failure", "correction", "missing-knowledge"]);
 const keepWeeks = 26;
@@ -157,12 +157,10 @@ const columnOf = (at: string) => {
 function readListings(checkout: string): Listings {
   const listings: Listings = new Map();
   for (const index of markdownFiles(checkout).map((path) => relative(checkout, path)).filter(isIndex)) {
-    for (const { target } of indexLinks(checkout, index, readFileSync(join(checkout, index), "utf8"))) listings.set(target, new Set([...(listings.get(target) ?? []), index]));
+    for (const { target, end } of indexLinks(checkout, index, readFileSync(join(checkout, index), "utf8").trim())) listings.set(target, new Map([...listings.get(target) ?? [], [index, end]]));
   }
   return listings;
 }
-
-const hookIndexes = (repo: string) => ["MEMORY.md", repoIndexPath(repo)];
 
 const median = (values: number[]) => {
   if (!values.length) return undefined;
@@ -186,8 +184,12 @@ export function scorecard(ledger: Ledger, memories: Memory[], listings: Listings
   }));
   const reads = (session: Session) => new Set(session.memoryReads.filter((path) => !isIndex(path)));
   const readIt = (session: Session, memory: Memory) => pathsOf(memory).some((path) => reads(session).has(path));
-  const loaded = (session: Session) => new Set([...(session.indexesLoaded ?? hookIndexes(session.repo)), ...session.memoryReads.filter(isIndex)]);
-  const listed = (session: Session, memory: Memory) => [...listings.get(memory.path) ?? []].some((index) => loaded(session).has(index));
+  const shownOf = (session: Session, index: string) => session.memoryReads.includes(index) || (session.provider === "claude" && index === "MEMORY.md") ? Infinity
+    : session.indexesLoaded?.includes(index) ? indexLimit : 0;
+  const listed = (session: Session, memory: Memory) => {
+    const lines = [...listings.get(memory.path) ?? []];
+    return session.indexesLoaded ? lines.some(([index, end]) => end <= shownOf(session, index)) : lines.length > 0;
+  };
   const repeats = (session: Session) => new Set(session.hits.filter((hit) => mistakes.has(hit.kind))
     .flatMap(covering).filter((memory) => existedAt(memory, session.startedAt)));
   const misses = (session: Session) => [...repeats(session)].filter((memory) => !readIt(session, memory));
