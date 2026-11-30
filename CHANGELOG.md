@@ -9,8 +9,8 @@
   and its priority, also for a subscription the next balance run pauses. It
   changes nothing on the proxy, and it needs no panel.
 - Setup no longer asks `hub.coderUrl` when the Coder CLI is signed in on the
-  machine: it takes the address from `~/.config/coderv2/url`, as the hub
-  already did.
+  machine: it takes the address from `~/.config/coderv2/url` when that file
+  holds a bare `http` or `https` address, and asks as before otherwise.
 
 ### A machine knows its system
 
