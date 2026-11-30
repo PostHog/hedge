@@ -87,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
 `get.sh` installs the GitHub CLI, Bun, and the `t3` command when they are
 missing. Then it starts `hedge setup`. Setup asks plain-language questions.
 Where it shows a default, press ↵ to take it. On a Mac, `get.sh` installs
-nothing: it only stops the jobs of an earlier Fleet or Hedge there.
+nothing: it only stops the jobs of an earlier Fleet there.
 
 `get.sh` puts `~/.local/bin` and `~/.bun/bin` on your `PATH` in your login
 file, which this shell has already read. Before the next steps, put them on

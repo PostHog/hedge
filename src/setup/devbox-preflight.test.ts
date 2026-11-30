@@ -11,7 +11,8 @@ isolateGit();
 const temp = tempDirs();
 
 const unknownLinger = "hedge: systemd's user manager for nora on node-2 does not answer over SSH, and Hedge could not read whether lingering is on there. Run on node-2: sudo loginctl enable-linger nora. That turns lingering on, whatever it is now. When the manager still does not answer, install your system's systemd user-session support on node-2. Then run hedge machine add node-2 again.";
-const installerNeeds = /for\s+tool\s+in\s+([^;]+?)\s*;\s*do\s+has\s+"?\$tool"?\s*\|\|\s*fail/.exec(readFileSync(join(engineRoot, "get.sh"), "utf8"))?.[1]?.split(/[\s\\]+/).filter(Boolean) ?? [];
+const installer = readFileSync(join(engineRoot, "get.sh"), "utf8");
+const installerNeeds = /for\s+tool\s+in\s+([^;]+?)\s*;\s*do\s+has\s+"?\$tool"?\s*\|\|\s*fail/.exec(installer.slice(installer.indexOf('[ "$os" = Linux ]')))?.[1]?.split(/[\s\\]+/).filter(Boolean) ?? [];
 afterEach(() => temp.cleanup());
 
 async function setUp() {

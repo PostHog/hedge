@@ -118,25 +118,56 @@ describe("hedge devbox add is safe to run again", () => {
     expect(io.output()).toEndWith(`${unfinished}\nAdd one with hedge machine add <ssh host>.`);
   });
 
-  test("hedge devbox remove forgets an add that stopped before the machine was registered", async () => {
+  test("hedge devbox remove of an add that stopped before the machine was registered changes nothing, and once the add ran again it removes the machine", async () => {
     const { home, io, add, list } = await withHub();
+    const devbox = devboxIn(home, io);
     const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
     expect(await add(failing)).toBe(1);
-
-    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(0);
-    const before = io.output().length;
-    expect(await list(failing)).toBe(0);
-    expect(io.output().slice(before)).not.toContain(unfinished);
-  });
-
-  test("hedge devbox remove of an add that stopped before the machine was registered unlinks nothing in T3 Code here", async () => {
-    const { home, io, add } = await withHub();
-    expect(await add(fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } }))).toBe(1);
     const other = fakeMachine(home, {}, { hereLinks: [{ environmentId: "env-other", label: "node-2" }], unreachable: ["node-2"] });
 
-    expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: other.machine } })).toBe(0);
+    expect(await devbox(["remove", "node-2"], other)).toBe(1);
+    expect(io.output()).toContain("node-2 is not one of your devboxes.");
     expect(other.hereLinks().map((link) => link.environmentId)).toEqual(["env-other"]);
-    expect(io.output()).toContain("✓ Forgot the unfinished add of node-2.");
+    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
+    expect(await list(failing)).toBe(0);
+    expect(io.output()).toContain(unfinished);
+
+    const box = fakeMachine(home);
+    expect(await add(box)).toBe(0);
+    expect(await devbox(["remove", "node-2"], box)).toBe(0);
+    expect(machineFile(home).setup?.done.some((id: string) => id.startsWith("devbox:node-2:"))).toBe(false);
+    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+    const before = io.output().length;
+    expect(await list(box)).toBe(0);
+    expect(io.output().slice(before)).not.toContain("node-2");
+  });
+
+  test("a remove run again after its push was rejected exits 1 and keeps the unfinished add of a machine another machine registered", async () => {
+    const { home, io } = await withHub();
+    const devbox = devboxIn(home, io);
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await devbox(["add", "node-2"], failing)).toBe(1);
+    await anotherMachineAdds(home, "node-2");
+    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
+
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
+    expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
+    expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+
+    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
+  });
+
+  test("a remove on a profile branch without upstream that predates another machine's registration keeps the unfinished add", async () => {
+    const { home, io } = await withHub();
+    const devbox = devboxIn(home, io);
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+    expect(await devbox(["add", "node-2"], failing)).toBe(1);
+    await anotherMachineAdds(home, "node-2");
+    await spawnGit(profilePath(home), "checkout", "-q", "-b", "local", "HEAD~1");
+
+    expect(await devbox(["remove", "node-2"], failing)).toBe(1);
+    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
   });
 
   test("hedge devbox remove of an add that stopped here takes the machine out of the profile when another machine registered it", async () => {
@@ -162,7 +193,6 @@ describe("hedge devbox add is safe to run again", () => {
     await spawnGit(profilePath(home), "remote", "set-url", "origin", join(home, "gone.git"));
 
     expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(1);
-    expect(io.output()).not.toContain("✓ Forgot the unfinished add of node-2.");
     const before = io.output().length;
     expect(await list(failing)).toBe(0);
     expect(io.output().slice(before)).toContain(unfinished);
@@ -196,23 +226,7 @@ describe("hedge devbox add is safe to run again", () => {
     await spawnGit(profilePath(home), "remote", "set-url", "origin", gone);
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
 
-    expect(io.output()).not.toContain("✓ Forgot the unfinished add of node-2.");
     expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
-  });
-
-  test("forgetting an unfinished add publishes no other change of the profile here", async () => {
-    const { home, io } = await withHub();
-    const devbox = devboxIn(home, io);
-    const remote = await spawnGit(profilePath(home), "remote", "get-url", "origin");
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", join(home, "gone.git"));
-    expect(await devbox(["add", "node-3"], fakeMachine(home))).toBe(1);
-    await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
-    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
-    expect(await devbox(["add", "node-2"], failing)).toBe(1);
-
-    expect(await devbox(["remove", "node-2"], failing)).toBe(0);
-    expect(io.output()).toContain("✓ Forgot the unfinished add of node-2.");
-    expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-3");
   });
 
 });
