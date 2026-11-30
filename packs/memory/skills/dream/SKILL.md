@@ -102,10 +102,11 @@ the person reviews change by change and merges.
    - Check a stale memory, or one that names a path that its repository or
      the installed engine lacks, against the code or the machines. Delete it
      when it is wrong or no longer matters; rewrite the path when the code
-     moved, or drop its backticks when the memory records the removal; set
-     `verified: <date>` in its frontmatter when a stale memory still holds.
-     When the path is on the engine's `main` but not yet in the installed
-     engine, keep the memory as it is and list it in the report.
+     moved or the budget gives its plain form, or drop its backticks when
+     the memory records the removal; set `verified: <date>` in its
+     frontmatter when a stale memory still holds. Keep a path that is on the
+     engine's `main` but not yet in the installed engine, and list the
+     memory in the report.
 
    Then read the whole index for what the budget cannot see: duplicates,
    contradictions, and one-offs. A one-off memory records a decision for one

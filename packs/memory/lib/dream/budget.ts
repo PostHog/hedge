@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, posix, relative, resolve } from "node:path";
 
 export const memoryLimits = {
@@ -60,7 +60,7 @@ export const lineCount = (text: string) => text.split("\n").length - (text.endsW
 
 const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!.replace(/^(?:\.\/+)+/, "")))];
 const namedPaths = (text: string) => citedPaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => citedPaths(text, /`(?:\.\/+)*(packs(?:\/+[\w@.-]+){2,}\/*)`/g).filter((path) => posix.normalize(path).startsWith("packs/"));
+const packPaths = (text: string) => citedPaths(text, /`(?:\.\/+)*(packs(?:\/+[\w@.-]+){2,}\/*)`/g);
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 
@@ -76,20 +76,22 @@ function indexProblems(index: string, text: string): Problem[] {
   ];
 }
 
-function missingPaths(paths: string[], checkout: string, anchorDepth: number): string[] {
-  return paths.filter((path) => {
-    const inside = posix.normalize(path);
-    const anchor = inside.split("/").filter(Boolean).slice(0, anchorDepth);
-    return !inside.startsWith("../") && anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(`${checkout}/${path}`);
+function checkPaths(paths: string[], checkout: string, anchorDepth: number, owner: string): string[] {
+  return paths.flatMap((path) => {
+    const plain = posix.normalize(path);
+    const anchor = plain.split("/").filter(Boolean).slice(0, anchorDepth);
+    if (plain.startsWith("../") || anchor.length < anchorDepth || !statSync(join(checkout, ...anchor), { throwIfNoEntry: false })?.isDirectory()) return [];
+    if (plain !== path) return [`names \`${path}\`; write it as \`${plain}\`, then run the budget again`];
+    return existsSync(join(checkout, plain)) ? [] : [`names \`${path}\`, which ${owner} lacks; check it, then fix or delete the memory`];
   });
 }
 
 function pathProblems(file: string, text: string, { checkouts, engine }: BudgetContext): string[] {
   const repo = /^projects\/([^/]+)\//.exec(file)?.[1];
   const checkout = repo ? checkouts(repo) : undefined;
-  if (checkout) return missingPaths(namedPaths(text), checkout, 1).map((path) => `names \`${path}\`, which the hub's ${repo} checkout lacks; check it, then fix or delete the memory`);
+  if (checkout) return checkPaths(namedPaths(text), checkout, 1, `the hub's ${repo} checkout`);
   if (repo || !engine) return [];
-  return missingPaths(packPaths(text), engine, 2).map((path) => `names \`${path}\`, which the installed engine lacks; check it, then fix or delete the memory`);
+  return checkPaths(packPaths(text), engine, 2, "the installed engine");
 }
 
 function noteProblems(file: string, text: string, names: Set<string>, context: BudgetContext): string[] {
