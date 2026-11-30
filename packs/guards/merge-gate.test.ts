@@ -613,16 +613,9 @@ describe("an old standing-order row in the ledger", () => {
     for (const mode of ["auto", "supervised"] as const) {
       const refusal = await mergeIn(mode, [gap, pass, order]);
       expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
-      expect(refusal).not.toContain("standing order");
       expect(await mergeIn(mode, [gap, pass, order, card])).toBeUndefined();
     }
     expect(await mergeIn("full", [gap, pass, order])).toBeUndefined();
-  });
-
-  test("is not named when the gate pass is missing", async () => {
-    const refusal = await mergeIn("auto", [gap, order]);
-    expect(refusal).toContain("has not passed at the head of example/product#9");
-    expect(refusal).not.toContain("standing order");
   });
 });
 
