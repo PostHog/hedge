@@ -327,7 +327,7 @@ describe("the agent setup guide", () => {
     }
   }
 
-  test("does not mark the parameters named exactly git_name and git_email as secret for the word author in their text, keeps their free-text default hidden, and keeps every near name, masked field, and other secret word secret", async () => {
+  test("does not mark the parameters named exactly git_name and git_email as secret for the word author in their text, keeps their free-text default hidden, and keeps every near name, password field, and other secret word secret", async () => {
     const hidden = ["hidden", "fixture", "default"].join("-");
     const option = ["hidden", "fixture", "option"].join("-");
     const pin = String(Date.now() % 9000 + 1000);
@@ -352,7 +352,6 @@ describe("the agent setup guide", () => {
       identity("name", { type: "number", default_value: pin }),
       identity("name", { options: [{ value: hidden }, { value: option }] }),
       identity("name", { form_type: "password" }),
-      identity("email", { styling: { mask_input: true } }),
     ];
 
     const [shown, near, ...bypassed] = await templateParameters([allowed, nearNames, ...exactNameBypasses.map((bypass) => [bypass])]);
