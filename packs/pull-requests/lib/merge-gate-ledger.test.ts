@@ -76,65 +76,24 @@ test("a gate override is the user's 👤 answer for one PR at one full head, wit
   expect(ledgerDecisions(pr).at(-1)).toMatchObject({ class: "merge", mark: "👤", scope: { prs: ["example/product#42"], kinds: ["gate-override", "gate-override"], condition: `${head}: incident fix, the judge is down` } });
 });
 
-test("a standing order is the user's \"Merge on your own\" on a card that names the map, standing-order and its end date, recorded once", async () => {
+const standingOrderQuestion = "Standing order (standing-order) for example/maps#7 until its milestone: may this T3 thread merge every PR it merges on your word, gaps an agent accepted included?";
+
+test("record refuses a standing order", async () => {
   const pr = await checkout();
-  const question = (end = "its milestone", rest = "") => `Standing order (standing-order) for example/maps#7 until ${end}: may this T3 thread merge every PR it merges on your word, gaps an agent accepted included?${rest}`;
-  const order = (...args: string[]) => pr.decide("record", "--class", "merge", "--kind", "standing-order", "--pr", "example/maps#7", ...args);
-  await expect(order("--mark", "🤖", "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "x")).rejects.toThrow("An agent never gives one");
-  await expect(order("--mark", "👍")).rejects.toThrow("--mark 👤");
-  await expect(order("--mark", "👤", "--pr", "example/maps#8")).rejects.toThrow("covers one map");
-  await expect(order("--mark", "👤", "--condition", "until the milestone")).rejects.toThrow("--condition 'until <YYYY-MM-DD>' with a real date");
-  await expect(order("--mark", "👤", "--condition", "until 2027-02-30")).rejects.toThrow("with a real date");
-  await expect(order("--mark", "👤", "--condition", "until 2026-10-24")).rejects.toThrow("which has passed");
-  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--kind", "standing-order", "--kind", "ci", "--pr", "example/maps#7")).rejects.toThrow("only --kind gate-override or --kind standing-order");
-
-  pr.say("Merge on your own", question());
-  await expect(order("--mark", "👤", "--words", '2026-10-25 "Merge on your own"')).rejects.toThrow("A standing order is a card answer");
-  await expect(order("--mark", "👤", "--message", "message-1")).rejects.toThrow("is a message the user typed");
-  pr.choose("Keep asking me", question());
-  await expect(order("--mark", "👤")).rejects.toThrow('not "Merge on your own"');
-  pr.choose("Merge on your own", "Merge each map PR on your own until the milestone?");
-  await expect(order("--mark", "👤", "--message", "request-3:0")).rejects.toThrow("and the user answered another");
-  pr.choose("Merge on your own", question("2026-12-10", " Only the docs PR."));
-  await expect(order("--mark", "👤", "--condition", "until 2026-12-10")).rejects.toThrow("and the user answered another");
-  pr.choose("Merge on your own", "Which words should the standing-order card for example/maps#7 offer? Standing order (standing-order) for example/maps#7 until its milestone: is the opening.");
-  await expect(order("--mark", "👤")).rejects.toThrow("and the user answered another");
-  pr.choose("Merge on your own", question("2026-12-10"));
-  await expect(order("--mark", "👤")).rejects.toThrow("and the user answered another");
-  await expect(order("--mark", "👤", "--condition", "until 2026-12-11")).rejects.toThrow("and the user answered another");
+  pr.choose("Merge on your own", standingOrderQuestion);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--kind", "standing-order", "--pr", "example/maps#7")).rejects.toThrow("A merge decision takes only --kind gate-override");
   expect(ledgerDecisions(pr)).toEqual([]);
-
-  const recorded = await order("--mark", "👤", "--condition", "until 2026-12-10");
-  expect(recorded.code).toBe(0);
-  expect(recorded.output).toContain("merge word for every PR merged or enqueued from T3 thread mcp:thread-1");
-  expect(recorded.output).toContain("until 2026-12-10 (UTC)");
-  expect(recorded.output).toContain("hedge decision reverse");
-  expect(recorded.output).toContain("--thread mcp:thread-1");
-  expect(ledgerDecisions(pr).at(-1)).toMatchObject({
-    class: "merge", mark: "👤", question: question("2026-12-10"), answer: '2026-10-25 "Merge on your own"',
-    scope: { prs: ["example/maps#7"], kinds: ["standing-order"], condition: "until 2026-12-10" }, where: { thread: "mcp:thread-1" },
-  });
-  await expect(order("--mark", "👤", "--condition", "until 2026-12-10")).rejects.toThrow("already recorded");
-  pr.choose("Merge on your own (Recommended)", question());
-  expect((await order("--mark", "👤")).code).toBe(0);
-  const listed = async () => (await pr.decide("list", "--class", "merge", "--live")).output.split("\n").filter((line) => line.startsWith("- "));
-  expect(await listed()).toHaveLength(2);
-  pr.clock.now = new Date("2026-12-11T00:00:00Z");
-  const left = await listed();
-  expect(left).toHaveLength(1);
-  expect(left[0]).toContain(question());
-  expect(left[0]).not.toContain("until 2026-12-10");
-
-  pr.choose("Merge on your own", question().replace("example/maps#7", "[example/maps#7](https://github.com/example/maps/issues/7)"));
-  expect((await order("--mark", "👤")).code).toBe(0);
-  pr.choose("Merge on your own", question().replace("example/maps#7", "[example/maps#7](https://github.com/example/maps/issues/8)"));
-  await expect(order("--mark", "👤")).rejects.toThrow("and the user answered another");
-  pr.choose("Merge on your own", question().replace(": may", `:${" ".repeat(600)} may`));
-  await expect(order("--mark", "👤")).rejects.toThrow("in at most 600 characters");
-  pr.choose("2026-10-25 Merge on your own", question());
-  await expect(order("--mark", "👤")).rejects.toThrow('not "Merge on your own"');
 });
 
+test("an old standing-order row lists as the user's answer it was", async () => {
+  const pr = await checkout();
+  const order = { id: "d-order", at: "2026-10-25T10:00:00.000Z", class: "merge", mark: "👤", question: standingOrderQuestion, answer: '2026-10-25 "Merge on your own"', scope: { prs: ["example/maps#7"], kinds: ["standing-order"] }, where: { thread: "mcp:thread-1", message: "m-order", machine: "hub" } };
+  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerFile(pr.home), `${JSON.stringify({ type: "decide", decision: order })}\n`);
+  const listed = await pr.decide("list", "--class", "merge", "--live");
+  expect(listed.code).toBe(0);
+  expect(listed.output).toBe(`- 👤 **${standingOrderQuestion}** 2026-10-25 "Merge on your own" (the user, merge, thread mcp:thread-1) [d-order]`);
+});
 test("a gate run that throws after a pass at the same head is shared, so another machine's merge gate refuses the merge", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
@@ -330,11 +289,11 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     pr.env.HEDGE_SETTINGS = underMode("supervised");
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
-    const held = (supervised = false) => heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`, supervised);
-    const heldUnnamed = (supervised = false) => heldText(`${layer(product, head)} (🤖 ${id})`, supervised);
+    const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
+    const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": heldUnnamed(true), "local auto": heldUnnamed(), "local full": "merges",
-      "shared supervised": held(true), "shared auto": held(), "shared full": "merges",
+      "local supervised": heldUnnamed, "local auto": heldUnnamed, "local full": "merges",
+      "shared supervised": held, "shared auto": held, "shared full": "merges",
     });
   });
 
