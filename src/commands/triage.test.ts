@@ -130,19 +130,18 @@ const script = (path: string, body: string) => {
   writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 };
 
-function onlyOn(path: string): CommandRunner {
-  return async ([tool = "", ...args]) => {
-    const found = tool.includes("/") ? tool : Bun.which(tool, { PATH: path });
-    if (!found) return { code: 127, stdout: "", stderr: `${tool}: not found` };
-    const child = Bun.spawnSync([found, ...args], { env: { PATH: path }, stdout: "pipe", stderr: "pipe" });
-    return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
-  };
-}
-
 async function triageOnMac(home: string, path: string) {
-  const io = scripted([]);
-  expect(await main(["triage", "--print"], { home, engineRoot, platform: "darwin", env: { PATH: path }, print: io.terminal.print, terminal: io.terminal, capture: onlyOn(path), hostname: () => "a-mac.local", run: async () => 0 })).toBe(0);
-  return io.output();
+  const child = join(temp.make("child-"), "triage.ts");
+  writeFileSync(child, `import { main } from ${JSON.stringify(join(import.meta.dir, "../cli.ts"))};
+import { engineRoot, scripted } from ${JSON.stringify(join(import.meta.dir, "../setup/testing.ts"))};
+const io = scripted([]);
+const code = await main(["triage", "--print"], { home: ${JSON.stringify(home)}, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, hostname: () => "a-mac.local", run: async () => 0 });
+console.log(io.output());
+process.exit(code);
+`);
+  const run = Bun.spawnSync([process.execPath, child], { env: { PATH: path, HOME: home }, stdout: "pipe", stderr: "pipe" });
+  expect(run.exitCode).toBe(0);
+  return run.stdout.toString();
 }
 
 describe("hedge triage", () => {
