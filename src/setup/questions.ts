@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
@@ -51,6 +53,8 @@ export type QuestionContext = {
   answer(fields: Draft): Promise<void>;
   /** This machine's IANA time zone, such as Europe/Berlin, when it has one. */
   timeZone: string | undefined;
+  /** The home that a setting's fromHomeFile is under. */
+  home: string;
   draftMayBeBehind?: boolean;
 };
 
@@ -61,6 +65,17 @@ export function timeZoneDefault(setting: PackSetting, timeZone: string | undefin
     .filter((key) => timeZone.startsWith(key))
     .sort((left, right) => right.length - left.length)[0];
   return prefix === undefined ? undefined : setting.defaultByTimeZone![prefix];
+}
+
+/** The first line of the setting's fromHomeFile, when the file is there and that line is not empty. */
+export function homeFileAnswer(setting: PackSetting, home: string) {
+  if (!setting.fromHomeFile) return undefined;
+  try {
+    return readFileSync(join(home, setting.fromHomeFile), "utf8").split("\n")[0]!.trim() || undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 export const defaultPreset = "everyday";
@@ -206,13 +221,16 @@ async function askPlan(context: QuestionContext): Promise<StepOutcome> {
 
 async function askSetting(context: QuestionContext, setting: PackSetting): Promise<StepOutcome> {
   const { terminal, flags, draft } = context;
-  const save = async (value: SettingValue, inferred = false) => {
+  const save = async (value: SettingValue, inferred = false, source = "") => {
     const answer = answered(draft, { [setting.key]: value });
     await context.answer(inferred ? { ...answer, inferred: [...(answer.inferred ?? []), setting.key] } : answer);
-    terminal.print(`  ✓ ${label(setting, value)}`);
+    terminal.print(`  ✓ ${label(setting, value)}${source}`);
   };
   if (flags.set[setting.key] !== undefined) return save(parseSettingValue(setting, flags.set[setting.key]!));
   const saved = draft.settings?.[setting.key];
+  const found = homeFileAnswer(setting, context.home);
+  if (found !== undefined && saved !== undefined) return terminal.print(`  ✓ ${label(setting, saved)}`);
+  if (found !== undefined && !(flags.nonInteractive && context.draftMayBeBehind)) return save(found, true, ` (from ~/${setting.fromHomeFile})`);
   const zoned = timeZoneDefault(setting, context.timeZone);
   if (flags.nonInteractive) {
     if (saved === undefined && zoned !== undefined && !context.draftMayBeBehind) return save(zoned, true);

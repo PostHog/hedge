@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### See your subscription usage without the proxy panel
+
+- `hedge cli-proxy usage` on the hub prints each subscription in the
+  own-account proxy with its weekly and five-hour windows, when they reset,
+  and its priority. It changes nothing on the proxy or the hub, and it needs
+  no panel.
+- Setup no longer asks `hub.coderUrl` when the Coder CLI is signed in on the
+  machine: it takes the address from `~/.config/coderv2/url`, as the hub
+  already did. A pack setting takes its answer from such a file with
+  `fromHomeFile`.
+
 ### Page you for an urgent Slack mention
 
 - The new workflow `mention-pager` of the Slack pack pages you through

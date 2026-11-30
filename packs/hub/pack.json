@@ -25,7 +25,8 @@
     {
       "key": "hub.coderUrl",
       "question": "What is the address of your Coder deployment, such as https://coder.example.com?",
-      "type": "string"
+      "type": "string",
+      "fromHomeFile": ".config/coderv2/url"
     },
     {
       "key": "hub.boxTemplate",

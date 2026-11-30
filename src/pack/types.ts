@@ -22,6 +22,8 @@ export type PackSetting = {
   secret?: false;
   /** The value when the profile sets context.repo and not this setting: {repo} is context.repo and {path} is context.path. It stays off while the profile sets unlessSet. */
   fromContext?: { value: string; unlessSet?: string };
+  /** A file under the home, such as .config/coderv2/url: setup takes its first line as the answer and does not ask, when the file is there and that line is not empty. */
+  fromHomeFile?: string;
 };
 
 export type Workflow = {
