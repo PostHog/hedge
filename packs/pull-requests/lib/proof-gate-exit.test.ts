@@ -290,9 +290,13 @@ test("a pass that the ledger refuses to take exits 1, since the merge gate count
   expect(gate.code).toBe(1);
   expect(gate.output).toContain("merge gate: the decision ledger may not have taken the pass (");
   expect(gate.output).toContain("); no merge counts this pass unless the ledger kept it");
-  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): every check passed, but the decision ledger may not have taken the pass (");
+  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): the gate passed, but the decision ledger may not have taken the pass (");
   expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
   expect(gate.output).not.toContain("merge card:");
+  hub.state.hub = "loses the acknowledgement of appends";
+  const json = JSON.parse((await pr.hedge("gate", "--json")).output);
+  expect(json).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger may not have taken the pass \(/) });
+  expect(json).not.toHaveProperty("mergeCard");
 });
 
 test("while --wait waits, the gate record says CI is still running", async () => {

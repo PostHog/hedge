@@ -570,7 +570,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger did not take the failure (${unshared.error})`);
       await record({ code: gate.code, reason: gate.reason, ...ranOnEnd(context, head.repository), ...heldGaps(gate) });
       const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate));
-      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `every check passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
+      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
