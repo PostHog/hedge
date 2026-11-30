@@ -9,11 +9,9 @@
   your own account. `hedge setup --chat` and `--non-interactive` list it as
   `--set base.profileOwner=<org|own>` and create nothing until it is
   answered. A name you type for a profile in your account now wins.
-- On a new machine that finds a profile of yours in the team org and one
-  in your own account, setup names both and asks which one to use, before
-  it reads either. `--chat` and `--non-interactive` list the question and
-  write to neither. With `base.profileOwner=own`, setup reuses the one in
-  your account.
+- With `base.profileOwner=own`, setup stops before any write when the
+  profile it finds, or the machine's clone, is in the team org, and says
+  how to keep using it.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
