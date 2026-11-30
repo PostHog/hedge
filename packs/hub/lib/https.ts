@@ -150,10 +150,19 @@ async function printAuthority(hub: HttpsHub): Promise<number> {
 
 const trustProbeLimitMs = 60_000;
 
-async function trusted(hub: HttpsHub): Promise<number> {
+async function hubCertificate(hub: HttpsHub): Promise<{ certificate: string; problem: string }> {
+  const local = join(authorityDir(hub.home), "root.crt");
+  await refuseLinks(hub.home, local, "hub HTTPS path");
+  const own = await readIfThere(local);
+  if (own !== undefined) return { certificate: own.trim() + "\n", problem: `${local} is not a public certificate.` };
   const answer = await hub.run(onHub(hub.alias, ["hub-https", "ca"]), { timeoutMs: trustProbeLimitMs });
   const certificate = answer.code === 0 ? answer.stdout.split("\n").filter((line) => !line.startsWith(caHeading)).join("\n").trim() + "\n" : "";
-  if (!certificatePattern.test(certificate)) return hub.print(`${hub.alias} gave no public root certificate: ${(answer.stderr || answer.stdout).trim()}`), 1;
+  return { certificate, problem: `${hub.alias} gave no public root certificate: ${(answer.stderr || answer.stdout).trim()}` };
+}
+
+async function trusted(hub: HttpsHub): Promise<number> {
+  const { certificate, problem } = await hubCertificate(hub);
+  if (!certificatePattern.test(certificate)) return hub.print(problem), 1;
   const folder = await mkdtemp(join(tmpdir(), "hedge-hub-ca-"));
   try {
     const path = join(folder, "hub-ca.crt");

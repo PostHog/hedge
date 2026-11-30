@@ -170,8 +170,12 @@ test("trusted passes at once without an HTTPS host, and runs nothing", async () 
   expect(off.calls).toEqual([]);
 });
 
-function trustSandbox(fields: { trusted: boolean; answer?: string; sshCode?: number }) {
+function trustSandbox(fields: { trusted: boolean; answer?: string; sshCode?: number; ownAuthority?: string }) {
   const home = roleHome(temp.make("hedge-https-"), "mac");
+  if (fields.ownAuthority !== undefined) {
+    mkdirSync(join(home, ".local/share/hedge-hub-https/caddy/pki/authorities/local"), { recursive: true });
+    writeFileSync(join(home, ".local/share/hedge-hub-https/caddy/pki/authorities/local/root.crt"), fields.ownAuthority);
+  }
   const bin = temp.make("hedge-bin-");
   const log = join(bin, "calls.log");
   writeFileSync(join(bin, "answer"), fields.answer ?? `Hub HTTPS root certificate: /home/me/.local/share/hedge-hub-https/caddy/pki/authorities/local/root.crt\n${certificate}`);
@@ -196,6 +200,16 @@ test("trusted fetches the hub's root certificate over SSH and passes only when t
   const present = trustSandbox({ trusted: false });
   expect(present.probe().exitCode).toBe(1);
   expect(present.calls()[1]).toStartWith("security verify-cert ");
+});
+
+test("on the hub itself trusted reads the hub's own root certificate and never dials the hub over SSH", () => {
+  const own = trustSandbox({ trusted: true, ownAuthority: certificate });
+  expect(own.probe().exitCode).toBe(0);
+  expect(own.calls().map((call) => call.split(" ")[0])).toEqual(["security"]);
+  expect(readFileSync(join(own.bin, "checked.crt"), "utf8")).toBe(certificate);
+  const broken = trustSandbox({ trusted: true, ownAuthority: "not a certificate" });
+  expect(broken.probe().exitCode).toBe(1);
+  expect(broken.calls()).toEqual([]);
 });
 
 test("trusted gives the SSH call and the keychain check a time limit", async () => {
