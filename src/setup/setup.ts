@@ -195,7 +195,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }),
     steps: (host, plan) => {
       const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, took: hubTook });
-      return [hub.register, ...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
+      return [...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir), register: hub.register }), hub.link];
     },
   };
   const check = () =>

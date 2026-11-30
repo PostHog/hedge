@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { main } from "../cli.ts";
+import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { profilePath } from "./profile.ts";
+import { boxHome, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted } from "./testing.ts";
+
+isolateGit();
+const temp = tempDirs();
+afterEach(() => temp.cleanup());
+
+const hub = "coder.hedge-hub";
+
+async function withHub() {
+  const home = temp.make("home-");
+  expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+  const profile = profilePath(home);
+  const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, hub }, null, 2) + "\n");
+  await spawnGit(profile, "commit", "-q", "-am", "Name the hub");
+  await spawnGit(profile, "push", "-q");
+  const io = scripted([]);
+  const options = { home, engineRoot, platform: "linux" as const, print: io.terminal.print, terminal: io.terminal };
+  const run = (args: string[], box: ReturnType<typeof fakeMachine>) => main(["devbox", ...args], { ...options, setup: { machine: box.machine } });
+  return { home, io, add: (box: ReturnType<typeof fakeMachine>) => run(["add", "node-2"], box), list: (box: ReturnType<typeof fakeMachine>) => run([], box) };
+}
+
+async function expectRegisteredNowhere(home: string, box: ReturnType<typeof fakeMachine>) {
+  expect(machineFile(home).devboxes ?? []).not.toContain("node-2");
+  expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+  expect(box.hubUpdates).toEqual([]);
+}
+
+const unfinished = "node-2 is not added yet. Run hedge devbox add node-2 to finish adding it.";
+
+describe("hedge devbox add is safe to run again", () => {
+  test("a failed install registers the machine nowhere, and running it again adds it", async () => {
+    const { home, io, add } = await withHub();
+    const failing = fakeMachine(home, {}, { failRun: true });
+
+    expect(await add(failing)).toBe(1);
+    expect(io.output()).toContain("hedge: Hedge did not install on the devbox. Fix what it says above, then run hedge devbox add node-2 again.");
+    await expectRegisteredNowhere(home, failing);
+
+    const box = fakeMachine(home);
+    expect(await add(box)).toBe(0);
+    expect(machineFile(home).devboxes).toEqual(["node-2"]);
+    expect((await pushedAnswers(home)).devboxes).toContain("node-2");
+    expect(box.hubUpdates).toEqual([hub]);
+  });
+
+  test("a GitHub sign-in that fails on the machine registers it nowhere", async () => {
+    const { home, add } = await withHub();
+    const failing = fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } });
+
+    expect(await add(failing)).toBe(1);
+    await expectRegisteredNowhere(home, failing);
+  });
+
+  test("an add that stops after the machine is registered lists it as not added yet, and running it again finishes it", async () => {
+    const { home, io, add, list } = await withHub();
+    const stopping = fakeMachine(home, { "box:t3": 99 }, { exits: { "box:t3": 1 } });
+
+    expect(await add(stopping)).toBe(1);
+    expect(machineFile(home).devboxes).toEqual(["node-2"]);
+    expect(stopping.hubUpdates).toEqual([hub]);
+    expect(await list(stopping)).toBe(0);
+    expect(io.output()).toContain(unfinished);
+
+    const box = fakeMachine(home);
+    expect(await add(box)).toBe(0);
+    const before = io.output().length;
+    expect(await list(box)).toBe(0);
+    expect(io.output().slice(before)).toContain("Your devboxes: node-2");
+    expect(io.output().slice(before)).not.toContain(unfinished);
+  });
+
+  test("a second add, after the machine was reset, installs Hedge there again", async () => {
+    const { home, io, add } = await withHub();
+    expect(await add(fakeMachine(home))).toBe(0);
+    rmSync(boxHome(home, "node-2"), { recursive: true, force: true });
+    const before = io.output().length;
+
+    expect(await add(fakeMachine(home))).toBe(0);
+    expect(io.output().slice(before)).toContain("▶ Install Hedge on node-2");
+    expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(true);
+    expect(machineFile(home).devboxes).toEqual(["node-2"]);
+    expect((machineFile(home).setup?.done ?? []).filter((id: string) => id.startsWith("devbox:node-2:"))).toEqual([]);
+  });
+});
+
+test("hedge setup --devbox lists the machine in no profile when its install fails", async () => {
+  const home = temp.make("home-");
+  const failing = fakeMachine(home, {}, { failRun: true });
+
+  const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""], failing);
+
+  expect(result.code).toBe(1);
+  expect(result.output).toContain("Hedge did not install on the devbox.");
+  expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+});

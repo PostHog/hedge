@@ -105,7 +105,7 @@ describe("hedge devbox add with a hub", () => {
     const box = fakeMachine(home, { "box:t3": 1 });
     expect(await add("node-4", box)).toBe(0);
     expect(boxMachineFile(home, "node-4")).toEqual({ schema: 1, role: "linux", name: "node-4", os: "linux" });
-    expect(machineFile(home).setup.done).toContain("devbox:node-4:link");
+    expect(machineFile(home).setup.done.filter((id: string) => id.startsWith("devbox:node-4:"))).toEqual([]);
   });
 
   test("hedge devbox add for the hub itself lists it once and asks nothing of a hub", async () => {

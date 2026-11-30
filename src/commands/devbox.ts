@@ -3,10 +3,10 @@ import { saveMachine, validHost } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
-import { addressHere, devboxSteps, type LeftStep, linkFromHub, listInProfile, nameBox, overSsh, printLeftForYou, profileForBox, tellHub } from "../setup/devbox.ts";
+import { addressHere, devboxSteps, type LeftStep, linkFromHub, listInProfile, overSsh, printLeftForYou, profileForBox, registerId, tellHub } from "../setup/devbox.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
-import { runSteps } from "../setup/runner.ts";
+import { runSteps, type Step } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
 export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan };
@@ -19,6 +19,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   if (!args.length) {
     const hosts = machineFile.devboxes ?? [];
     terminal.print(hosts.length ? `Your devboxes: ${hosts.join(", ")}` : "No devbox yet.");
+    for (const host of unfinishedAdds(machineFile)) terminal.print(`${host} is not added yet. Run hedge devbox add ${host} to finish adding it.`);
     terminal.print("Add one with hedge devbox add <ssh host>.");
     return 0;
   }
@@ -28,26 +29,38 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   refuseUnusableDevbox(host);
   const box = overSsh(context.machine, host);
   await preflight(box, host, { rerun: `hedge devbox add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url });
-  await nameBox(box, host);
   const remember = () => saveMachine(context.home, machineFile);
-  if (!machineFile.devboxes?.includes(host)) {
-    machineFile.devboxes = [...(machineFile.devboxes ?? []), host];
-    await remember();
-  }
-  const listedHub = await listInProfile(machineFile.profileDir, host);
-  const hub = listedHub && listedHub !== host ? listedHub : undefined;
-  const hubTook = hub !== undefined && (await tellHub(context, hub, host));
+  let hub: string | undefined;
+  let hubTook = false;
+  const register: Step = {
+    id: registerId(host),
+    title: `List ${host} in your profile`,
+    minutes: 1,
+    kind: "auto",
+    async run() {
+      if (!machineFile.devboxes?.includes(host)) {
+        machineFile.devboxes = [...(machineFile.devboxes ?? []), host];
+        await remember();
+      }
+      const listedHub = await listInProfile(machineFile.profileDir, host);
+      hub = listedHub && listedHub !== host ? listedHub : undefined;
+      hubTook = hub !== undefined && (await tellHub(context, hub, host));
+    },
+  };
   let left: LeftStep[] = [];
-  const steps = () => devboxSteps(host, { terminal, machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge devbox add ${host}`, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) });
+  const steps = () => devboxSteps(host, { terminal, machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge devbox add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) });
+  const ofThisAdd = (id: string) => id.startsWith(`devbox:${host}:`);
   try {
     await runSteps(steps, {
       terminal,
-      done: (machineFile.setup?.done ?? []).filter((id) => id !== `devbox:${host}:coder`),
+      done: (machineFile.setup?.done ?? []).filter((id) => id !== `devbox:${host}:coder` && id !== registerId(host)),
       async save(done) {
         machineFile.setup = { ...machineFile.setup, done };
         await remember();
       },
     });
+    machineFile.setup = { ...machineFile.setup, done: (machineFile.setup?.done ?? []).filter((id) => !ofThisAdd(id)) };
+    await remember();
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     if (hub) await linkFromHub({ ...context, ...(machineFile.name ? { self: machineFile.name } : {}) }, hub, host, hubTook);
@@ -61,6 +74,12 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   } finally {
     printLeftForYou(terminal, host, left);
   }
+}
+
+function unfinishedAdds(machineFile: MachineFile) {
+  const done = machineFile.setup?.done ?? [];
+  const hosts = new Set(done.flatMap((id) => /^devbox:(.+):[^:]+$/.exec(id)?.[1] ?? []));
+  return [...hosts].filter((host) => !done.includes(`devbox:${host}:link`));
 }
 
 export const asksAddress = (args: string[]) => args.length === 1 && args[0] === "address";
