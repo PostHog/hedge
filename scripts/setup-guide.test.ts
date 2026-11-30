@@ -8,6 +8,7 @@ import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
+import { neededTools } from "../src/setup/preflight.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
 import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
@@ -569,6 +570,12 @@ describe("the agent setup guide", () => {
     expect(devboxesOf({ HEDGE_PROFILE_DIR: profile }, home)).toContain("coder.old-node");
     save(["coder.hub", "coder.node"]);
     expect(devboxesOf({ HEDGE_PROFILE_DIR: profile }, home)).toEqual(["coder.hub", "coder.node"]);
+  });
+
+  test("the guide adds a plain Linux machine with hedge machine add on the hub, and names each tool the preflight checks", () => {
+    expect(codeIn(hubStep())).toContain(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
+    expect(words(hubStep())).toContain("It does not sign the machine in to Coder, because its host does not start with `coder.`.");
+    for (const tool of neededTools) expect(words(hubStep())).toContain(`\`${tool}\``);
   });
 
   test("fetches only files that are in the repo", () => {
