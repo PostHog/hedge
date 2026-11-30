@@ -1,5 +1,5 @@
 import { afterAll } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Sandbox } from "./get-sh.ts";
@@ -47,12 +47,14 @@ python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.
 const zips = mkdtempSync(join(tmpdir(), "hedge-mac-releases-"));
 afterAll(() => rmSync(zips, { recursive: true, force: true }));
 const built = new Map<string, { zip: string; sum: string }>();
+let zipCount = 0;
 
 function releaseZip(entry: string, body: string) {
   const key = `${entry}\n${body}`;
   const cached = built.get(key);
-  if (cached) return cached;
-  const zip = join(zips, `${built.size}.zip`);
+  if (cached && existsSync(cached.zip)) return cached;
+  mkdirSync(zips, { recursive: true });
+  const zip = join(zips, `${zipCount++}.zip`);
   const made = Bun.spawnSync(["python3", "-I", "-c", "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z: z.writestr(sys.argv[2], sys.argv[3])", zip, entry, body]);
   if (made.exitCode !== 0) throw new Error(made.stderr.toString());
   const result = { zip, sum: new Bun.CryptoHasher("sha256").update(readFileSync(zip)).digest("hex") };
