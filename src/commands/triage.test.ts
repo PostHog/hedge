@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
-import type { CommandRunner } from "../adapters/run.ts";
+import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
@@ -188,9 +188,9 @@ describe("hedge triage", () => {
     const home = temp.make("home-");
     const launcher = join(home, ".t3/bin/t3");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    writeFileSync(launcher, "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(launcher, '#!/bin/sh\n[ "$1" = --version ] && echo "t3 0.0.43"\n', { mode: 0o755 });
     const io = scripted([]);
-    const answer: CommandRunner = async (command) => (command[0] === launcher && command[1] === "--version" ? { code: 0, stdout: "t3 0.0.43\n" } : { code: 127, stdout: "", stderr: "not found" });
+    const answer: CommandRunner = async (command, options) => (command[0] === launcher ? spawnRunner(command, options) : { code: 127, stdout: "", stderr: "not found" });
     expect(await main(["triage", "--print"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: answer, hostname: () => "a-mac.local", run: async () => 0 })).toBe(0);
     expect(io.output()).toContain("- T3 Code: t3 0.0.43");
   });
