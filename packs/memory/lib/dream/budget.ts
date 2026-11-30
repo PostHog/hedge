@@ -60,7 +60,7 @@ export const lineCount = (text: string) => text.split("\n").length - (text.endsW
 
 const citedPaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]!.replace(/^(?:\.\/+)+/, "")))];
 const namedPaths = (text: string) => citedPaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
-const packPaths = (text: string) => citedPaths(text, /`(?:\.\/+)*(packs(?:\/+[\w@.-]+){2,}\/*)`/g);
+const packPaths = (text: string) => citedPaths(text, /`(?:\.\/+)*(packs(?:\/+[\w@.-]+){2,}\/*)`/g).filter((path) => posix.normalize(path).startsWith("packs/"));
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 

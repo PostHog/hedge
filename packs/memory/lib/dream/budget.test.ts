@@ -135,11 +135,11 @@ test("budget names each plain packs path outside a repo folder that the installe
   const home = subtreeHome({
     "MEMORY.md": "# Memory index\n- [Wait](wait.md) — w\n- [Hook](tech/cli/hook.md) — h\n",
     "wait.md": note("wait", fresh, "Read `packs/guards/lib/wait.ts` and `packs/guards/lib/git.ts`, and the profile's `packs/profile/skills/dream/SKILL.md`."),
-    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.` and `packs/guards/lib//git.ts`, through a gone folder as `packs/guards/old/../lib/git.ts`, its doubled-slash `packs/guards//hooks/old.ts`, `.//packs/guards/dotted.ts`, the outside `packs/guards/../../../outside.ts`, the bare `packs/gone/../`, a file as a pack `packs/catalog.ts/bin/old`, a link out as `packs/guards/link/../tool`, and the folder in `packs/guards/lib/`."),
+    "tech/cli/hook.md": note("hook", fresh, "The exit mask lives in `packs/guards/hooks/exit-mask.ts`, its launcher in `packs/guards/bin/mask`, its old folder `packs/guards/masks/`, its old name `./packs/guards/gone.ts`, `packs/guards/lib/git.ts/` as a folder, the same file as `packs/guards/lib/git.ts/.` and `packs/guards/lib//git.ts`, through a gone folder as `packs/guards/old/../lib/git.ts`, its doubled-slash `packs/guards//hooks/old.ts`, `.//packs/guards/dotted.ts`, the outside `packs/guards/../../../outside.ts`, the bare `packs/gone/../`, a file as a pack `packs/catalog.ts/bin/old`, paths out of packs `packs/a/../../README.md/x/y` and `packs/a/../../scripts/lib/f.ts`, a link out as `packs/guards/link/../tool`, and the folder in `packs/guards/lib/`."),
     "projects/other/INDEX.md": "# other\n- [Own](own.md) — o\n",
     "projects/other/own.md": note("own", fresh, "Its own `packs/guards/lib/own.ts`."),
   });
-  writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n", "engine/packs/catalog.ts": "export {};\n", "outside/tool": "x\n" });
+  writeHome(home, { "engine/packs/guards/lib/git.ts": "export {};\n", "engine/packs/catalog.ts": "export {};\n", "engine/README.md": "# Engine\n", "engine/scripts/lib/keep.ts": "export {};\n", "outside/tool": "x\n" });
   mkdirSync(join(home, "outside/guards"));
   symlinkSync(join(home, "outside/guards"), join(home, "engine/packs/guards/link"));
   const { io, printed } = quietIo(home, { env: { HEDGE_SETTINGS: JSON.stringify(dreamSettings), HEDGE_ENGINE_DIR: join(home, "engine") } });
