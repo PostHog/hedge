@@ -12,7 +12,7 @@ import { hostPattern, must, relayPortOf } from "./run.ts";
 export type HttpsMode = "plan" | "install" | "doctor" | "ca" | "trusted" | "remove" | "left";
 export type HttpsHub = {
   home: string; alias: string; httpsHost?: string; relayPort: number; user: string; uid: number;
-  caddyInstalled(): boolean; hereIsTheHub(): boolean; run: Run; sleep(ms: number): Promise<void>; print(line: string): void;
+  caddyInstalled(): boolean; remoteHub(): string | undefined; run: Run; sleep(ms: number): Promise<void>; print(line: string): void;
 };
 
 const marker = "# Managed by Hedge hub HTTPS.";
@@ -151,15 +151,16 @@ async function printAuthority(hub: HttpsHub): Promise<number> {
 const trustProbeLimitMs = 60_000;
 
 async function hubCertificate(hub: HttpsHub): Promise<{ certificate: string; problem: string }> {
-  if (hub.hereIsTheHub()) {
+  const remote = hub.remoteHub();
+  if (remote === undefined) {
     const local = join(authorityDir(hub.home), "root.crt");
     await refuseLinks(hub.home, local, "hub HTTPS path");
     const own = await readIfThere(local);
     return own === undefined ? { certificate: "", problem: "Hub HTTPS has no root certificate yet. Run hedge hub-https install." } : { certificate: own.trim() + "\n", problem: `${local} is not a public certificate.` };
   }
-  const answer = await hub.run(onHub(hub.alias, ["hub-https", "ca"]), { timeoutMs: trustProbeLimitMs });
+  const answer = await hub.run(onHub(remote, ["hub-https", "ca"]), { timeoutMs: trustProbeLimitMs });
   const certificate = answer.code === 0 ? answer.stdout.split("\n").filter((line) => !line.startsWith(caHeading)).join("\n").trim() + "\n" : "";
-  return { certificate, problem: `${hub.alias} gave no public root certificate: ${(answer.stderr || answer.stdout).trim()}` };
+  return { certificate, problem: `${remote} gave no public root certificate: ${(answer.stderr || answer.stdout).trim()}` };
 }
 
 async function trusted(hub: HttpsHub): Promise<number> {

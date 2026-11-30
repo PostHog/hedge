@@ -29,27 +29,25 @@ function savedMachine(home: string): MachineFile | undefined {
   catch { return undefined; }
 }
 
-function profileHub(env: Env): string | undefined {
+export type ProfileRead = "lenient" | "strict";
+
+function profileHub(env: Env, read: ProfileRead): string | undefined {
   let named: unknown;
   try { named = profileFileOf(env).hub; }
-  catch { return undefined; }
+  catch (error) {
+    if (read === "strict") throw error;
+    return undefined;
+  }
   if (named === undefined) return undefined;
   if (typeof named !== "string" || !validHost(named)) throw new Error("The profile's hub must be the SSH name of a machine.");
   return named;
 }
 
-function placedHub(home: string, env: Env, host: string) {
-  const hub = profileHub(env);
-  return { hub, here: isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) };
-}
-
-export const isThisTheHub = (home: string, env: Env, host = hostname()) => placedHub(home, env, host).here;
-
-export function remoteHub(home: string, env: Env, host = hostname()) {
+export function remoteHub(home: string, env: Env, host = hostname(), read: ProfileRead = "lenient") {
   const alias = optionalStringSetting("hub.alias", env);
   if (!alias) return undefined;
-  const { hub, here } = placedHub(home, env, host);
-  return here ? undefined : (hub ?? alias);
+  const hub = profileHub(env, read);
+  return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : (hub ?? alias);
 }
 
 export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-1)!;
