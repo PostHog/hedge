@@ -184,11 +184,11 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   const candidates = [team, oldTeam, `${login}/${name}`, personal, legacyTeam, `${login}/${legacyProfileRepoName}`].filter((repo) => typeof repo === "string");
   const now = inUse && (await named(inUse));
   const kept = (repo: string) => same(owner(repo), login) || (owned !== "own" && same(owner(repo), org));
-  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
+  if (inUse && now && !same(now, inUse)) throw new Error(movedClone(dir, inUse, now, owned === "own" && same(owner(inUse), org) ? `${login}/${name}` : inUse, `${owner(now)}/${name}`, kept(now) && !(await exists(`${owner(now)}/${name}`)), kept(now) && !same(now, personal) && candidates.some((repo) => same(repo, now)) && isPrivate(await visibility(now))));
   let found = now || undefined;
   const ownFirst = owned === "own" ? candidates.filter((repo) => same(owner(repo), login)) : [];
   for (const repo of ownFirst) if (!found && (await exists(repo)) && (!same(repo, personal) || isPrivate(await visibility(repo)))) found = repo;
-  for (const repo of candidates) if (!found && (await exists(repo))) found = repo;
+  for (const repo of candidates) if (!found && !ownFirst.includes(repo) && (await exists(repo))) found = repo;
   if (found && owned === "own" && !same(owner(found), login)) found = (!now && (await markedProfile(gh, login))) || stop(`You chose to keep your profile in your own GitHub account, but ${found} in the ${owner(found)} org is a Hedge profile of yours, so Hedge writes nothing. To use it, run hedge setup again with --set ${ownerSetting}=org. To keep your profile in your account, ask an ${owner(found)} owner to move or delete ${found}, then run hedge setup again.`);
   found ??= await markedProfile(gh, login);
   return { gh, login, exists, named, name, org, team, dir, found, personal };
@@ -198,9 +198,9 @@ const stop = (message: string): never => {
   throw new Error(message);
 };
 
-function movedClone(dir: string, was: string, now: string, back: string, profileName: string, keptOwner: boolean, privateProfile: boolean) {
+function movedClone(dir: string, was: string, now: string, back: string, profileName: string, nameFree: boolean, privateProfile: boolean) {
   const url = `https://github.com/${now}.git`;
-  const toProfileName = keptOwner && !same(profileName, now) && !same(owner(now), owner(back));
+  const toProfileName = nameFree && !same(owner(now), owner(back));
   const arrived = same(now, back) ? (privateProfile ? `rename ${now} to another name on GitHub` : `make ${now} private on GitHub`) : undefined;
   const rename = arrived ?? (toProfileName ? `rename ${now} to ${profileName} on GitHub` : `${same(owner(now), owner(back)) ? "rename" : "move"} ${now} ${same(back, was) ? "back " : ""}to ${back} on GitHub`);
   const point = privateProfile ? `If ${now} is your profile, run git -C ${quote(dir)} config --unset-all remote.origin.pushurl; git -C ${quote(dir)} remote set-url origin ${url}. If it is not, ${rename}.` : `${rename[0]!.toUpperCase()}${rename.slice(1)}.`;
@@ -250,22 +250,28 @@ async function makeProfile(context: ProfileContext) {
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
+  const renamedFrom = async (repo: string) => {
+    const now = await named(repo);
+    return now && !same(now, repo) ? `  · ${repo} was renamed to ${now}. Hedge makes a new profile under the old name, which ends that redirect: clones of the old name no longer reach ${now}.` : undefined;
+  };
+  const planned = found ? undefined : (inOrg ?? own);
+  const warned = planned && (await renamedFrom(planned));
+  if (warned) terminal.print(warned);
   const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
   let profileRepo = found ?? inOrg ?? typed ?? own;
   if (!found) {
-    const renamedFrom = async (repo: string) => {
-      const now = await named(repo);
-      return now && !same(now, repo) ? `  · ${repo} was renamed to ${now}. Hedge made a new profile under the old name, so clones of the old name no longer reach ${now}.` : undefined;
+    const warn = async (repo: string) => {
+      const note = same(repo, planned) ? undefined : await renamedFrom(repo);
+      if (note) terminal.print(note);
     };
-    let reclaimed = await renamedFrom(profileRepo);
+    await warn(profileRepo);
     const made = await create(profileRepo);
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
       terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
       profileRepo = own;
-      reclaimed = await renamedFrom(own);
+      await warn(own);
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
     } else if (made.code !== 0 && !same(profileRepo, team)) throw new Error(`gh repo create failed: ${lastLine(made.output)}`);
-    if (reclaimed) terminal.print(reclaimed);
     if (same(profileRepo, team)) await requirePrivate(machine, profileRepo);
     else {
       const marked = await machine.exec(["gh", "repo", "edit", profileRepo, "--add-topic", profileTopic(login)]);
