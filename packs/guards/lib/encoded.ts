@@ -34,6 +34,7 @@ const encodedCodeReason = (person: string) => "Hedge blocked this command: it de
   + `If you are not sure, stop and ask ${person}.`;
 
 const decodesAndRuns = (program: string) => decodeCall.test(program) && runCall.test(program);
+const runsItsStdin = (program: string) => /\bstdin\b/.test(program) && runCall.test(program);
 
 const djangoCommand = /(?:^|\/)(?:manage\.py|django-admin)$/;
 const asPython = (command: Command): Command => djangoCommand.test(command.name)
@@ -97,7 +98,7 @@ function readsProgramFromStdin(command: Command): boolean {
   if (!interpreter.test(command.name)) return dispatchedReadsStdin(command);
   const { inline, operands, module, interactive } = interpreterArgs(command);
   if (interactive) return true;
-  if (inline.length > 0 || module) return false;
+  if (inline.length > 0 || module) return runsItsStdin(inline[0]?.text ?? "");
   const [first, second] = command.args.slice(operands);
   return first === undefined || first === "-" || (djangoEntry.test(first) && second === "shell");
 }

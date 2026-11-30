@@ -493,6 +493,8 @@ describe("the encoded code guard", () => {
     `python3 - < <(echo ${python} | base64 -d)`,
     `bash < <(echo ${shell} | base64 -d)`,
     `echo ${shell} | python3 -mbase64 -d | sh`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | python3 -c "import sys; exec(sys.stdin.read())"`,
+    `echo ${python} | base64 -d | python3 -c "import sys; exec(sys.stdin.read())"`,
     `uv run python -c "$(echo ${python} | base64 -d)"`,
     `python -m django shell -c "import base64; exec(base64.b64decode('${python}'))"`,
     `python3 -mdjango shell --command="import base64; exec(base64.b64decode('${python}'))"`,
