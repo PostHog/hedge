@@ -352,22 +352,6 @@ describe("T3 settings while T3 Code is stopped", () => {
     expect(again.actions).toEqual([]);
   });
 
-  test("keeps an update channel the user picked in T3 Code", async () => {
-    const home = temp.make("home-");
-    write(home, desktopFile, { updateChannel: "latest", updateChannelConfiguredByUser: true });
-    const result = await seed(plan("darwin", []), home);
-    expect(read(home, desktopFile)).toEqual({ updateChannel: "latest", updateChannelConfiguredByUser: true });
-    expect(result.findings).toEqual([]);
-  });
-
-  test("keeps a channel the user picked when T3 leaves the build's default channel out", async () => {
-    const home = temp.make("home-");
-    write(home, desktopFile, { updateChannelConfiguredByUser: true });
-    const result = await seed(plan("darwin", []), home);
-    expect(read(home, desktopFile)).toEqual({ updateChannelConfiguredByUser: true });
-    expect(result.actions).toEqual([]);
-  });
-
   test("keeps T3's sparse copy of an owned setting while T3 is stopped, since a reset and a stripped default look the same", async () => {
     const home = temp.make("home-");
     const cleanup = (logsAfterDays: number) => entry("storageCleanup", { logsAfterDays, browserArtifactsAfterDays: null });

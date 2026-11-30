@@ -37,13 +37,13 @@ export async function readT3Settings(rpc: T3Rpc): Promise<Document> {
 export async function reconcileSettings(plan: Plan, home: string, options: Options): Promise<AdapterResult> {
   const result: AdapterResult = { actions: [], findings: [] };
   const previous = await readFieldRecord(home, recordTarget);
-  const { record, write } = await reconcileFile(plan, home, previous[settingsTarget] ?? [], options, result);
+  const { record, write } = await reconcileSettingsFile(plan, home, previous[settingsTarget] ?? [], options, result);
   const next: FieldRecord = record.length ? { [settingsTarget]: record } : {};
-  const writes = write ? [write] : [];
   if (options.dryRun) {
-    for (const write of writes) result.findings.push(finding(`t3:${write.target}`, `${write.target} needs an update: ${write.reason}.`, "apply"));
+    if (write) result.findings.push(finding(`t3:${settingsTarget}`, `${settingsTarget} needs an update: ${write.reason}.`, "apply"));
     return result;
   }
+  const writes = write ? [write] : [];
   const recordBefore = await readState(home, recordTarget);
   const recordText = `${JSON.stringify(next, null, 2)}\n`;
   const recordChanged = recordBefore !== recordText && !(recordBefore === undefined && !Object.keys(next).length);
@@ -54,23 +54,22 @@ export async function reconcileSettings(plan: Plan, home: string, options: Optio
 
 type Outcome = { record: Field[]; write?: Write & { reason: string } };
 
-async function reconcileFile(plan: Plan, home: string, old: Field[], options: Options, result: AdapterResult): Promise<Outcome> {
-  const target = settingsTarget;
+async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], options: Options, result: AdapterResult): Promise<Outcome> {
   const fields = settingsFields(plan).map((field) => underHome(field, home));
   let before: string | undefined;
   let current: Document;
   try {
-    before = await readState(home, target);
+    before = await readState(home, settingsTarget);
     current = before === undefined ? {} : json.decode(before);
   } catch (error) {
-    result.findings.push(finding(`kept:${target}`, `Kept ${target} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, "human"));
+    result.findings.push(finding(`kept:${settingsTarget}`, `Kept ${settingsTarget} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, "human"));
     return { record: old };
   }
-  const adopt = options.adopt.includes(target);
+  const adopt = options.adopt.includes(settingsTarget);
   if (options.rpc) {
     const effective = await readT3Settings(options.rpc);
     const merged = reconcileKeys(effectiveView(current, old, effective), old, fields, { adopt, outage: options.outage, matches: holds });
-    keptFinding(target, merged, result);
+    keptFinding(settingsTarget, merged, result);
     const refused = await throughServer(options.rpc, merged, effective, options.dryRun, result);
     return {
       record: merged.record.flatMap((field) => {
@@ -80,9 +79,9 @@ async function reconcileFile(plan: Plan, home: string, old: Field[], options: Op
     };
   }
   const merged = reconcileKeys(current, old, fields, { adopt, outage: options.outage });
-  keptFinding(target, merged, result);
+  keptFinding(settingsTarget, merged, result);
   const reason = [merged.changed.length ? `set ${merged.changed.join(", ")}` : "", merged.removed.length ? `remove ${merged.removed.join(", ")}` : ""].filter(Boolean).join("; ");
-  return { record: merged.record, ...(reason ? { write: { target, before, after: json.encode(merged.document), reason } } : {}) };
+  return { record: merged.record, ...(reason ? { write: { target: settingsTarget, before, after: json.encode(merged.document), reason } } : {}) };
 }
 
 function effectiveView(file: Document, old: Field[], effective: Document): Document {

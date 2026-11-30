@@ -139,7 +139,7 @@ function t3Home({ home, env }: Machine): string {
 
 export type Machine = { home: string; env: Record<string, string | undefined>; wait: (ms: number) => Promise<void>; platform: NodeJS.Platform };
 
-const appUpdatesItself = { ok: true, lines: ["T3 Code: the T3 Code app updates itself, skipped."] };
+const appUpdatesItself = { ok: true, lines: ["T3 Code: on a Mac the T3 Code app updates itself, so Hedge skips it."] };
 
 export async function nightlyAgentUpdate(run: Run, machine: Machine): Promise<{ ok: boolean; lines: string[] }> {
   const userdata = join(t3Home(machine), "userdata");
