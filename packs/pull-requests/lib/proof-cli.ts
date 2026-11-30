@@ -1313,7 +1313,7 @@ async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: 
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
-    const reach = passed ? "an enqueue from another machine is refused until the gate passes there" : "another machine may still count an earlier pass at this head";
+    const reach = passed ? "the merge gate counts only passes in the ledger, so run the gate again once the ledger answers" : "another machine may still count an earlier pass at this head";
     return { line: `merge gate: ${result} recorded on this machine only (${error}); ${reach}`, failed: true, error };
   }
 }

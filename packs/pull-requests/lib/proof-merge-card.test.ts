@@ -236,5 +236,5 @@ test("a gate pass that read a gap the agent accepted, and did not rely on it, me
   const events = readFileSync(ledger, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string });
   expect(events.some((event) => event.type === "gate")).toBe(true);
   writeFileSync(ledger, events.filter((event) => event.type !== "gate").map((event) => JSON.stringify(event)).join("\n") + "\n");
-  expect(await merge()).toBeUndefined();
+  expect((await merge())?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head of example/product#42");
 });

@@ -174,7 +174,6 @@ test("a gate pass from while autonomy was end lets a merge through only while it
     expect((await pr.hedge("gate")).code).toBe(0);
     expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.objectContaining({ passed: true, onEnd: true }));
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    writeFileSync(ledgerFile(pr.home), "");
     for (const home of [pr.home, other]) {
       expect(await mergeOn(home, "end")).toBeUndefined();
       expect((await mergeOn(home, "ask"))?.hookSpecificOutput.permissionDecisionReason).toContain("nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again");
@@ -296,33 +295,32 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     return answers;
   }
 
-  test.each<[Mode, boolean]>([["supervised", false], ["auto", true], ["full", true]])("a gate pass recorded in mode %s, onEnd %p: the hook in mode supervised counts it only when it was recorded there, from the local and the shared record", async (writer, onEnd) => {
+  test.each<[Mode, boolean]>([["supervised", false], ["auto", true], ["full", true]])("a gate pass recorded in mode %s, onEnd %p: the hook in mode supervised counts it only when it was recorded there, and only from the ledger", async (writer, onEnd) => {
     const { pr, head } = await startedUnder(writer);
     await pr.hedge("require", "--none", "--reason", "docs only");
     expect((await pr.hedge("gate")).code).toBe(0);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": onEnd ? missing : "merges", "local auto": "merges", "local full": "merges",
+      "local supervised": missing, "local auto": missing, "local full": missing,
       "shared supervised": onEnd ? missing : "merges", "shared auto": "merges", "shared full": "merges",
     });
   });
 
-  test.each<Mode>(["auto", "full"])("a gap the agent accepted in mode %s holds the merge in mode auto, merges in mode full, and counts no pass in mode supervised; the local record alone names no kind", async (writer) => {
+  test.each<Mode>(["auto", "full"])("a gap the agent accepted in mode %s holds the merge in mode auto, merges in mode full, and counts no pass in mode supervised; the local record alone merges nothing", async (writer) => {
     const { pr, head } = await startedUnder(writer);
     await pr.hedge("require", "--kinds", "prod-shape");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
     expect((await pr.hedge("gate")).code).toBe(0);
     const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
-    const heldUnnamed = heldText(`${layer(product, head)} (🤖 ${id})`);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": missing, "local auto": heldUnnamed, "local full": "merges",
+      "local supervised": missing, "local auto": missing, "local full": missing,
       "shared supervised": missing, "shared auto": held, "shared full": "merges",
     });
   });
 
-  test("a gap the agent accepted in mode auto on a non-critical PR passes the gate a thread in mode supervised reads, and the hook holds it in modes supervised and auto", async () => {
+  test("a gap the agent accepted in mode auto on a non-critical PR passes the gate a thread in mode supervised reads, and the hook holds it in modes supervised and auto, from the ledger only", async () => {
     const { pr, head } = await startedUnder("auto");
     await pr.hedge("require", "--kinds", "prod-shape");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
@@ -331,14 +329,14 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
     const held = (supervised = false) => heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`, supervised);
-    const heldUnnamed = (supervised = false) => heldText(`${layer(product, head)} (🤖 ${id})`, supervised);
+    const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": heldUnnamed(true), "local auto": heldUnnamed(), "local full": "merges",
+      "local supervised": missing, "local auto": missing, "local full": missing,
       "shared supervised": held(true), "shared auto": held(), "shared full": "merges",
     });
   });
 
-  test("an agent decision recorded after a pass in mode auto is a gap the pass never saw: held in mode auto where the ledger holds it, merged in mode full, and the local record alone does not know it", async () => {
+  test("an agent decision recorded after a pass in mode auto is a gap the pass never saw: held in mode auto where the ledger holds it, merged in mode full, and the local record alone merges nothing", async () => {
     const { pr, head } = await startedUnder("auto");
     await pr.hedge("require", "--none", "--reason", "docs only");
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -346,7 +344,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     const held = heldText(`${layer(product, head)} (🤖 ${id} for live-run)`);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
-      "local supervised": missing, "local auto": "merges", "local full": "merges",
+      "local supervised": missing, "local auto": missing, "local full": missing,
       "shared supervised": missing, "shared auto": held, "shared full": "merges",
     });
   });
