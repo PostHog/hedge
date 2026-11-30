@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { main } from "../cli.ts";
-import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
+import type { CommandRunner } from "../adapters/run.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
@@ -125,6 +125,26 @@ async function triage(home: string, args: string[], replies: string[], sent: Sen
 
 const savedReports = (home: string) => readdirSync(home).filter((name) => name.startsWith("hedge-triage-"));
 
+const script = (path: string, body: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+};
+
+function onlyOn(path: string): CommandRunner {
+  return async ([tool = "", ...args]) => {
+    const found = tool.includes("/") ? tool : Bun.which(tool, { PATH: path });
+    if (!found) return { code: 127, stdout: "", stderr: `${tool}: not found` };
+    const child = Bun.spawnSync([found, ...args], { env: { PATH: path }, stdout: "pipe", stderr: "pipe" });
+    return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
+  };
+}
+
+async function triageOnMac(home: string, path: string) {
+  const io = scripted([]);
+  expect(await main(["triage", "--print"], { home, engineRoot, platform: "darwin", env: { PATH: path }, print: io.terminal.print, terminal: io.terminal, capture: onlyOn(path), hostname: () => "a-mac.local", run: async () => 0 })).toBe(0);
+  return io.output();
+}
+
 describe("hedge triage", () => {
   test("shows what went wrong, the failed step, versions, doctor and the transcript, with every secret and name removed, and saves it on ↵", async () => {
     const home = temp.make("home-");
@@ -186,13 +206,18 @@ describe("hedge triage", () => {
 
   test("on a Mac with no t3 on PATH, names the version of the T3 Code app's own launcher", async () => {
     const home = temp.make("home-");
-    const launcher = join(home, ".t3/bin/t3");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    writeFileSync(launcher, '#!/bin/sh\n[ "$1" = --version ] && echo "t3 0.0.43"\n', { mode: 0o755 });
-    const io = scripted([]);
-    const answer: CommandRunner = async (command, options) => (command[0] === launcher ? spawnRunner(command, options) : { code: 127, stdout: "", stderr: "not found" });
-    expect(await main(["triage", "--print"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: answer, hostname: () => "a-mac.local", run: async () => 0 })).toBe(0);
-    expect(io.output()).toContain("- T3 Code: t3 0.0.43");
+    script(join(home, ".t3/bin/t3"), '[ "$1" = --version ] && echo "t3 0.0.43"');
+    expect(await triageOnMac(home, temp.make("bin-"))).toContain("- T3 Code: t3 0.0.43");
+  });
+
+  test("on a Mac whose t3 on PATH fails, names no version, even when the app's launcher runs", async () => {
+    const home = temp.make("home-");
+    const bin = temp.make("bin-");
+    script(join(home, ".t3/bin/t3"), '[ "$1" = --version ] && echo "t3 0.0.43"');
+    script(join(bin, "t3"), "exit 1");
+    const shown = await triageOnMac(home, bin);
+    expect(shown).toContain("- T3 Code: not found");
+    expect(shown).not.toContain("0.0.43");
   });
 
   test("with 1, opens a public issue on the engine repo, with the shown report on gh's standard input", async () => {

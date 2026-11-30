@@ -47,10 +47,10 @@ names each job that it would stop and turn off.
 With `HEDGE_MAC_PREVIEW=1`, exactly, set on the shell side of the pipe,
 `get.sh` goes past the stop. It still stops the Fleet jobs, checks for
 `gh`, installs Bun when it is missing, installs the engine, and starts
-`hedge setup`. It installs no `t3`, so setup needs a `t3` on `PATH`
-already, and stops without one. Setup's message then says to install it
-with `get.sh`, which does not help on a Mac until setup finds the T3 Code
-app's own `t3`. This is a preview until the Mac install is rehearsed.
+`hedge setup`. It installs no `t3`: setup takes the T3 Code app's own
+`t3`, on `PATH` or else at `~/.t3/bin/t3`. With neither, setup stops and
+says to open the T3 Code app once, so the app sets up its `t3`. This is a
+preview until the Mac install is rehearsed.
 
 With the switch, `-- --dry-run` works as on Linux: it installs Bun, the
 engine and its packages, and the `PATH` line in the login file. Then it
