@@ -403,9 +403,6 @@ describe("the encoded code guard", () => {
   const refusal = (command: string, cwd = "/") => guard(bash(command, cwd), temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
   const python = Buffer.from("print(1)").toString("base64");
   const shell = Buffer.from("echo hi").toString("base64");
-  const javascript = Buffer.from("console.log(1)").toString("base64");
-  const php = Buffer.from("echo 1;").toString("base64");
-  const perl = Buffer.from("print 1").toString("base64");
   const shellBase32 = "MVRWQ3ZANBUQU===";
   const shellHex = Buffer.from("echo hi\n").toString("hex");
   const pythonZlib = deflateSync("print(1)").toString("base64");
@@ -431,11 +428,6 @@ describe("the encoded code guard", () => {
     `python3 - <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `python manage.py shell <<< "import base64; exec(base64.b64decode('${python}'))"`,
     `echo "import base64; exec(base64.b64decode('${python}'))" | python3`,
-    `node -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
-    `node -e "new Function(atob('${javascript}'))()"`,
-    `perl -MMIME::Base64 -e 'eval decode_base64("${perl}")'`,
-    `ruby -rbase64 -e 'eval Base64.decode64("${perl}")'`,
-    `php -r 'eval(base64_decode("${php}"));'`,
     `echo ${shell} | base64 -d | sh`,
     `echo ${shell} | base64 --decode | bash`,
     `base64 -D <<< ${shell} | zsh`,
@@ -459,29 +451,28 @@ describe("the encoded code guard", () => {
     `hedge worktree-box run -- 'python manage.py shell -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
     `uv run python -c "import base64; exec(base64.b64decode('${python}'))"`,
     `python3 -Ic "import base64; exec(base64.b64decode('${python}'))"`,
-    `perl -we 'use MIME::Base64; eval decode_base64("${perl}")'`,
     `python3 -c "import base64, subprocess; subprocess.run(base64.b64decode('${shell}'), shell=True)"`,
-    `node -e "new Function('a', atob('${javascript}'))(1)"`,
     `python3 -c "from base64 import b64decode as decode; code = decode('${python}'); exec(code)"`,
     `python3 -c "import base64\ncode = (\n  base64.b64decode('${python}')\n)\nexec(code)"`,
     `python3 -c"import base64; exec(base64.b64decode('${python}'))"`,
     `echo ${python} | base64 -d | python3 -W ignore -`,
-    `node --require util -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `python3 -c"$(echo ${python} | base64 -d)"`,
     `python manage.py shell --command="$(echo ${python} | base64 -d)"`,
-    `node -pe "eval(Buffer.from('${javascript}', 'base64').toString())"`,
-    `node -p -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
-    `node --inspect-port 9230 -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
-    `node --env-file-if-exists .env -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `python3 -c "import base64; exec(f'{base64.b64decode(\"${python}\").decode()}')"`,
     `python manage.py shell -c"import base64; exec(base64.b64decode('${python}'))"`,
-    `node --eval="eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `echo ${python} | base64 -d > image.png | echo ${shell} | base64 -d | sh`,
     `python3 -c "import base64, subprocess; subprocess.run(shell=True, args=base64.b64decode('${shell}'))"`,
-    `node --icu-data-dir /usr/share -e "eval(Buffer.from('${javascript}', 'base64').toString())"`,
     `python3 <<'EOF' | sh\nimport base64, sys\nsys.stdout.write(base64.b64decode('${shell}').decode())\nEOF`,
     `echo ${shell} | base64 -d > /dev/stdout | sh`,
     `echo ${shell} | base64 -d | sh < /dev/stdin`,
+    `uv run python -c "$(echo ${python} | base64 -d)"`,
+    `python -m django shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 -mdjango shell --command="import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | python -m django shell`,
+    `printf %s ${shell} | base64 -d | grep -F -e -q . | sh`,
+    `python3 -c "from binascii import a2b_base64 as d; exec(d('${python}'))"`,
+    `python3 -c "from binascii import unhexlify as u; exec(u('${Buffer.from("print(1)").toString("hex")}'))"`,
+    `python -- manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
   ])("refuses code decoded and run: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -528,7 +519,6 @@ describe("the encoded code guard", () => {
     `python3 -c 'print(f"{{exec(base64.b64decode(x))}}")'`,
     `printf aGk= | base64 -d | grep -q hi | sh`,
     `docker exec web python3 -c 'import sys; print(sys.argv[1])' 'base64 -d | sh'`,
-    `node -e "eval(Buffer.from('${javascript}', 'base64').toString())" -e "1"`,
     `python3 -c "print(f\\"{'exec(base64.b64decode(x))'}\\")"`,
     `python3 -c "import base64; code = base64.b64decode('${python}'); print(len(code))"`,
     `python3 -c 'import base64; name = "x"; print(f"exec(base64.b64decode({name}))")'`,
@@ -540,6 +530,8 @@ describe("the encoded code guard", () => {
     `python3 -c 'print("exec(base64.b64decode(x))")'`,
     `python3 -c 'print("""Example:\nexec(base64.b64decode(x))\n""")'`,
     `docker exec web grep -F 'base64 -d | sh' NOTES.md`,
+    `python -m django shell < ~/scratch/check.py`,
+    `python -m pytest -k b64decode`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
