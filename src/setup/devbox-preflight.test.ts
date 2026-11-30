@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
-import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
+import { boxHome, boxMachineFile, engineRoot, fakeMachine, hedgeSetup, lingerFile, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -69,6 +69,7 @@ describe("hedge devbox add checks the machine before it registers it", () => {
 
     expect((await add(home, { linger: "no", manager: false, sudo: true })).code).toBe(0);
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
+    expect(existsSync(lingerFile(home, "node-2"))).toBe(true);
     expect(boxMachineFile(home, "node-2")).toMatchObject({ name: "node-2", os: "linux" });
   });
 
@@ -77,6 +78,26 @@ describe("hedge devbox add checks the machine before it registers it", () => {
 
     expect((await add(home, { linger: "no", manager: false, sudo: "enable-linger" })).code).toBe(0);
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
+  });
+
+  test("a machine whose user manager does not start once sudo turns lingering on is refused, and nothing is registered", async () => {
+    const home = await setUp();
+
+    const result = await add(home, { linger: "no", manager: "never", sudo: true });
+
+    expect(result.code).toBe(1);
+    expect(result.output.split("\n").at(-1)).toBe("hedge: systemd's user manager for nora on node-2 does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on node-2. Then run hedge devbox add node-2 again.");
+    await expectNothingRegistered(home);
+  });
+
+  test.each<[string, Target]>([
+    ["its processor", { arch: "armv7l" }],
+    ["its tools", { missing: ["python3"] }],
+  ])("a machine refused for %s keeps lingering off, also when sudo could turn it on", async (_, target) => {
+    const home = await setUp();
+
+    expect((await add(home, { ...target, linger: "no", manager: false, sudo: true })).code).toBe(1);
+    expect(existsSync(lingerFile(home, "node-2"))).toBe(false);
   });
 
   test.each<[string, Target, string]>([
@@ -124,15 +145,18 @@ describe("hedge devbox add checks the machine before it registers it", () => {
     expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(false);
   });
 
-  test("hedge setup says why a picked host is refused, and asks again", async () => {
+  test.each<[string, Parameters<typeof fakeMachine>[2], string]>([
+    ["refused", { target: { system: "Darwin" } }, "  ✗ node-2 runs macOS. Adding a Mac is not built yet.\n"],
+    ["unreachable", { unreachable: ["node-2"] }, "  ✗ Hedge could not reach node-2 over SSH: ssh: Could not resolve hostname node-2"],
+  ])("hedge setup says why a picked host is %s, and asks again", async (_, options, line) => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".ssh"), { recursive: true });
     writeFileSync(join(home, ".ssh/config"), "Host node-2\n");
 
-    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", "", "1", ""], fakeMachine(home, {}, { target: { system: "Darwin" } }));
+    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", "", "1", ""], fakeMachine(home, {}, options));
 
     expect(result.code).toBe(0);
-    expect(result.output).toContain("  ✗ node-2 runs macOS. Adding a Mac is not built yet.\n");
+    expect(result.output).toContain(line);
     expect(result.output).toContain("  ✓ No devbox for now.");
     expect(machineFile(home).devboxes ?? []).not.toContain("node-2");
   });

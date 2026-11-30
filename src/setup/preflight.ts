@@ -17,12 +17,17 @@ export const preflightScript = [
   `printf 'systemd=%s\\n' "$(systemctl is-system-running 2>/dev/null)";`,
   `${userBus} systemctl --user show-environment >/dev/null 2>&1 && echo manager=yes;`,
   `printf 'linger=%s\\n' "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)";`,
-  `[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || { sudo -n loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo sudo=yes; };`,
   `[ ! -d "${boxProfile}/.git" ] || printf 'profile=%s\\n' "$(git -C "${boxProfile}" config --get remote.origin.url)";`,
   "exit 0",
 ].join(" ");
 
-type Facts = { system: string; arch?: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; sudo: boolean; profile?: string };
+export const lingerScript = [
+  `sudo -n loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || { echo linger=refused; exit 0; };`,
+  `for i in 1 2 3 4 5 6 7 8 9 10; do ${userBus} systemctl --user show-environment >/dev/null 2>&1 && { echo manager=yes; exit 0; }; sleep 1; done;`,
+  "exit 0",
+].join(" ");
+
+type Facts = { system: string; arch?: string; uid?: string; user?: string; missing: string[]; systemd?: string; manager: boolean; linger?: string; profile?: string };
 
 export class RefusedTarget extends Error {}
 
@@ -33,6 +38,9 @@ export async function preflight(box: Machine, host: string, context: PreflightCo
   systemOf(host, facts.system);
   const refusal = sessionRefusal(host, facts) ?? otherProfile(host, facts.profile, context.profileUrl);
   if (refusal) throw new RefusedTarget(`${refusal} Then run ${context.rerun} again.`);
+  if (facts.linger === "yes") return;
+  const lingering = lingerRefusal(host, facts, factsFrom(await reach(box, host, ["sh", "-c", lingerScript])));
+  if (lingering) throw new RefusedTarget(`${lingering} Then run ${context.rerun} again.`);
 }
 
 export async function readSystem(box: Machine, host: string): Promise<System> {
@@ -60,7 +68,6 @@ function factsFrom(stdout: string): Facts {
     systemd: one("systemd"),
     manager: one("manager") === "yes",
     linger: one("linger"),
-    sudo: one("sudo") === "yes",
     profile: one("profile"),
   };
 }
@@ -80,11 +87,17 @@ function sessionRefusal(host: string, facts: Facts): string | undefined {
   if (facts.uid === "0") return `Hedge logs in to ${host} as root, and Hedge runs as a person's own user. Give ${host} an SSH name that logs in as your user.`;
   if (facts.missing.length) return `${host} has no ${and(facts.missing)}, which Hedge needs to install. Install ${facts.missing.length === 1 ? "it" : "them"} on ${host}.`;
   if (!bootedStates.includes(facts.systemd ?? "")) return `${host} does not run systemd, which T3 Code needs to run as a service there.`;
-  if (facts.manager && facts.linger === "yes") return undefined;
-  if (facts.linger === "yes") return `systemd's user manager for ${user} on ${host} does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on ${host}.`;
-  if (!facts.sudo) return `Lingering is off for ${user} on ${host}, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on ${host}: sudo loginctl enable-linger ${user}.`;
+  if (facts.linger === "yes" && !facts.manager) return silentManager(host, user);
   return undefined;
 }
+
+function lingerRefusal(host: string, facts: Facts, after: Facts) {
+  const user = facts.user || "your user";
+  if (after.linger === "refused") return `Lingering is off for ${user} on ${host}, so T3 Code there stops when you log out, and Hedge cannot turn it on without a password. Run on ${host}: sudo loginctl enable-linger ${user}.`;
+  return after.manager ? undefined : silentManager(host, user);
+}
+
+const silentManager = (host: string, user: string) => `systemd's user manager for ${user} on ${host} does not answer (systemctl --user), so T3 Code cannot run as a service there. Install your system's systemd user-session support on ${host}.`;
 
 function otherProfile(host: string, theirs: string | undefined, ours: string) {
   if (!theirs || sameRepo(theirs, ours)) return undefined;
