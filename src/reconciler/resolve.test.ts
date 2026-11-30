@@ -1125,3 +1125,13 @@ describe("a pack that a profile names only by its old name", () => {
     expect(() => plan({ packs: ["notes"], settings: {} }, mac, [engine, renamed, withPack({ schema: 1, name: "library", summary: "Still here." } as PackManifest)])).toThrow("pack notes takes the old name library, which another pack still has");
   });
 });
+
+test("a Linux hub that the profile lists plans an item scoped to devbox alone, an unlisted hub drops it, and notOnHub keeps an item off the hub only, not off a solo machine", () => {
+  const nodes = validPack({ schema: 1, name: "nodes", summary: "Nodes.", steps: [{ id: "node-only", run: ["true"], roles: ["devbox"] }, { id: "reach-hub", run: ["true"], roles: ["hub", "devbox", "solo"], notOnHub: true }] });
+  const steps = (overrides: Partial<Profile>, machine: KnownMachine) => plan({ packs: ["nodes"], ...overrides }, machine, [engine, nodes]).steps.filter((step) => step.pack === "nodes").map((step) => step.id);
+  const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
+  expect(steps({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual(["node-only"]);
+  expect(steps({ hub: "hub-1", devboxes: ["node-1"] }, hub)).toEqual([]);
+  expect(steps({ hub: "hub-1", devboxes: ["hub-1", "node-1"] }, { schema: 1, role: "devbox", os: "linux", name: "node-1" })).toEqual(["node-only", "reach-hub"]);
+  expect(steps({}, { schema: 1, role: "linux", os: "linux" })).toEqual(["reach-hub"]);
+});

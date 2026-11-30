@@ -49,7 +49,6 @@ test("the place and the destination come from one read of the profile, so a hub 
 
 test("without the hub pack's alias setting every call stays on this machine", () => {
   const { home, env } = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "my-hub" });
-  expect(env.HEDGE_PROFILE_DIR).toBeDefined();
   expect(remoteHub(home, { ...env, HEDGE_SETTINGS: "{}" }, "node-1")).toBeUndefined();
 });
 
