@@ -86,6 +86,8 @@ const entryInside: Lookup = (root, path) => {
   return real === top || real.startsWith(`${top}/`) ? statSync(real) : undefined;
 };
 
+const anchorFits = (anchor: Stats | undefined, mustBeFolder: boolean) => anchor !== undefined && (!mustBeFolder || anchor.isDirectory());
+
 function lookup(find: Lookup, root: string, path: string) {
   try {
     return find(root, path);
@@ -94,11 +96,13 @@ function lookup(find: Lookup, root: string, path: string) {
   }
 }
 
-function checkPaths(paths: string[], checkout: string, anchorDepth: number, owner: string, find: Lookup, under = ""): string[] {
+type Scope = { owner: string; anchorDepth: number; find: Lookup; under: string; anchorIsFolder: boolean };
+
+function checkPaths(paths: string[], checkout: string, { owner, anchorDepth, find, under, anchorIsFolder }: Scope): string[] {
   return paths.flatMap((path) => {
     const plain = posix.normalize(path);
     const anchor = plain.split("/").filter(Boolean).slice(0, anchorDepth);
-    if (!plain.startsWith(under) || plain.startsWith("../") || anchor.length < anchorDepth || !lookup(find, checkout, anchor.join("/"))?.isDirectory()) return [];
+    if (!plain.startsWith(under) || plain.startsWith("../") || anchor.length < anchorDepth || !anchorFits(lookup(find, checkout, anchor.join("/")), anchorIsFolder)) return [];
     if (path !== plain && path !== `./${plain}`) return [`names \`${path}\`, which is not a plain path; write the path it means without \`.\`, \`..\` or \`//\`, then run the budget again`];
     const found = lookup(find, checkout, plain);
     return found && (found.isDirectory() || !plain.endsWith("/")) ? [] : [`names \`${path}\`, which ${owner} lacks; check it, then fix or delete the memory`];
@@ -108,9 +112,9 @@ function checkPaths(paths: string[], checkout: string, anchorDepth: number, owne
 function pathProblems(file: string, text: string, { checkouts, engine }: BudgetContext): string[] {
   const repo = /^projects\/([^/]+)\//.exec(file)?.[1];
   const checkout = repo ? checkouts(repo) : undefined;
-  if (checkout) return checkPaths(namedPaths(text), checkout, 1, `the hub's ${repo} checkout`, entryAt);
+  if (checkout) return checkPaths(namedPaths(text), checkout, { owner: `the hub's ${repo} checkout`, anchorDepth: 1, find: entryAt, under: "", anchorIsFolder: false });
   if (repo || !engine) return [];
-  return checkPaths(packPaths(text), engine, 2, "the installed engine", entryInside, "packs/");
+  return checkPaths(packPaths(text), engine, { owner: "the installed engine", anchorDepth: 2, find: entryInside, under: "packs/", anchorIsFolder: true });
 }
 
 function noteProblems(file: string, text: string, names: Set<string>, context: BudgetContext): string[] {
