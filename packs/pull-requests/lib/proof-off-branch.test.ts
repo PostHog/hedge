@@ -15,7 +15,6 @@ async function prWithStrayRead(strayGreeting?: string) {
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   const fixed = await pr.commit("feature.txt", "greet the member\n");
   const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
   expect((await finalRead(pr, reviewed)).code).toBe(0);
@@ -54,7 +53,8 @@ test("at the review ceiling, a final read from the latest review on HEAD's histo
 
   const read = await finalRead(pr, fixed).then(() => "", (error: Error) => error.message);
 
-  expect(read).toContain(`The review budget of 2 reviews is spent, and no read checks the production changes since ${short(fixed)}. Revert each commit of the PR since ${short(fixed)}`);
+  expect(read).toStartWith(`The review budget of 2 reviews is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
+  expect(read).toContain(`When they choose "Stop here": Revert each commit of the PR since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
 
@@ -64,7 +64,8 @@ test("at the review ceiling, a final read from the other branch's latest review 
 
   const read = await finalRead(pr, stray).then(() => "", (error: Error) => error.message);
 
-  expect(read).toContain(`The review budget of 2 reviews is spent, and no read checks the production changes since ${short(fixed)}. Revert each commit of the PR since ${short(fixed)}`);
+  expect(read).toStartWith(`The review budget of 2 reviews is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
+  expect(read).toContain(`When they choose "Stop here": Revert each commit of the PR since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
 

@@ -74,7 +74,7 @@ async function writeLedger(home: string): Promise<string> {
 
 const signals = (host: string, log: string) => [
   `PR signals from the proof ledger on ${host} and the rollout log ${log}:`,
-  "- acme/app#10: 3 review rounds; arbiter escalated: review 3: scope grew",
+  "- acme/app#10: 3 review rounds",
   "- acme/app#11: missed by review: Null check (human); rollout rolled-back at 10%: errors rose",
   "- No proof ledger on this machine has acme/app#12.",
 ];
@@ -126,7 +126,7 @@ test("hedge lessons says when nothing went wrong and when the map has no stack P
     "No ❌ lines on the map or its tickets.",
     "",
     "PR signals from the proof ledger on this-box and no rollout log (orchestration.rolloutLog is empty, so holds and rollbacks are unknown):",
-    "- none: no stack PR took more than two review rounds or had an escalation, a miss, a hold, or a rollback.",
+    "- none: no stack PR took more than two review rounds or had a miss, a hold, or a rollback.",
   ].join("\n"));
   expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs in the lane records of the map's tickets or on its Stacks board.");
 });
