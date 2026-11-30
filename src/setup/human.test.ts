@@ -241,7 +241,7 @@ describe("hedge setup sign-ins", () => {
     expect(refused.code).toBe(2);
     expect(refused.output).toContain("hedge setup: --workflows: no workflow named team-reviews");
     expect(refused.prompts).toEqual([]);
-    expect(existsSync(join(outside, ".config/hedge/machine.json"))).toBe(false);
+    expect(machineFile(outside).setup.draft.settings).toBeUndefined();
   });
 
   test("a run without a person changes nothing for a sign-in while answers are missing", async () => {

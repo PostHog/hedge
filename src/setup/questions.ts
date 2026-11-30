@@ -18,25 +18,17 @@ export type Catalog = {
   /** The engine source first, then each team source. */
   sources: AvailableSource[];
   packs: LoadedPack[];
-  /** Packs from team sources: setup offers them only when the profile or a --source names their source, and ticks them by default. */
   teamPacks: string[];
-  /** True once setup has fetched the team sources that --source names, after the GitHub sign-in. */
   teamsKnown: boolean;
   add(source: AvailableSource): void;
 };
-
-type PendingFlags = Partial<Pick<SetupFlags, "sources">>;
-
-function waitsForSource(flags: PendingFlags, catalog: Pick<Catalog, "sources" | "teamsKnown">) {
-  return !catalog.teamsKnown && (flags.sources ?? []).some((source) => !catalog.sources.some((loaded) => loaded.ref.name === source.name));
-}
 
 /** True when some flag names a workflow or setting that only a team pack, still to be fetched, can have. */
 export function waitsForTeams(flags: SetupFlags, catalog: Catalog) {
   const manifests = catalog.packs.map((pack) => pack.manifest);
   const known = workflowDefaults(manifests);
   const keys = new Set(manifests.flatMap((manifest) => (manifest.settings ?? []).map((setting) => setting.key)));
-  return waitsForSource(flags, catalog) && (Object.keys(flags.workflows).some((id) => !Object.hasOwn(known, id)) || Object.keys(flags.set).some((key) => !keys.has(key)));
+  return !catalog.teamsKnown && (Object.keys(flags.workflows).some((id) => !Object.hasOwn(known, id)) || Object.keys(flags.set).some((key) => !keys.has(key)));
 }
 
 export type QuestionContext = {
@@ -112,14 +104,14 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...(saved.packs ?? [])]);
   for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
-    if (!names.has(name) && !waitsForSource(flags, catalog)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
+    if (!names.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
   const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add, flags.remove);
   const [unmet] = unmetNeeds(packs, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const manifests = catalog.packs.map((pack) => pack.manifest);
   const known = workflowDefaults(manifests);
-  for (const id of Object.keys(flags.workflows)) if (!Object.hasOwn(known, id) && !waitsForSource(flags, catalog)) throw new FlagError(`--workflows: no workflow named ${id}`);
+  for (const id of Object.keys(flags.workflows)) if (!Object.hasOwn(known, id) && catalog.teamsKnown) throw new FlagError(`--workflows: no workflow named ${id}`);
   return { packs, workflows: keptWorkflows(saved.workflows ?? {}, { ...presetWorkflows(kept ? undefined : preset, saved), ...flags.workflows }, manifests) };
 }
 
@@ -135,9 +127,9 @@ export function unmetNeeds(listed: string[], catalog: Pick<Catalog, "packs">) {
     .filter((item) => item.needs.length);
 }
 
-export function settingsFrom(flags: Pick<SetupFlags, "set"> & PendingFlags, catalog: Pick<Catalog, "packs"> & Partial<Pick<Catalog, "sources" | "teamsKnown">>): Record<string, SettingValue> {
+export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs"> & Partial<Pick<Catalog, "teamsKnown">>): Record<string, SettingValue> {
   const settings = catalog.packs.flatMap((pack) => pack.manifest.settings ?? []);
-  const later = waitsForSource(flags, { sources: catalog.sources ?? [], teamsKnown: catalog.teamsKnown ?? true });
+  const later = catalog.teamsKnown === false;
   return Object.fromEntries(
     Object.entries(flags.set).flatMap(([key, raw]) => {
       const setting = settings.find((item) => item.key === key);

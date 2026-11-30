@@ -105,6 +105,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
+  const tickedBySource = new Map<string, string[]>();
   const addTeamSources = async () => {
     for (const ref of newSources(flags, progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
@@ -115,6 +116,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       }
       catalog.add(fetched);
       const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
+      tickedBySource.set(ref.name, ticked);
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
       terminal.print(ticked.length ? `  ✓ The ${ref.name} source brings the ${packList(ticked, catalog)} pack, so it is ticked` : `  ✓ Added the ${ref.name} source`);
@@ -130,7 +132,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return;
-    const saved = profileDraft(existing);
+    const passedPacks = [...tickedBySource].filter(([name]) => !existing.sources.some((listed) => listed.name === name)).flatMap(([, packs]) => packs);
+    const saved = { ...profileDraft(existing), packs: [...new Set([...existing.packs, ...passedPacks])] };
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
   };

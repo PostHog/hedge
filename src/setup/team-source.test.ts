@@ -176,6 +176,27 @@ describe("hedge setup --source", () => {
   });
 });
 
+describe("a new machine that finds an existing profile", () => {
+  test("keeps the pack of a new --source ticked, next to the profile's own packs", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    forgetMachine(home);
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource());
+    expect(result.code).toBe(0);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme"], sources: expect.arrayContaining([teamRef]) });
+  });
+
+  test("takes --set for a pack of a source the profile lists, without --source", async () => {
+    const home = temp.make("home-");
+    const manifest = { name: "acme", settings: [{ key: "acme.region", question: "Which region?", type: "string", default: "us", ask: "never" }] };
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource([], manifest))).code).toBe(0);
+    forgetMachine(home);
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", "--set", "acme.region=eu"], [], fakeMachine(home), teamSource([], manifest));
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect((await pushedAnswers(home)).settings).toMatchObject({ "acme.region": "eu" });
+  });
+});
+
 describe("a profile that already lists a team source", () => {
   test("--remove takes its pack while the source cannot be fetched", async () => {
     const home = temp.make("home-");
