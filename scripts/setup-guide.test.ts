@@ -399,7 +399,7 @@ describe("the agent setup guide", () => {
     for (const home of [linkedSignedIn, linkedWithToken, folderSignedIn, folderWithToken]) expect(lstatSync(join(home, ".local/bin/coder")).isSymbolicLink()).toBe(false);
   });
 
-  test("clones each project the person picks into ~/dev on a node once, adds it to T3 Code there, and takes an existing folder only when its origin is that repo on github.com", async () => {
+  test("clones each project the person picks into ~/dev on a node once, adds it to T3 Code there, and takes an existing folder only when it is itself a checkout whose origin is that repo on github.com", async () => {
     const node = temp.make("node-");
     const gh = [
       'echo "$*" >> "$HOME/gh-calls"',
@@ -416,13 +416,13 @@ describe("the agent setup guide", () => {
     const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: node, GH_REPO: "acme/widgets", GH_HOST: "ghe.example.com" };
     const folder = join(node, "dev/My Widgets");
     const existing = (name: string, origin?: string) => `git init -q "${join(node, "dev", name)}"${origin ? ` && git -C "${join(node, "dev", name)}" remote add origin ${origin}` : ""}`;
-    await runShell(`git init -q "${join(node, "dev")}" && git -C "${join(node, "dev")}" remote add origin git@github.com:acme/widgets.git && mkdir "${join(node, "dev/plain")}"`, env);
+    await runShell(`git init -q "${join(node, "dev")}" && git -C "${join(node, "dev")}" remote add origin git@github.com:acme/widgets.git && mkdir "${join(node, "dev/plain")}" && mkdir -p "${join(node, "dev/emptygit/.git")}"`, env);
     await runShell([existing("bare"), existing("enterprise", "git@ghe.example.com:acme/widgets.git"), existing("lab", "https://gitlab.com/acme/widgets.git"), existing("https", "https://github.com/Acme/widgets/"), existing("relative", "acme/widgets"), existing("ssh443", "ssh://git@ssh.github.com:443/acme/widgets.git")].join(" && "), env);
 
     const first = await runShell(command("acme/widgets", "My Widgets"), env);
     const again = await runShell(command("Acme/Widgets", "My Widgets"), env);
     const clash = await runShell(command("other/widgets", "My Widgets"), env);
-    const refused = await Promise.all(["bare", "enterprise", "lab", "relative", "plain"].map((name) => runShell(command("acme/widgets", name), env)));
+    const refused = await Promise.all(["bare", "enterprise", "lab", "relative", "plain", "emptygit"].map((name) => runShell(command("acme/widgets", name), env)));
     const https = await runShell(command("acme/widgets", "https"), env);
     const ssh443 = await runShell(command("acme/widgets", "ssh443"), env);
     const dash = await runShell(command("acme/widgets", "-widgets"), env);
@@ -433,7 +433,7 @@ describe("the agent setup guide", () => {
     expect(readFileSync(join(node, "projects"), "utf8")).toBe(`[project][add][--title=My Widgets][${folder}]\n[project][add][--title=https][${join(node, "dev/https")}]\n[project][add][--title=ssh443][${join(node, "dev/ssh443")}]\n[project][add][--title=-widgets][${join(node, "dev/-widgets")}]\n`);
     expect(clash.stderr).toBe(`${folder} holds another repo.\n`);
     expect(words(step(10))).toContain("with each character other than a letter, a digit, `.`, `_`, `-` or a space replaced by `-`");
-    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab", "relative", "plain"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
+    expect(refused.map((result) => [result.code, result.stderr])).toEqual(["bare", "enterprise", "lab", "relative", "plain", "emptygit"].map((name) => [1, `${join(node, "dev", name)} holds another repo.\n`]));
     expect(new Set(readFileSync(join(node, "gh-calls"), "utf8").split("\n").filter((call) => call.startsWith("repo view")).map((call) => call.split(" ")[2]))).toEqual(new Set(["acme/widgets", "Acme/Widgets", "other/widgets"]));
   });
 

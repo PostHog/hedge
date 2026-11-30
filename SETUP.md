@@ -894,14 +894,14 @@ GitHub repo on the Mac with `git -C "<project folder>" remote get-url origin`,
 then clone it into `~/dev` on each node and add it to T3 Code there:
 
 ```sh
-ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export GH_HOST=github.com; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then o=$([ -e "$d/.git" ] && git -C "$d" remote get-url origin 2>/dev/null | sed -nE "s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/|ssh://git@ssh\.github\.com:443/)##p" | sed -E "s#/+\$##; s#\.git\$##" | tr "[:upper:]" "[:lower:]"); [ -n "$o" ] && [ "$o" = "$(echo "$w" | tr "[:upper:]" "[:lower:]")" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title="<name>" "$d"'
+ssh coder.<node> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export GH_HOST=github.com; d="$HOME/dev/<name>"; mkdir -p "$HOME/dev" && w=$(gh repo view <owner>/<repo> --json nameWithOwner -q .nameWithOwner) && if [ -d "$d" ]; then o=$([ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$d" && pwd -P)" ] && git -C "$d" remote get-url origin 2>/dev/null | sed -nE "s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/|ssh://git@ssh\.github\.com:443/)##p" | sed -E "s#/+\$##; s#\.git\$##" | tr "[:upper:]" "[:lower:]"); [ -n "$o" ] && [ "$o" = "$(echo "$w" | tr "[:upper:]" "[:lower:]")" ] || { echo "$d holds another repo." >&2; exit 1; }; else gh repo clone "$w" "$d"; fi && t3 project add --title="<name>" "$d"'
 ```
 
 `<name>` is the project's folder name on the Mac, with each character
 other than a letter, a digit, `.`, `_`, `-` or a space replaced by `-`.
 The command reads an existing folder's `origin` on the node itself and
-takes the folder only when it is a checkout of that same repo on
-github.com. When it says that the folder
+takes the folder only when the folder is itself the top of a checkout of
+that same repo on github.com, not a folder inside another checkout. When it says that the folder
 holds another repo, such as when two projects share a folder name, run it
 again with `<owner>-<name>` as `<name>`. Skip a project
 whose remote is not on GitHub, and tell the person to clone it on the node
