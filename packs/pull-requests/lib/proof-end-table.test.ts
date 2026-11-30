@@ -72,7 +72,7 @@ test("the receipt and the end-of-run report show one table: the review rounds, p
   await pr.hedge("gate");
   const saved = join(pr.pullRequest, "gate-outcome", `${await pr.git("rev-parse", "HEAD")}.json`);
   const outcome = JSON.parse(readFileSync(saved, "utf8"));
-  outcome.gate.summary.growth = { ...outcome.gate.summary.growth, sanity: JSON.parse(readFileSync(join(pr.pullRequest, "sanity", readdirSync(join(pr.pullRequest, "sanity"))[0]!), "utf8")), bloat: { first: 10, production: 25, cuttable: 20, hunks: [] } };
+  outcome.gate.summary.growth = { ...outcome.gate.summary.growth, sanity: JSON.parse(readFileSync(join(pr.pullRequest, "sanity", readdirSync(join(pr.pullRequest, "sanity"))[0]!), "utf8")), bloat: JSON.parse(readFileSync(join(pr.pullRequest, "judge", "bloat", readdirSync(join(pr.pullRequest, "judge", "bloat"))[0]!), "utf8")) };
   writeFileSync(saved, JSON.stringify(outcome));
 
   const table = [
@@ -98,7 +98,7 @@ test("a sanity pass and a bloat verdict an older engine stored before the update
   const receipt = await pr.hedge("receipt");
   expect(receipt.code).toBe(0);
   expect(receipt.output).toContain("receipt written");
-  expect(tableIn(block(pr.githubBody()))[0]).toBe("| PR | Review rounds | Production lines | Skipped proofs |");
+  expect(tableIn(block(pr.githubBody()))).toEqual(["| PR | Review rounds | Production lines | Skipped proofs |", "| example/product#42 | 1 round | 1 → 1 (×1.0) | none |"]);
 });
 
 test("a final read counts apart from the rounds, and the final lines are the lines at HEAD", async () => {

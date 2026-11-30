@@ -9,8 +9,9 @@
   scores the growth. `hedge proof sanity` is gone.
 - The end table drops its Sanity pass column. Its Production lines column
   still shows the lines at the first review and at HEAD, with the growth.
-- A sanity pass or a bloat verdict stored by an older engine stays on disk
-  unread. The gate and the end table show what they would without it.
+- A sanity pass or a bloat verdict stored by an older engine stays on disk.
+  Nothing reads what it holds, and the gate and the end table show what
+  they would without it.
 
 ### The review ceiling alone ends the review loop
 
