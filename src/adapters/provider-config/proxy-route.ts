@@ -35,7 +35,7 @@ export function wholeRoutes(config: Entry[], dropped: Entry[]): Pick<Plan, "conf
   const leaving = Object.entries(proxyRoute).flatMap(([provider, route]) => {
     const onRoute = (entry: Entry) => entry.provider === provider && routeField(provider as Provider, keyPath(entry.key), entry.value) !== undefined;
     const anchors = (entry: Entry) => onRoute(entry) && !routeField(provider as Provider, keyPath(entry.key), entry.value)!.rides;
-    const parts = config.filter(onRoute);
+    const parts = config.filter((entry) => anchors(entry) || (onRoute(entry) && entry.pack === "hub"));
     const other = config.find((entry) => entry.provider === provider && !onRoute(entry) && route.fields.some((item) => !item.rides && overlaps(item.path, keyPath(entry.key))));
     const gone = dropped.find(anchors);
     if (!parts.length || (!other && !gone)) return [];

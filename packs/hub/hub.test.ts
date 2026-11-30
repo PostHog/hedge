@@ -421,6 +421,16 @@ describe("the Own-account balancing workflow", () => {
     expect(plan({ ...balancing, plan: "both" }, devbox).config.filter(onRoute)).toHaveLength(4);
   });
 
+  test("a profile that picks Hedge's Haiku model itself keeps it when the route leaves for its own gateway", () => {
+    const overrides = { config: [{ provider: "claude" as const, key: "env.ANTHROPIC_BASE_URL", value: "https://gateway.example.com" }, { provider: "claude" as const, key: "env.ANTHROPIC_DEFAULT_HAIKU_MODEL", value: "claude-haiku-5-5" }] };
+    const result = plan({ ...balancing, overrides }, devbox);
+    const claude = result.config.filter((entry) => entry.provider === "claude" && (entry.key.startsWith("env.ANTHROPIC") || entry.key === "apiKeyHelper"));
+    expect(claude.map((entry) => [entry.key, entry.value, entry.pack])).toEqual([
+      ["env.ANTHROPIC_BASE_URL", "https://gateway.example.com", "profile"],
+      ["env.ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-5-5", "profile"],
+    ]);
+  });
+
   test("a profile Haiku model of your own replaces Hedge's and keeps the rest of the Claude route", () => {
     const overrides = { config: [{ provider: "claude" as const, key: "env.ANTHROPIC_DEFAULT_HAIKU_MODEL", value: "my-haiku" }] };
     const result = plan({ ...balancing, overrides }, devbox);
