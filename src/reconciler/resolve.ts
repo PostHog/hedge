@@ -37,7 +37,6 @@ const hubAlias = "hub.alias";
 export const engineCommands = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "hub", "run", "credential"];
 
 /** Why a machine leaves out an item of the hub while a profile with devboxes names no hub. */
-export const hubSystemReason = (recorded: Os, actual: Os) => `your profile takes the hub to run ${recorded}, but this hub runs ${actual}, so your other machines plan its services for ${recorded}. Run hedge hub here on this machine.`;
 export const hublessReason = "your profile names no hub. Run hedge hub here on the machine that should be the hub.";
 
 /** Guide names the engine writes itself. */
@@ -101,9 +100,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     return !reason;
   };
 
-  const hubOs = profile.hubOs ?? "linux";
-  if (machine.role === "hub" && profile.hub !== undefined && hubOs !== os) plan.dropped.push({ pack: "engine", item: "service list", reason: hubSystemReason(hubOs, os) });
-  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, hubOs);
+  plan.catalog = serviceCatalog(order, profile, activeIds(settledWorkflows(profile, { ...machine, role: "hub" }, order, names, byOldName)), byOldName, "linux");
   const packFiles: DesiredFile[] = [];
   const unfit: Plan["config"] = [];
   for (const { manifest, dir } of order) {

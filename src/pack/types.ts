@@ -212,7 +212,6 @@ export type ProfileFile = {
   devboxes?: string[];
   /** The SSH name of the machine that runs the hub's items. */
   hub?: string;
-  hubOs?: Os;
   overrides?: { config?: ConfigEntry[]; skills?: string[]; models?: ModelRow[] };
 };
 

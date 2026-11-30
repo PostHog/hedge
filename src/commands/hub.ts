@@ -15,5 +15,5 @@ export async function hubCommand(args: string[], context: ChangeContext & { home
   }
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
   await saveMachine(context.home, { ...machine, name, role: "hub" });
-  return saveAndApply(context, { hub: name, hubOs: machine.os }, `the hub, ${name},`);
+  return saveAndApply(context, { hub: name }, `the hub, ${name},`);
 }

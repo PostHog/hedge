@@ -511,11 +511,9 @@ function repeatFindings(plan: Plan): Finding[] {
 
 function hubFindings(plan: Plan): Finding[] {
   const left = plan.dropped.filter((item) => item.reason === hublessReason).length;
+  if (!left) return [];
   const items = left === 1 ? "1 item that runs" : `${left} items that run`;
-  const hubless = left ? [{ id: "hubless", pack: "engine", say: `Your profile lists devboxes but names no hub, so this machine leaves out ${items} on the hub. Run hedge hub here on the machine that should be the hub.` }] : [];
-  const elsewhere = plan.dropped.find((item) => item.pack === "engine" && item.item === "service list");
-  const system = elsewhere ? [{ id: "hub-system", pack: "engine", say: `Y${elsewhere.reason.slice(1)}`, todo: true as const }] : [];
-  return [...hubless, ...system];
+  return [{ id: "hubless", pack: "engine", say: `Your profile lists devboxes but names no hub, so this machine leaves out ${items} on the hub. Run hedge hub here on the machine that should be the hub.` }];
 }
 
 function viaEngine(plan: Plan, run: Runner): Runner {
