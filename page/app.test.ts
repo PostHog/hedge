@@ -120,20 +120,54 @@ describe("the start route in a browser", () => {
     }
   });
 
+  const settled = async (window: Window) => {
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  };
+
   test("Copy prompt, Open in T3 Code, and the Copy of the line by hand each open step 3", async () => {
     for (const label of ["Copy prompt", "Open in T3 Code", "Copy"]) {
       const window = route("#prompt");
       press(window, "prompt", label);
+      await settled(window);
       expect([label, window.location.hash, states(window)]).toEqual([label, "#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
     }
     const window = route("#prompt");
     press(window, "prompt", "Copy prompt");
+    await settled(window);
     expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));
+  });
+
+  test("when the browser refuses to copy, step 2 stays open and asks the person to copy the text", async () => {
+    for (const label of ["Copy prompt", "Copy"]) {
+      const window = route("#prompt");
+      window.navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+      press(window, "prompt", label);
+      await settled(window);
+      const button = [...window.document.querySelectorAll("#prompt button")].find((item) => item.textContent === "Select the text and copy it");
+      expect([label, window.location.hash, states(window), button !== undefined]).toEqual([label, "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
+    }
   });
 
   test("a step opens directly from its address, with the steps before it shrunk", () => {
     expect(states(route("#how-it-works"))).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
     expect(states(route("#nothing-here"))).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
+  });
+
+  test("the skip link, or any address that names no step, leaves the open step as it is", () => {
+    const window = route("#how-it-works");
+    (window.document.querySelector('a[href="#main"]') as unknown as HTMLElement).click();
+    window.location.hash = "#main";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    expect(states(window)).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
+  });
+
+  test("going back to an earlier step pauses the lesson of step 3", async () => {
+    const window = route("#how-it-works");
+    const lesson = window.document.querySelector("#how-it-works video") as unknown as HTMLVideoElement;
+    await lesson.play();
+    press(window, "prompt", "Back to this step");
+    expect([states(window), lesson.paused]).toEqual([[["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
   });
 
   test("Back to this step opens a done step again and hides the steps after it", () => {

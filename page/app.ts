@@ -67,6 +67,7 @@ function copyButtons() {
     try {
       await navigator.clipboard.writeText(document.getElementById(button.dataset.copy!)!.textContent!);
       button.textContent = "Copied";
+      if (button.dataset.next) location.hash = button.dataset.next;
     } catch {
       button.textContent = "Select the text and copy it";
     }
@@ -88,21 +89,25 @@ function linksFromDisk() {
 
 function startSteps(list: HTMLElement) {
   const steps = [...list.querySelectorAll<HTMLElement>(":scope > li.step")];
-  const show = () => {
-    const open = Math.max(0, steps.findIndex((step) => `#${step.id}` === location.hash));
+  const named = () => steps.findIndex((step) => `#${step.id}` === location.hash);
+  const show = (open: number) => {
     steps.forEach((step, index) => {
       step.hidden = index > open;
       step.classList.toggle("done", index < open);
+      if (index !== open) for (const video of step.querySelectorAll("video")) video.pause();
     });
     return steps[open]!;
   };
   list.addEventListener("click", (event) => {
-    const control = (event.target as Element).closest<HTMLElement>('[data-next], a[href^="#"]');
+    const control = (event.target as Element).closest<HTMLElement>('[data-next]:not([data-copy]), a[href^="#"]');
     if (control) location.hash = control.dataset.next ?? control.getAttribute("href")!.slice(1);
   });
-  window.addEventListener("hashchange", () => show().scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
+  window.addEventListener("hashchange", () => {
+    if (location.hash && named() < 0) return;
+    show(Math.max(0, named())).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  });
   list.classList.add("stepped");
-  show();
+  show(Math.max(0, named()));
 }
 
 function player(dialog: HTMLDialogElement) {
