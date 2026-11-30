@@ -223,7 +223,7 @@ test("the doctor passes but warns about each subscription whose login expired, b
     { name: "codex-bob@example.com-team.json", provider: "codex", unavailable: true, status_message: expired },
     { name: "old.json", provider: "claude", disabled: true, status: "error", status_message: expired },
   ];
-  const doctor = hubMachine({ home, plan: "both" }, { credentials, models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+  const doctor = hubMachine({ home, plan: "both" }, { credentials, models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
   expect(await cliProxy("doctor", doctor.machine)).toBe(0);
   const warnings = doctor.printed.filter((line) => line.includes("Warning"));
   const login = (agent: string) => `${join(dataDir(home), "cli-proxy-api")} -config ${join(dataDir(home), "config.yaml")} -${agent}-login -no-browser`;
@@ -289,7 +289,7 @@ test("on the Codex plan the doctor counts Codex subscriptions and wants a Codex 
 test("on the both plan the doctor still asks for Claude subscriptions, and counts the Codex ones beside them", async () => {
   const { machine, home } = hubMachine();
   await cliProxy("install", machine);
-  const both = hubMachine({ home, plan: "both" }, { credentials: [{ provider: "claude" }, { provider: "claude" }, { provider: "codex" }], models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+  const both = hubMachine({ home, plan: "both" }, { credentials: [{ provider: "claude" }, { provider: "claude" }, { provider: "codex" }], models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
   expect(await cliProxy("doctor", both.machine)).toBe(0);
   expect(both.printed.join("\n")).toContain("with 2 of your own Claude subscriptions and 1 Codex subscription");
   const claudeOnly = hubMachine({ home, plan: "claude" }, { credentials: [{ provider: "claude" }, { provider: "claude" }, { provider: "codex" }] });
@@ -322,7 +322,7 @@ test("connect on a Codex plan saves the key and changes no setting, and the next
   expect(readCodex(theirs.home)).toEqual({ ...mine, model_provider: "work" });
 });
 test("after connect on the both plan, hedge apply sends Claude Code to the proxy, and Codex too while the proxy serves it", async () => {
-  const served = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+  const served = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
   expect((await served.connectAndApply()).code).toBe(0);
   expect(served.printed).toEqual([saved("Claude Code and Codex")]);
   expect(readJson(settingsFile(served.home)).apiKeyHelper).toBe(keyHelper);
@@ -337,14 +337,14 @@ test("hedge apply after connect never selects a hedge-proxy table of yours, such
   const { auth: _auth, ...keyless } = hedgeProxy;
   const config = { model_providers: { "hedge-proxy": keyless } };
   for (const plan of ["codex", "both"] as const) {
-    const box = connecting({ plan }, { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+    const box = connecting({ plan }, { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
     codexRouted(box.home, config);
     expect((await box.connectAndApply()).stdout).toContain("Fix: Codex cannot reach your own-account proxy");
     expect(readCodex(box.home)).toEqual(config);
   }
 });
 test("on the both plan, a Codex config that hedge apply cannot write fails the apply after connect, and keeps both settings files as they were", async () => {
-  const { home, connectAndApply } = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+  const { home, connectAndApply } = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
   codexRouted(home, mine);
   chmodSync(join(home, ".codex"), 0o500);
   let applied;
@@ -359,7 +359,7 @@ test("on the both plan, a Codex config that hedge apply cannot write fails the a
   expect(readCodex(home)).toEqual(mine);
 });
 test("hedge apply after connect leaves a Codex config behind a link, and still sends Claude Code to the proxy", async () => {
-  const { home, connectAndApply } = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+  const { home, connectAndApply } = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
   const outside = temp.make("elsewhere-");
   writeFileSync(join(outside, "config.toml"), stringify(mine));
   symlinkSync(outside, join(home, ".codex"));
@@ -414,7 +414,7 @@ test("connect to a proxy that holds none of your subscriptions saves the key, an
   expect(existsSync(keyFile(refused.home))).toBe(false);
 });
 test("connect again after the pool empties saves the key, and the next hedge apply takes off the routes an earlier apply put in", async () => {
-  const proxy: Proxy = { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] };
+  const proxy: Proxy = { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] };
   const { home, connectAndApply } = connecting({ plan: "both" }, proxy);
   expect((await connectAndApply()).code).toBe(0);
   expect(readCodex(home)).toEqual({ model_provider: "hedge-proxy", model_providers: { "hedge-proxy": hedgeProxy } });
@@ -447,9 +447,9 @@ test("on the both plan, the doctor fails while a Codex subscription works but th
   const { machine, home } = hubMachine({ plan: "both" });
   await cliProxy("install", machine);
   const claudeOnly = [{ provider: "claude" }, { provider: "claude" }];
-  await expect(cliProxy("doctor", hubMachine({ home, plan: "both" }, { credentials: [...claudeOnly, { provider: "codex" }], models: ["claude-sonnet-5-5"] }).machine)).rejects.toThrow("lists no Codex model");
-  expect(await cliProxy("doctor", hubMachine({ home, plan: "both" }, { credentials: [...claudeOnly, { provider: "codex", disabled: true }], models: ["claude-sonnet-5-5"] }).machine)).toBe(0);
-  expect(await cliProxy("doctor", hubMachine({ home, plan: "both" }, { credentials: [...claudeOnly, { provider: "codex" }], models: ["claude-sonnet-5-5", "gpt-6.1-sol"] }).machine)).toBe(0);
+  await expect(cliProxy("doctor", hubMachine({ home, plan: "both" }, { credentials: [...claudeOnly, { provider: "codex" }], models: ["claude-sonnet-5-5", "claude-haiku-5-5"] }).machine)).rejects.toThrow("lists no Codex model");
+  expect(await cliProxy("doctor", hubMachine({ home, plan: "both" }, { credentials: [...claudeOnly, { provider: "codex", disabled: true }], models: ["claude-sonnet-5-5", "claude-haiku-5-5"] }).machine)).toBe(0);
+  expect(await cliProxy("doctor", hubMachine({ home, plan: "both" }, { credentials: [...claudeOnly, { provider: "codex" }], models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] }).machine)).toBe(0);
 });
 
 test("with hub.proxyAccounts at 0, the doctor and accounts pass with an empty pool, and the doctor still wants a model once the pool holds one", async () => {
@@ -576,7 +576,7 @@ test("the check still fails, as on the base, when the proxy answers 200 and cuts
 });
 
 test("a Claude token you add beside the route stays while the proxy is silent and the route holds, and leaves with the route once the proxy serves no model", async () => {
-  const proxy: Proxy = { models: ["claude-sonnet-5-5"] };
+  const proxy: Proxy = { models: ["claude-sonnet-5-5", "claude-haiku-5-5"] };
   const { home, apply, connectAndApply } = connecting({}, proxy);
   expect((await connectAndApply()).code).toBe(0);
   const routed = readJson(settingsFile(home));
@@ -591,7 +591,7 @@ test("a Claude token you add beside the route stays while the proxy is silent an
 });
 
 test("hedge apply while the proxy does not answer keeps the routes an earlier apply put in, and puts in none", async () => {
-  const proxy: Proxy = { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] };
+  const proxy: Proxy = { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] };
   const { home, apply, connectAndApply } = connecting({ plan: "both" }, proxy);
   expect((await connectAndApply()).code).toBe(0);
   const settings = readFileSync(settingsFile(home), "utf8");
@@ -614,7 +614,7 @@ test("hedge apply while the proxy does not answer keeps the routes an earlier ap
   expect(readJson(settingsFile(home))).toEqual({});
   expect(readCodex(home)).toEqual({});
 
-  const freshProxy: Proxy = { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] };
+  const freshProxy: Proxy = { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] };
   const fresh = connecting({ plan: "both" }, freshProxy);
   expect(await cliProxy("connect", fresh.machine)).toBe(0);
   mkdirSync(join(fresh.home, ".claude"), { recursive: true });
@@ -667,7 +667,7 @@ test("disconnect takes off the key helper and the Codex provider that fleet cli-
   const fleetProxy = { name: "Fleet CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", fleetHelper] } };
   const fleetCodex = { ...mine, model_provider: "fleet-proxy", model_providers: { ...mine.model_providers, "fleet-proxy": fleetProxy } };
   const fleetClaude = { model: "opus", env: { ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: fleetHelper };
-  const both = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+  const both = connecting({ plan: "both" }, { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
   mkdirSync(join(both.home, ".claude"), { recursive: true });
   writeFileSync(settingsFile(both.home), JSON.stringify(fleetClaude));
   codexRouted(both.home, fleetCodex);
@@ -698,14 +698,35 @@ test("disconnect removes only Hedge's own values: a base URL, key helper or Haik
   expect(readJson(settingsFile(home))).toEqual(mine);
 });
 
-test("the hedge apply after disconnect takes off the Haiku model that hedge apply wrote with the route", async () => {
-  const { machine, home, apply, connectAndApply } = connecting();
+test("disconnect takes off the Haiku model that hedge apply wrote with the route", async () => {
+  const { machine, home, connectAndApply } = connecting();
   expect((await connectAndApply()).code).toBe(0);
   expect(readJson(settingsFile(home)).env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(haikuModel);
   expect(await cliProxy("disconnect", machine)).toBe(0);
-  expect(readJson(settingsFile(home))).toEqual({ env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
-  await apply();
   expect(readJson(settingsFile(home))).toEqual({});
+});
+
+test("disconnect keeps a Haiku model your profile sets, and still disconnects when Hedge's field record cannot be read", async () => {
+  const profile = client();
+  connected(profile.home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
+  writeFileSync(join(profile.home, ".config/hedge/provider-fields.json"), JSON.stringify({ ".claude/settings.json": [{ path: ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], value: haikuModel, pack: "profile" }] }));
+  expect(await cliProxy("disconnect", profile.machine)).toBe(0);
+  expect(readJson(settingsFile(profile.home)).env).toEqual({ MY_FLAG: "1", ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel });
+
+  const broken = client();
+  connected(broken.home, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel } });
+  writeFileSync(join(broken.home, ".config/hedge/provider-fields.json"), "{");
+  expect(await cliProxy("disconnect", broken.machine)).toBe(0);
+  expect(readJson(settingsFile(broken.home)).env).toEqual({ MY_FLAG: "1", ANTHROPIC_DEFAULT_HAIKU_MODEL: haikuModel });
+  expect(existsSync(keyFile(broken.home))).toBe(false);
+});
+
+test("a proxy that serves Claude without Haiku routes Claude Code, keeps its helper calls on the session's model, and says why", async () => {
+  const { machine, home, connectAndApply } = connecting({}, { models: ["claude-sonnet-5-5"] });
+  const applied = await connectAndApply();
+  expect(readJson(settingsFile(home))).toEqual({ env: { ANTHROPIC_BASE_URL: proxyUrl }, apiKeyHelper: keyHelper });
+  expect(applied.stdout).toContain("until the own-account proxy serves claude-haiku-5-5. Run hedge cli-proxy check haiku here to see why.");
+  expect(await cliProxy("check", machine, "haiku")).toBe(1);
 });
 
 test("disconnect keeps a Haiku model with Hedge's value that you set yourself", async () => {
@@ -825,7 +846,7 @@ test("an install that stops after it replaced the binary restarts the proxy on t
 });
 
 test("the Codex check keeps Codex on the proxy while the proxy lists a Codex model, and says so", async () => {
-  const { machine, home, printed } = client({}, { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
+  const { machine, home, printed } = client({}, { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] });
   connected(home);
   codexRouted(home);
   expect(await cliProxy("check", machine, "codex")).toBe(0);
@@ -940,7 +961,7 @@ test("disconnect keeps a Hedge provider table you edited, and removes only Hedge
 });
 
 test("a hedge-proxy table that does not reach the proxy with this machine's key fails the Codex check, whether or not Codex selects it", async () => {
-  const served = { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] };
+  const served = { models: ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol"] };
   const { auth: _auth, ...keyless } = hedgeProxy;
   const configs: Array<Record<string, unknown>> = [{ model_provider: "hedge-proxy", model_providers: { "hedge-proxy": { name: "Mine" } } }, { model_providers: { "hedge-proxy": { name: "Mine" } } }, { model_providers: { "hedge-proxy": { ...hedgeProxy, base_url: "https://gateway.example.com/v1" } } }, { model_providers: { "hedge-proxy": keyless } }, { model_providers: { "hedge-proxy": { ...hedgeProxy, wire_api: "chat" } } }];
   for (const config of configs) {

@@ -48,10 +48,11 @@ export function wholeRoutes(config: Entry[], dropped: Entry[]): Pick<Plan, "conf
   const stranded = Object.entries(proxyRoute).flatMap(([provider, route]) => {
     const whole = route.fields.every((field) => kept.some((entry) => entry.provider === provider && entry.pack === routePack && samePath(keyPath(entry.key), field.path) && same(entry.value, field.value)));
     const reason = `Hedge's ${route.agent} proxy route is not in the plan, so the settings that go with it leave too`;
-    return whole ? [] : kept.filter((entry) => entry.provider === provider && isCompanion(route, { path: keyPath(entry.key), value: entry.value, pack: entry.pack })).map((entry) => ({ entry, reason }));
+    const check = dropped.find((entry) => entry.provider === provider && entry.pack === routePack && route.fields.some((field) => samePath(field.path, keyPath(entry.key))))?.after;
+    return whole ? [] : kept.filter((entry) => entry.provider === provider && isCompanion(route, { path: keyPath(entry.key), value: entry.value, pack: entry.pack })).map((entry) => ({ entry, reason, ...(check ? { check } : {}) }));
   });
-  const gone = [...leaving, ...stranded];
-  return { config: config.filter((entry) => !gone.some((item) => item.entry === entry)), dropped: gone.map(({ entry, reason }) => ({ pack: entry.pack, item: `config ${entry.provider}:${entry.key}`, reason })) };
+  const gone: Array<{ entry: Entry; reason: string; check?: string }> = [...leaving, ...stranded];
+  return { config: config.filter((entry) => !gone.some((item) => item.entry === entry)), dropped: gone.map(({ entry, reason, check }) => ({ pack: entry.pack, item: `config ${entry.provider}:${entry.key}`, reason, ...(check ? { check } : {}) })) };
 }
 
 const hubOnly: Partial<Record<Provider, Array<{ path: string[]; value?: unknown; name: string }>>> = {

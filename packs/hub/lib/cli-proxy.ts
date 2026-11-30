@@ -12,7 +12,8 @@ import { refuseLinks, writePrivateFile, type Fetch } from "../../mcp-gateway/lib
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { isKeptForBoxes } from "../../../src/hub/names.ts";
 import { waitsForPerson } from "../../../src/pack/types.ts";
-import { codexProvider, codexProviderTable, keyHelper } from "../../../src/adapters/provider-config/proxy-route.ts";
+import { codexProvider, codexProviderTable, haikuModel, keyHelper } from "../../../src/adapters/provider-config/proxy-route.ts";
+import { readFieldRecord } from "../../../src/adapters/provider-config/adapter.ts";
 import { refreshCodexCatalog } from "./codex-catalog.ts";
 import { must, proxyPort } from "./run.ts";
 
@@ -334,12 +335,18 @@ async function readClaude(home: string) {
   return { path, text, settings };
 }
 
+async function hubWroteHaiku(home: string): Promise<boolean> {
+  const record = await readFieldRecord(home).catch(() => ({}) as Awaited<ReturnType<typeof readFieldRecord>>);
+  return (record[".claude/settings.json"] ?? []).some((field) => field.pack === "hub" && field.path.join(".") === "env.ANTHROPIC_DEFAULT_HAIKU_MODEL" && field.value === haikuModel);
+}
+
 async function leaveClaude(home: string): Promise<void> {
   const { path, text, settings } = await readClaude(home);
   if (text === undefined) return;
   const before = JSON.stringify(settings);
   const env = settings.env ?? {};
   if (env.ANTHROPIC_BASE_URL === proxyUrl) delete env.ANTHROPIC_BASE_URL;
+  if (env.ANTHROPIC_DEFAULT_HAIKU_MODEL === haikuModel && (await hubWroteHaiku(home))) delete env.ANTHROPIC_DEFAULT_HAIKU_MODEL;
   if (settings.env && !Object.keys(env).length) delete settings.env;
   if (ownHelper(settings.apiKeyHelper)) delete settings.apiKeyHelper;
   if (JSON.stringify(settings) !== before) await replaceUnchanged(path, text, `${JSON.stringify(settings, null, 2)}\n`);
@@ -401,6 +408,7 @@ async function sendCodexHome(home: string): Promise<boolean> {
 }
 
 export type Agent = "claude" | "codex";
+export type CheckTarget = Agent | "haiku";
 
 const applyWaits = (name: string) => `hedge apply keeps ${name} on its own sign-in until the proxy serves it.`;
 const applyKeeps = (name: string) => `${name} has Hedge's whole proxy route, so the check passes and hedge apply keeps it on the proxy until it answers.`;
@@ -421,6 +429,15 @@ async function check(machine: ProxyMachine, agent: Agent): Promise<number> {
   machine.print(reason ? `${reason} ${keeps ? applyKeeps(name) : applyWaits(name)}` : `${name} reaches your own-account proxy at ${proxyUrl}.`);
   if (!reason || keeps) return 0;
   return reason === missingModel[agent] || (reason === noKey && !hub) ? waitsForPerson : 1;
+}
+
+async function checkHaiku(machine: ProxyMachine): Promise<number> {
+  const key = await savedKey(machine.home);
+  const models = key ? await listModels(machine.fetch, key) : undefined;
+  const held = models === silent && (await readClaude(machine.home).then(({ settings }) => settings.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL === haikuModel).catch(() => false));
+  const missing = models === silent ? !held : Array.isArray(models) && !unserved(models, "claude") && !models.includes(haikuModel);
+  machine.print(missing ? `The proxy at ${proxyUrl} does not serve ${haikuModel} now, so hedge apply leaves Claude Code's helper calls on the session's model.` : `Claude Code's helper calls follow its proxy route: hedge cli-proxy check says whether the route goes on.`);
+  return missing ? 1 : 0;
 }
 
 async function codexUnserved(home: string, models: string[] | string): Promise<string | undefined> {
@@ -479,7 +496,7 @@ async function plan(machine: ProxyMachine, paths: Layout): Promise<void> {
   machine.print(`  Add at least ${machine.accounts ?? 2} of your own ${subscription[agent]} subscriptions with: ${loginCommand(paths, agent)}`);
 }
 
-export async function cliProxy(mode: ProxyMode, machine: ProxyMachine, agent: Agent = "claude"): Promise<number> {
+export async function cliProxy(mode: ProxyMode, machine: ProxyMachine, agent: CheckTarget = "claude"): Promise<number> {
   if (machine.uid === 0) throw new Error("Run hedge cli-proxy as the person who runs Claude Code, not root.");
   const paths = layout(machine.home);
   if (mode === "install" || mode === "doctor" || mode === "accounts" || mode === "catalog") requireHubRole(machine.home, `cli-proxy ${mode}`);
@@ -490,7 +507,7 @@ export async function cliProxy(mode: ProxyMode, machine: ProxyMachine, agent: Ag
   if (mode === "doctor") await doctor(machine, paths);
   if (mode === "connect") await connect(machine);
   if (mode === "disconnect") await disconnect(machine);
-  if (mode === "check") return check(machine, agent);
+  if (mode === "check") return agent === "haiku" ? checkHaiku(machine) : check(machine, agent);
   if (mode === "left") return (await ownedFiles(machine.home, [paths.unit], marker, what)).length ? 0 : 1;
   if (mode === "remove") await removeUnits(machine.home, [paths.unit], marker, what, machine.run);
   return 0;

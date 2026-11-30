@@ -319,8 +319,10 @@ and Hedge does not wrap it in a unit.
     A route can have companions: settings that go on with the route and
     leave with it, but never take it off. Claude's
     `env.ANTHROPIC_DEFAULT_HAIKU_MODEL` is one: behind the proxy, Claude
-    Code otherwise runs its helper calls on the session's main model. A
-    value of your own for a companion keeps the route on. Each time the route leaves,
+    Code otherwise runs its helper calls on the session's main model. It
+    waits for its own check, `hedge cli-proxy check haiku`, so a proxy that
+    serves Claude but not Haiku keeps the route and drops only the
+    companion. A value of your own for a companion keeps the route on. Each time the route leaves,
     for any reason, the settings beside it that only work through it leave
     too: a Claude credential such as `ANTHROPIC_AUTH_TOKEN` beside Hedge's
     proxy address, or a Codex `model_provider = "hedge-proxy"` beside

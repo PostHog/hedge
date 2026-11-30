@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { homedir, hostname, userInfo } from "node:os";
 import { failedExit, runCommand } from "../../base/lib/command.ts";
-import { cliProxy, type Agent, type AiPlan, type Panel, type ProxyMode, type Release } from "../lib/cli-proxy.ts";
+import { cliProxy, type CheckTarget, type AiPlan, type Panel, type ProxyMode, type Release } from "../lib/cli-proxy.ts";
 import { panelDays, peerMachine, proxyOn } from "../lib/machine.ts";
 import { run } from "../lib/run.ts";
 import { tunnelTargets } from "../lib/tunnels.ts";
@@ -38,12 +38,12 @@ function panel(historyDays: number): Panel {
 
 await runCommand(() => {
   const [mode = "plan", ...rest] = Bun.argv.slice(2);
-  const agent = mode === "check" && rest.length === 1 && rest[0] === "codex" ? "codex" : rest.length ? undefined : "claude";
-  if (!agent || !modes.includes(mode)) return console.error("Usage: hedge cli-proxy [plan|install|doctor|accounts|catalog|check [codex]|disconnect|remove|left], or hedge cli-proxy connect < key file"), 2;
+  const agent = mode === "check" && rest.length === 1 && (rest[0] === "codex" || rest[0] === "haiku") ? rest[0] : rest.length ? undefined : "claude";
+  if (!agent || !modes.includes(mode)) return console.error("Usage: hedge cli-proxy [plan|install|doctor|accounts|catalog|check [codex|haiku]|disconnect|remove|left], or hedge cli-proxy connect < key file"), 2;
   const days = panelDays(Bun.env);
   return cliProxy(mode as ProxyMode, {
     home: homedir(), uid: process.getuid?.() ?? 0, user: userInfo().username, ...(plans.includes(Bun.env.HEDGE_PLAN ?? "") ? { plan: Bun.env.HEDGE_PLAN as AiPlan } : {}), ...(proxyOn(Bun.env) ? { accounts: numberSetting("hub.proxyAccounts") } : {}), ...(days === undefined ? {} : { panel: panel(days) }),
     devboxes: mode === "doctor" ? tunnelTargets(stringSetting("hub.alias"), peerMachine().devboxes, hostname()) : [],
     release: release(), run, fetch, now: Date.now, sleep: (ms) => Bun.sleep(ms), readStdin: () => Bun.stdin.text(), randomKey: () => randomBytes(32).toString("hex"), print: (line) => console.log(line),
-  }, agent as Agent);
+  }, agent as CheckTarget);
 }, "hedge cli-proxy", failedExit(Bun.argv[2]));
