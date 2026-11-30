@@ -54,7 +54,7 @@ PostHog run Hedge on their own machines, a Mac among them.
 | The `mac` role: `thisMachine` in `src/profile/profile.ts`, the roles in `src/pack/manifest.ts` and `src/pack/types.ts`, the `os` from the role in `src/reconciler/resolve.ts`, and the "Set up this Mac" title and devbox question in `src/setup/setup.ts` | Made a Mac its own kind of machine, with `darwin` items. |
 | `balanceThreads` in `src/setup/devbox-balance.ts` | Wrote T3 Code's load balancing weights on the Mac after `hedge devbox add`. |
 | `accountHome` with `dscacheutil` in `src/adapters/run.ts` | Looked up the account's home folder. |
-| `desktopTarget` and `desktopFields` in `src/adapters/t3/settings.ts`, `serverCli` in `src/adapters/t3/session.ts`, `darwinServerCommand` in `src/integrations/t3/server.ts` | Seeded the T3 Code app's settings, and found its server. |
+| `serverCli` in `src/adapters/t3/session.ts`, `darwinServerCommand` in `src/integrations/t3/server.ts` | Found the T3 Code app's server. |
 | The 1Password signer path in `src/adapters/identity/signers.ts` | Signed commits with 1Password's Mac app. |
 | `open` in `realMachine.openUrl` in `src/setup/commands.ts` | Opened sign-in pages in the Mac's browser. |
 | `packs/hub/lib/hub-tunnel.ts` | Kept the Mac's own tunnel to the hub as a launchd agent. |

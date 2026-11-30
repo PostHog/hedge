@@ -137,7 +137,9 @@ function t3Home({ home, env }: Machine): string {
   return value.startsWith("~/") ? join(home, value.slice(2)) : value;
 }
 
-export type Machine = { home: string; env: Record<string, string | undefined>; wait: (ms: number) => Promise<void> };
+export type Machine = { home: string; env: Record<string, string | undefined>; wait: (ms: number) => Promise<void>; platform: NodeJS.Platform };
+
+const appUpdatesItself = { ok: true, lines: ["T3 Code: the T3 Code app updates itself, skipped."] };
 
 export async function nightlyAgentUpdate(run: Run, machine: Machine): Promise<{ ok: boolean; lines: string[] }> {
   const userdata = join(t3Home(machine), "userdata");
@@ -145,7 +147,7 @@ export async function nightlyAgentUpdate(run: Run, machine: Machine): Promise<{ 
   const results = [
     await updateAgents(run),
     await updatePlugins(run),
-    await updateT3(run, { busy: () => t3Busy(t3State(userdata)), service, origin: () => t3Origin(userdata), wait: machine.wait }),
+    machine.platform === "darwin" ? appUpdatesItself : await updateT3(run, { busy: () => t3Busy(t3State(userdata)), service, origin: () => t3Origin(userdata), wait: machine.wait }),
   ];
   return { ok: results.every((result) => result.ok), lines: results.flatMap((result) => result.lines) };
 }
@@ -161,7 +163,7 @@ async function runCommand(command: string[]) {
 }
 
 if (import.meta.main) {
-  const { ok, lines } = await nightlyAgentUpdate(runCommand, { home: homedir(), env: process.env, wait: (ms) => Bun.sleep(ms) });
+  const { ok, lines } = await nightlyAgentUpdate(runCommand, { home: homedir(), env: process.env, wait: (ms) => Bun.sleep(ms), platform: process.platform });
   for (const line of lines) console.log(line);
   process.exit(ok ? 0 : 1);
 }

@@ -11,10 +11,10 @@ import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
 import { localT3Server } from "./session.ts";
-import { desktopTarget, reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
+import { reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
 import { activeProjects, expandHome, realPath, t3Tasks } from "./tasks.ts";
 
-export { desktopTarget, recordTarget, settingsTarget } from "./settings.ts";
+export { recordTarget, settingsTarget } from "./settings.ts";
 
 export type T3Options = { run?: CommandRunner; wait?: Wait; accountHome?: () => Promise<string | undefined>; server?: T3Server; user?: string; uid?: number; env?: Environment; zoneInfo?: string };
 export type T3Adapter = Adapter & { tasks(): Promise<T3Tasks | undefined> };
@@ -33,7 +33,7 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
   let live: { home: string; plan: Plan } | undefined;
   return {
     name: "t3",
-    targets: (plan) => [...(settingsFields(plan).length ? [settingsTarget] : []), ...(plan.os === "darwin" ? [desktopTarget] : [])],
+    targets: (plan) => (settingsFields(plan).length ? [settingsTarget] : []),
     async apply(plan, { home, dryRun, adopt }) {
       live = undefined;
       const result: AdapterResult = { actions: [], findings: [] };

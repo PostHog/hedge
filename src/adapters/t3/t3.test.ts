@@ -321,14 +321,31 @@ describe("T3 settings while T3 Code is stopped", () => {
     expect(read(home, ".config/hedge/t3-settings.json")[settingsFile].map((field: { path: string[] }) => field.path)).toEqual([["defaultThreadEnvMode"], ["sidebarAutoSettleAfterDays"]]);
   });
 
-  test("sets the nightly update channel in desktop-settings.json on the Mac only", async () => {
+  test("leaves the T3 Code app's update track to the app on a new Mac", async () => {
     const mac = temp.make("home-");
     write(mac, desktopFile, { mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "latest", updateChannelConfiguredByUser: false });
-    await seed(plan("darwin", base), mac);
-    expect(read(mac, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "nightly", updateChannelConfiguredByUser: true });
+    const result = await seed(plan("darwin", base), mac);
+    expect(read(mac, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "latest", updateChannelConfiguredByUser: false });
+    expect(result.actions.map((action) => action.target)).toEqual([settingsFile]);
+    const fresh = temp.make("home-");
+    await seed(plan("darwin", base), fresh);
+    expect(existsSync(join(fresh, desktopFile))).toBe(false);
     const linux = temp.make("home-");
     await seed(plan("linux", base), linux);
     expect(existsSync(join(linux, desktopFile))).toBe(false);
+  });
+
+  test("a Mac that Hedge set to the nightly track keeps that track after an apply", async () => {
+    const home = temp.make("home-");
+    const track = { updateChannel: "nightly", updateChannelConfiguredByUser: true };
+    write(home, desktopFile, { mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
+    write(home, ".config/hedge/t3-settings.json", { [desktopFile]: [{ path: ["updateChannel"], value: "nightly", pack: "engine" }, { path: ["updateChannelConfiguredByUser"], value: true, pack: "engine" }] });
+    const result = await seed(plan("darwin", base), home);
+    expect(read(home, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
+    expect(result.actions.map((action) => action.target)).not.toContain(desktopFile);
+    const again = await seed(plan("darwin", base), home);
+    expect(read(home, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, ...track });
+    expect(again.actions).toEqual([]);
   });
 
   test("keeps an update channel the user picked in T3 Code", async () => {
@@ -336,7 +353,7 @@ describe("T3 settings while T3 Code is stopped", () => {
     write(home, desktopFile, { updateChannel: "latest", updateChannelConfiguredByUser: true });
     const result = await seed(plan("darwin", []), home);
     expect(read(home, desktopFile)).toEqual({ updateChannel: "latest", updateChannelConfiguredByUser: true });
-    expect(result.findings).toEqual([{ id: `kept:${desktopFile}`, pack: "engine", say: `Kept your updateChannel in ${desktopFile}. Run hedge apply --adopt ${desktopFile} to take Hedge's value.` }]);
+    expect(result.findings).toEqual([]);
   });
 
   test("keeps a channel the user picked when T3 leaves the build's default channel out", async () => {
@@ -1502,7 +1519,6 @@ describe("T3 adapter guards", () => {
     expect(report.ok).toBe(false);
     expect(report.findings).toEqual([
       { id: "t3:settings", pack: "engine", say: "T3 Code needs these settings: defaultThreadEnvMode, sidebarAutoSettleAfterDays, storageCleanup.", repair: "apply" },
-      { id: `t3:${desktopFile}`, pack: "engine", say: `${desktopFile} needs an update: set updateChannel, updateChannelConfiguredByUser.`, repair: "apply" },
       { id: `t3:project:${project}`, pack: "engine", say: `T3 Code needs the project ${project}.`, repair: "apply" },
     ]);
     expect(linux.findings.map((finding) => finding.id)).toEqual(["t3:cli", "t3:service", "t3:settings", `t3:project:${project}`]);
