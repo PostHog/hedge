@@ -58,7 +58,9 @@ const bodyBytes = (text: string) => Buffer.byteLength(text.replace(frontmatterBl
 
 export const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
-const namedPaths = (text: string) => [...new Set([...text.matchAll(/`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g)].map((match) => posix.normalize(match[1]!)).filter((path) => !path.startsWith("../") && !path.startsWith("/")))];
+const relativePaths = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => posix.normalize(match[1]!)).filter((path) => !path.startsWith("../") && !path.startsWith("/")))];
+const namedPaths = (text: string) => relativePaths(text, /`([\w@.-]+(?:\/[\w@.-]+)+\.[a-z]{1,5})`/g);
+const packPaths = (text: string) => relativePaths(text, /`(packs(?:\/[\w@.-]+){2,})`/g).filter((path) => path.startsWith("packs/"));
 const wikiLinks = (text: string) => [...new Set([...text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)].map((match) => match[1]!.trim()))];
 const withoutMd = (name: string) => name.replace(/\.md$/, "");
 
@@ -74,8 +76,8 @@ function indexProblems(index: string, text: string): Problem[] {
   ];
 }
 
-function missingPaths(text: string, checkout: string, anchorDepth: number): string[] {
-  return namedPaths(text).filter((path) => {
+function missingPaths(paths: string[], checkout: string, anchorDepth: number): string[] {
+  return paths.filter((path) => {
     const anchor = path.split("/").slice(0, anchorDepth);
     return anchor.length === anchorDepth && existsSync(join(checkout, ...anchor)) && !existsSync(join(checkout, path));
   });
@@ -84,9 +86,9 @@ function missingPaths(text: string, checkout: string, anchorDepth: number): stri
 function pathProblems(file: string, text: string, { checkouts, engine }: BudgetContext): string[] {
   const repo = /^projects\/([^/]+)\//.exec(file)?.[1];
   const checkout = repo ? checkouts(repo) : undefined;
-  if (checkout) return missingPaths(text, checkout, 1).map((path) => `names \`${path}\`, which the hub's ${repo} checkout lacks; check it, then fix or delete the memory`);
+  if (checkout) return missingPaths(namedPaths(text), checkout, 1).map((path) => `names \`${path}\`, which the hub's ${repo} checkout lacks; check it, then fix or delete the memory`);
   if (repo || !engine) return [];
-  return missingPaths(text, engine, 2).filter((path) => path.startsWith("packs/")).map((path) => `names \`${path}\`, which the installed engine lacks; check it, then fix or delete the memory`);
+  return missingPaths(packPaths(text), engine, 2).map((path) => `names \`${path}\`, which the installed engine lacks; check it, then fix or delete the memory`);
 }
 
 function noteProblems(file: string, text: string, names: Set<string>, context: BudgetContext): string[] {
