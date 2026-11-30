@@ -5,6 +5,7 @@ import type { AvailableSource, MachineFile, MachineRole, Plan, Profile } from ".
 import { asDevbox, thisMachine } from "../profile/profile.ts";
 import { tempDirs } from "../testing/git.ts";
 import { engineSource, skillSources } from "../testing/packs.ts";
+import { forwardId } from "../hub/ssh.ts";
 import { resolve } from "./resolve.ts";
 
 const goldenPath = join(import.meta.dir, "fixtures", "machine-plans.json");
@@ -168,24 +169,28 @@ const withHub = (hub: string | undefined, devboxes: string[] | undefined): Profi
   return { ...rest, ...(hub ? { hub } : {}), ...(devboxes ? { devboxes } : {}) };
 };
 
-const targetsOf = (plan: Plan) => JSON.stringify([plan.jobs, plan.steps, plan.checks, plan.human, plan.undo ?? [], plan.config, plan.t3ProjectScripts ?? []]);
-
 test.each([
   ["a Coder devbox", machineNamed("alpha", "linux")],
   ["a Linux machine without Coder", machineNamed("alpha", "linux", { coder: undefined, role: "linux" })],
   ["a Mac", machineNamed("alpha", "darwin")],
-] as const)("%s that is the hub and a member plans the hub's items and no item that targets its own name", (_, machine) => {
+] as const)("%s that is the hub and a member plans every item of the hub and none that reaches itself: no forward, no credential pull, no tunnel to the hub", (_, machine) => {
   const plan = placedPlan(withHub("alpha", ["alpha", "beta"]), machine);
   const hubOnly = placedPlan(withHub("alpha", ["beta"]), machine);
   expect(plan.machine.role).toBe("hub");
-  expect(plan.reachesHub).toBeUndefined();
-  expect(targetsOf(plan)).not.toMatch(/\balpha\b/);
+  expect({ reachesHub: plan.reachesHub, pullsFromHub: plan.pullsFromHub }).toEqual({ reachesHub: undefined, pullsFromHub: undefined });
+  expect(plan.jobs.map((job) => job.id)).not.toContain(forwardId);
+  expect(plan.steps.map((step) => step.id)).not.toContain("hub-tunnel");
   expect(plan.jobs.map((job) => job.id)).toEqual(expect.arrayContaining(hubOnly.jobs.map((job) => job.id)));
   expect(plan.steps.map((step) => step.id)).toEqual(expect.arrayContaining(hubOnly.steps.map((step) => step.id)));
   if (machine.platform === "darwin") {
     expect(plan.human.map((step) => step.id)).toContain("hub-https-trust");
     expect(plan.dropped).toContainEqual({ pack: "hub", item: "step hub-tunnel", reason: "it reaches the hub from another machine" });
   }
+});
+
+test("the node the hub is listed beside forwards to the hub, so the check above would see a forward", () => {
+  const node = placedPlan(withHub("alpha", ["alpha", "beta"]), machineNamed("beta", "linux"));
+  expect(node.jobs.map((job) => job.id)).toContain(forwardId);
 });
 
 const onceItems = () => sources.flatMap((source) => source.packs.flatMap(({ manifest }) => [...(manifest.jobs ?? []), ...(manifest.steps ?? [])].filter((item) => item.oncePerHedge ?? item.oncePerFleet).map((item) => `${manifest.name} ${item.id}`)));

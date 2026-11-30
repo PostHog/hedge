@@ -8,6 +8,7 @@ import type {
   KnownMachine,
   LoadedPack,
   MachineFile,
+  MachineRole,
   ModelRow,
   Need,
   Os,
@@ -81,7 +82,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
   const onceRunner = profile.devboxes?.find((name) => name !== profile.hub) ?? profile.hub;
-  const kinds = new Set<string>([machine.role, ...(machine.role === "hub" && isMember(profile, machine) ? [kindOf(os, machine.coder, true)] : [])]);
+  const kinds = new Set<MachineRole | "solo">([machine.role, ...(machine.role === "hub" && isMember(profile, machine) ? [kindOf(os, machine.coder, true)] : [])]);
   if (machine.role === "hub" || solo) plan.onHub = true;
   const declared = declaredWorkflows(sources);
   const fits = (pack: string, item: Scope, label: string) => {

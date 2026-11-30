@@ -248,6 +248,12 @@ describe("loadPacks", () => {
     expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "start", run: ["start"], after: "coder" }] } }))).rejects.toThrow("steps start: runs where its human step coder does not; give it the same on");
   });
 
+  test("rejects a step that can run on the hub while its human step stays off the hub", async () => {
+    const human = [{ id: "trust", say: "Trust the hub", probe: ["trusted"], roles: ["devbox"], notOnHub: true }];
+    await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], notOnHub: true }] } }))).resolves.toHaveLength(1);
+    await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"] }] } }))).rejects.toThrow("steps tunnel: runs where its human step trust does not; give it the same notOnHub");
+  });
+
   test("rejects a job that waits for a human step the pack does not declare, or runs where that step does not", async () => {
     const human = [{ id: "token", say: "Save the token", probe: ["check-token"], roles: ["hub", "solo"] }];
     const job = { id: "listen", command: ["listen"], schedule: { every: "always" }, after: "token", roles: ["hub", "solo"] };
