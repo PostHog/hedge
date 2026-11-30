@@ -765,7 +765,7 @@ describe("the PreToolUse hook", () => {
     const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
     const where = { home, env: { HEDGE_SETTINGS: undefined }, github, intent: io };
     const merge = async () => (await mergeGate(call("gh pr merge 9 --repo example/product"), where))?.hookSpecificOutput.permissionDecisionReason;
-    await (await startGateRun(home, { repository: "example/product", pr: 9, commit: head }))({ code: 0, reason: "every proof is in" });
+    await (await startGateRun(home, { repository: "example/product", pr: 9, commit: head }, new Date("2026-11-16T08:00:00Z")))({ code: 0, reason: "every proof is in" });
     expect(await merge()).toContain("has not passed at the head of example/product#9");
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
     expect(await merge()).toBeUndefined();
@@ -1083,13 +1083,11 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     ["supervised", { agentGaps: [], seenGaps: ["d-agent"] }],
     ["supervised", { seenGaps: ["d-agent"] }],
     ["auto", { agentGaps: [], seenGaps: ["d-agent"] }],
-  ])("a gate record an agent writes by hand on this machine never hides a gap an agent accepted from the hold, in mode %s", async (mode, gaps) => {
+  ])("a gate record an agent writes by hand on this machine never lets a merge past a gap an agent accepted, in mode %s", async (mode, gaps) => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [heldGap, pass("example/product", 9, head)]);
     writeFileSync(join(hook.home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "Robin", "pull-requests.mode": mode }));
     await writeJson(join(gateRunDirectory(hook.home, { repository: "example/product", pr: 9, commit: head }), "1.json"), { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z", ...gaps });
-    const refusal = await hook("gh pr merge 9 --repo example/product");
-    expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
-    expect(refusal).toContain("(🤖 d-agent for live-run)");
+    expect(await hook("gh pr merge 9 --repo example/product")).toContain("has not passed at the head of example/product#9");
   });
 
   test("a PR number in a checkout without a GitHub remote is refused, since no repository can be checked", async () => {
@@ -1098,16 +1096,18 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await machine({})("gh pr merge 9", dir)).toContain("without naming the PR");
   });
 
-  test("a gate record whose start is not text, or that is not JSON, refuses nothing", async () => {
+  test("a gate record whose start is not text, or that is not JSON, refuses nothing, and one this machine cannot read refuses", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
     const records = gateRunDirectory(hook.home, { repository: "example/product", pr: 9, commit: head });
     await writeJson(join(records, "1.json"), { code: 1, reason: "CI is red", startedAt: ["2026-11-16T09:00:00Z"] });
     await writeJson(join(records, "2.json"), { code: 1, reason: "CI is red", startedAt: { toString: 1 } });
     writeFileSync(join(records, "3.json"), '{"code": 1, "startedAt": "2026-11-16T09:00');
     expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
+    chmodSync(join(records, "3.json"), 0o000);
+    expect(await hook("gh pr merge 9 --repo example/product")).toContain("has not passed");
   });
 
-  test("a failed or unfinished gate run on this machine refuses an earlier ledger pass at the head, and a later ledger pass lifts it", async () => {
+  test("a gate run on this machine refuses every ledger result at the head older than its start, even its own finished pass, and a ledger pass from its start lifts it", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
     const identity = { repository: "example/product", pr: 9, commit: head };
     const merge = () => hook("gh pr merge 9 --repo example/product");
@@ -1119,6 +1119,8 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const running = await startGateRun(hook.home, identity, new Date("2026-11-16T08:20:00Z"));
     expect(await merge()).toContain("has not passed");
     await running({ code: 0, reason: "pass" });
+    expect(await merge()).toContain("has not passed");
+    appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ ...pass("example/product", 9, head), at: "2026-11-16T08:20:00Z" }) + "\n");
     expect(await merge()).toBeUndefined();
   });
 

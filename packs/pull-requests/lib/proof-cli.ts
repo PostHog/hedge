@@ -1316,7 +1316,7 @@ async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: 
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
-    const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); this machine refuses the merge until a gate run reaches the ledger` : `merge gate: failure recorded on this machine only (${error}); a merge from another machine may still count an earlier pass at this head`;
+    const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); no merge counts this pass unless the ledger kept it` : `merge gate: failure recorded on this machine only (${error}); a merge from another machine may still count an earlier pass at this head`;
     return { line, failed: true, error };
   }
 }
