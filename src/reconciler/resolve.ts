@@ -26,7 +26,7 @@ import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
-import { placedMachine } from "../profile/profile.ts";
+import { isMember, kindOf, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
 import { asHedgeLine } from "./engine-command.ts";
 
@@ -47,7 +47,7 @@ const contextPathSetting = "context.path";
 type Candidate = LoadedPack & { source: AvailableSource };
 
 export function resolve(profile: Profile, known: KnownMachine, sources: FetchedSource[]): Plan {
-  const machine = placedMachine(known, profile.hub);
+  const machine = placedMachine(known, profile);
   const os = machine.os;
   const { order, packs, aliases, byOldName } = choosePacks(profile, sources);
   checkUniqueIds(order);
@@ -81,6 +81,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const solo = !profile.hub && machine.role !== "devbox" && !names.has("hub") && !profile.devboxes?.length && !machine.devboxes?.length;
   const hubless = !profile.hub && Boolean(profile.devboxes?.length);
   const onceRunner = profile.devboxes?.find((name) => name !== profile.hub) ?? profile.hub;
+  const kinds = new Set<string>([machine.role, ...(machine.role === "hub" && isMember(profile, machine) ? [kindOf(os, machine.coder, true)] : [])]);
   if (machine.role === "hub" || solo) plan.onHub = true;
   const declared = declaredWorkflows(sources);
   const fits = (pack: string, item: Scope, label: string) => {
@@ -90,7 +91,8 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     const reason =
       item.on && !item.on.includes(os) ? `not on ${os}`
       : elected === false ? `runs on one of your machines only, ${onceRunner}`
-      : !elected && item.roles && !item.roles.includes(machine.role) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
+      : !elected && item.roles && !item.roles.some((role) => kinds.has(role)) && !(solo && item.roles.includes("solo")) ? (hubless && item.roles.includes("hub") ? hublessReason : `not on a ${machine.role}`)
+      : item.notOnHub && machine.role === "hub" ? "it reaches the hub from another machine"
       : item.plans && !item.plans.includes(profile.plan) ? `not for plan ${profile.plan}`
       : byOldName.has(pack) && !(item.workflow && byOldName.get(pack)!.has(item.workflow)) ? `your profile names ${pack} only by an old name`
       : item.workflow && !active.has(item.workflow) ? `workflow ${item.workflow} is off`

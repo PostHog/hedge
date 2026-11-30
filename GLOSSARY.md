@@ -92,6 +92,10 @@ _Avoid_: Coding box, agent box
 A devbox that stays on, where T3 threads do the work. The hub links the nodes and watches their disks.
 _Avoid_: Worker box
 
+**Member**:
+A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, but never an item that reaches itself.
+_Avoid_: Listed box
+
 **Hub**:
 The one cloud box that the profile's `hub` names, with `hedge hub here`. Setup starts on it. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge devbox add`, and manages them.
 _Avoid_: Controller, master box

@@ -203,20 +203,23 @@ export function coderSshName(env: Record<string, string | undefined>): string | 
 export function thisMachine(saved: MachineFile | undefined, platform: NodeJS.Platform, env: Record<string, string | undefined>, host = hostname()): KnownMachine {
   const os: Os = platform === "darwin" ? "darwin" : "linux";
   const coder = saved?.coder ?? (os === "linux" && inCoderWorkspace(env) ? true : undefined);
-  const role = saved?.role === "hub" ? "hub" : kindOf(os, coder, saved?.role);
+  const role = saved?.role === "hub" ? "hub" : kindOf(os, coder, saved?.role === "devbox");
   const name = saved?.name ?? (coder ? coderSshName(env) : undefined) ?? (validHost(host) ? host : undefined);
   return { ...saved, schema: 1, role, os, ...(coder ? { coder } : {}), ...(name ? { name } : {}) };
 }
 
-function kindOf(os: Os, coder: true | undefined, saved: MachineRole | undefined): MachineRole {
+export function kindOf(os: Os, coder: true | undefined, member: boolean): Exclude<MachineRole, "hub"> {
   if (os === "darwin") return "mac";
-  return coder || saved === "devbox" ? "devbox" : "linux";
+  return coder || member ? "devbox" : "linux";
 }
 
-export function placedMachine(machine: KnownMachine, hub: string | undefined): KnownMachine {
-  if (hub === undefined) return machine;
-  if (machine.name === hub) return { ...machine, role: "hub" };
-  return machine.role === "hub" ? { ...machine, role: kindOf(machine.os, machine.coder, machine.role) } : machine;
+export const isMember = (profile: Pick<Profile, "devboxes">, machine: MachineFile) => machine.name !== undefined && Boolean(profile.devboxes?.includes(machine.name));
+
+export const isTheHub = (profile: Pick<Profile, "hub">, machine: { role?: unknown; name?: unknown }) => (profile.hub === undefined ? machine.role === "hub" : machine.name === profile.hub);
+
+export function placedMachine(machine: KnownMachine, profile: Pick<Profile, "hub" | "devboxes">): KnownMachine {
+  if (isTheHub(profile, machine)) return { ...machine, role: "hub" };
+  return machine.role === "hub" ? { ...machine, role: kindOf(machine.os, machine.coder, isMember(profile, machine)) } : machine;
 }
 
 export const asDevbox = (machine: KnownMachine): KnownMachine => ({ ...machine, role: "devbox", os: "linux" });
