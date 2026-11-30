@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, checkout, cleanFixtures, fakeModel, graded, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, cleanFixtures, fakeModel, graded, reviewHead, verdict, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -30,6 +30,7 @@ test("a final read of a HEAD that only merges the base is refused, because it wo
 
 test("a final read after a clean merge of a base that landed the PR's own edit and more is refused, because the gate carries the review across the merge", async () => {
   const { pr, reviewed } = await reviewedPr();
+  inMode(pr, "auto");
   await pr.advanceBase("shared.txt", "the base adds a heading\none\nand the member's name\n");
   await pr.git("merge", "-q", "--no-edit", "main");
   const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
