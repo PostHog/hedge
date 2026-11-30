@@ -13,7 +13,15 @@ type Route = { agent: string; fields: RouteField[]; beside(document: Document, l
 const baseUrl = ["env", "ANTHROPIC_BASE_URL"];
 const codexTable = ["model_providers", codexProvider];
 const claudeCredentials = [["apiKeyHelper"], ["env", "ANTHROPIC_AUTH_TOKEN"], ["env", "ANTHROPIC_API_KEY"]];
-export const routeField = (provider: Provider, path: string[], value: unknown) => proxyRoute[provider]?.fields.find((item) => samePath(item.path, path) && same(item.value, value));
+const routeField = (provider: Provider, path: string[], value: unknown) => proxyRoute[provider]?.fields.find((item) => samePath(item.path, path) && same(item.value, value));
+export const anchorsRoute = (provider: Provider, path: string[], value: unknown) => {
+  const field = routeField(provider, path, value);
+  return field !== undefined && !field.rides;
+};
+export const hedgeRoute = (provider: Provider, path: string[], value: unknown, pack: string | undefined) => {
+  const field = routeField(provider, path, value);
+  return field !== undefined && (!field.rides || pack === "hub");
+};
 const leaves = (leaving: string[][], path: string[]) => leaving.some((item) => samePath(item, path));
 
 export const proxyRoute: Partial<Record<Provider, Route>> = {
@@ -34,8 +42,8 @@ type Entry = Plan["config"][number];
 export function wholeRoutes(config: Entry[], dropped: Entry[]): Pick<Plan, "config" | "dropped"> {
   const leaving = Object.entries(proxyRoute).flatMap(([provider, route]) => {
     const onRoute = (entry: Entry) => entry.provider === provider && routeField(provider as Provider, keyPath(entry.key), entry.value) !== undefined;
-    const anchors = (entry: Entry) => onRoute(entry) && !routeField(provider as Provider, keyPath(entry.key), entry.value)!.rides;
-    const parts = config.filter((entry) => anchors(entry) || (onRoute(entry) && entry.pack === "hub"));
+    const anchors = (entry: Entry) => entry.provider === provider && anchorsRoute(provider as Provider, keyPath(entry.key), entry.value);
+    const parts = config.filter((entry) => entry.provider === provider && hedgeRoute(provider as Provider, keyPath(entry.key), entry.value, entry.pack));
     const other = config.find((entry) => entry.provider === provider && !onRoute(entry) && route.fields.some((item) => !item.rides && overlaps(item.path, keyPath(entry.key))));
     const gone = dropped.find(anchors);
     if (!parts.length || (!other && !gone)) return [];

@@ -339,8 +339,10 @@ async function leaveClaude(home: string): Promise<void> {
   if (text === undefined) return;
   const before = JSON.stringify(settings);
   const env = settings.env ?? {};
-  if (env.ANTHROPIC_BASE_URL === proxyUrl) delete env.ANTHROPIC_BASE_URL;
-  if (env.ANTHROPIC_DEFAULT_HAIKU_MODEL === haikuModel) delete env.ANTHROPIC_DEFAULT_HAIKU_MODEL;
+  if (env.ANTHROPIC_BASE_URL === proxyUrl) {
+    delete env.ANTHROPIC_BASE_URL;
+    if (env.ANTHROPIC_DEFAULT_HAIKU_MODEL === haikuModel) delete env.ANTHROPIC_DEFAULT_HAIKU_MODEL;
+  }
   if (settings.env && !Object.keys(env).length) delete settings.env;
   if (ownHelper(settings.apiKeyHelper)) delete settings.apiKeyHelper;
   if (JSON.stringify(settings) !== before) await replaceUnchanged(path, text, `${JSON.stringify(settings, null, 2)}\n`);

@@ -691,7 +691,7 @@ test("disconnect takes off the key helper and the Codex provider that fleet cli-
 test("disconnect removes only Hedge's own values: a base URL, key helper, or Haiku model you set stays", async () => {
   const { machine, home } = client();
   connected(home);
-  const own = { env: { ANTHROPIC_BASE_URL: "https://gateway.example.com", ANTHROPIC_DEFAULT_HAIKU_MODEL: "my-haiku" }, apiKeyHelper: "my-helper" };
+  const own = { env: { ANTHROPIC_BASE_URL: "https://gateway.example.com", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: "my-helper" };
   writeFileSync(settingsFile(home), JSON.stringify(own));
   expect(await cliProxy("disconnect", machine)).toBe(0);
   expect(readJson(settingsFile(home))).toEqual(own);
