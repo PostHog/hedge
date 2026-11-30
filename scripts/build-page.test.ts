@@ -127,9 +127,9 @@ describe("the site build", () => {
     expect(unescaped(box.match(/<pre id="by-hand-text"[^>]*>([\s\S]*?)<\/pre>/)![1]!)).toBe(line);
   });
 
-  test("step 3 says setup starts once the prompt or the line is pasted, plays the first lesson in place with its captions on, then names the profile, the packs and /build, and one line about growing", () => {
+  test("step 3 says setup starts once the prompt is sent or the line runs, plays the first lesson in place with its captions on, then names the profile, the packs and /build, and one line about growing", () => {
     const step = stepOf(page("start/index.html"), "how-it-works");
-    expect(visibleText(step)).toContain("Setup starts once you paste the prompt in T3 Code, or the line in Terminal.");
+    expect(visibleText(step)).toContain("Setup starts once you send the prompt in T3 Code, or run the line in Terminal.");
     expect(step).toContain('<video class="clip" src="../assets/lessons/tour.mp4" poster="../assets/lessons/tour.jpg" width="1280" height="720" controls playsinline preload="metadata"><track kind="captions" srclang="en" label="English" src="../assets/lessons/tour.vtt" default></video>');
     const points = [...step.matchAll(/<li><span><b>([^<]+)<\/b>/g)].map((match) => match[1]);
     expect(points).toEqual(["Your profile.", "Packs.", "Then /build."]);

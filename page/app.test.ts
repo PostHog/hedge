@@ -138,6 +138,12 @@ describe("the start route in a browser", () => {
     expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));
   });
 
+  test("the by-hand box leads on to step 3 without a copy", () => {
+    const window = route("#prompt");
+    press(window, "prompt", "Watch how Hedge works");
+    expect([window.location.hash, states(window)]).toEqual(["#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
+  });
+
   test("when the browser refuses to copy, step 2 stays open and asks the person to copy the text", async () => {
     for (const label of ["Copy prompt", "Copy"]) {
       const window = route("#prompt");
