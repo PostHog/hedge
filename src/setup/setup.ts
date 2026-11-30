@@ -56,14 +56,21 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
+  const unreachable = new Set<string>();
   const fetchListed = async () => {
     for (const ref of teamRefs(progress.draft)) {
       const loaded = catalog.sources.find((source) => source.ref.name === ref.name)?.ref;
-      if (loaded?.repo === ref.repo && loaded.ref === ref.ref) continue;
+      const key = `${ref.name} ${ref.repo} ${ref.ref}`;
+      if ((loaded?.repo === ref.repo && loaded.ref === ref.ref) || unreachable.has(key)) continue;
       catalog.drop(ref.name);
       const fetched = await fetchTeam(ref);
-      if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
-      else catalog.add(fetched);
+      if ("error" in fetched) {
+        unreachable.add(key);
+        terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it, and refuses a flag that needs it.`);
+        continue;
+      }
+      catalog.add(fetched);
+      if (fetched.stale) terminal.print(`  · The ${ref.name} pack uses its last good checkout (${fetched.stale}).`);
     }
   };
   if (progress.done.includes("github")) {
@@ -116,14 +123,17 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         continue;
       }
       catalog.add(fetched);
+      if (fetched.stale) terminal.print(`  · The ${ref.name} pack uses its last good checkout (${fetched.stale}).`);
       const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
       terminal.print(ticked.length ? `  ✓ The ${ref.name} source brings the ${packList(ticked, catalog)} pack, so it is ticked` : `  ✓ Added the ${ref.name} source`);
     }
     catalog.teamsKnown = true;
-    await fetchListed();
-    if (!machine.profileDir) await startFromExisting();
+    if (!machine.profileDir) {
+      await fetchListed();
+      await startFromExisting();
+    }
     await fetchListed();
     const picks = picksFrom(flags, catalog, progress.draft);
     if (progress.draft.packs && hasPicks(flags)) await context.answer(picks);

@@ -273,14 +273,45 @@ describe("a profile that already lists a team source", () => {
     forgetMachine(home);
     const atMain = teamSource([], saved);
     const atNext = teamSource([], { name: "acme", settings: [{ key: "acme.zone", question: "Which zone?", type: "string", default: "a", ask: "setup" }] });
-    const fetched: SourceRef[] = [];
-    const byRef = (ref: SourceRef) => (fetched.push(ref), ref.ref === "main" ? atMain(ref) : atNext(ref));
+    const byRef = (ref: SourceRef) => (ref.ref === "main" ? atMain(ref) : atNext(ref));
     const result = await hedgeSetup(home, ["--devbox", "skip", "--source", "acme=acme-corp/hedge-pack@next"], Array(8).fill(""), fakeMachine(home), byRef);
     expect(result.code).toBe(0);
-    expect(fetched.at(-1)).toEqual(teamRef);
     expect(result.output).toContain("? Which region?");
     expect(result.output).not.toContain("? Which zone?");
     expect((await pushedAnswers(home)).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([teamRef]);
+  });
+
+  test("says so when the profile's ref falls back to the last good checkout on a new machine", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    forgetMachine(home);
+    const atNext = teamSource();
+    const fallBack = async (ref: SourceRef): Promise<FetchedSource> => {
+      const fetched = await atNext(ref);
+      return ref.ref === "main" && !("error" in fetched) ? { ...fetched, stale: "could not fetch main; using next instead" } : fetched;
+    };
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", "--source", "acme=acme-corp/hedge-pack@next"], [], fakeMachine(home), fallBack);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  · The acme pack uses its last good checkout (could not fetch main; using next instead).");
+  });
+
+  test("takes --add of its saved pack while the source cannot be fetched", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
+    const result = await hedgeSetup(home, ["--non-interactive", "--add", "acme"], [], fakeMachine(home), offline);
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme"]);
+  });
+
+  test("is fetched once in a rerun that adds a new --source while it cannot be fetched", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    const beta = teamSource([], { name: "beta" });
+    const acmeOffline = async (ref: SourceRef): Promise<FetchedSource> => (ref.name === "acme" ? { ref, error: "offline" } : beta(ref));
+    const result = await hedgeSetup(home, ["--non-interactive", "--source", "beta=acme-corp/beta-pack@main"], [], fakeMachine(home), acmeOffline);
+    expect(result.code).toBe(0);
+    expect(result.output.split("\n").filter((line) => line.startsWith("  · The acme pack could not be fetched"))).toHaveLength(1);
   });
 
   test("keeps resolving it in a rerun without --source", async () => {

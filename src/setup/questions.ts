@@ -103,12 +103,12 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
   const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys()]);
-  const removable = new Set([...names, ...(saved.packs ?? [])]);
-  for (const [name, known] of [...flags.add.map((name) => [name, names] as const), ...flags.remove.map((name) => [name, removable] as const)]) {
+  const taken = new Set([...names, ...(saved.packs ?? [])]);
+  for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
-    if (!known.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
+    if (!taken.has(name) && catalog.teamsKnown) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
-  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add.filter((name) => catalog.teamsKnown || names.has(name)), flags.remove);
+  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add.filter((name) => catalog.teamsKnown || taken.has(name)), flags.remove);
   const [unmet] = unmetNeeds(packs, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const manifests = catalog.packs.map((pack) => pack.manifest);
