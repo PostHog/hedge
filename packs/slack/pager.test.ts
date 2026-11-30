@@ -710,6 +710,50 @@ test("reads the PRs again for another GitHub login, and does not trust a link's 
   expect(run.haiku.prompt(1)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
 });
 
+test("reads at most 5 named PRs, and then claims nothing about the rest", async () => {
+  const merged = new Date(tuesday - 86_400_000).toISOString();
+  const numbers = [23451, 23452, 23453, 23454, 23455, 23456];
+  const gh = fakeGh(numbers.map((number) => ({ repo: "octo-repo", number, title: `Change ${number}`, author: "sam-example", mergedAt: merged })));
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
+  const few = await run.mention("C1", `<@${ownerId}> was it ${numbers.slice(0, 5).map((number) => `#${number}`).join(" or ")}?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(few, 5);
+  const many = await run.mention("C2", `<@${ownerId}> was it ${numbers.map((number) => `#${number}`).join(" or ")}?`);
+  run.haiku.answers("wait", "wait", "wait");
+  await run.checkAt(many, 5);
+  expect([run.haiku.prompt(1).includes("none of the PRs"), run.haiku.prompt(4).includes("none of the PRs")]).toEqual([true, false]);
+});
+
+test("searches again after 10 minutes, and keeps the old PRs while the search fails", async () => {
+  const merged = new Date(tuesday - 86_400_000).toISOString();
+  const cache = (prs: Record<string, unknown>) => JSON.stringify({ login: "nora-example", org: "octo-org", fetchedAt: tuesday - 11 * minute, prs });
+  const gh = fakeGh([{ repo: "octo-repo", number: 23456, title: "Not Nora's", author: "sam-example", mergedAt: merged }]);
+  const fresh = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh } });
+  mkdirSync(fresh.stateDir, { recursive: true });
+  writeFileSync(join(fresh.stateDir, "mention-pager-prs.json"), cache({ "octo-repo#23456": { title: "Not Nora's", mergedAt: merged } }));
+  const first = await fresh.mention("C1", `<@${ownerId}> did #23456 break checkout?`);
+  fresh.haiku.answers("wait", "wait", "wait");
+  await fresh.checkAt(first, 5);
+  expect(fresh.haiku.prompt(1)).toEndWith("Fact: none of the PRs referenced above were written and merged by the recipient.");
+  const failing = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: join(temp.make("no-gh-"), "gh") } });
+  mkdirSync(failing.stateDir, { recursive: true });
+  writeFileSync(join(failing.stateDir, "mention-pager-prs.json"), cache({ "octo-repo#12345": { title: "Speed up checkout", mergedAt: merged } }));
+  const second = await failing.mention("C1", `<@${ownerId}> did #12345 break checkout?`);
+  failing.haiku.answers("wait", "wait", "wait");
+  await failing.checkAt(second, 5);
+  expect(failing.haiku.prompt(1)).toEndWith('Fact: PR octo-repo#12345 ("Speed up checkout") was written by the recipient and merged 1.0 days ago.');
+});
+
+test("claims nothing about a PR the owner merged after the checkpoint", async () => {
+  const run = await pagerAt(tuesday, { github: { login: "nora-example", repo: "octo-org/octo-repo", gh: fakeGh([{ repo: "octo-repo", number: 34567, title: "Hotfix", author: "nora-example", mergedAt: new Date(tuesday + 7 * minute).toISOString() }]) } });
+  const message = await run.mention("C1", `<@${ownerId}> did #34567 break checkout?`);
+  run.haiku.answers("wait", "wait", "wait");
+  run.clock.now = tuesday + 8 * minute;
+  await run.pager.check();
+  expect(run.haiku.prompt(1)).not.toContain("Fact: PR");
+  expect(run.haiku.prompt(1)).not.toContain("none of the PRs");
+});
+
 test("leaves out the incident channel's start when it lies past the pages it reads", async () => {
   const run = await pagerAt(tuesday - 3 * 3_600_000);
   for (let post = 0; post < 2001; post++) run.slack.post("CI", sam, `update ${post}`);

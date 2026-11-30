@@ -1,9 +1,9 @@
 import { prFactLines, type PrFacts } from "./pager-facts.ts";
-
-export type FactsFor = (visible: string) => Promise<PrFacts>;
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import type { SlackApi } from "./slack.ts";
 import { readMessages } from "./trigger.ts";
+
+export type FactsFor = (visible: string) => Promise<PrFacts>;
 
 export type SlackMessage = {
   user?: string; ts: string; text?: string; thread_ts?: string; subtype?: string; latest_reply?: string;

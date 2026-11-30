@@ -26,14 +26,9 @@ export async function prFacts(source: PrSource, visible: string): Promise<PrFact
   const refs = prRefs(visible, source.repo);
   if (!refs.length) return { refs, prs: {}, vouched: true };
   const merged = (await mergedPrs(source)) ?? {};
-  const prs: Record<string, MergedPr> = {};
-  let vouched = true;
-  for (const [index, ref] of refs.entries()) {
-    const found = merged[ref] ?? (index < lookUpAtMost ? await lookUp(source, ref) : undefined);
-    if (found === undefined) vouched = false;
-    else if (found) prs[ref] = found;
-  }
-  return { refs, prs, vouched };
+  const found = await Promise.all(refs.map((ref, index) => merged[ref] ?? (index < lookUpAtMost ? lookUp(source, ref) : undefined)));
+  const prs = Object.fromEntries(refs.flatMap((ref, index) => (found[index] ? [[ref, found[index]]] : [])));
+  return { refs, prs, vouched: found.every((pr) => pr !== undefined) };
 }
 
 async function mergedPrs(source: PrSource): Promise<Record<string, MergedPr> | undefined> {
@@ -102,5 +97,5 @@ export function prFactLines(facts: PrFacts, cutTs: number): string[] {
     const merged = pr ? Date.parse(pr.mergedAt) / 1000 : Infinity;
     return pr && merged <= cutTs ? [`Fact: PR ${ref} ("${pr.title}") was written by the recipient and merged ${((cutTs - merged) / 86_400).toFixed(1)} days ago.`] : [];
   });
-  return facts.refs.length && !owned.length && facts.vouched ? ["Fact: none of the PRs referenced above were written and merged by the recipient."] : owned;
+  return facts.refs.length && !Object.keys(facts.prs).length && facts.vouched ? ["Fact: none of the PRs referenced above were written and merged by the recipient."] : owned;
 }
