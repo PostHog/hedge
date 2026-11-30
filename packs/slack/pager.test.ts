@@ -551,11 +551,12 @@ test("Haiku reads a message's rich text as Slack shows it", async () => {
   const blocks = [{ type: "rich_text", elements: [
     { type: "rich_text_section", elements: [{ type: "user", user_id: ownerId }, { type: "text", text: " the " }, { type: "text", text: "deploy", style: { bold: true } }, { type: "text", text: " failed: " }, { type: "link", url: "https://ci.example.com/run/9", text: "run 9" }] },
     { type: "rich_text_list", style: "ordered", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "roll back" }] }, { type: "rich_text_section", elements: [{ type: "text", text: "tell support" }] }] },
+    { type: "rich_text_list", style: "ordered", offset: 2, elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "post in status" }] }] },
   ] }];
   const message = await run.mention("C1", `<@${ownerId}> the deploy failed`, { blocks } as Partial<Posted>);
   run.haiku.answers("wait", "wait", "wait");
   await run.checkAt(message, 5);
-  expect(run.haiku.prompt(1)).toContain(">>> [2026-11-24 10:00 UTC] Sam Example: @Nora Example the *deploy* failed: run 9 (https://ci.example.com/run/9)\n1. roll back\n2. tell support");
+  expect(run.haiku.prompt(1)).toContain(">>> [2026-11-24 10:00 UTC] Sam Example: @Nora Example the *deploy* failed: run 9 (https://ci.example.com/run/9)\n1. roll back\n2. tell support\n3. post in status");
 });
 
 test("withdraws a page whose send had no answer, once the owner answers", async () => {
