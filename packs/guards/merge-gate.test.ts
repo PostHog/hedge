@@ -1089,6 +1089,19 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(refusal).toContain("(🤖 d-agent for live-run)");
   });
 
+  test("a later failure in the ledger refuses an earlier pass at the head, while a failed, unfinished or unreadable run on this machine that never reached the ledger leaves that pass counting", async () => {
+    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
+    const identity = { repository: "example/product", pr: 9, commit: head };
+    const merge = () => hook("gh pr merge 9 --repo example/product");
+    await (await startGateRun(hook.home, identity, new Date("2026-11-16T08:10:00Z")))({ code: 1, reason: "CI is red" });
+    await startGateRun(hook.home, identity, new Date("2026-11-16T08:20:00Z"));
+    writeFileSync(join(gateRunDirectory(hook.home, identity), "9.json"), JSON.stringify({ code: 1, reason: "CI is red", startedAt: "2026-11-16T08:30:00Z" }));
+    chmodSync(join(gateRunDirectory(hook.home, identity), "9.json"), 0o000);
+    expect(await merge()).toBeUndefined();
+    appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ ...pass("example/product", 9, head), passed: false, at: "2026-11-16T08:40:00Z" }) + "\n");
+    expect(await merge()).toContain("has not passed at the head of example/product#9");
+  });
+
   test("a PR number in a checkout without a GitHub remote is refused, since no repository can be checked", async () => {
     const dir = temp.make("checkout-");
     git(dir, "init", "-q");

@@ -277,6 +277,23 @@ test("--wait does not wait when it cannot share the failure first, writes the le
   expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: failure recorded on this machine only \(/) });
 });
 
+test("a pass the ledger may not have taken exits 1 with no merge card, since the merge gate counts only passes in the ledger", async () => {
+  const { pr } = await reviewed();
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const ledger = join(pr.home, ".local/state/hedge/decisions.jsonl");
+  if (existsSync(ledger)) renameSync(ledger, `${ledger}.kept`);
+  mkdirSync(ledger, { recursive: true });
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(1);
+  expect(gate.output).toContain("merge gate: the decision ledger may not have taken the pass (");
+  expect(gate.output).toContain("); no merge counts this pass unless the ledger kept it");
+  expect(gate.output).not.toContain("merge card:");
+  expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
+  const json = JSON.parse((await pr.hedge("gate", "--json")).output);
+  expect(json).toMatchObject({ code: 1 });
+  expect(json).not.toHaveProperty("mergeCard");
+});
+
 test("while --wait waits, the gate record says CI is still running", async () => {
   const { pr, head } = await reviewed();
   pr.ci([{ name: "test", bucket: "pending" }]);
