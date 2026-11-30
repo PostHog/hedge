@@ -1,9 +1,19 @@
 import { homedir } from "node:os";
-import type { Context, Pack, Setting } from "../../src/sdk/index.ts";
+import type { Context, Pack, Setting, Workflow } from "../../src/sdk/index.ts";
 
-async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji?: Setting<string>) {
+type PagerHandles = { flow: Workflow; timeZone: Setting<string>; from: Setting<number>; until: Setting<number>; ignoredUsers: Setting<string>; ignoredChannels: Setting<string> };
+
+const words = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+
+function pagerSettings(ctx: Context, pager?: PagerHandles) {
+  if (!pager || !ctx.isOn(pager.flow)) return {};
+  return { pager: { timeZone: ctx.get(pager.timeZone), from: ctx.get(pager.from), until: ctx.get(pager.until), ignoredUsers: words(ctx.get(pager.ignoredUsers)), ignoredChannels: words(ctx.get(pager.ignoredChannels)).map((name) => name.replace(/^#/, "")) } };
+}
+
+async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji?: Setting<string>, pager?: PagerHandles) {
   const { everyOn } = await import("./lib/command.ts");
   return {
+    ...pagerSettings(ctx, pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji), ...(captureEmoji ? { slackCaptureEmoji: () => ctx.get(captureEmoji) } : {}), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
     print: ctx.print, now: ctx.now, sleep: ctx.sleep, every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(),
   };
@@ -51,6 +61,37 @@ export default {
       sentence: "Your own Slack message or reaction with your trigger emoji (default :t3code:), or a mention of your Slack app starts a T3 thread, and Slack shows you its link. With the context library of the Memory pack on, your :brain: reaction saves the thread to your notes.",
       risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own messages, reactions, and mentions start a thread.",
     });
+    const pagerTimeZone = hedge.setting({
+      key: "slack.pagerTimeZone",
+      type: "string",
+      question: "Which time zone are your paging hours in, such as Europe/Berlin? The mention pager pages you only on weekdays within those hours.",
+    });
+    const pagerFrom = hedge.setting({ key: "slack.pagerFrom", type: "number", default: 5, ask: "never", question: "At which hour do your paging hours start, from 0 to 23?" });
+    const pagerUntil = hedge.setting({ key: "slack.pagerUntil", type: "number", default: 21, ask: "never", question: "At which hour do your paging hours end, from 1 to 24?" });
+    const pagerIgnoredUsers = hedge.setting({
+      key: "slack.pagerIgnoredUsers",
+      type: "string",
+      default: "",
+      ask: "never",
+      question: "Which Slack member IDs belong to bots that @-mention you on their own, such as an incident bot, separated by spaces? The mention pager ignores them.",
+    });
+    const pagerIgnoredChannels = hedge.setting({
+      key: "slack.pagerIgnoredChannels",
+      type: "string",
+      default: "github",
+      ask: "never",
+      question: "In which Slack channels should an @-mention never page you, as names separated by spaces, such as github?",
+    });
+    const pagerFlow = hedge.workflow({
+      id: "mention-pager",
+      name: "Page you for an urgent Slack mention",
+      default: false,
+      requires: ["slack-thread", "page-owner"],
+      settings: [userId, pagerTimeZone, pagerFrom, pagerUntil, pagerIgnoredUsers, pagerIgnoredChannels],
+      sentence: "When a person @-mentions you in Slack and you do not answer, Haiku reads the conversation at 5, 15, and 30 minutes, and when 2 of its 3 reads say it is urgent, you get a page through incident.io, at most once per channel in 3 hours and only on weekdays within your paging hours. Your answer in Slack withdraws the page.",
+      risk: "The conversations around your mentions go to Haiku. A wrong judgement can page you for nothing or miss an urgent mention. The pager only reads Slack and never writes to it.",
+    });
+    const pager = { flow: pagerFlow, timeZone: pagerTimeZone, from: pagerFrom, until: pagerUntil, ignoredUsers: pagerIgnoredUsers, ignoredChannels: pagerIgnoredChannels };
     const hub = { on: "hub", when: threads } as const;
     const app = hedge.check({
       ...hub,
@@ -76,7 +117,7 @@ export default {
       ...hub,
       after: app,
       id: "slack-trigger",
-      run: async (ctx) => (await import("./lib/command.ts")).listen(await commandDeps(ctx, userId, emoji, captureEmoji)),
+      run: async (ctx) => (await import("./lib/command.ts")).listen(await commandDeps(ctx, userId, emoji, captureEmoji, pager)),
     });
   },
 } satisfies Pack;

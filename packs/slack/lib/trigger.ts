@@ -310,7 +310,7 @@ function reply(trigger: Trigger, key: string, thread: string | undefined, deps: 
   return deps.slack("chat.postEphemeral", { channel: trigger.channel, user: deps.owner.slackUserId, text, thread_ts: thread }).catch((error) => deps.log(`${key}: ephemeral reply failed: ${error}`));
 }
 
-async function readMessages(slack: SlackApi, channel: string, threadTs: string): Promise<Message[]> {
+export async function readMessages(slack: SlackApi, channel: string, threadTs: string): Promise<Message[]> {
   const messages: Message[] = [];
   let cursor: string | undefined;
   do {

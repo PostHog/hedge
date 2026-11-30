@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Page you for an urgent Slack mention
+
+- The new workflow `mention-pager` of the Slack pack pages you through
+  `hedge page` when a person @-mentions you about something urgent and you
+  do not answer. Haiku judges the conversation at 5, 15, and 30 minutes, and
+  2 of its 3 answers must say page. It pages each channel at most once in
+  3 hours, only on weekdays within your paging hours, and withdraws the page
+  when you answer in Slack. It is off by default.
+- A pack's service reads whether a workflow of its pack is on with
+  `ctx.isOn(workflow)`.
+- The Slack app manifest asks for `channels:read` and `groups:read`, so the
+  pager can name channels.
+
 ### The thread you write in conducts a map
 
 - The pinned `build` skill conducts a map itself, in the thread you wrote

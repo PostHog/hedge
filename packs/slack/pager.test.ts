@@ -1,0 +1,235 @@
+import { afterEach, expect, test } from "bun:test";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDirs } from "../../src/testing/git.ts";
+import { secretStore } from "../../src/runner/context.ts";
+import type { Context } from "../../src/sdk/index.ts";
+import { page } from "../incident-io/lib/page.ts";
+import { mentionPager, type PagerSettings } from "./lib/pager.ts";
+import type { SlackApi } from "./lib/slack.ts";
+
+const temp = tempDirs();
+const stops: Array<() => void> = [];
+afterEach(() => {
+  for (const stop of stops.splice(0)) stop();
+  temp.cleanup();
+});
+
+const minute = 60_000;
+const ownerId = "U0OWNER";
+const sam = "U0SAM";
+const bot = "U0NOISYBOT";
+const tuesday = Date.UTC(2026, 10, 24, 10, 0);
+const saturday = Date.UTC(2026, 10, 28, 10, 0);
+const settings: PagerSettings = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [bot], ignoredChannels: ["github"] };
+
+type Posted = { channel: string; user: string; ts: string; text: string; thread_ts?: string; subtype?: string; bot_id?: string };
+
+function fakeSlack(clock: { now: number }, channels: Record<string, string>) {
+  const messages: Posted[] = [];
+  const people: Record<string, string> = { [ownerId]: "Nora Example", [sam]: "Sam Example", [bot]: "Noisy Bot" };
+  let tick = 0;
+  const inRange = (args: Record<string, string | undefined>) => (message: Posted) =>
+    (args.oldest === undefined || (args.inclusive ? Number(message.ts) >= Number(args.oldest) : Number(message.ts) > Number(args.oldest)))
+    && (args.latest === undefined || (args.inclusive ? Number(message.ts) <= Number(args.latest) : Number(message.ts) < Number(args.latest)));
+  const byTs = (a: Posted, b: Posted) => Number(a.ts) - Number(b.ts);
+  const topLevel = (message: Posted) => !message.thread_ts || message.thread_ts === message.ts || message.subtype === "thread_broadcast";
+  const latestReply = (message: Posted) => messages.filter((reply) => reply.thread_ts === message.ts && reply.ts !== message.ts).map((reply) => reply.ts).sort().at(-1);
+  const api: SlackApi = async (method, args) => {
+    const channel = String(args.channel);
+    const here = messages.filter((message) => message.channel === channel);
+    if (method === "conversations.info") {
+      if (!channels[channel]) throw new Error("conversations.info: channel_not_found");
+      return { ok: true, channel: { id: channel, name: channels[channel] } };
+    }
+    if (method === "conversations.replies") {
+      const parent = here.find((message) => message.ts === args.ts);
+      if (!parent) throw new Error("conversations.replies: thread_not_found");
+      const replies = here.filter((message) => message.thread_ts === args.ts && message.ts !== args.ts).filter(inRange(args)).sort(byTs);
+      return { ok: true, messages: [parent, ...replies].slice(0, Number(args.limit ?? 1000)) };
+    }
+    if (method === "conversations.history") {
+      const found = here.filter(topLevel).filter(inRange(args)).sort(byTs).reverse().slice(0, Number(args.limit ?? 100));
+      return { ok: true, messages: found.map((message) => ({ ...message, ...(latestReply(message) ? { latest_reply: latestReply(message) } : {}) })) };
+    }
+    if (method === "chat.getPermalink") return { ok: true, permalink: `https://example.slack.com/archives/${channel}/p${String(args.message_ts).replace(".", "")}` };
+    if (method === "users.info") return { ok: true, user: { real_name: people[String(args.user)] ?? "", profile: { title: "" } } };
+    throw new Error(`${method}: unknown_method`);
+  };
+  return {
+    api,
+    post(channel: string, user: string, text: string, fields: Partial<Posted> = {}): Posted {
+      const message = { channel, user, text, ts: `${Math.floor(clock.now / 1000)}.${String(++tick).padStart(6, "0")}`, ...fields };
+      messages.push(message);
+      return message;
+    },
+    event: (message: Posted) => ({ type: "message", channel_type: "channel", ...message }),
+  };
+}
+
+function fakeHaiku() {
+  const dir = temp.make("haiku-");
+  const bin = join(dir, "claude");
+  writeFileSync(bin, `#!/bin/sh
+dir='${dir}'
+i=1
+while ! mkdir "$dir/claim.$i" 2>/dev/null; do i=$((i+1)); done
+cat > "$dir/prompt.$i"
+if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
+if [ -f "$dir/answer.$i" ]; then cat "$dir/answer.$i"; exit 0; fi
+echo "no answer for call $i" >&2
+exit 1
+`);
+  chmodSync(bin, 0o755);
+  let next = 0;
+  const verdict = (page: boolean) => ({ type: "result", is_error: false, result: "", structured_output: { critical: page ? 8 : 2, time_sensitive: page ? 8 : 1, needs_recipient: page ? 9 : 2, page, reason: page ? "Checkout is down and only Nora can roll it back." : "An FYI that can wait." } });
+  return {
+    bin,
+    answers(...calls: Array<"page" | "wait" | "fail">) {
+      for (const call of calls) {
+        next++;
+        if (call === "fail") writeFileSync(join(dir, `fail.${next}`), "API Error: 529 overloaded\n");
+        else writeFileSync(join(dir, `answer.${next}`), JSON.stringify(verdict(call === "page")));
+      }
+    },
+    calls: () => readdirSync(dir).filter((name) => name.startsWith("prompt.")).length,
+    prompt: (call: number) => readFileSync(join(dir, `prompt.${call}`), "utf8"),
+  };
+}
+
+function fakeIncidentIo() {
+  const received: Array<Record<string, unknown>> = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (request) => (received.push(await request.json()), Response.json({ status: "accepted" }, { status: 202 })) });
+  stops.push(() => server.stop(true));
+  return { url: `http://127.0.0.1:${server.port}/v2/alert_events/http/01SOURCE`, received };
+}
+
+async function pagerAt(start: number, channels: Record<string, string> = { C1: "team-checkout", C2: "team-billing", C9: "github", CW: "wiz-alerts" }) {
+  const home = temp.make("home-");
+  const clock = { now: start };
+  const slack = fakeSlack(clock, channels);
+  const haiku = fakeHaiku();
+  const incident = fakeIncidentIo();
+  const pageSecrets = secretStore(home, "incident-io");
+  await pageSecrets.write("source", JSON.stringify({ url: incident.url, token: "page-token" }));
+  const stateDir = join(home, ".local/state/hedge/slack");
+  const pager = mentionPager({
+    ownerId, settings, stateDir, home, slack: slack.api, now: () => clock.now, log: () => {}, claude: haiku.bin,
+    page: async (args) => {
+      const output: string[] = [];
+      const code = await page(args, { print: (line: string) => output.push(line), secrets: pageSecrets } as unknown as Context);
+      return { code, output: output.join(" ") };
+    },
+  });
+  const logPath = join(stateDir, "mention-pager.jsonl");
+  return {
+    pager, slack, haiku, clock,
+    pages: () => incident.received,
+    log: () => (existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>) : []),
+    kinds() { return this.log().map((entry) => entry.kind); },
+    async mention(channel: string, text = `<@${ownerId}> checkout is down for everyone, can you look?`, fields: Partial<Posted> = {}) {
+      const message = slack.post(channel, sam, text, fields);
+      await pager.onEvent(slack.event(message));
+      return message;
+    },
+    async checkAt(message: Posted, minutes: number) {
+      clock.now = Math.ceil(Number(message.ts) * 1000) + minutes * minute;
+      await pager.check();
+    },
+  };
+}
+
+const permalinkOf = (message: Posted) => `https://example.slack.com/archives/${message.channel}/p${message.ts.replace(".", "")}`;
+
+test("pages when 2 of 3 checks say page, with who needs you, where, the message, and its link", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.slack.post("C1", sam, "anyone? orders are failing", { thread_ts: message.ts });
+  run.haiku.answers("page", "page", "wait");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toEqual([{
+    title: "Sam Example needs you in #team-checkout",
+    status: "firing",
+    deduplication_key: `mention:C1:${message.ts}`,
+    description: `"@Nora Example checkout is down for everyone, can you look?"\n\nWhy: Checkout is down and only Nora can roll it back.\nNo reply from you for 5 min.\nOpen in Slack: ${permalinkOf(message)}`,
+    source_url: permalinkOf(message),
+    metadata: { sent_by: "hedge page" },
+  }]);
+  expect(run.haiku.prompt(1)).toContain(`>>> [2026-11-24 10:00 UTC] Sam Example: @Nora Example checkout is down for everyone, can you look?`);
+  expect(run.haiku.prompt(1)).toContain("--- Messages in the 5 minutes after the mention (the recipient has not replied yet) ---\n[2026-11-24 10:00 UTC] Sam Example: anyone? orders are failing");
+});
+
+test("1 of 3 does not page, and the next checkpoint judges again", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "wait", "wait");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toEqual([]);
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 15);
+  expect(run.pages()).toMatchObject([{ status: "firing", description: expect.stringContaining("No reply from you for 15 min.") }]);
+});
+
+test("stops checking once the owner answers, and asks Haiku nothing more", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.clock.now += 3 * minute;
+  run.slack.post("C1", ownerId, "on it", { thread_ts: message.ts });
+  await run.checkAt(message, 5);
+  await run.checkAt(message, 15);
+  await run.checkAt(message, 30);
+  expect([run.haiku.calls(), run.pages()]).toEqual([0, []]);
+  expect(run.log().filter((entry) => entry.kind === "answered")).toMatchObject([{ minutes: 3 }]);
+});
+
+test("withdraws the page once the owner answers in Slack", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  run.clock.now += 5 * minute;
+  run.slack.post("C1", ownerId, "rolling back now");
+  await run.checkAt(message, 15);
+  expect(run.pages().map((event) => [event.status, event.deduplication_key])).toEqual([["firing", `mention:C1:${message.ts}`], ["resolved", `mention:C1:${message.ts}`]]);
+  expect(run.haiku.calls()).toBe(3);
+});
+
+test("pages a channel at most once in 3 hours", async () => {
+  const run = await pagerAt(tuesday);
+  const first = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(first, 5);
+  run.clock.now = tuesday + 60 * minute;
+  const second = await run.mention("C1", `<@${ownerId}> still broken`);
+  const elsewhere = await run.mention("C2", `<@${ownerId}> invoices are failing`);
+  run.haiku.answers("page", "page", "page", "page", "page", "page");
+  await run.checkAt(second, 5);
+  expect(run.pages().map((event) => event.deduplication_key)).toEqual([`mention:C1:${first.ts}`, `mention:C2:${elsewhere.ts}`]);
+  expect(run.log().filter((entry) => entry.kind === "suppressed").map((entry) => entry.ts)).toEqual([second.ts]);
+});
+
+test("outside the paging hours a page is only logged", async () => {
+  const run = await pagerAt(saturday);
+  const message = await run.mention("C1");
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(message, 5);
+  await run.checkAt(message, 15);
+  expect(run.pages()).toEqual([]);
+  expect(run.kinds()).toEqual(["mention", "check", "quiet"]);
+});
+
+test("counts only people's @-mentions of the owner, outside the ignored channels", async () => {
+  const run = await pagerAt(tuesday);
+  const events = [
+    { ...run.slack.post("C1", sam, `<@${ownerId}> from a bot`), bot_id: "B1" },
+    run.slack.post("C1", bot, `<@${ownerId}> an alert fired`),
+    run.slack.post("C1", ownerId, `note to self <@${ownerId}>`),
+    run.slack.post("C1", sam, "no mention here"),
+    run.slack.post("C9", sam, `<@${ownerId}> your PR merged`),
+    run.slack.post("C1", sam, `<@${ownerId}> edited`, { subtype: "message_changed" }),
+  ];
+  for (const event of events) await run.pager.onEvent(run.slack.event(event));
+  const broadcast = run.slack.post("C1", sam, `<@${ownerId}|nora> see this`, { thread_ts: "1700000000.000001", subtype: "thread_broadcast" });
+  await run.pager.onEvent(run.slack.event(broadcast));
+  expect(run.log()).toMatchObject([{ kind: "mention", ts: broadcast.ts, channelName: "team-checkout", author: "Sam Example" }]);
+});

@@ -6,6 +6,7 @@ import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, type Launch, type LaunchRequest, type Run } from "./launch.ts";
 import { manifest, manifestLink, serve, slackApi, slackApiBase, slackApp, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret } from "./secret.ts";
+import { mentionPager, type Page, type Pager, type PagerSettings } from "./pager.ts";
 import { followMinutes, handleTrigger, retryPending, syncFollowed, takeTurn, triggerOf, type Capture, type Owner, type Share, type Shared, type TriggerDeps } from "./trigger.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
 
@@ -31,6 +32,8 @@ export type SlackCommandDeps = {
   sleep?: Sleep;
   now?: () => number;
   stop?: AbortSignal;
+  pager?: PagerSettings;
+  page?: Page;
 };
 
 export const usage = "Usage: hedge slack-trigger manifest | setup | check | launch";
@@ -115,6 +118,19 @@ export function captureHandler(env: Env, run: Run): { capture: Capture; share: S
   };
 }
 
+function hedgePage(env: Env, run: Run): Page {
+  return async (args) => {
+    const sent = await run([join(env.HEDGE_ENGINE_DIR ?? "", "hedge"), "page", ...args], undefined, { timeoutMs: 120_000 });
+    return { code: sent.code, output: `${sent.stdout}${sent.stderr}`.trim() };
+  };
+}
+
+function pagerFor(deps: SlackCommandDeps, trigger: TriggerDeps, run: Run): Pager | undefined {
+  if (!deps.pager) return undefined;
+  trigger.log("mention pager on");
+  return mentionPager({ ownerId: trigger.owner.slackUserId, settings: deps.pager, stateDir: deps.stateDir, home: deps.home, slack: trigger.slack, now: trigger.now, log: trigger.log, page: deps.page ?? hedgePage(deps.env, run) });
+}
+
 export async function listen(deps: SlackCommandDeps): Promise<void> {
   const run = deps.run ?? spawnRun;
   const handler = captureHandler(deps.env, run);
@@ -127,6 +143,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const replaced = new AbortController();
   const stop = deps.stop ? AbortSignal.any([deps.stop, replaced.signal]) : replaced.signal;
   const trigger: TriggerDeps = { owner, now, log, slack: slackApi(userToken, deps.slackBase, deps.sleep), launch: launcher(deps, run), capture, share: handler?.share, statePath: triggerState(deps) };
+  const pager = pagerFor(deps, trigger, run);
   const active = new Set<Promise<void>>();
   const track = (work: Promise<void>, failed: (error: unknown) => void) => {
     const tracked = work.catch(failed).finally(() => active.delete(tracked));
@@ -140,6 +157,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
       return replaced.abort();
     }
     if (++minutes % followMinutes === 0) track(syncFollowed(trigger), (error) => log(`saved thread sync failed: ${error}`));
+    if (pager) track(pager.check(), (error) => log(`mention pager: check failed: ${error}`));
     await retryPending(trigger);
   };
   const stopMinutes = deps.every(() => track(minute(), (error) => log(`retry failed: ${error}`)), 60_000);
@@ -149,6 +167,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
       onEvent: (event) => {
         const found = triggerOf(event, owner);
         if (found) track(handleTrigger(found, trigger), (error) => log(`${found.channel}:${found.ts}: failed: ${error}`));
+        if (pager) track(pager.onEvent(event), (error) => log(`mention pager: ${error}`));
       },
     });
   } finally {
