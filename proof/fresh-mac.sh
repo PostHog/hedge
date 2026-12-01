@@ -341,17 +341,17 @@ check_update_track() {
     fail "no app track write" "setup wrote ~/.t3/userdata/desktop-settings.json"
   fi
   mkdir -p "$home/.t3/userdata" "$home/.config/hedge"
-  printf '%s\n' '{"updateChannel":"latest","updateChannelConfiguredByUser":false}' >"$desktop"
+  printf '%s\n' '{"updateChannel":"nightly","updateChannelConfiguredByUser":false}' >"$desktop"
   [ -e "$record" ] || printf '{}\n' >"$record"
   in_home "$home" env PATH="$path" bun -e 'const file = process.argv[1]; const record = JSON.parse(await Bun.file(file).text()); record[".t3/userdata/desktop-settings.json"] = [{ path: ["updateChannel"], value: "nightly", pack: "engine" }, { path: ["updateChannelConfiguredByUser"], value: true, pack: "engine" }]; await Bun.write(file, JSON.stringify(record, null, 2) + "\n");' "$record"
-  note "a Mac from before this change: the app on the latest track, and Hedge's record still owning the track it once set"
+  note "a Mac from before this change: the nightly track Hedge set, a user choice it no longer matches, and Hedge's record still owning both"
   before=$(shasum -a 256 <"$desktop")
   note "\$ hedge apply"
   code=$(logged "$work/apply-track" in_home "$home" env PATH="$path" "$home/.local/bin/hedge" apply)
   note "exit $code"
   if [ -f "$record" ]; then note "Hedge's record now: $(tr -d ' \n' <"$record")"; else note "Hedge's record is gone"; fi
   if [ "$code" = 0 ] && [ "$(shasum -a 256 <"$desktop")" = "$before" ] && ! grep -q 'desktop-settings' "$work/apply-track"; then
-    pass "app update track" "hedge apply exited 0 and left the app's latest track as it was"
+    pass "app update track" "hedge apply exited 0 and left the app's track as it was"
   else
     note "desktop-settings.json now: $(cat "$desktop")"
     fail "app update track" "expected hedge apply to exit 0 and leave desktop-settings.json as it was, got exit $code"

@@ -172,9 +172,11 @@ manages that home as the account's own.
    command. The command must say that the T3 Code app updates itself and
    call neither `t3`. Setup and its reruns must have written no
    `desktop-settings.json`. Then it makes the home look like a Mac from
-   before Hedge left the app's update track alone: the app on the `latest`
-   track, and Hedge's record still owning the track. `hedge apply` must exit
-   0 and leave `desktop-settings.json` as it was. `hedge apply --adopt` of
+   before Hedge left the app's update track alone: Hedge's record owns both
+   track fields, `updateChannel` still holds the `nightly` that Hedge wrote,
+   and `updateChannelConfiguredByUser` no longer matches. `hedge apply` must
+   exit 0 and leave `desktop-settings.json` as it was, so it neither removes
+   the value it once wrote nor writes back the one it no longer matches. `hedge apply --adopt` of
    that file must exit 1 with "nothing to adopt" and leave the file as it
    was. Last, `hedge packs --workflows t3-tuned=off` must exit 0 and remove
    `defaultThreadEnvMode` from a `settings.json` that still reads as a JSON
