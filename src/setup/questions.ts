@@ -82,10 +82,10 @@ export function changedPacks(current: string[], add: string[], remove: string[])
 
 export function unloadedSource(listed: { sources?: SourceRef[] }, catalog: Pick<Catalog, "sources">) {
   const skills = new Set(defaultSources.map((source) => source.name));
-  return (listed.sources ?? []).find((ref) => !skills.has(ref.name) && !catalog.sources.some((source) => source.ref.name === ref.name))?.name;
+  return (listed.sources ?? []).find((ref) => !skills.has(ref.name) && !catalog.sources.some((source) => source.ref.name === ref.name && source.ref.repo === ref.repo))?.name;
 }
 
-export const packsKeptLine = (source: string) => `  · Kept this profile's packs as they are: its team source ${source} is not loaded on this machine yet. Run hedge setup again to change packs.`;
+export const packsKeptLine = (source: string) => `  · Kept this profile's packs and workflow switches as they are: its team source ${source} is not loaded on this machine yet. Run hedge setup again to change them.`;
 
 export function choosablePacks(catalog: Catalog) {
   const order = [...new Set(catalog.presets.flatMap((preset) => preset.packs))];

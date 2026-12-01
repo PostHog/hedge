@@ -8,9 +8,10 @@
   team's repository. A team's packs come from a team source in your profile.
   One command to add that source is planned.
 - On a new machine, while your profile lists a team source that is not
-  loaded there yet, setup keeps your profile's packs as they are. A preset,
-  a change of picks, `--add` and `--remove` change nothing, and setup prints
-  one line that says so. Run `hedge setup` again to change packs.
+  loaded there yet, setup keeps your profile's packs and workflow switches
+  as they are. A preset, a change of picks, `--add`, `--remove` and
+  `--workflows` change nothing, and setup prints one line that says so. Run
+  `hedge setup` again to change them.
 - `hedge setup --source=…` and any other unknown `--name=value` option is
   refused by its name only, and the setup log writes no value of `--source`.
 

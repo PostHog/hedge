@@ -545,7 +545,7 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
 });
 
 describe("picks while the profile lists a team source this machine has not loaded", () => {
-  const frozen = (source: string) => `  · Kept this profile's packs as they are: its team source ${source} is not loaded on this machine yet. Run hedge setup again to change packs.`;
+  const frozen = (source: string) => `  · Kept this profile's packs and workflow switches as they are: its team source ${source} is not loaded on this machine yet. Run hedge setup again to change them.`;
   const pushedPacks = async (home: string) => (await pushedAnswers(home)).packs;
   const needsCommunication = async (ref: SourceRef): Promise<FetchedSource> => {
     const team = temp.make("needs-");
@@ -600,21 +600,41 @@ describe("picks while the profile lists a team source this machine has not loade
     expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
   });
 
-  test("applies a preset as usual once every listed source is loaded", async () => {
+  test("applies a preset as usual when a new machine's first run resumes with every listed source loaded", async () => {
     const home = await withTeamSwitch();
     expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication"], [], fakeMachine(home), teamPack)).code).toBe(0);
-    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter"], [], fakeMachine(home), teamPack);
+    forgetMachine(home);
+    expect((await hedgeSetup(home, ["--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(130);
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack);
     expect([result.code, result.output]).toEqual([0, expect.not.stringContaining("Kept")]);
     expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
   });
 
-  test("lets --remove drop the team pack once this machine has loaded its source", async () => {
+  test("lets --remove drop the team pack when a new machine's first run resumes with every listed source loaded", async () => {
     const home = forgetMachine(await withTeamSwitch());
-    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(0);
-    expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
-    const removed = await hedgeSetup(home, ["--non-interactive", "--remove", "posthog"], [], fakeMachine(home), teamPack);
+    expect((await hedgeSetup(home, ["--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(130);
+    const removed = await hedgeSetup(home, ["--non-interactive", "--remove", "posthog", "--devbox", "skip"], [], fakeMachine(home), teamPack);
     expect([removed.code, removed.output]).toEqual([0, expect.not.stringContaining("Kept")]);
     expect(await pushedPacks(home)).toEqual(["pull-requests"]);
+  });
+
+  test("keeps a team source named engine apart from the engine itself", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    await addByHand(home, { name: "engine", repo: "acme-corp/team-pack", ref: "main" }, ["posthog"]);
+    forgetMachine(home);
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack);
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining(frozen("engine"))]);
+    const answers = await pushedAnswers(home);
+    expect(answers.packs).toEqual(["pull-requests", "posthog"]);
+    expect(answers.sources.map((source: SourceRef) => source.name)).toContain("engine");
+  });
+
+  test("names the workflow switches it keeps when the command changes one", async () => {
+    const home = forgetMachine(await withTeamSwitch());
+    const result = await hedgeSetup(home, ["--non-interactive", "--workflows", "oom-survival=on", "--devbox", "skip"], [], fakeMachine(home), teamPack);
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining(frozen("posthog"))]);
+    expect((await pushedAnswers(home)).workflows).toEqual({ "team-reviews": false });
   });
 
   test("drops the team pack when this machine has loaded its source and the source no longer has it", async () => {
