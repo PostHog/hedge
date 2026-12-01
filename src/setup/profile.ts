@@ -30,7 +30,6 @@ export type ProfileContext = {
   draft: Draft;
   defaultPlan: AiPlan;
   current?: string;
-  /** Stop when the person has a profile that this machine does not use yet, so a first run never changes one. */
   newProfile?: boolean;
   packs(): PackManifest[];
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
@@ -173,15 +172,18 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
+export const profileFoundStop = (repo: string) => `${repo} is your Hedge profile already, and --new-profile makes only a new one, so setup stops here and changes nothing. To set this machine up from that profile, run hedge setup again without --new-profile.`;
+
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], newProfile = false): Promise<Profile | undefined> {
   const { found, dir } = await lookUp(machine, home, packs, picked);
+  if (newProfile && found) throw new Error(profileFoundStop(found));
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
-  if (context.newProfile && found && !context.current) throw new Error(`${found} is your Hedge profile already, and --new-profile makes only a new one, so setup stops here and changes nothing. To set this machine up from that profile, run hedge setup again without --new-profile.`);
+  if (context.newProfile && found && !context.current) throw new Error(profileFoundStop(found));
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const chosen = namedMemory({ ...saved, ...draft.settings });
@@ -199,6 +201,7 @@ async function makeProfile(context: ProfileContext) {
   let profileRepo = found ?? team ?? typed ?? own;
   if (!found) {
     const made = await create(profileRepo);
+    if (made.code !== 0 && context.newProfile && (await exists(profileRepo))) throw new Error(profileFoundStop(profileRepo));
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
       terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
       profileRepo = own;
