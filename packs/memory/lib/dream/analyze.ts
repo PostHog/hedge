@@ -147,7 +147,7 @@ function errorOf(stdout: string) {
 
 function errorText(answer: Answer, envelope: boolean) {
   const reported = envelope ? errorOf(answer.stdout)?.message ?? "" : "";
-  const printed = envelope && !envelopeIn(answer.stdout) ? answer.stdout : "";
+  const printed = envelope && !answer.timedOut && !envelopeIn(answer.stdout) && !answer.stdout.trimStart().startsWith("{") ? answer.stdout : "";
   return reported || [answer.stderr ?? "", printed].map((part) => part.trim()).filter(Boolean).join("\n");
 }
 

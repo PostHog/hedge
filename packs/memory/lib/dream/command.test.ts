@@ -431,6 +431,8 @@ test("findings.md and the run name a fixed cause for a failed Claude analyst, ne
     ["exit 1 (unknown model)", { code: 1, stdout: envelope({ is_error: true, result: `Request failed ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
     ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: secret }), stderr: "" }],
     ["exit 1", { code: 1, stdout: "", stderr: `error_fetch_token_for_acme ${secret}\n` }],
+    ["timed out", { code: 137, timedOut: true, stdout: `Why did the rate limit hit? ${secret}`, stderr: "" }],
+    ["exit 1", { code: 1, stdout: `{"type":"result","structured_output":{"findings":[{"claim":"overloaded ${secret}`, stderr: "" }],
     ["exit 1", { code: 1, stdout: "", stderr: `user: why did the rate limit and error_fetch_token_for_acme hit? API Error: 500 ${secret}\n` }, "codex"],
   ];
   for (const [reason, answer, provider = "claude"] of answers) {
