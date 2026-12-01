@@ -218,7 +218,7 @@
         },
         {
           "value": "own",
-          "label": "In your own GitHub account: only you can read it, and you can delete or move it"
+          "label": "In your own GitHub account: private to your account, and you can delete or move it"
         }
       ],
       "optional": true,

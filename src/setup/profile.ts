@@ -45,7 +45,7 @@ export function profileSteps(context: ProfileContext): Step[] {
 
 const owners = (org: string) => [
   { value: "org", label: `In the ${org} GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it`, chosen: `Your profile repo lives in the ${org} GitHub org` },
-  { value: "own", label: "In your own GitHub account: only you can read it, and you can delete or move it", chosen: "Your profile repo lives in your own GitHub account" },
+  { value: "own", label: "In your own GitHub account: private to your account, and you can delete or move it", chosen: "Your profile repo lives in your own GitHub account" },
 ];
 
 function ownerStep(context: ProfileContext, org: string): Step {
@@ -215,8 +215,7 @@ async function makeProfile(context: ProfileContext) {
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
-  const inOrg = owned === "org" ? team : undefined;
-  if (found) refuseOtherOwner(found, owned, login, org);
+  const inOrg = owned === "own" ? undefined : team;
   const chosen = namedMemory({ ...saved, ...draft.settings });
   const shared = draft.packs?.includes("memory") ? chosen : chosen.kind === "context" && chosen.named !== undefined && draft.packs?.includes("context-library") ? chosen : undefined;
   let memory = shared && (await memoryRepo(machine, shared.named, login, shared.kind));
@@ -224,6 +223,7 @@ async function makeProfile(context: ProfileContext) {
   const shareProfile = Boolean(shared && !memory) && (!found || ((await supportsMain(machine, dir)) && (!same(found, personal) || isPrivate(await github(machine).visibility(found)))));
   if (shared && !memory && !shareProfile) memory = await newMemoryRepo(machine, login);
   const own = `${login}/${name}`;
+  refuseOtherOwner(found ?? inOrg ?? own, Boolean(found), owned, login, org, dir);
   const proposed = found || inOrg ? undefined : own;
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
@@ -420,12 +420,15 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   }
 }
 
-function refuseOtherOwner(repo: string, owned: unknown, login: string, org: string | undefined) {
+function refuseOtherOwner(repo: string, found: boolean, owned: unknown, login: string, org: string | undefined, dir: string) {
   if (owned !== "own" && owned !== "org") return;
-  const fits = owned === "own" ? same(owner(repo), login) : org ? same(owner(repo), org) : !same(owner(repo), login);
-  if (fits) return;
+  const target = owned === "own" ? login : org;
+  if (target ? same(owner(repo), target) : !same(owner(repo), login)) return;
   const where = owned === "own" ? "your own account" : org ? `the ${org} org` : "your team's org";
-  throw new Error(`${repo} is not in ${where}, where ${ownerSetting}=${owned} puts your profile. Hedge wrote nothing: move the repo there, or set ${ownerSetting}=${owned === "own" ? "org" : "own"}, then run hedge setup again.`);
+  const other = owned === "own" ? "org" : "own";
+  const named = found ? repo : `${repo}, the repo Hedge would create,`;
+  const fix = found && target ? `move the repo there and run git -C ${dir} remote set-url origin https://github.com/${target}/${repo.split("/")[1]}.git` : "add your team's pack again";
+  throw new Error(`${named} is not in ${where}, where ${ownerSetting}=${owned} puts your profile. Hedge created no repo and saved no answers: ${fix}, or set ${ownerSetting}=${other}, then run hedge setup again.`);
 }
 
 async function refuseOtherClone(machine: Machine, dir: string, repo: string) {
