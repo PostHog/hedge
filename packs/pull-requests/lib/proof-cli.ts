@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, startGateRun, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
@@ -430,7 +430,7 @@ is not reviewed, a blocker or major finding has no answer, a "## Known issues" s
 or misses a finding answered known,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
-or the judge failed or was unavailable; 3 means only unaccepted gaps remain; 75 means only CI that is still running
+or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
 holds the gate. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
 on any other exit it names the check that held the gate, also when the gate itself fails with an error. On a pass, the line before the verdict, or after a ledger
 line, starts "merge card:": the merge-risk grade and door, the review rounds and final reads and how many ran past the
@@ -446,7 +446,7 @@ when a read of GitHub fails, with a "ci: --wait stopped early" line that names t
 again, and still exits 75 when CI runs past the limit; then the verdict says to open the checks it waits on, since a
 required check that has not reported may never start. An error of that second run names the failed read that ended
 the wait. The limit bounds the waiting; a read of GitHub that has started
-still finishes. While it waits, the gate record holds exit 75 and the decision ledger holds a failure at the head, dated
+still finishes. While it waits, the decision ledger holds a failure at the head, dated
 when the gate read CI as running, so no merge gate counts a pass shared before that read. When that failure cannot be shared, the gate does not wait:
 it exits 1 and its verdict names the ledger error to fix; the result after the wait is shared with the time the wait ended. A run longer than your shell's limit belongs in the background. hedge reads the PR and its CI over GitHub's REST API. Finding the PR of the
 checkout without --repo and --pr uses gh pr view; pass both when GraphQL is out. The review threads are read over
@@ -497,7 +497,7 @@ condition of an accepted gap, so while one rests on a condition the gate names i
 how to end it: void a decision and decide it again without a condition, or have the user raise the ceiling for a
 standing rule. A gate holds
 the lock of the PR's judge directory while it asks the judge, and a second gate of that PR that finds no saved verdict for its
-inputs stops, names the process that holds it, and keeps no run record and shares nothing to the decision ledger. A gate run with --wait keeps the failure it shared when it read CI as running, and its failing run record; run the gate again once the first ends. A gate whose process ended leaves its lock to the next gate. A judge gap on HEAD (gap
+inputs stops, names the process that holds it, and shares nothing to the decision ledger. A gate run with --wait keeps the failure it shared when it read CI as running; run the gate again once the first ends. A gate whose process ended leaves its lock to the next gate. A judge gap on HEAD (gap
 --kind judge) lets the gate pass once a decision in the ledger accepts it: the user's answer, recorded with hedge
 decision record --mark 👤, or your own 🤖 decision in mode auto or full. A refusal or a typed message never
 accepts it. The judge reads the condition of each accepted gap and fails one that HEAD breaks; the setting
@@ -515,14 +515,12 @@ receipt link once one is recorded; reason, the check that held the gate, or "pas
 code and the reason. The gate's lines and hedge decision report come from the same summary.`,
     examples: ["hedge proof gate", "hedge proof gate --landed", "hedge proof gate --json", "hedge proof gate --wait 10"], flags: ["--landed", "--json"], options: ["--wait"],
     run: async ({ flags, options }, identity, context) => {
-      const { print, home } = context;
+      const { print } = context;
       const wait = waitMinutes(options.get("--wait"));
       const head = identity();
       let onEnd: { onEnd?: true } = {};
       const clock = () => context.now?.() ?? new Date();
       const startedAt = clock();
-      await context.modes(head.repository).catch(() => undefined);
-      const record = await startGateRun(home, head, startedAt);
       let gate: FinalGate;
       let gatedAt = startedAt;
       let waited: Waited | undefined;
@@ -532,7 +530,6 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         gate = await gateHead();
         if (gate.code === ciRunningCode && wait) unshared = await shareGateResult(head, false, clock(), context);
         if (gate.code === ciRunningCode && wait && !unshared?.failed) {
-          await record({ code: gate.code, reason: gate.reason });
           waited = await untilCiFinishes(head, context, wait);
           gatedAt = clock();
           gate = await gateHead();
@@ -541,18 +538,14 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (gate.code === 0) onEnd = await ranOnEnd(context, head.repository);
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        const unjudged = (error instanceof NoMode || error instanceof RoundBusy) && !waited;
-        if (unjudged) await record.discard();
-        else await record({ code: 1, reason: message.replace(/\s*[\r\n]+\s*/g, " ") }).catch(() => {});
-        if (!(error instanceof RoundBusy) && !(error instanceof NoMode)) await shareGateResult(head, false, gatedAt, context);
+        const failure = error instanceof RoundBusy || error instanceof NoMode ? undefined : await shareGateResult(head, false, gatedAt, context);
+        if (failure?.failed) throw new Error(`${message}. ${failure.line}`);
         throw waited?.failedRead ? new Error(message) : error;
       }
-      if (unshared?.failed) {
-        const reason = `${gate.reason}. --wait did not wait: the decision ledger did not take the failure (${unshared.error})`;
-        gate = { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
-      }
-      await record({ code: gate.code, reason: gate.reason, ...onEnd, ...heldGaps(gate) });
-      const shared = unshared?.failed ? unshared.line : (await shareGateResult(head, gate.code === 0, gatedAt, context, { ...onEnd, ...heldGaps(gate) }))?.line;
+      if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, { ...onEnd, ...heldGaps(gate) });
+      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
+      const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
@@ -1281,14 +1274,17 @@ function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
 }
 
+function unsharedGate(gate: FinalGate, reason: string): FinalGate {
+  return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
+}
+
 async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
-  const result = passed ? "pass" : "failure";
   try {
     await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), ...passed ? held : {} });
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
-    const reach = passed ? "an enqueue from another machine is refused until the gate passes there" : "another machine may still count an earlier pass at this head";
-    return { line: `merge gate: ${result} recorded on this machine only (${error}); ${reach}`, failed: true, error };
+    const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); no merge counts this pass unless the ledger kept it` : `merge gate: the decision ledger may not have taken the failure (${error}); a merge may still count an earlier pass at this head`;
+    return { line, failed: true, error };
   }
 }

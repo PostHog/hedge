@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
@@ -8,11 +8,13 @@ import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
+import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
-import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
+import { fakeMachine, hedgeSetup, pushedAnswers, repoTopics, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
+import { neededTools } from "../src/setup/preflight.ts";
 import { promptLabels, startPrompt } from "../page/model.ts";
 import { pageData } from "./build-page.ts";
 
@@ -51,13 +53,41 @@ const manifests = async () => (await loadPacks(root)).map((pack) => pack.manifes
 const words = (text: string) => text.replace(/\s+/g, " ");
 const step = (number: number) => {
   const from = guide().indexOf(`\n## ${number}. `);
-  const to = guide().indexOf(`\n## ${number + 1}. `);
+  const to = guide().indexOf("\n## ", from + 1);
   return guide().slice(from, to < 0 ? undefined : to);
 };
+const macHeading = "\n## Hedge on this Mac (preview)\n";
+const cloudPath = () => guide().slice(0, guide().indexOf(macHeading));
+const macPath = () => guide().slice(guide().indexOf(macHeading));
+const macStep = (title: string) => {
+  const from = macPath().indexOf(`\n### ${title}\n`);
+  const to = macPath().indexOf("\n### ", from + 1);
+  return macPath().slice(from, to < 0 ? undefined : to);
+};
+const macSetupArgs = () => macPath().match(/; hedge setup (--chat .+)$/m)![1]!;
 const hubStep = () => step(9);
 const beforeSteps = (heading: string) => guide().slice(guide().indexOf(heading), guide().indexOf("\n## 1. "));
 const onHubLine = (command: string) => `ssh coder.<hub> 'export PATH="${guidePath}"; ${command}'`;
 const setupArgs = () => guide().match(/; hedge setup (--chat [^']+)'/)![1]!;
+
+const profileLookup = () => words(macStep("Mac 1. Check this Mac")).match(/look for their profile[^`]*`([^`]+)`/)![1]!;
+
+function lookupGh(login: string, orgs: string[], repos: string[], topics: Record<string, string[]> = {}) {
+  const dir = temp.make("gh-");
+  const owner = login.toLowerCase();
+  writeFileSync(join(dir, "repos"), repos.map((repo) => `${repo}\n`).join(""));
+  const owned = repos.filter((repo) => repo.split("/")[0]!.toLowerCase() === owner);
+  writeFileSync(join(dir, "listed"), JSON.stringify(owned.map((nameWithOwner) => ({ nameWithOwner, repositoryTopics: topics[nameWithOwner]?.map((name) => ({ name })) ?? null }))));
+  const bin = fakeTools({ gh: `expr=""; prev=""; for arg in "$@"; do [ "$prev" = --jq ] && expr=$arg; prev=$arg; done
+case "$1 $2 $3" in
+  "api user --jq") echo '{"login":"${login}"}' ;;
+  "api --paginate user/orgs") echo '${JSON.stringify(orgs.map((org) => ({ login: org })))}' ;;
+  "repo view "*) grep -qixF "$3" "${dir}/repos" || exit 1; printf '{"nameWithOwner":"%s"}' "$(grep -ixF "$3" "${dir}/repos")" ;;
+  "repo list ${owner}") cat "${dir}/listed" ;;
+  *) exit 1 ;;
+esac | jq -r "$expr"` });
+  return (shell = "sh") => Bun.spawnSync([shell, "-c", profileLookup()], { env: { HOME: temp.make("home-"), PATH: `${bin}:/usr/bin:/bin` } }).stdout.toString().trim().split("\n").filter(Boolean);
+}
 
 function fakeTools(tools: Record<string, string>) {
   const bin = temp.make("bin-");
@@ -299,6 +329,12 @@ describe("the agent setup guide", () => {
     expect(blocksIn(guide()).join("\n")).not.toContain("coder templates pull");
   });
 
+  test("tells the person why a secret git_name or git_email is marked, keeps its default, names a real secret by its description, and leaves it to the Coder web form", () => {
+    const create = words(step(5));
+    expect(create).toContain("When a secret is `git_name` or `git_email`, tell them that the word \"author\" in a Git author name or email makes the script mark it a secret. When the form describes it as only their Git commit name or email, they keep its default, or type their own when it has none. When its description names a token, a key, or a password, it is a real secret. You never ask for it.");
+    expect(create).toContain("When the template has no secret parameter, run `coder create`.");
+  });
+
   test("gives the dotfiles the private profile's SSH address, names the dotfiles branch, and says a fresh node's start script fails until hedge devbox add", () => {
     expect(words(guide())).not.toMatch(/dotfiles parameter[^.]*https:\/\/github\.com\/<|`https:\/\/github\.com\/<repo>`/);
     expect(words(step(5))).toContain("| The dotfiles | Pass the profile repo of item 3, as `git@github.com:<profile repo>.git`. |");
@@ -482,18 +518,20 @@ describe("the agent setup guide", () => {
   async function boxAddress(box: (home: string) => ReturnType<typeof fakeMachine>) {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
-    const command = codeIn(step(10)).map((line) => line.match(/^ssh coder\.<name> '[^']*; hedge (devbox address)'\n$/)?.[1]).find(Boolean);
+    const [destination, command] = codeIn(step(10)).map((line) => line.match(/^ssh ([^']+?) '[^']*; hedge (machine address)'\n$/)?.slice(1)).find(Boolean) ?? [];
     const io = scripted([]);
     const code = await main(command!.split(" "), { home, engineRoot: root, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box(home).machine } });
-    return { code, output: io.output() };
+    return { destination, code, output: io.output() };
   }
 
   test("pairs a box that T3 Code does not list through the address its live T3 server gives, also when t3 connect status prints none, and never through the loopback pairing URL", async () => {
     const code = codeIn(step(10));
-    const address = code.indexOf(`ssh coder.<name> 'export PATH="${guidePath}"; hedge devbox address'\n`);
-    const token = code.indexOf(`ssh coder.<name> 'export PATH="${guidePath}"; t3 pair --ttl 10m --label t3-app'\n`);
+    const address = code.indexOf(`ssh <ssh host> 'export PATH="${guidePath}"; hedge machine address'\n`);
+    const token = code.indexOf(`ssh <ssh host> 'export PATH="${guidePath}"; t3 pair --ttl 10m --label t3-app'\n`);
     expect([address >= 0, address < token]).toEqual([true, true]);
-    expect(await boxAddress((home) => fakeMachine(home, {}, { connectHere: true }))).toEqual({ code: 0, output: "https://here.relay.example" });
+    expect(await boxAddress((home) => fakeMachine(home, {}, { connectHere: true }))).toEqual({ destination: "<ssh host>", code: 0, output: "https://here.relay.example" });
+    expect(words(step(10))).toContain("`<ssh host>` is the box's SSH host on the Mac: `coder.<name>` for a Coder workspace. For a plain Linux machine, give the Mac the same SSH host as the hub has for it in step 9.");
+    expect(words(step(10))).toContain("On an engine from before `hedge machine`, run `hedge devbox address` instead.");
     expect(words(step(10))).toContain("Give the person the address and the token after `Token:`.");
     expect(words(step(10))).toContain("Never give the `Pairing URL` it prints");
   });
@@ -527,14 +565,14 @@ describe("the agent setup guide", () => {
       code.indexOf(`; hedge setup --chat `),
       code.indexOf(onHubLine("hedge hub here")),
       code.indexOf(onHubLine("hedge packs --add hub --workflows mcp-gateway=off")),
-      code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge devbox add coder.<node>'`),
+      code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add coder.<node>'`),
     ];
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  test("installs nothing from Hedge on the Mac: every hedge command runs over SSH on a cloud box", () => {
-    const local = blocksIn(guide()).flatMap((code) => code.split("\n")).filter((line) => /(^|[;&|] *)(hedge|sh [^ ]*get\.sh) /.test(line) && !line.includes("ssh "));
+  test("on the cloud path, installs nothing from Hedge on the Mac: every hedge command runs over SSH on a cloud box", () => {
+    const local = blocksIn(cloudPath()).flatMap((code) => code.split("\n")).filter((line) => /(^|[;&|] *)(hedge|sh [^ ]*get\.sh) /.test(line) && !line.includes("ssh "));
     expect(local).toEqual([]);
   });
 
@@ -644,22 +682,182 @@ describe("the agent setup guide", () => {
     expect(savedAnswers(home).settings["orchestration.tracker"]).toBe("nora/maps");
   });
 
-  test("the guide's cleanup runs hedge devbox remove, and a host it takes out of the profile leaves the hub's list of machines", () => {
-    expect(codeIn(hubStep())).toContain(onHubLine("hedge devbox remove coder.<old name>") + "\n");
-    expect(words(hubStep())).toContain("It takes the old host out of their profile");
+  async function hubHome() {
     const home = temp.make("home-");
-    const profile = profilePath(home);
-    mkdirSync(profile, { recursive: true });
-    const save = (devboxes: string[]) => writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "coder.hub", devboxes }));
-    save(["coder.hub", "coder.old-node", "coder.node"]);
-    expect(devboxesOf({ HEDGE_PROFILE_DIR: profile }, home)).toContain("coder.old-node");
-    save(["coder.hub", "coder.node"]);
-    expect(devboxesOf({ HEDGE_PROFILE_DIR: profile }, home)).toEqual(["coder.hub", "coder.node"]);
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+    const io = scripted([]);
+    const hedge = (args: string[], box = fakeMachine(home, { "box:coder": 1 })) => main(args, { home, engineRoot: root, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box.machine } });
+    return { home, io, hedge };
+  }
+  const onHub = (text: string, pattern: string) => codeIn(text).map((line) => line.match(new RegExp(`^ssh (?:-t )?coder\\.<hub> '[^']*; (hedge machine ${pattern})'\\n$`))?.[1]).find(Boolean);
+
+  test("the guide's cleanup command, run on the hub, takes the old node out of the profile, so it leaves the hub's list of machines", async () => {
+    const remove = onHub(hubStep(), "remove [^']+");
+    expect(remove).toBe("hedge machine remove coder.<old name>");
+    expect(words(hubStep())).toContain("`hedge devbox add`, `hedge devbox remove`, and `hedge devbox address` are the same commands, and the only names on an engine from before `hedge machine`.");
+    const { home, hedge } = await hubHome();
+    expect(await hedge(["machine", "add", "coder.old-node"])).toBe(0);
+    const profile = { HEDGE_PROFILE_DIR: profilePath(home) };
+    expect(devboxesOf(profile, home)).toContain("coder.old-node");
+    expect(await hedge(remove!.replace("<old name>", "old-node").split(" ").slice(1))).toBe(0);
+    expect(devboxesOf(profile, home)).not.toContain("coder.old-node");
+  });
+
+  test("the guide's plain Linux add, run on the hub, refuses a machine without the tools the guide names, and adds it once they are there", async () => {
+    const add = onHub(hubStep(), "add <ssh host>");
+    expect(add).toBe("hedge machine add <ssh host>");
+    expect(words(hubStep())).toContain("Its `~/.local/share/hedge/profile` holds no other Hedge profile. The check does not look for a profile in another folder.");
+    const named = [...(words(hubStep()).match(/It has ([^.]+)\./)?.[1] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+    const { home, io, hedge } = await hubHome();
+    const args = add!.replace("<ssh host>", "node-2").split(" ").slice(1);
+    expect(await hedge(args, fakeMachine(home, { "box:coder": 1 }, { target: { missing: neededTools } }))).toBe(1);
+    const refused = io.output().match(/node-2 has no ([^.]+), which Hedge needs/)?.[1] ?? "";
+    expect(named.toSorted()).toEqual(refused.split(/, or |, | or /).toSorted());
+    expect(await hedge(args)).toBe(0);
+    expect(io.output()).toContain("node-2 is your devbox now.");
+  });
+
+  test("the guide has the person give a plain Linux machine its SSH host for the hub before the add, and says when the add checks it", () => {
+    expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`. It uses that host for the hub's served ports, such as the MCP gateway, for credentials the hub serves, and for commands that run on the hub.");
+    expect(words(hubStep())).toContain("The add checks that route only when the profile pulls a credential from the hub: when the machine cannot reach the hub then, applying the profile there reports that it could not pull a credential from the hub, and says to run `ssh coder.<hub> true` on the machine to see why. Otherwise nothing checks the route before the machine uses the hub.");
+    const code = codeIn(hubStep());
+    expect(code).not.toContain(" -W ");
+    expect(code).toContain(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
+  });
+  test("the guide promises no change only for the first check, and says it cannot pair a machine the Mac reaches only through a jump host", () => {
+    expect(words(hubStep())).toContain("It checks the machine over SSH before it installs anything, and again right before it registers the machine. When the first check fails, it stops, changes nothing, and says what to fix. When the later check fails, it registers nothing.");
+    expect(words(step(10))).toContain("Pairing a machine that the Mac reaches only through a jump host is not supported yet.");
+    expect(step(10)).not.toContain("ProxyJump");
+    expect(words(hubStep())).toContain("When it says the hub has not linked the node yet, run the command it prints. It names the node by the host the add was given, such as `coder.<node>` or a plain machine's SSH host.");
   });
 
   test("fetches only files that are in the repo", () => {
     const paths = [...guide().matchAll(/https:\/\/raw\.githubusercontent\.com\/PostHog\/hedge\/main\/(\S+?)[`)\s]/g)].map((match) => match[1]!);
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.filter((path) => !existsSync(join(root, path)))).toEqual([]);
+  });
+});
+
+describe("the Mac path of the agent setup guide", () => {
+  test("routes the prompt line that asks for it to the Mac path, which comes after the cloud path's last step", () => {
+    const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
+    const route = top.match(/`Where Hedge runs: this Mac`, follow \[[^\]]+\]\(#([^)]+)\)/)![1];
+    const anchor = macHeading.trim().slice(3).toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-");
+    expect({ route, after: guide().indexOf(macHeading) > guide().indexOf("\n## 11. ") }).toEqual({ route: anchor, after: true });
+  });
+
+  test("its install command takes get.sh past the stop that keeps it off a Mac, with the PATH line, and runs everything here, without SSH or Coder", async () => {
+    const install = blockWith(macPath(), `export PATH="${guidePath}"; `, "get.sh --install-only");
+    const onMac = fakeTools({ uname: 'echo Darwin', launchctl: "true" });
+    const run = async (command: string) => {
+      const home = temp.make("home-");
+      cpSync(join(root, "get.sh"), join(home, ".cache/hedge-setup/get.sh"));
+      mkdirSync(join(home, ".local/share/fleet"), { recursive: true });
+      symlinkSync(join(home, "elsewhere"), join(home, ".local/share/fleet/engine"));
+      const { stdout, stderr } = await runShell(command, { HOME: home, PATH: `${onMac}:/usr/bin:/bin` });
+      return `${stdout}${stderr}`;
+    };
+    const pastTheStop = "is a link, and Hedge finds and stops only a Fleet engine";
+    const stopped = await run(install.replace("HEDGE_MAC_PREVIEW=1 ", ""));
+    expect({ preview: (await run(install)).includes(pastTheStop), stopped: stopped.includes("Hedge runs on cloud boxes, not on a Mac"), pastTheStop: stopped.includes(pastTheStop) }).toEqual({ preview: true, stopped: true, pastTheStop: false });
+    expect(codeIn(guide()).flatMap((code) => code.split("\n")).filter((line) => line.includes("HEDGE_MAC_PREVIEW"))).toEqual([install, "HEDGE_MAC_PREVIEW=1"]);
+    expect(codeIn(macPath()).filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
+  });
+
+  test("its hedge setup command sets up each preset on a Mac without a question, a devbox or a hub", async () => {
+    for (const preset of presets()) {
+      const home = temp.make("home-");
+      const args = macSetupArgs().replace("<id>", preset.id).replace("<claude|codex|both>", "claude").split(" ");
+      const result = await hedgeSetup(home, [...args, ...(preset.packs.includes("slack") ? ["--set", "slack.userId=U012ABCDEF"] : [])], [], fakeMachine(home), undefined, 0, "darwin");
+      const needs = [...result.output.matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => match[1]!.split(" for ")[0]);
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, devbox: result.output.includes("No devbox for now"), needs }).toEqual({ code: preset.packs.includes("slack") ? 2 : 0, prompts: [], packs: preset.packs, devbox: true, needs: preset.packs.includes("slack") ? ["Make your own Slack app"] : [] });
+    }
+  });
+
+  test("a Mac where Hedge is set up already reruns its setup command without what Mac 1 leaves out, and keeps its profile's packs and AI plan", async () => {
+    const home = temp.make("home-");
+    const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+    expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
+    expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
+  });
+
+  test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
+    const check = words(macStep("Mac 1. Check this Mac"));
+    const leftOut = [...(check.match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const picked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const newMac = async (withProfile: boolean) => {
+      const home = temp.make("home-");
+      if (withProfile) {
+        const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+        expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+        rmSync(join(home, ".config/hedge"), { recursive: true });
+        rmSync(profilePath(home), { recursive: true });
+      }
+      const remotes = join(home, "github-remotes");
+      const repos = existsSync(remotes) ? readdirSync(remotes, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name: owner }) => readdirSync(join(remotes, owner)).filter((name) => name.endsWith(".git")).map((name) => `${owner}/${name.slice(0, -4)}`)) : [];
+      const found = lookupGh("Nora", [], repos, Object.fromEntries(repos.map((repo) => [repo, repoTopics(home, repo)])))();
+      const run = await hedgeSetup(home, found.length ? picked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(picked[index - 1]!)) : picked, [], fakeMachine(home), undefined, 0, "darwin");
+      return { found: [...new Set(found)], code: run.code, prompts: run.prompts, pushed: await pushedAnswers(home), saved: { packs: savedAnswers(home).packs, plan: savedAnswers(home).plan } };
+    };
+    const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
+    expect({ foundLeavesOut: check.includes("Each line it prints is a profile of theirs. Then leave out the same questions and flags as on a Mac where Hedge is set up"), found: await newMac(true), none: await newMac(false) }).toMatchObject({
+      foundLeavesOut: true,
+      found: { found: ["nora/nora-hedge"], code: 0, prompts: [], pushed: { packs: ["pull-requests"], plan: "codex" }, saved: { packs: ["pull-requests"], plan: "codex" } },
+      none: { found: [], code: 0, prompts: [], pushed: { packs: everyday, plan: "claude" }, saved: { packs: everyday, plan: "claude" } },
+    });
+  });
+
+  test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
+    const [, when = "", how = ""] = words(macStep("Mac 1. Check this Mac")).match(/When ([^.]+), ask one \*\*Profile\*\* question ([^:]+):/) ?? [];
+    expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
+  });
+
+  test("its profile lookup finds a profile of the person in their own repos and in each org they belong to, and no one else's", async () => {
+    const orgs = ["team-org", "other-org"];
+    const found = (shell: string, repos: string[], topics: Record<string, string[]> = {}) => lookupGh("Ada", orgs, repos, topics)(shell);
+    const own = ["ada/ada-hedge", "Ada/hedge-profile", "ada/fleet-profile", "Team-Org/ada-hedge", "team-org/hedge-profile-ada", "other-org/fleet-profile-ada"];
+    for (const shell of ["sh", ...(Bun.which("zsh") ? ["zsh"] : [])]) {
+      const results = own.map((repo) => found(shell, [repo, "team-org/hedge-profile", "someone/ada-hedge"]).length === 1);
+      expect({ own: results, topic: found(shell, ["ada/my-setup"], { "ada/my-setup": ["hedge-for-ada"] }), none: found(shell, ["team-org/hedge-profile", "team-org/bob-hedge", "someone/ada-hedge", "someone/my-setup"], { "someone/my-setup": ["hedge-for-ada"] }) }).toEqual({ own: own.map(() => true), topic: ["ada/my-setup"], none: [] });
+    }
+  });
+
+  test("its check for an earlier Fleet finds each Fleet folder, command and launchd job that get.sh would stop or import, and nothing on a new Mac", async () => {
+    const check = words(macStep("Mac 1. Check this Mac")).match(/Look for an earlier Fleet with `([^`]+)`/)![1]!;
+    const found = async (fleet: { path?: string; loaded?: string }) => {
+      const home = temp.make("home-");
+      mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+      writeFileSync(join(home, "Library/LaunchAgents/com.example.other.plist"), "");
+      if (fleet.path) mkdirSync(join(home, fleet.path), { recursive: true });
+      const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.example.agent\\n${fleet.loaded ? `-\\t0\\t${fleet.loaded}\\n` : ""}"` });
+      return (await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` })).stdout.trim() !== "";
+    };
+    const cases = { newMac: {}, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" }, ...Object.fromEntries(legacyPaths.map(([path]) => [path, { path }])) };
+    const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
+    expect(results).toEqual({ newMac: false, command: true, jobFile: true, loadedJob: true, ...Object.fromEntries(legacyPaths.map(([path]) => [path, true])) });
+    if (Bun.which("zsh")) {
+      const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n"` });
+      const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: `${launchctl}:/usr/bin:/bin` } });
+      expect({ code: zsh.exitCode, err: zsh.stderr.toString() }).toEqual({ code: 1, err: "" });
+    }
+  });
+
+  test("lets get.sh install gh on a Mac that lacks it, as get.sh does, and sends no one to install it by hand", () => {
+    const install = words(macStep("Mac 3. Install Hedge on this Mac"));
+    expect({ getShInstallsGh: /\bhas gh \|\| mac_gh\b/.test(readFileSync(join(root, "get.sh"), "utf8")), named: /what it adds when missing: [^.]*`gh`/.test(install), byHand: [...install.matchAll(/https?:\/\/[^\s`)]+/g)].some(([url]) => new URL(url).hostname === "cli.github.com") }).toEqual({ getShInstallsGh: true, named: true, byHand: false });
+  });
+
+  test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
+    const question = words(macStep("Mac 2. Ask everything in one call"));
+    const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
+    const waits = macStep("Mac: while something runs");
+    const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
+    const order = words(waits).match(/one or two at each wait, in this order: (.+?)\. /)![1]!;
+    expect({ options, order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]) }).toEqual({ options: ["T3 Code", "Hedge", "Your profile", "Packs"], order: ["Hedge", "Packs", "Your profile", "T3 Code"] });
+    expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
+    for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 });

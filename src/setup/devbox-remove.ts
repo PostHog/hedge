@@ -2,7 +2,7 @@ import type { MachineFile } from "../pack/types.ts";
 import { loadProfile, pullProfile, saveAnswers, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { forgetWeight } from "./devbox-balance.ts";
-import { boxEnvironmentId, t3Links, type T3Link as Link } from "./devbox.ts";
+import { boxEnvironmentId, isStepOf, t3Links, type T3Link as Link } from "./devbox.ts";
 import type { Terminal } from "./terminal.ts";
 
 export type RemoveContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile };
@@ -13,21 +13,22 @@ export async function removeDevbox(host: string, context: RemoveContext) {
   const profileDir = machineFile.profileDir;
   if (profileDir) await pullProfile(profileDir);
   const profile = profileDir ? await loadProfile(profileDir) : undefined;
-  if (profile?.hub === host) throw new Error(`${host} is your hub. Run hedge hub here on the new hub first, then hedge devbox remove ${host}.`);
+  if (profile?.hub === host) throw new Error(`${host} is your hub. Run hedge hub here on the new hub first, then hedge machine remove ${host}.`);
   const recorded = { ...machineFile.t3Environments };
   const listed = [...(profile?.devboxes ?? []), ...(machineFile.devboxes ?? []), ...Object.keys(recorded)].includes(host);
-  if (!listed) throw new Error(`${host} is not one of your devboxes. hedge devbox lists them.`);
+  if (!listed) throw new Error(`${host} is not one of your devboxes. hedge machine lists them.`);
   const links = await t3Links(context.machine);
   const id = await environmentOf(host, recorded, links, context.machine);
   const linked = id !== undefined && links.some((link) => link.environmentId === id);
   if (linked) {
     const unlinked = await context.machine.exec(["t3", "environment", "unlink", id]);
-    if (unlinked.code !== 0) throw new Error(`T3 Code here could not unlink ${host}: ${unlinked.output.trim().split("\n").at(-1) ?? ""} Fix that, then run hedge devbox remove ${host} again.`);
+    if (unlinked.code !== 0) throw new Error(`T3 Code here could not unlink ${host}: ${unlinked.output.trim().split("\n").at(-1) ?? ""} Fix that, then run hedge machine remove ${host} again.`);
   }
   if (profileDir) await saveAnswers(profileDir, { devboxes: (profile?.devboxes ?? []).filter((name) => name !== host) }, { push: true });
   const { [host]: _, ...kept } = recorded;
   machineFile.devboxes = (machineFile.devboxes ?? []).filter((name) => name !== host);
   machineFile.t3Environments = kept;
+  if (machineFile.setup) machineFile.setup = { ...machineFile.setup, done: machineFile.setup.done.filter((id) => !isStepOf(host, id)) };
   await saveMachine(context.home, machineFile);
   if (id) await forgetWeight(context.home, id);
   const hubStops = "The hub stops its tunnel, disk watch and link to it at its next hedge update.";

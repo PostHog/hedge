@@ -53,7 +53,7 @@ test("hedge devbox remove takes a replaced hub out of the profile and unlinks it
 test("hedge devbox remove refuses the hub the profile names, and says what to unlink when T3 Code here does not know the host", async () => {
   const { home, io, hedge } = await macWithMachines("coder.hedge-hub-2");
   expect(await hedge(["devbox", "remove", "coder.hedge-hub-2"], fakeMachine(home, {}, { hereLinks: linkedHere }))).toBe(1);
-  expect(io.output()).toContain("coder.hedge-hub-2 is your hub. Run hedge hub here on the new hub first, then hedge devbox remove coder.hedge-hub-2.");
+  expect(io.output()).toContain("coder.hedge-hub-2 is your hub. Run hedge hub here on the new hub first, then hedge machine remove coder.hedge-hub-2.");
   expect((await pushedAnswers(home)).devboxes).toContain("coder.hedge-hub-2");
 
   const unknown = fakeMachine(home, {}, { hereLinks: [], unreachable: ["coder.old-hub"] });
@@ -70,7 +70,7 @@ test("hedge devbox remove changes nothing when T3 Code here cannot unlink the ho
   const { home, io, hedge } = await macWithMachines("coder.hedge-hub-2");
   const failing = fakeMachine(home, {}, { hereLinks: linkedHere, unlinkFails: "Error: the T3 server here is not running" });
   expect(await hedge(["devbox", "remove", "coder.old-hub"], failing)).toBe(1);
-  expect(io.output()).toContain("T3 Code here could not unlink coder.old-hub: Error: the T3 server here is not running Fix that, then run hedge devbox remove coder.old-hub again.");
+  expect(io.output()).toContain("T3 Code here could not unlink coder.old-hub: Error: the T3 server here is not running Fix that, then run hedge machine remove coder.old-hub again.");
   expect((await pushedAnswers(home)).devboxes).toContain("coder.old-hub");
   expect(JSON.parse(readFileSync(clientSettings(home), "utf8")).loadBalancingWeights["env-coder.old-hub"]).toBe(50);
 

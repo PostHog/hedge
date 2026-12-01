@@ -35,61 +35,11 @@ export function proofDirectory(home: string, identity: ProofIdentity) {
   return join(pullRequestDirectory(home, identity), identity.commit);
 }
 
-export type GateRecord = { code: number; reason: string; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
-
-export const gateRunDirectory = (home: string, identity: ProofIdentity) =>
-  join(pullRequestDirectory(home, { ...identity, repository: identity.repository.toLowerCase() }), "gate-record", identity.commit);
-
-const unfinishedGateRun: GateRecord = { code: 1, reason: "the gate run has not finished: it still runs, or it stopped without a result" };
-
-const gateRunNames = async (directory: string) =>
-  (await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; })).filter((name) => /^\d+\.json$/.test(name));
-
-async function lastRunNumber(directory: string): Promise<number> {
-  return Math.max(0, ...(await gateRunNames(directory)).map((name) => parseInt(name, 10)));
-}
-
-export type GateRun = ((record: GateRecord) => Promise<void>) & { discard: () => Promise<void> };
-
-export async function startGateRun(home: string, identity: ProofIdentity, startedAt = new Date()): Promise<GateRun> {
-  const started = { startedAt: startedAt.toISOString() };
-  const directory = gateRunDirectory(home, identity);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  for (let number = await lastRunNumber(directory) + 1; ; number++) {
-    const path = join(directory, `${number}.json`);
-    try {
-      await writeFile(path, JSON.stringify({ ...unfinishedGateRun, ...started }) + "\n", { flag: "wx", mode: 0o600 });
-      return Object.assign((record: GateRecord) => writeJson(path, { ...record, ...started }), { discard: () => rm(path, { force: true }) });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-  }
-}
-
 export type GateResult = { passed: boolean; at: number; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 
 export const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export const latestGateResult = (results: GateResult[]) => results.toSorted((a, b) => a.at - b.at || Number(b.passed) - Number(a.passed)).at(-1);
-
-export async function lastGateResult(home: string, identity: ProofIdentity): Promise<GateResult | undefined> {
-  const directory = gateRunDirectory(home, identity);
-  const results = await Promise.all((await gateRunNames(directory)).map(async (name) => {
-    const { code, startedAt, onEnd, agentGaps, seenGaps } = (await readJson<{ code?: unknown; startedAt?: unknown; onEnd?: unknown; agentGaps?: unknown; seenGaps?: unknown } | null>(join(directory, name), null)) ?? {};
-    const at = typeof startedAt === "string" ? Date.parse(startedAt) : Number.NaN;
-    return Number.isNaN(at) ? { passed: false, at: -Infinity } : { passed: code === 0, at, ...onEnd === true ? { onEnd: true as const } : {}, ...isTextList(agentGaps) ? { agentGaps } : {}, ...isTextList(seenGaps) ? { seenGaps } : {} };
-  }));
-  return latestGateResult(results);
-}
-
-export async function lastGateRun(home: string, identity: ProofIdentity): Promise<GateRecord | undefined> {
-  const directory = gateRunDirectory(home, identity);
-  const last = await lastRunNumber(directory);
-  if (!last) return undefined;
-  const { code, reason } = (await readJson<Partial<GateRecord> | null>(join(directory, `${last}.json`), null)) ?? {};
-  if (!Number.isInteger(code) || typeof reason !== "string") throw new Error(`Malformed gate record ${last}.json in ${directory}`);
-  return { code: code!, reason };
-}
 
 const screenshotSignatures = [
   Buffer.from("89504e470d0a1a0a", "hex"),

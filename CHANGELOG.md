@@ -24,6 +24,63 @@
 - Without a thread's lineage, `hedge mode set` records an answer in that
   thread only when it is newer than every grant in the ledger.
 
+### Add any Linux machine
+
+- `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder
+  workspace, or a plain Linux machine that the hub reaches over SSH.
+  `hedge machine remove <ssh host>` takes one out, and `hedge machine` lists
+  them. `hedge devbox add`, `hedge devbox remove`, and `hedge devbox` are the
+  same commands and keep working.
+- Hedge's advice to run an add or a removal again names `hedge machine`.
+- A pack command named `machine` is reserved by the engine. A profile with
+  such a pack no longer resolves, not even for `hedge packs --remove`:
+  rename the command, or take the pack out of `hedge.json` by hand.
+
+### An add redoes every step on the machine
+
+- `hedge devbox add` now redoes every step on the machine on each run, and
+  registers the machine only after its checks pass.
+
+### Setup asks where a team profile goes
+
+- When a team pack keeps profiles in its GitHub org and no profile exists
+  yet, setup asks where the profile goes: in the org, recommended, or in
+  your own account. `hedge setup --chat` and `--non-interactive` list it as
+  `--set base.profileOwner=<org|own>` and create nothing until it is
+  answered. A name you type for a profile in your account now wins.
+- The note on how to move a personal profile to the org prints until you set
+  `base.profileOwner=own`, and it says so.
+- Setup creates no profile repo while this machine's profile clone points at
+  another repo. It names both repos and asks you to move the clone away or
+  point its origin at the new repo.
+- Setup writes nothing when the profile repo it finds is not where
+  `base.profileOwner` puts it, and names both. When the org refuses a repo you
+  chose to keep there, setup stops instead of making one in your account.
+- Setup acknowledges an owner answer without a claim about who can read the
+  repo, and an optional setting such as a Slack member ID by its name only.
+- `hedge setup --chat` lists an optional setting that setup asks, such as a
+  Slack member ID, as a question. `--set <pack.key>=` skips it.
+
+### Setup explains a secret Git name and email
+
+- Step 5 of `SETUP.md` tells the person why the template parameter script
+  marks a `git_name` or `git_email` secret: the word "author" in a Git
+  author name or email. When the Coder web form describes it as only their
+  Git commit name or email, they keep its default or type their own. The
+  agent never asks for it.
+
+### The shell guards refuse encoded code
+
+- The `shell-guards` workflow refuses a command that decodes base64, hex, or
+  a similar encoding and runs the result with Python or a shell. Examples are
+  `python -c "exec(base64.b64decode('…'))"`, `manage.py shell -c` with the
+  same code, and `base64 -d | sh`. Security scanners report such a run as an
+  attack. The refusal tells the agent to write the script to a named file and
+  run it by path, or to write a committed test.
+- Decoding that runs nothing still works, such as `base64 -d > image.png`.
+- The shell guards read the command after `flox activate --`, as they read
+  the command after `hedge heavy --`.
+
 ### Antigravity in T3 Code on a Linux machine
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's
@@ -124,6 +181,16 @@
   `macos-26` runner for each pull request: a newcomer's one-liner from that
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
+
+### On a Mac, the T3 Code app updates itself
+
+- On a Mac, Hedge no longer sets the T3 Code app's update channel. The app
+  keeps the channel it has: a Mac that Hedge set to nightly stays on
+  nightly until you change it in the app.
+- The nightly update job skips `t3 update` on a Mac. On Linux it still
+  updates T3 Code every night.
+- `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
+  is nothing to adopt.
 
 ### A machine knows its system
 

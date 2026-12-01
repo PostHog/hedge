@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { defaultTime } from "../adapters/jobs/schedule.ts";
-import type { MachineRole, PackJob, PackManifest, Plan } from "../pack/types.ts";
+import type { AiPlan, MachineRole, PackJob, PackManifest, Plan } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 import { overSsh } from "./devbox.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
@@ -9,7 +9,18 @@ import type { Step } from "./runner.ts";
 import { duration } from "../commands/triage-record.ts";
 import type { Terminal } from "./terminal.ts";
 
-export const firstPrompt = "Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.";
+const firstWork = "Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.";
+
+const readableFile = (path: string) => {
+  try {
+    accessSync(path, constants.R_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
+export const firstPrompt = (packs: string[], home: string, plan: AiPlan) => (packs.includes("orchestration") && plan !== "codex" && readableFile(join(home, ".claude/skills/build/SKILL.md")) ? `/build ${firstWork}` : firstWork);
 
 const signingCheck = 'd=$(mktemp -d) && cd "$d" && git init -q && git commit -q -S --allow-empty -m "Hedge signing check" && git verify-commit HEAD >/dev/null 2>&1; s=$?; cd / && rm -rf "$d"; exit $s';
 
@@ -116,6 +127,7 @@ export type DoneSummary = {
   devboxes: string[];
   profileRepo: string;
   runsByItself: string[];
+  firstPrompt: string;
   /** Seconds from the start of setup until the user could start a first thread, when the timings reached it. */
   usableSeconds?: number;
 };
@@ -130,16 +142,16 @@ export function doneScreen(summary: DoneSummary): string[] {
     "",
     row(machineNames[summary.role], `${summary.packs.length ? summary.packs.join(", ") : "Base only"}. hedge doctor passes.`),
     ...summary.devboxes.map((host) => row("Devbox", `${host}: the same profile, signed in, linked with T3 Code here, and it makes signed commits.`)),
-    ...(summary.devboxes.length ? [] : [row("Devbox", "none. Add one with hedge devbox add <ssh host>.")]),
+    ...(summary.devboxes.length ? [] : [row("Devbox", "none. Add one with hedge machine add <ssh host>.")]),
     row("Profile", `${summary.profileRepo}, private. Change it with hedge packs and hedge set.`),
     row("Runs by itself", summary.runsByItself.length ? summary.runsByItself[0]! : "nothing yet"),
     ...summary.runsByItself.slice(1).map((text) => row("", text)),
     ...(summary.usableSeconds === undefined ? [] : [row("Ready after", duration(summary.usableSeconds))]),
     row("Report", "hedge triage sends a report of this setup to the Hedge maintainer."),
     "",
-    "Paste this into a new thread in T3 Code to start:",
+    "Start a new thread in T3 Code in a project of yours, and paste this:",
     "",
-    `  ${firstPrompt}`,
+    `  ${summary.firstPrompt}`,
   ];
 }
 

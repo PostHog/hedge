@@ -105,14 +105,17 @@ export function analystCommand(row: ModelRow, scratch: string, prompt = analystP
 export type FailureReason = "timed out" | `exit ${number}` | "bad answer" | "not started";
 
 export class AnalystFailure extends Error {
-  constructor(readonly reason: FailureReason, readonly detail = "") {
+  constructor(readonly reason: FailureReason, readonly detail = "", readonly known = "") {
     super(reason);
   }
 }
 
-export const reasonOf = (error: unknown): FailureReason => error instanceof AnalystFailure ? error.reason : "not started";
+export function reasonOf(error: unknown): FailureReason | `${FailureReason} (${string})` {
+  if (!(error instanceof AnalystFailure)) return "not started";
+  return error.known ? `${error.reason} (${error.known})` : error.reason;
+}
 export function failureOf(error: unknown) {
-  if (error instanceof AnalystFailure) return error.detail ? `${error.reason}: ${error.detail}` : error.reason;
+  if (error instanceof AnalystFailure) return error.detail ? `${reasonOf(error)}: ${error.detail}` : reasonOf(error);
   return error instanceof Error ? error.message : "not started";
 }
 
@@ -121,21 +124,54 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
-function errorOf(stdout: string) {
+type Envelope = { type?: unknown; is_error?: unknown; subtype?: unknown; result?: unknown; api_error_status?: unknown; api_error_type?: unknown };
+
+function envelopeIn(stdout: string): Envelope | undefined {
   try {
-    const parsed = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
-    return parsed.is_error === true ? { result: typeof parsed.result === "string" ? parsed.result.trim() : "" } : undefined;
+    const value = JSON.parse(stdout) as unknown;
+    return value !== null && typeof value === "object" ? value as Envelope : undefined;
   } catch {
     return undefined;
   }
 }
 
-const detailOf = (answer: Answer, envelope: boolean) => redactCredentials((envelope && errorOf(answer.stdout)?.result) || answer.stderr || "").trim().slice(-errorTail).trim();
+const failedSubtype = (envelope: Envelope) => typeof envelope.subtype === "string" && envelope.subtype.startsWith("error") ? envelope.subtype : "";
+const knownSubtypes = ["error_max_turns", "error_max_structured_output_retries", "error_max_budget_usd"];
+const knownSubtypeOf = (subtype = "") => knownSubtypes.includes(subtype) ? subtype : "";
+const apiErrorTypes = ["invalid_request_error", "authentication_error", "billing_error", "permission_error", "not_found_error", "request_too_large", "rate_limit_error", "api_error", "timeout_error", "overloaded_error"];
+
+function errorOf(stdout: string) {
+  const envelope = envelopeIn(stdout);
+  if (!envelope) return undefined;
+  const fields: Envelope = envelope.type === "result" ? envelope : {};
+  const subtype = failedSubtype(fields);
+  if (envelope.is_error !== true && !subtype) return undefined;
+  const result = envelope.is_error === true && typeof envelope.result === "string" ? envelope.result.trim() : "";
+  const status = Number.isInteger(fields.api_error_status) && (fields.api_error_status as number) >= 100 && (fields.api_error_status as number) <= 599 ? fields.api_error_status as number : 0;
+  const type = apiErrorTypes.find((known) => known === fields.api_error_type) ?? "";
+  return { result, subtype, status, type };
+}
+
+function errorText(answer: Answer, envelope: boolean) {
+  const reported = envelope ? errorOf(answer.stdout) : undefined;
+  return reported?.result || answer.stderr || "";
+}
+
+function knownClaudeError(answer: Answer) {
+  const reported = errorOf(answer.stdout);
+  if (!reported) return "";
+  const api = [reported.status ? `API error ${reported.status}` : "", reported.type].filter(Boolean).join(", ");
+  return knownSubtypeOf(reported.subtype) || api;
+}
+
+function failure(reason: FailureReason, answer: Answer, envelope: boolean) {
+  const detail = redactCredentials(errorText(answer, envelope)).trim().slice(-errorTail).trim();
+  return new AnalystFailure(reason, detail, envelope ? knownClaudeError(answer) : "");
+}
 
 function checked(answer: Answer, envelope: boolean) {
-  const detail = detailOf(answer, envelope);
-  if (answer.timedOut) throw new AnalystFailure("timed out", detail);
-  if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
+  if (answer.timedOut) throw failure("timed out", answer, envelope);
+  if (answer.code !== 0) throw failure(`exit ${answer.code}`, answer, envelope);
 }
 
 function answerIn<T>(read: () => T | undefined): T {
@@ -157,7 +193,7 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
       checked(answer, true);
-      if (errorOf(answer.stdout)) throw new AnalystFailure("bad answer", detailOf(answer, true));
+      if (errorOf(answer.stdout)) throw failure("bad answer", answer, true);
       return answerIn(() => {
         const parsed = JSON.parse(answer.stdout) as { is_error?: boolean; structured_output?: T };
         return parsed.is_error ? undefined : parsed.structured_output;
