@@ -1,5 +1,6 @@
 import { isKeptForBoxes, isNodeName } from "../hub/names.ts";
-import type { AiPlan, PackSetting, SettingValue } from "../pack/types.ts";
+import type { AiPlan, PackSetting, SettingValue, SourceRef } from "../pack/types.ts";
+import { defaultSources } from "./defaults.ts";
 
 export type SetupFlags = {
   preset?: string;
@@ -8,6 +9,7 @@ export type SetupFlags = {
   workflows: Record<string, boolean>;
   set: Record<string, string>;
   plan?: AiPlan;
+  team?: SourceRef;
   /** An SSH host for the devbox, or "skip". */
   devbox?: string;
   nonInteractive: boolean;
@@ -41,7 +43,8 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       const plan = value();
       if (!plans.includes(plan as AiPlan)) throw new FlagError(`--plan takes claude, codex, or both`);
       flags.plan = plan as AiPlan;
-    } else if (arg === "--devbox") {
+    } else if (arg === "--team") flags.team = teamSource(value());
+    else if (arg === "--devbox") {
       flags.devbox = value();
       if (!/^[\w][\w.@-]*$/.test(flags.devbox)) throw new FlagError(`--devbox takes an SSH host from ~/.ssh/config, or skip`);
       if (flags.devbox !== "skip") refuseUnusableDevbox(flags.devbox);
@@ -52,6 +55,16 @@ export function parseSetupFlags(args: string[]): SetupFlags {
   }
   if (quiet && flags.chat) throw new FlagError("use --chat or --non-interactive, not both: --non-interactive never waits for a sign-in, and --chat does");
   return flags;
+}
+
+const takenSourceNames = new Set(["engine", ...defaultSources.map((source) => source.name)]);
+
+function teamSource(text: string): SourceRef {
+  const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/.exec(text);
+  if (!match || /^\.+$/.test(match[2]!)) throw new FlagError(`--team ${text}: name the team's pack source as <owner>/<repo>, as your team's setup command does`);
+  const name = match[1]!.toLowerCase();
+  if (takenSourceNames.has(name)) throw new FlagError(`--team ${text}: the source name ${name} is taken by Hedge itself`);
+  return { name, repo: text, ref: "main" };
 }
 
 export function hasPicks(flags: SetupFlags) {

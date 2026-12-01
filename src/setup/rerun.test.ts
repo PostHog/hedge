@@ -426,7 +426,7 @@ async function withTeamSwitch() {
   mkdirSync(join(team, "packs/posthog"), { recursive: true });
   writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules.", workflows: [{ id: "team-reviews", name: "Team reviews", default: true, sentence: "Agents ask the team for reviews." }] }));
   const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
-  expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--workflows", "team-reviews=off", "--plan", "claude", "--devbox", "skip"], [], fakeMachine(home, {}, { org: true }), fetched)).code).toBe(0);
+  expect((await hedgeSetup(home, ["--non-interactive", "--team", "posthog/team-pack", "--preset", "starter", "--workflows", "team-reviews=off", "--plan", "claude", "--devbox", "skip"], [], fakeMachine(home), fetched)).code).toBe(0);
   expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog"], workflows: { "team-reviews": false } });
   return home;
 }
@@ -444,7 +444,7 @@ describe("a rerun that changes picks", () => {
   test("keeps a team workflow switch while the team's pack cannot be fetched", async () => {
     const home = await withTeamSwitch();
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
-    await hedgeSetup(home, ["--non-interactive", "--add", "communication"], [], fakeMachine(home, {}, { org: true }), offline);
+    await hedgeSetup(home, ["--non-interactive", "--add", "communication"], [], fakeMachine(home), offline);
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
   });
 

@@ -4,7 +4,7 @@ import { cachedSource, fetchSource } from "../pack/sources.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
-import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
+import { defaultPlan, defaultSources, engineRepo, sameSource, teamRefs } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
@@ -15,7 +15,7 @@ import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./d
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
-import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
+import { chatgptSignIn, claudeSignIn, githubSignIn } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
 
@@ -44,40 +44,79 @@ const checked = (done: string[] = []) => done.some((id) => id === "check" || id.
 
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
 
+class TeamSourceFailed extends Error {
+  constructor(ref: SourceRef, error: string) {
+    super(`hedge setup: the team source ${ref.repo} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${ref.repo}, then run it again.`);
+  }
+}
+
 export async function setup(args: string[], options: SetupOptions): Promise<number> {
   const clock = options.clock ?? Date;
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };
   let flags: SetupFlags;
+  try {
+    flags = parseSetupFlags(args);
+  } catch (error) {
+    if (!(error instanceof FlagError)) throw error;
+    terminal.print(`hedge setup: ${error.message}`);
+    return 2;
+  }
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
-  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
+  const catalog = await loadCatalog(options.engineRoot, teamsOf(progress.draft, flags.team), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
+  const answer = async (fields: Draft) => {
+    Object.assign(progress.draft, fields);
+    await remember();
+  };
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
-  if (progress.done.includes("github")) {
-    catalog.teamsKnown = true;
-    for (const ref of teamRefs(progress.draft)) {
-      if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
-      const fetched = await fetchTeam(ref);
-      if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
-      else catalog.add(fetched);
+  const joinsTeam = flags.team !== undefined && !teamRefs(progress.draft.sources).some(sameSource(flags.team));
+  const joinTeams = async () => {
+    for (const ref of catalog.teams) {
+      let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref));
+      if (!source) {
+        const fetched = await fetchTeam(ref);
+        if ("error" in fetched && ref === flags.team) throw new TeamSourceFailed(ref, fetched.error);
+        if ("error" in fetched) {
+          terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
+          continue;
+        }
+        catalog.add(fetched);
+        source = fetched;
+      }
+      const sources = progress.draft.sources ?? defaultSources;
+      if (sources.some(sameSource(ref))) continue;
+      const ticked = source.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
+      const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
+      await answer({ sources: [...sources.filter((kept) => kept.name !== ref.name), ref], ...picked });
+      terminal.print(`  ✓ Your team's source ${ref.repo} is loaded, so the ${packList(source.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
     }
+    catalog.teamsKnown = true;
+  };
+  try {
+    if (progress.done.includes("github")) await joinTeams();
+  } catch (error) {
+    if (!(error instanceof TeamSourceFailed)) throw error;
+    terminal.print(error.message);
+    return 1;
   }
   try {
-    flags = parseSetupFlags(args);
     const saved = progress.draft;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
     const reopened = [
       ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
       ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
+      ...(joinsTeam ? answersChanged : []),
     ];
     if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
-    if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog)) {
+    const teamUnloaded = flags.team !== undefined && !catalog.sources.some((source) => sameSource(flags.team!)(source.ref));
+    if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog) && !teamUnloaded) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
       await remember();
     }
@@ -96,27 +135,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     defaultPlan: planDefault,
     timeZone: options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     draftMayBeBehind: Boolean(machine.profileDir),
-    async answer(fields) {
-      Object.assign(progress.draft, fields);
-      await remember();
-    },
+    answer,
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
-    for (const ref of await memberSources(box)) {
-      if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
-      const fetched = await fetchTeam(ref);
-      if ("error" in fetched) {
-        terminal.print(`  · You are in the ${ref.repo.split("/")[0]} org, but its pack could not be fetched (${fetched.error}). Setup goes on without it.`);
-        continue;
-      }
-      catalog.add(fetched);
-      const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
-      const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
-      await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
-      terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
-    }
-    catalog.teamsKnown = true;
+    await joinTeams();
     if (!machine.profileDir) await startFromExisting();
     picksFrom(flags, catalog, progress.draft);
     const fromFlags = settingsFrom(flags, catalog);
@@ -251,6 +274,10 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       terminal.print(`hedge setup: ${error.message}`);
       return 2;
     }
+    if (error instanceof TeamSourceFailed) {
+      terminal.print(error.message);
+      return 1;
+    }
     if (!(error instanceof Stopped)) throw error;
     const next = steps().find((step) => !progress.done.includes(step.id));
     terminal.print("");
@@ -271,7 +298,8 @@ function planFor(context: QuestionContext, machine: KnownMachine) {
 function setupSteps(context: QuestionContext, machine: KnownMachine, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
   const { profile, plan } = planFor(context, machine);
   const box = human.machine;
-  const sshDevbox = !makesOwnDevbox(profile.packs) && (machine.role === "mac" || machine.role === "linux");
+  const teamPacks = context.catalog.teams.map((ref) => ref.name);
+  const sshDevbox = !profile.packs.some((pack) => teamPacks.includes(pack)) && (machine.role === "mac" || machine.role === "linux");
   const waitsForSignIns = !human.nonInteractive || human.chat === true;
   const devboxAsked = !sshDevbox || machine.devboxes !== undefined || context.flags.devbox !== undefined;
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
@@ -324,9 +352,9 @@ function profileDraft(profile: Profile): Draft {
   return { packs: profile.packs, plan: profile.plan, settings: profile.settings, workflows: profile.workflows, sources: profile.sources };
 }
 
-function teamRefs(draft: Draft) {
-  const skills = new Set(defaultSources.map((source) => source.name));
-  return (draft.sources ?? []).filter((source) => !skills.has(source.name));
+function teamsOf(draft: Draft, flag: SourceRef | undefined) {
+  const saved = teamRefs(draft.sources);
+  return flag ? [...saved.filter((ref) => ref.name !== flag.name), flag] : saved;
 }
 
 const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";
@@ -376,6 +404,7 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
     sources: [engine],
     packs: [...engine.packs],
     teamPacks: [],
+    teams: team,
     teamsKnown: false,
     add(source) {
       catalog.sources.push(source);

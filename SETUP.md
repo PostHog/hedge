@@ -240,7 +240,11 @@ It installs agent rules, skills, and workflows on your hub and your nodes. A
 request for every fix. A **pack** is a set of workflows that you turn on as
 a whole. Your answers go to your **profile**, a private GitHub repo named
 `<login>-hedge`, so every box you add gets the same setup. Setup proposes the
-name, and you can type another. When a team pack keeps its members' profiles
+name, and you can type another. A team gives its members a setup command
+with `--team <owner>/<repo>`, the source of its packs, and setup ticks that
+source's packs. Setup takes the source from the profile on later runs. A
+person without such a command gets a profile in their own account, and setup
+says to run the team's command instead when there is one. When a team pack keeps its members' profiles
 in the team's GitHub org, setup asks where the profile goes before it makes
 one: in the org, as `<login>-hedge`, where teammates and their agents can read
 it, or in the person's own account. The org is recommended, but an org member
@@ -746,8 +750,8 @@ looks after the others. It keeps an SSH tunnel and a T3 link to every node,
 and cleans a node's disk before it fills. The node is where threads do the
 work. Each node keeps working when the hub is down.
 
-When step 7 printed that a team pack is ticked, such as `✓ You are in the
-<org> org, so the <pack> pack is ticked`, read that pack's setup note on the
+When step 7 printed that a team pack is ticked, such as `✓ Your team's
+source <owner>/<repo> is loaded, so the <pack> pack is ticked`, read that pack's setup note on the
 hub first, when it has one:
 
 ```sh

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from "../pack/types.ts";
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
-import { defaultSources, engineRepo } from "./defaults.ts";
+import { defaultSources, engineRepo, teamRefs } from "./defaults.ts";
 import { profileFile } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
@@ -228,6 +228,7 @@ async function makeProfile(context: ProfileContext) {
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
+  if (proposed && !teamRefs(draft.sources).length) terminal.print("  If your team gave you a setup command, run that instead.");
   const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
   let profileRepo = found ?? inOrg ?? typed ?? own;
   if (!found) {

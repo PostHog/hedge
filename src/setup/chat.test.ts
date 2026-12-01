@@ -37,8 +37,8 @@ describe("hedge setup --chat", () => {
 
   test("leaves a sign-in that needs the keyboard open, and says to run it in a terminal, once the machine is usable", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, { coder: 50 }, { org: true, startedAt: start });
-    const result = await hedgeSetup(home, ["--chat", "--plan", "claude", "--devbox", "skip"], [], box, teamSource());
+    const box = fakeMachine(home, { coder: 50 }, { startedAt: start });
+    const result = await hedgeSetup(home, ["--chat", "--team", "posthog/team-pack", "--plan", "claude", "--devbox", "skip"], [], box, teamSource());
     expect(result.code).toBe(2);
     expect(result.output).toContain("✓ Ready to use. Start a new thread in T3 Code now. Setup goes on with: Sign in to Coder, Check everything.");
     expect(result.output).toContain("  In a terminal, run: sh -c 'coder login'");
@@ -122,8 +122,8 @@ describe("usable before the rest", () => {
 
   test("signs in to a pack before the devbox question, since that sign-in can add the SSH hosts the question offers", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, { coder: 1 }, { org: true, startedAt: start });
-    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", "", "", ""], box, teamSource("acme"));
+    const box = fakeMachine(home, { coder: 1 }, { startedAt: start });
+    const result = await hedgeSetup(home, ["--team", "acme/team-pack", "--plan", "claude"], ["", "", "", "", ""], box, teamSource("hosts"));
     const signIn = result.output.indexOf("Sign in to Coder");
     expect(signIn).toBeGreaterThan(-1);
     expect(signIn).toBeLessThan(result.output.indexOf("No devbox for now"));

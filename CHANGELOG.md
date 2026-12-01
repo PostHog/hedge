@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### A team names its pack source at setup
+
+- `hedge setup --team <owner>/<repo>` adds a team's pack source and ticks its
+  packs. `get.sh -- --team <owner>/<repo>` passes it through. Later runs take
+  the source from the profile. Setup no longer checks the membership of a
+  GitHub org that the engine names.
+- When the source named by `--team` does not load, setup stops with exit 1
+  and names the source and the reason. It saves and pushes nothing for it.
+- When setup creates a profile in your own account, it says to run your
+  team's setup command instead when you have one.
+- The team pack that has its source's name makes its own devbox, so setup
+  asks for no SSH devbox while it is picked. The source takes the name of
+  its owner, in lowercase.
+
 ### Add any Linux machine
 
 - `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder

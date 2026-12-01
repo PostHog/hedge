@@ -20,7 +20,7 @@ function teamSource(pack: { profileOrg?: string; settings?: PackSetting[] }): (r
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
+const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, ["--team", "posthog/team-pack", ...args], replies, fakeMachine(home, {}, options), teamSource({ profileOrg: "acme" }));
 
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
@@ -100,8 +100,8 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
 
   test("a saved org answer with the team pack removed makes no repo", async () => {
     const home = temp.make("home-");
-    const machine = fakeMachine(home, {}, { org: true });
-    const result = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"], [], machine, teamSource({ profileOrg: "acme" }));
+    const machine = fakeMachine(home);
+    const result = await hedgeSetup(home, ["--chat", "--team", "posthog/team-pack", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"], [], machine, teamSource({ profileOrg: "acme" }));
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: nora/nora-hedge, the repo Hedge would create, is not in your team's org, where base.profileOwner=org puts your profile. Hedge created no repo and saved no answers: add your team's pack again, or set base.profileOwner=own, then run hedge setup again.");
     expect(machine.calls.some(({ command }) => command.slice(0, 3).join(" ") === "gh repo create")).toBe(false);
@@ -115,7 +115,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
     const slack = teamSource({ profileOrg: "acme", settings: [{ key: "posthog.slackUserId", question: "What is your Slack member ID?", type: "string", ask: "setup" }] });
-    const run = (args: string[]) => hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", ...args], [], fakeMachine(home, {}, { org: true }), slack);
+    const run = (args: string[]) => hedgeSetup(home, ["--chat", "--team", "posthog/team-pack", ...starter, "--devbox", "skip", ...args], [], fakeMachine(home), slack);
 
     const first = await run([]);
     expect(first.code).toBe(2);
@@ -183,7 +183,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
 
 describe("hedge setup --chat with an optional setting that setup asks", () => {
   const slack = () => teamSource({ settings: [{ key: "posthog.slackUserId", question: "What is your Slack member ID?", type: "string", optional: true, ask: "setup" }] });
-  const run = (home: string, args: string[]) => hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", ...args], [], fakeMachine(home, {}, { org: true }), slack());
+  const run = (home: string, args: string[]) => hedgeSetup(home, ["--chat", "--team", "posthog/team-pack", ...starter, "--devbox", "skip", ...args], [], fakeMachine(home), slack());
 
   const question = "  --set posthog.slackUserId=<value>   What is your Slack member ID? Optional: --set posthog.slackUserId= skips it.";
 
@@ -217,7 +217,7 @@ describe("hedge setup --chat with an optional setting that setup asks", () => {
 
   test("a run with --non-interactive still skips it", async () => {
     const home = temp.make("home-");
-    const result = await hedgeSetup(home, ["--non-interactive", ...starter, "--devbox", "skip"], [], fakeMachine(home, {}, { org: true }), slack());
+    const result = await hedgeSetup(home, ["--non-interactive", "--team", "posthog/team-pack", ...starter, "--devbox", "skip"], [], fakeMachine(home), slack());
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Skipped. Set it later with hedge set posthog.slackUserId=<value>.");
   });

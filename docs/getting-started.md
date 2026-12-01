@@ -110,7 +110,7 @@ Setup creates the private repo `<login>-hedge` in your GitHub account and
 saves your answers there. Setup shows the name before it creates the repo, and
 you can type another. It marks the repo with the GitHub topic
 `hedge-for-<login>`, so setup on your next machine finds it without the name.
-When setup cannot add the topic, it prints the command that adds it. When a team pack you picked names a profile org, setup creates `<login>-hedge`
+When setup cannot add the topic, it prints the command that adds it. A team adds its packs with `hedge setup --team <owner>/<repo>`; when its source does not load, setup stops with exit 1 and saves nothing. When a team pack you picked names a profile org, setup creates `<login>-hedge`
 in that org instead, private to the org, where teammates may read it.
 Setup first looks for a profile you already have, also with an older name
 such as `hedge-profile`, `hedge-profile-<login>` or `fleet-profile`, and

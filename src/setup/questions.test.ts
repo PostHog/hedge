@@ -38,8 +38,8 @@ function teamSource(settings: PackSetting[], name = "posthog"): (ref: SourceRef)
 
 async function unattendedSetup(home: string, timeZone: string, { settings = [teamRegion], plan = "claude", set = [] as string[], picks = ["--preset", "starter", "--devbox", "skip"], pack = "posthog" } = {}) {
   const io = scripted([]);
-  const box = fakeMachine(home, {}, { org: true });
-  return main(["setup", "--non-interactive", ...picks, "--plan", plan, ...set.flatMap((value) => ["--set", value])], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone, fetchSource: teamSource(settings, pack) } });
+  const box = fakeMachine(home);
+  return main(["setup", "--non-interactive", "--team", `${pack}/team-pack`, ...picks, "--plan", plan, ...set.flatMap((value) => ["--set", value])], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone, fetchSource: teamSource(settings, pack) } });
 }
 
 async function pushFromAnotherMachine(home: string, settings: Record<string, string>) {
