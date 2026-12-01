@@ -222,11 +222,15 @@ test("a gate run reads the mode before it opens its record, so a run stopped whi
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const lane = pr.t3.threads;
   const whileT3Reads: unknown[] = [];
-  pr.t3.threads = async () => { whileT3Reads.push(await lastGateResult(pr.home, { repository: "example/product", pr: 42, commit: head })); return lane(); };
+  pr.t3.threads = async () => {
+    if (!whileT3Reads.length) whileT3Reads.push(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github }) ?? "allowed");
+    return lane();
+  };
   try { expect((await pr.hedge("gate")).code).toBe(0); } finally { pr.t3.threads = lane; }
-  expect(whileT3Reads[0]).toMatchObject({ passed: true });
+  expect(whileT3Reads).toEqual(["allowed"]);
 });
 
 test("a gap recorded while the thread has no mode stores nothing", async () => {
