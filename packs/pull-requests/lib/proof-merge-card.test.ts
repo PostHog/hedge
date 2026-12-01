@@ -120,7 +120,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
   const mergeOn = (exempt: string) => {
     writeFileSync(join(other, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": exempt, "pull-requests.autonomy": "end" }));
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": "end" }) }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": "end" }) }, github });
   };
   const mergeWord = async (at: string, choice = "Merge", question = `Merge example/product#42 at ${at}? An agent accepted ${id} for prod-shape.`) => {
     pr.choose(choice, question);
@@ -133,14 +133,14 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
       expect(refusal).toContain("hedge decision record --mark 👤 --class merge --pr <owner/repo#n>");
     }
     const full = { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.mode": "full", "pull-requests.repoModes": "example/product=full" }) };
-    const mergeWith = (home: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: full, github });
+    const mergeWith = (home: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: full, github });
     expect((await mergeWith(other))?.hookSpecificOutput.permissionDecisionReason).toContain("an agent accepted proof gaps of example/product#42");
     const bare = join(tmpdir(), `merge-card-bare-${process.pid}-${Date.now()}`);
     mkdirSync(join(bare, ".local/state/hedge"), { recursive: true });
     writeFileSync(join(bare, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
     try {
       expect((await mergeWith(bare))?.hookSpecificOutput.permissionDecisionReason).toContain("an agent accepted proof gaps of example/product#42");
-      const unreadable = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: bare, env: { HEDGE_SETTINGS: "{" }, github });
+      const unreadable = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: bare, env: { HEDGE_SETTINGS: "{" }, github });
       expect(unreadable?.hookSpecificOutput.permissionDecision).toBe("deny");
     }
     finally { rmSync(bare, { recursive: true, force: true }); }
@@ -199,7 +199,7 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github }))?.hookSpecificOutput.permissionDecisionReason;
+  const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github }))?.hookSpecificOutput.permissionDecisionReason;
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
   pr.choose("Merge", `Merge example/product#42 at ${head}? An agent accepted ${id} for live-run.`);
   expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
@@ -229,6 +229,6 @@ test("a gate pass that read a gap the agent accepted, and did not rely on it, me
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github });
+  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github });
   expect(await merge()).toBeUndefined();
 });

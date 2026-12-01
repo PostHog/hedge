@@ -74,7 +74,7 @@ const unreadText = (repositories: string) => `Hedge blocked this merge: the deci
 const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
 
 const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
-const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
+const merge = (target: Target) => `gh pr comment ${target.pr} --repo ${target.repository} --body '/trunk merge'`;
 
 async function hookSays({ pr, head, threads }: At, command = merge(product)) {
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };

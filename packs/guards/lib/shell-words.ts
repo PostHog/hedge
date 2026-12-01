@@ -28,9 +28,10 @@ export type Command = {
   afterAt?: number;
   scope: Scope;
   chdir?: string;
+  heavy?: true;
 };
 
-type Context = { env: ReadonlyMap<string, string>; inLoop: boolean; scope?: Scope; expands?: boolean };
+type Context = { env: ReadonlyMap<string, string>; inLoop: boolean; scope?: Scope; expands?: boolean; heavy?: true };
 type Word = { text: string; raw: string; bare: string; substitutions: string[]; processes: string[]; expands: boolean };
 type Heredoc = { delimiter: string; literal: boolean; stripTabs: boolean; body: string; substitutions: string[]; expands?: boolean };
 type Token = { word: Word } | { operator: string; at: number } | { heredoc: Heredoc } | { herestring: true };
@@ -463,6 +464,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const assigned = new Map<string, string>();
     let chdir: string | undefined;
     let tested = false;
+    let heavy = context.heavy === true;
     const stripped: string[] = [];
     let index = 0;
     while (index < texts.length) {
@@ -482,7 +484,10 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
         index = wrapper.index;
         chdir = wrapper.chdir ?? chdir;
       }
-      else if (runsAfterDashes[basename(text)] === texts[index + 1] && texts.includes("--", index)) index = texts.indexOf("--", index) + 1;
+      else if (runsAfterDashes[basename(text)] === texts[index + 1] && texts.includes("--", index)) {
+        heavy ||= texts[index + 1] === "heavy";
+        index = texts.indexOf("--", index) + 1;
+      }
       else break;
     }
     const name = texts[index] === undefined ? "" : basename(texts[index]);
@@ -500,7 +505,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };
