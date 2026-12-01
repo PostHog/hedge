@@ -268,6 +268,10 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     `Greets new members. An HTML comment opens with \`<!--\`.\n\n${table}`,
     `Greets new members.\n\n\`\`\`git status\`\`\` runs first.\n\n${table}`,
     `Greets new members.\n\n- A step with an example:\n\n  \`\`\`sh\n  git status\n\n${table}`,
+    `Greets new members. <span title="<!--">An example</span>\n\n${table}`,
+    "Greets new members.\n\n| [Question](https://example.com) | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
+    "Greets new members.\n\nNo load-bearing decisions. <!-- explanation -->\n",
+    `Greets new members.\n\n${table}\n| File | Change |\n| --- | --- |\n| greeting.ts | Adds the greeting |\n`,
   ]) {
     pr.pullRequestState({ body });
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -293,6 +297,9 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\n<!-- <table><thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead></table>\n",
     "Greets new members.\n\n| Question | Answer | Who | Link |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
     `Greets new members.\n\n\`\`\`html\n<!-- an example\n\`\`\`\n\n<!-- a note -->\n\n\`\`\`md\n${table}\`\`\`\n`,
+    "<div data-example='<p>No load-bearing decisions.</p>'>Greets new members.</div>\n",
+    "<div data-example='<table><thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead></table>'>Greets new members.</div>\n",
+    "Greets new members.\n\n`code` No load-bearing decisions.\n",
   ]) {
     pr.pullRequestState({ body });
     const held = await pr.hedge("gate");

@@ -1346,12 +1346,24 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
   return { problem: "missing", line: `bot threads: ${waiting} for an answer: ${threads}. Fix each one and run hedge pr bot-threads --repo ${identity.repository} --pr ${identity.pr} --fixed <URL>, or reply in the thread with why it does not hold, then run the gate again` };
 }
 
-const decisionsHeader = /<thead>\s*<tr>\s*<th[^>]*>\s*Question\s*<\/th>\s*<th[^>]*>\s*Answer\s*<\/th>\s*<th[^>]*>\s*Who\s*<\/th>\s*<th[^>]*>\s*Where\s*<\/th>\s*<\/tr>\s*<\/thead>/i;
-const noDecisions = /<p>No load-bearing decisions\.(?:\n|<br\s*\/?>|<\/p>)/;
+const decisionsColumns = "question|answer|who|where";
+const noDecisionsLine = "No load-bearing decisions.";
+type Shown = { header?: string[]; paragraph?: string };
 
 export function showsDecisions(body: string) {
-  const shown = Bun.markdown.html(body).replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<\/?(?:strong|em)>/g, "");
-  return decisionsHeader.test(shown) || noDecisions.test(shown);
+  let shows = false;
+  const shown: Shown = {};
+  new HTMLRewriter()
+    .on("thead", { element(thead) { shown.header = []; thead.onEndTag(() => { shows ||= shown.header?.map((cell) => cell.trim().toLowerCase()).join("|") === decisionsColumns; shown.header = undefined; }); } })
+    .on("th", { element() { shown.header?.push(""); } })
+    .on("p", { element(paragraph) { shown.paragraph = ""; paragraph.onEndTag(() => { shows ||= shown.paragraph?.split("\n")[0].trim() === noDecisionsLine; shown.paragraph = undefined; }); } })
+    .on("p code", { element() { shown.paragraph += "\0"; } })
+    .onDocument({ text({ text }) {
+      if (shown.header?.length) shown.header[shown.header.length - 1] += text;
+      if (shown.paragraph !== undefined) shown.paragraph += text;
+    } })
+    .transform(Bun.markdown.html(body));
+  return shows;
 }
 
 function decisionsStatus(identity: ProofIdentity, head: PushedHead): Status | undefined {
