@@ -1037,7 +1037,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(lane).toContain("give the body by its literal file path");
     expect(lane).toContain("an agent accepted proof gaps of example/product#9");
     const unpassed = machine({ "repos/example/product/pulls/9": pull(head) });
-    for (const command of ["gh pr comment 9 --repo example/product --body-file missing.md", "cat report.md | gh pr comment 9 --repo example/product -F -", "cat report.md | gh api repos/example/product/issues/9/comments -F body=@-", "gh api repos/example/product/issues/9/comments --input missing.json", "cat report.md | gh api repos/example/product/issues/9/comments --input - -f body='/trunk merge'"]) {
+    for (const command of ["gh pr comment 9 --repo example/product --body-file missing.md", "cat report.md | gh pr comment 9 --repo example/product -F -", "cat report.md | gh api repos/example/product/issues/9/comments -F body=@-", "gh api repos/example/product/issues/9/comments --input missing.json", "cat report.md | gh api repos/example/product/issues/9/comments --input - -f body='/trunk merge'", "cat report.md | gh api -X GET --method POST repos/example/product/issues/9/comments --input -", "cat report.md | gh api --method PATCH -X POST repos/example/product/issues/9/comments --input -"]) {
       const reason = await unpassed(command, dir);
       expect(reason).toStartWith(opensWithNote);
       expect(reason).toContain("has not passed at the head of example/product#9");
@@ -1257,9 +1257,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
     for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
-    for (const command of ["cat body.md | gh api -X GET --method POST repos/example/product/issues/9/comments --input -", "cat body.md | gh api --method PATCH -X POST repos/example/product/issues/9/comments --input -"]) {
-      expect(bash(command)).toEqual({ targets: [{ repository: "example/product", pr: 9, via: "gh api issues/<n>/comments (unread body)" }], unreadOnly: true });
-    }
+    for (const command of [`gh api -H -- --method PUT repos/example/product/pulls/9/merge`, `gh api -H -- --method=PUT -f merge_method=squash repos/example/product/pulls/9/merge`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [
       `gh pr merge 9 --repo example/product --match-head-commit ${head}`,
       "gh api -X PUT repos/example/product/pulls/9/merge",
