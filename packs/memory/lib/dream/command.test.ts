@@ -430,13 +430,13 @@ test("findings.md and the run name a failed Claude analyst's cause only from the
   const secret = ["PASSWORD=", "fake", "AnalystError", "88993"].join("");
   const envelope = (fields: object) => JSON.stringify({ type: "result", ...fields });
   const answers: Array<[string, Awaited<ReturnType<Spawn>>, ("claude" | "codex")?]> = [
-    ["exit 1 (not signed in)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Not logged in · Please run /login ${secret}` }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "success", is_error: true, stop_reason: "refusal", result: `Not logged in · Please run /login ${secret}` }), stderr: "" }],
     ["exit 1 (API error 400, invalid_request_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 400, api_error_type: "invalid_request_error", result: `API Error: 400 unknown provider for model claude-authentication_error ${secret}` }), stderr: "" }],
     ["exit 1 (API error 401, authentication_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 401, api_error_type: "authentication_error", result: `Your apiKeyHelper script is failing ${secret}` }), stderr: "" }],
     ["exit 1 (API error 429, rate_limit_error)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 429, api_error_type: "rate_limit_error", result: `You've hit your weekly limit ${secret}` }), stderr: "" }],
     ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503, api_error_type: `${secret}_error` }), stderr: "key helper: Invalid API key, used the fallback\n" }],
     ["exit 1", { code: 1, stdout: envelope({ is_error: true, api_error_status: 999, result: "API Error: 999" }), stderr: "API Error: Request rejected (429)\n" }],
-    ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns", is_error: true, api_error_status: 429, errors: [`the session hit a rate limit ${secret}`] }), stderr: "" }],
+    ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns", is_error: true, errors: [`the session hit a rate limit ${secret}`] }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: "error_private_fixture_marker" }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: `error ${secret}` }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
