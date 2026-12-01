@@ -309,7 +309,7 @@ check_t3_app() {
   without_t3 "no t3 app"
   code=$(setup_here t3-app-none)
   note "exit $code"
-  if [ "$code" != 0 ] && grep -q "T3 Code's t3 command is missing. Open the T3 Code app once" "$work/t3-app-none" && [ ! -e "$home/.local/bin/t3" ] && [ ! -e "$home/.t3" ]; then
+  if [ "$code" != 0 ] && grep -q "T3 Code's t3 command is missing. Open the T3 Code app once" "$work/t3-app-none" && [ ! -e "$home/.local/bin/t3" ] && [ ! -L "$home/.local/bin/t3" ] && [ ! -e "$home/.t3" ] && [ ! -L "$home/.t3" ]; then
     pass "no t3 app" "setup stopped at its first step and said to open the T3 Code app once (exit $code), and installed no t3"
   else
     fail "no t3 app" "expected setup to stop with the line to open the T3 Code app once and install no t3, got exit $code"
