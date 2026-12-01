@@ -224,26 +224,29 @@ describe("hedge mode", () => {
     expect(await set(run, "full", "mode full", "lane-2-card", "conductor", "lane-2")).toBe(0);
   });
 
-  test("an answer that would not count once recorded is refused: a parent's newer grant is already in the ledger", async () => {
+  test("a lane's answer newer than its own grant counts over a parent's newer grant; an older or as new and wider answer is refused", async () => {
     const printed: string[] = [];
     const run = context([
       card("mode full", "Which mode should thread lane run in?", "lane-first", "2026-11-27T01:00:00.000Z"),
       card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T03:00:00.000Z"),
-      card("mode supervised", "Which mode should thread lane run in?", "lane-between", "2026-11-27T02:00:00.000Z"),
-      card("mode full", "Which mode should thread lane run in?", "lane-tie", "2026-11-27T03:00:00.000Z"),
+      card("mode supervised", "Which mode should thread lane run in?", "lane-newer", "2026-11-27T02:00:00.000Z"),
+      card("mode full", "Which mode should thread lane run in?", "lane-older", "2026-11-27T01:30:00.000Z"),
+      card("mode full", "Which mode should thread lane run in?", "lane-tie", "2026-11-27T02:00:00.000Z"),
     ], threads, printed);
     expect(await set(run, "full", "mode full", "lane-first", "conductor", "lane")).toBe(0);
     expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
-    await expect(set(run, "supervised", "mode supervised", "lane-between", "conductor", "lane")).rejects.toThrow("Thread conductor has a grant in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one or as new and stricter, so this answer would not count for thread lane");
-    await expect(set(run, "full", "mode full", "lane-tie", "conductor", "lane")).rejects.toThrow("so this answer would not count for thread lane");
+    expect(await set(run, "supervised", "mode supervised", "lane-newer", "conductor", "lane")).toBe(0);
+    for (const message of ["lane-older", "lane-tie"]) {
+      await expect(set(run, "full", "mode full", message, "conductor", "lane")).rejects.toThrow("Thread lane runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one or as new and stricter");
+    }
     await modeCommand(["show", "--thread", "lane"], run);
-    expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: granted");
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted");
   });
 
-  test("an answer that a parent's newer grant overtakes while it is recorded prints the mode the ledger gives, not the one asked for", async () => {
+  test("an answer that a newer answer for the same lane overtakes while it is recorded prints the mode the ledger gives, not the one asked for", async () => {
     const printed: string[] = [];
-    const parent: ModeGrant = { type: "mode", mode: "supervised", for: "conductor", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "parent", machine: "box", at: "2026-11-27T09:00:00.000Z" };
-    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), ssh: racingHub(parent), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
+    const newer: ModeGrant = { type: "mode", mode: "supervised", for: "lane", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "newer", machine: "box", at: "2026-11-27T09:00:00.000Z" };
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), ssh: racingHub(newer), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
     expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
     expect(printed.at(-1)).toStartWith("Mode: Supervised for thread lane, as a grant recorded while this answer was written decides over the answer for mode full\nlabel: mode:supervised");
   });
@@ -300,7 +303,7 @@ describe("hedge mode", () => {
       card("mode full", "Which mode should thread lane run in?", "own", "2026-11-27T12:00:00.000Z", "lane"),
     ], [thread("root"), thread("conductor", "root"), thread("lane", "conductor"), thread("other")], []);
     const orphaned = { ...run, threads: async () => [thread("root"), thread("lane", "conductor"), thread("other")] };
-    const refused = (thread: string, mode: string) => `T3 gives no lineage for thread lane, and the ledger holds a grant for thread ${thread} in mode ${mode}, newer than this answer or as new and stricter`;
+    const refused = (thread: string, mode: string) => `T3 gives no lineage for thread lane, and the ledger holds a grant for thread ${thread} in mode ${mode}, as new as this answer or newer`;
     expect(await set(run, "supervised", "mode supervised", "parent", "root")).toBe(0);
     for (const [mode, message] of [["full", "stale"], ["auto", "tie"]] as const) {
       await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow(refused("root", "supervised"));
