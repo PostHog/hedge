@@ -56,6 +56,7 @@ api() {
     user/emails) printf '[{"email":"%s","primary":true,"verified":true,"visibility":"public"}]\n' "$email" ;;
     user/keys) keys authentication "$jq" ;;
     user/ssh_signing_keys) keys signing "$jq" ;;
+    user/orgs) [ -n "$jq" ] || echo '[]' ;;
     repos/PostHog/hedge/contents/*) contents "$path" ;;
     *) refuse "hedge-proof sandbox gh: api $path is not part of the proof" ;;
   esac
