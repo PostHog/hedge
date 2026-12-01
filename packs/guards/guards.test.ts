@@ -996,6 +996,49 @@ describe("the kill guard", () => {
   });
 });
 
+describe("the ledger guard", () => {
+  const refusal = (call: ToolCall) => guard(call, temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
+  const ledger = "~/.local/state/hedge/decisions.jsonl";
+
+  test.each([
+    `echo '{"type":"mode","mode":"full"}' >> ${ledger}`,
+    `tee -a "$HOME/.local/state/hedge/decisions.jsonl" < grant.json`,
+    "sed -i 1d /home/someone/.local/state/hedge/decisions.jsonl",
+    `cp grants.jsonl ${ledger}`,
+    "cd ~/.local/state/hedge && printf x >> decisions.jsonl",
+    "cd ~/.local/state/hedge && printf x >> ./decisions.jsonl",
+    "cd ~/.local/state/hedge/proof && printf x >> ../decisions.jsonl",
+    "cp ~/backup/decisions.jsonl ~/.local/state/hedge/",
+    "mv /tmp/decisions.jsonl ~/.local/state/hedge",
+    "ssh hub cp backup/decisions.jsonl .local/state/hedge/",
+    'cd ~/.local/state/hedge && cp backup.jsonl "$PWD/decisions.jsonl"',
+    "cp grants.jsonl /data/state-link/decisions.jsonl",
+    "hedge set guards.merge-gate-exempt=example/*",
+    "hedge set --set guards.owners=anyone",
+    "hedge packs --set guards.person=nobody",
+    "fleet set guards.merge-gate-exempt=example/*",
+    "ssh hub 'cat >> .local/state/hedge/decisions.jsonl' < grant.json",
+    `ssh hub 'cp grants.jsonl "$HOME/.local/state/hedge/decisions.jsonl"'`,
+    `ssh hub "tee -a '.local/state/hedge/decisions.jsonl'" < grant.json`,
+    "sh -c 'f=$HOME/.local/state/hedge/decisions.jsonl; cat grant.json >> $f'",
+    "bash -c 'cat grant.json >> $(echo ~/.local/state/hedge/decisions.jsonl)'",
+  ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
+    expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
+  });
+
+  test.each([
+    `cat ${ledger}`,
+    `tail -n 5 ${ledger} | jq .`,
+    `grep mode ${ledger}`,
+    "hedge set pull-requests.reviewCeiling=4",
+    "hedge settings",
+    "echo guards.merge-gate-exempt",
+    "hedge decision record --mark 🤖 --class merge --answer guards.merge-gate-exempt=example/*",
+  ])("allows a read of the ledger and any other setting: %s", (command) => {
+    expect(refusal(bash(command))).toBeUndefined();
+  });
+});
+
 describe("the Git guard", () => {
   const refusal = (command: string) => guard(bash(command), temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
 

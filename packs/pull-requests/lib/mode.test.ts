@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
+import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { ledgerPath, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
-import { modeCommand, threadModeEnv, type ModeContext } from "./mode-cli.ts";
-import { configuredMode, decidesAlone, fullHeldAtAuto, grantedBy, lineage, modeQuestion, threadMode, withHeardFull, type Lineage } from "./mode.ts";
+import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, type Ssh } from "./decision-ledger.ts";
+import { modeCommand, type ModeContext } from "./mode-cli.ts";
+import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
-const modeOf = (env: Env, events: LedgerEvent[], chain: Lineage, repository?: string) => threadMode(env, { events, lineage: chain }).of(repository);
+const modeOf = async (env: Env, events: LedgerEvent[], threads: ShellThread[], at: string, repository?: string) => threadMode(env, await grantOf(events, at, async () => threads)).of(repository);
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -17,12 +18,15 @@ const settings = (values: Record<string, unknown>) => ({ HEDGE_SETTINGS: JSON.st
 const thread = (id: string, parent?: string): ShellThread => ({ id, title: id, projectId: "p", status: "idle", ...parent ? { lineage: { parentThreadId: parent } } : {} });
 const grant = (mode: ModeGrant["mode"], target: string, at = "2026-11-27T08:00:00.000Z"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread: target, message: `m-${mode}-${at}`, machine: "box", at });
 
-async function startup(events: LedgerEvent[], threads: ShellThread[], env: Env) {
-  const home = temp.make("mode-startup-");
+function ledgerHome(events: LedgerEvent[] | "unreadable") {
+  const home = temp.make("mode-ledger-");
   mkdirSync(dirname(ledgerPath(home)), { recursive: true });
-  writeFileSync(ledgerPath(home), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
-  return threadModeEnv(home, { ...env, T3CODE_THREAD_ID: "lane" }, async () => threads);
+  if (events === "unreadable") mkdirSync(ledgerPath(home));
+  else writeFileSync(ledgerPath(home), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
+  return home;
 }
+
+const noLineage = (problem: string) => `No mode: the T3 lineage of thread lane could not be read (${problem}). Hedge gives no lower or higher mode in its place. Run the same command again once; when it fails again, stop and ask the user`;
 
 describe("the answer that grants a mode", () => {
   test("only a mode option, as the question tool returns it, grants that mode", () => {
@@ -40,13 +44,11 @@ describe("the answer that grants a mode", () => {
 });
 
 describe("where a mode comes from", () => {
-  test("a thread's grant beats the repository's default, which beats the profile's, which beats the older autonomy setting", () => {
+  test("the repository's default beats the profile's, which beats the older autonomy setting, and a thread mode in the settings counts for nothing", () => {
     const all = { "pull-requests.threadMode": "full", "pull-requests.repoModes": "Own/Tools=supervised, own/*=auto", "pull-requests.mode": "auto", "pull-requests.autonomy": "ask" };
-    expect(configuredMode(settings(all), "own/tools")).toEqual({ mode: "full", from: "this thread's grant" });
-    const { "pull-requests.threadMode": _, ...rest } = all;
-    expect(configuredMode(settings(rest), "own/tools").mode).toBe("supervised");
-    expect(configuredMode(settings(rest), "own/other").mode).toBe("auto");
-    expect(configuredMode(settings({ ...rest, "pull-requests.mode": "full" }), "else/where")).toEqual({ mode: "full", from: "the profile default" });
+    expect(configuredMode(settings(all), "own/tools")).toEqual({ mode: "supervised", from: "the default of own/tools" });
+    expect(configuredMode(settings(all), "own/other").mode).toBe("auto");
+    expect(configuredMode(settings({ ...all, "pull-requests.mode": "full" }), "else/where")).toEqual({ mode: "full", from: "the profile default" });
     expect(configuredMode(settings({ "pull-requests.autonomy": "end" })).mode).toBe("auto");
     expect(configuredMode(settings({ "pull-requests.autonomy": "ask" })).mode).toBe("supervised");
     expect(configuredMode(settings({})).mode).toBe("supervised");
@@ -57,34 +59,62 @@ describe("where a mode comes from", () => {
     expect(() => configuredMode(settings({ "pull-requests.repoModes": "own/tools" }), "own/tools")).toThrow("owner/name=mode pairs");
   });
 
-  test("a lane inherits the grant of the thread that started it, its own grant wins, the latest grant counts, and a thread on its own takes the defaults", () => {
+  test("a lane inherits the grant of the thread that started it, its own grant wins, the latest grant counts, and a thread on its own takes the defaults", async () => {
     const threads = [thread("conductor"), thread("lane", "conductor"), thread("grill", "lane"), thread("side-fix")];
     const events: LedgerEvent[] = [grant("full", "conductor"), grant("supervised", "grill"), grant("auto", "grill", "2026-11-27T09:00:00.000Z")];
     const env = settings({ "pull-requests.mode": "auto", "pull-requests.repoModes": "own/tools=supervised" });
-    expect(lineage(threads, "grill")).toEqual({ threads: ["grill", "lane", "conductor"], complete: true });
-    expect(modeOf(env, events, lineage(threads, "lane"), "own/tools")).toEqual({ mode: "full", from: "inherited from thread conductor, granted 2026-11-27 in thread conductor" });
-    expect(modeOf(env, events, lineage(threads, "grill")).mode).toBe("auto");
-    expect(modeOf(env, events, lineage(threads, "side-fix"), "own/tools")).toEqual({ mode: "supervised", from: "the default of own/tools" });
-    expect(modeOf(env, events, lineage(threads, "side-fix"))).toEqual({ mode: "auto", from: "the profile default" });
+    expect(lineage(threads, "grill")).toEqual(["grill", "lane", "conductor"]);
+    expect(await modeOf(env, events, threads, "lane", "own/tools")).toEqual({ mode: "full", from: "inherited from thread conductor, granted 2026-11-27 in thread conductor" });
+    expect((await modeOf(env, events, threads, "grill")).mode).toBe("auto");
+    expect(await modeOf(env, events, threads, "side-fix", "own/tools")).toEqual({ mode: "supervised", from: "the default of own/tools" });
+    expect(await modeOf(env, events, threads, "side-fix")).toEqual({ mode: "auto", from: "the profile default" });
   });
 
-  test("a lineage that loops, misses a parent, or names an unknown thread is incomplete", () => {
-    expect(lineage([thread("a", "b"), thread("b", "a")], "a")).toEqual({ threads: ["a", "b"], complete: false });
-    expect(lineage([thread("a", "gone")], "a")).toEqual({ threads: ["a"], complete: false });
-    expect(lineage([], "x")).toEqual({ threads: ["x"], complete: false });
+  test("a lineage that loops, misses a parent, or names an unknown thread gives no mode", () => {
+    expect(() => lineage([thread("lane", "b"), thread("b", "lane")], "lane")).toThrow(noLineage("it loops at thread lane"));
+    expect(() => lineage([thread("lane", "gone")], "lane")).toThrow(noLineage("T3 does not list thread gone, which started thread lane"));
+    expect(() => lineage([], "lane")).toThrow(noLineage("T3 does not list thread lane"));
+    expect(() => lineage([{ ...thread("lane"), lineage: { parentThreadId: false as never } }], "lane")).toThrow(noLineage("T3 gives thread lane the parent false"));
+    expect(() => lineage([{ ...thread("lane"), lineage: [] as never }], "lane")).toThrow(noLineage("T3 gives thread lane the lineage []"));
   });
 
-  test("an incomplete lineage without a grant of its own runs supervised, whatever the defaults say", () => {
+  test("the lineage follows a parent that T3 archived, and reads the archive only when the active threads lack a parent", async () => {
+    for (const [archived, chain] of [[{ projects: [], threads: [thread("conductor")] }, ["lane", "conductor"]], [false, ["side-fix"]], [{ projects: [], threads: [null, { title: "no id" }, thread("conductor")] }, ["lane", "conductor"]]] as const) {
+      const stub = await startT3Stub({ shell: { projects: [], threads: [thread("lane", "conductor"), thread("side-fix")] }, archived: archived as never });
+      try {
+        const home = temp.make("t3-home-");
+        mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+        copyFileSync(join(stub.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
+        expect(await chainOf(chain[0], t3Threads(home))).toEqual([...chain]);
+      } finally { await stub.stop(); }
+    }
+    const down = await startT3Stub({ shell: { projects: [], threads: [thread("lane", "conductor")] }, archived: false as never });
+    try {
+      const home = temp.make("t3-home-");
+      mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+      copyFileSync(join(down.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
+      await expect(chainOf("lane", t3Threads(home))).rejects.toThrow("No mode: the T3 lineage of thread lane could not be read (T3 RPC request failed)");
+    } finally { await down.stop(); }
+    for (const [shell, archived, which] of [[[thread("lane", "conductor")], "", "archived"], ["", [thread("lane", "conductor"), thread("conductor")], "active"]] as const) {
+      const odd = await startT3Stub({ shell: { projects: [], threads: shell as never }, archived: { projects: [], threads: archived as never } });
+      try {
+        const home = temp.make("t3-home-");
+        mkdirSync(join(home, ".t3/userdata"), { recursive: true });
+        copyFileSync(join(odd.home, ".t3/userdata/server-runtime.json"), join(home, ".t3/userdata/server-runtime.json"));
+        await expect(chainOf("lane", t3Threads(home))).rejects.toThrow(`No mode: the T3 lineage of thread lane could not be read (T3 gave no list of ${which} threads)`);
+      } finally { await odd.stop(); }
+    }
+  });
+
+  test("an answer from T3 that is not a list of threads gives no mode", async () => {
+    const lane = "the T3 lineage of thread lane could not be read (T3 gave no list of threads)";
+    for (const answer of [{}, [undefined], [{ title: "lane" }]]) await expect(chainOf("lane", async () => answer as never)).rejects.toThrow(lane);
+  });
+
+  test("a thread's own grant needs no lineage; without one, a lineage T3 cannot give in full gives no mode, whatever the defaults say", async () => {
     const env = settings({ "pull-requests.mode": "full", "pull-requests.repoModes": "own/tools=full, own/strict=supervised" });
-    const broken = { threads: ["lane"], complete: false };
-    expect(modeOf(env, [], broken, "own/tools").mode).toBe("supervised");
-    expect(modeOf(env, [], broken, "own/strict").mode).toBe("supervised");
-    expect(modeOf(env, [grant("full", "lane")], broken, "own/tools").mode).toBe("full");
-  });
-
-  test("the proof and decision commands run supervised in every repository when the lineage cannot be read in full and the thread has no grant of its own", async () => {
-    const env = await startup([], [thread("lane", "gone")], settings({ "pull-requests.mode": "full", "pull-requests.repoModes": "own/tools=full, own/strict=supervised" }));
-    for (const repository of ["own/strict", "own/tools", "else/where"]) expect(configuredMode(env, repository).mode).toBe("supervised");
+    for (const repository of ["own/tools", "own/strict"]) await expect(modeOf(env, [], [thread("lane", "gone")], "lane", repository)).rejects.toThrow(noLineage("T3 does not list thread gone, which started thread lane"));
+    expect((await modeOf(env, [grant("supervised", "lane")], [thread("lane", "gone")], "lane", "own/tools")).mode).toBe("supervised");
   });
 
   test("full defaults from settings the hook did not apply are held at auto", () => {
@@ -95,32 +125,51 @@ describe("where a mode comes from", () => {
     for (const unreadable of ["{", "[]", "", "null", undefined]) expect(fullHeldAtAuto(unreadable)).toBe("{}");
   });
 
-  test("the merge gate counts a full grant only when its thread still holds the card answer it names", async () => {
-    const chain = { threads: ["lane", "conductor"], complete: true };
-    const full = grant("full", "conductor");
-    const auto = grant("auto", "conductor", "2026-11-26T08:00:00.000Z");
-    const answer = (changes: Partial<ThreadWord> = {}): ThreadWord => ({ thread: "conductor", id: full.message, text: "mode full", answered: modeQuestion("conductor"), at: full.at, source: "question", ...changes });
-    const modeWith = async (...answers: ThreadWord[]) => modeOf(settings({ "pull-requests.mode": "supervised" }), await withHeardFull([auto, full], chain, async (thread) => thread === "conductor" ? answers : []), chain).mode;
-    expect(await modeWith(answer())).toBe("full");
-    expect(await modeWith()).toBe("auto");
-    expect(await modeWith(answer({ source: "typed" }))).toBe("auto");
-    expect(await modeWith(answer({ answered: modeQuestion("elsewhere") }))).toBe("auto");
-    expect(await modeWith(answer({ text: "mode auto" }))).toBe("auto");
-    expect(await modeWith(answer({ id: "other" }))).toBe("auto");
-    expect(modeOf(settings({}), await withHeardFull([full], chain, async () => { throw new Error("T3 is down"); }), chain).mode).toBe("supervised");
-  });
-
-  test("a ledger row whose words do not grant its mode counts for nothing", () => {
+  test("a ledger row whose words do not grant its mode counts for nothing", async () => {
     const forged: ModeGrant = { ...grant("full", "lane"), words: '2026-11-27 "Run the tests for full mode."' };
-    expect(modeOf(settings({ "pull-requests.mode": "auto" }), [forged], { threads: ["lane"], complete: true }).mode).toBe("auto");
-  });
-
-  test("the proof commands decide alone by the thread's grant, never by a grant the environment brings in", async () => {
-    const env = settings({ "pull-requests.mode": "auto", "pull-requests.threadMode": "full" });
-    expect(decidesAlone(await startup([grant("supervised", "lane")], [thread("lane")], env))).toBe(false);
-    expect(configuredMode(await startup([], [thread("lane")], env)).mode).toBe("auto");
+    expect((await modeOf(settings({ "pull-requests.mode": "auto" }), [forged], [thread("lane")], "lane")).mode).toBe("auto");
   });
 });
+
+describe("the mode of a proof or decision command", () => {
+  const modesIn = (home: string, env: Env, threads: () => Promise<ShellThread[]>) => commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), threads);
+
+  test("goes by the thread's grant, never by a thread mode the environment brings in", async () => {
+    const env = settings({ "pull-requests.mode": "auto", "pull-requests.threadMode": "full" });
+    expect((await modesIn(ledgerHome([grant("supervised", "lane")]), env, async () => [thread("lane")])()).mode).toBe("supervised");
+    expect((await modesIn(ledgerHome([]), env, async () => [thread("lane")])()).mode).toBe("auto");
+    expect((await commandModes(env, async () => { throw new Error("unread"); }, async () => [])()).mode).toBe("auto");
+  });
+
+  test("is read at the first call that asks, kept for the run, and needs no T3 for a thread with its own grant", async () => {
+    const home = ledgerHome([]);
+    const modes = modesIn(home, settings({ "pull-requests.mode": "auto" }), async () => { throw new Error("T3 is down"); });
+    writeFileSync(ledgerPath(home), `${JSON.stringify(grant("full", "lane"))}\n`);
+    expect([(await modes("own/tools")).mode, (await modes("own/other")).mode]).toEqual(["full", "full"]);
+    writeFileSync(ledgerPath(home), `${JSON.stringify(grant("supervised", "lane", "2026-11-27T09:00:00.000Z"))}\n`);
+    expect((await modes()).mode).toBe("full");
+  });
+
+  test("is none while the decision ledger or the lineage cannot be read, and the call stops naming the source", async () => {
+    const env = settings({ "pull-requests.mode": "full" });
+    await expect(modesIn(ledgerHome("unreadable"), env, async () => [thread("lane")])()).rejects.toThrow("No mode: the decision ledger could not be read (EISDIR");
+    await expect(modesIn(ledgerHome([]), env, async () => { throw new Error("T3 is down"); })()).rejects.toThrow(noLineage("T3 is down"));
+  });
+});
+
+const racingHub = (landsFirst: LedgerEvent): Ssh => {
+  const hub = temp.make("mode-hub-");
+  let landed = false;
+  return async (_alias, command, input) => {
+    if (input !== undefined && !landed) {
+      landed = true;
+      mkdirSync(dirname(ledgerPath(hub)), { recursive: true });
+      appendFileSync(ledgerPath(hub), `${JSON.stringify(landsFirst)}\n`);
+    }
+    const ran = Bun.spawnSync(["sh", "-c", command], { env: { HOME: hub, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
+    return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
+  };
+};
 
 describe("hedge mode", () => {
   const card = (choice: string, question: string, id = choice, at = "2026-11-27T08:00:00.000Z", where = "conductor"): ThreadWord => ({ thread: where, id, text: choice, answered: question, at, source: "question" });
@@ -174,6 +223,44 @@ describe("hedge mode", () => {
     expect(await set(run, "full", "mode full", "lane-2-card", "conductor", "lane-2")).toBe(0);
   });
 
+  test("a lane's answer newer than its own grant counts over a parent's newer grant; an older or as new and wider answer is refused", async () => {
+    const printed: string[] = [];
+    const run = context([
+      card("mode full", "Which mode should thread lane run in?", "lane-first", "2026-11-27T01:00:00.000Z"),
+      card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T03:00:00.000Z"),
+      card("mode supervised", "Which mode should thread lane run in?", "lane-newer", "2026-11-27T02:00:00.000Z"),
+      card("mode full", "Which mode should thread lane run in?", "lane-older", "2026-11-27T01:30:00.000Z"),
+      card("mode full", "Which mode should thread lane run in?", "lane-tie", "2026-11-27T02:00:00.000Z"),
+    ], threads, printed);
+    expect(await set(run, "full", "mode full", "lane-first", "conductor", "lane")).toBe(0);
+    expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
+    expect(await set(run, "supervised", "mode supervised", "lane-newer", "conductor", "lane")).toBe(0);
+    for (const message of ["lane-older", "lane-tie"]) {
+      await expect(set(run, "full", "mode full", message, "conductor", "lane")).rejects.toThrow("Thread lane runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one or as new and stricter");
+    }
+    await modeCommand(["show", "--thread", "lane"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted");
+  });
+
+  test("an answer that a newer answer for the same lane overtakes while it is recorded prints the mode the ledger gives, not the one asked for", async () => {
+    const printed: string[] = [];
+    const newer: ModeGrant = { type: "mode", mode: "supervised", for: "lane", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "newer", machine: "box", at: "2026-11-27T09:00:00.000Z" };
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), ssh: racingHub(newer), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
+    expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised for thread lane, as a grant recorded while this answer was written decides over the answer for mode full\nlabel: mode:supervised");
+  });
+
+  test("set prints the recorded mode from the lineage it read before the write, so T3 going down after the write fails nothing", async () => {
+    const printed: string[] = [];
+    const other: ModeGrant = { type: "mode", mode: "supervised", for: "side-fix", words: '2026-11-27 "mode supervised"', thread: "side-fix", message: "other", machine: "box", at: "2026-11-27T10:00:00.000Z" };
+    let reads = 0;
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), threads: async () => { if (reads++) throw new Error("T3 restarted"); return threads; } };
+    mkdirSync(dirname(ledgerPath(run.home)), { recursive: true });
+    writeFileSync(ledgerPath(run.home), `${JSON.stringify(other)}\n`);
+    expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
+    expect(printed.at(-1)).toStartWith("Mode: Full for thread lane\nlabel: mode:full");
+  });
+
   test("an older answer never replaces a newer grant, and an answer for one lane never blocks another", async () => {
     const printed: string[] = [];
     const run = context([
@@ -190,6 +277,42 @@ describe("hedge mode", () => {
     await expect(set(run, "full", "mode full", "lane-early", "conductor", "lane")).rejects.toThrow("newer than this one");
     await modeCommand(["show", "--thread", "lane-2"], run);
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: granted");
+  });
+
+  test("an answer in the thread it names records while T3 no longer lists the thread that started it, and gives that thread its mode again", async () => {
+    const printed: string[] = [];
+    const orphaned = [thread("lane", "gone"), thread("grill", "lane")];
+    const run = context([card("mode supervised", "Which mode should thread lane run in?", "own", undefined, "lane"), card("mode full", "Which mode should thread grill run in?", "for-grill", undefined, "lane")], orphaned, printed);
+    await expect(modeCommand(["show", "--thread", "lane"], run)).rejects.toThrow("No mode: the T3 lineage of thread lane could not be read");
+    expect(await set(run, "supervised", "mode supervised", "own", "lane")).toBe(0);
+    await modeCommand(["show", "--thread", "lane"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted");
+    await expect(set(run, "full", "mode full", "for-grill", "lane", "grill")).rejects.toThrow("No mode: the T3 lineage of thread grill could not be read");
+  });
+
+  test("without its lineage, an answer in the thread it names records only when it is newer than every grant in the ledger, also with a lost middle thread", async () => {
+    const run = context([
+      card("mode full", "Which mode should thread lane run in?", "stale", "2026-11-27T08:00:00.000Z", "lane"),
+      card("mode supervised", "Which mode should thread root run in?", "parent", "2026-11-27T09:00:00.000Z", "root"),
+      card("mode auto", "Which mode should thread lane run in?", "tie", "2026-11-27T09:00:00.000Z", "lane"),
+      card("mode supervised", "Which mode should thread lane run in?", "fresh", "2026-11-27T10:00:00.000Z", "lane"),
+      card("mode supervised", "Which mode should thread lane run in?", "late", "2026-11-27T10:30:00.000Z", "lane"),
+      card("mode full", "Which mode should thread other run in?", "unrelated", "2026-11-27T11:00:00.000Z", "other"),
+      card("mode supervised", "Which mode should thread lane run in?", "under-own", "2026-11-27T11:30:00.000Z", "lane"),
+      card("mode full", "Which mode should thread lane run in?", "own", "2026-11-27T12:00:00.000Z", "lane"),
+    ], [thread("root"), thread("conductor", "root"), thread("lane", "conductor"), thread("other")], []);
+    const orphaned = { ...run, threads: async () => [thread("root"), thread("lane", "conductor"), thread("other")] };
+    const refused = (thread: string, mode: string) => `T3 gives no lineage for thread lane, and the ledger holds a grant for thread ${thread} in mode ${mode}, as new as this answer or newer`;
+    expect(await set(run, "supervised", "mode supervised", "parent", "root")).toBe(0);
+    for (const [mode, message] of [["full", "stale"], ["auto", "tie"]] as const) {
+      await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow(refused("root", "supervised"));
+    }
+    expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
+    expect(await set(orphaned, "supervised", "mode supervised", "fresh", "lane")).toBe(0);
+    expect(await set(run, "full", "mode full", "unrelated", "other")).toBe(0);
+    await expect(set(orphaned, "supervised", "mode supervised", "late", "lane")).rejects.toThrow(refused("other", "full"));
+    expect(await set(orphaned, "full", "mode full", "own", "lane")).toBe(0);
+    await expect(set(orphaned, "supervised", "mode supervised", "under-own", "lane")).rejects.toThrow(refused("lane", "full"));
   });
 
   test("a card names its thread in either T3 id form", async () => {
@@ -209,30 +332,24 @@ describe("hedge mode", () => {
     }
   });
 
-  test("show prints supervised while the decision ledger cannot be read, whatever the repository's default", async () => {
-    const printed: string[] = [];
-    const run = context([], threads, printed);
+  test("show stops and names the decision ledger while it cannot be read, whatever the repository's default", async () => {
+    const run = context([], threads, []);
     mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
-    await modeCommand(["show", "--thread", "lane", "--repo", "own/tools"], run);
-    expect(printed.at(-1)).toBe("Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by\nlabel: mode:supervised");
+    await expect(modeCommand(["show", "--thread", "lane", "--repo", "own/tools"], run)).rejects.toThrow("No mode: the decision ledger could not be read (EISDIR");
   });
 
-  test("show runs Git for the checkout's repository only once the decision ledger reads", async () => {
-    const said: [string, boolean][] = [];
+  test("show stops on an unread decision ledger before it names the checkout's repository", async () => {
+    const said: string[] = [];
     for (const unreadable of [true, false]) {
       const printed: string[] = [];
       const { repository: _, ...run } = context([], threads, printed);
       Bun.spawnSync(["git", "init", "-q", run.cwd]);
       Bun.spawnSync(["git", "-C", run.cwd, "remote", "add", "origin", "https://github.com/own/strict"]);
       if (unreadable) mkdirSync(join(run.home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
-      const trace = join(run.home, "git-trace");
-      expect(await modeCommand(["show", "--thread", "side-fix"], { ...run, env: { ...run.env, GIT_TRACE: trace } })).toBe(0);
-      said.push([printed.join("\n").split("\n").slice(0, 2).join("\n"), existsSync(trace)]);
+      const shown = await modeCommand(["show", "--thread", "side-fix"], run).then(() => printed.join("\n").split("\n").slice(0, 2).join("\n"), (error: Error) => error.message.split(" (")[0]!);
+      said.push(shown);
     }
-    expect(said).toEqual([
-      ["Mode: Supervised\nfrom: the decision ledger could not be read, so the thread has no grant to go by", false],
-      ["Mode: Supervised\nfrom: the default of own/strict", true],
-    ]);
+    expect(said).toEqual(["No mode: the decision ledger could not be read", "Mode: Supervised\nfrom: the default of own/strict"]);
   });
 
   test("show takes --repo over the checkout's repository", async () => {
@@ -241,17 +358,4 @@ describe("hedge mode", () => {
     await modeCommand(["show", "--thread", "side-fix", "--repo", "own/tools"], run);
     expect(printed.at(-1)).toStartWith("Mode: Auto");
   });
-});
-
-test("the proof and decision commands drop a thread mode the environment brings in, with or without a thread", async () => {
-  const home = temp.make("mode-env-");
-  const env = await threadModeEnv(home, settings({ "pull-requests.mode": "supervised", "pull-requests.threadMode": "full" }), async () => []);
-  expect(configuredMode(env).mode).toBe("supervised");
-});
-
-test("the proof and decision commands run supervised while the decision ledger cannot be read", async () => {
-  const home = temp.make("mode-env-");
-  mkdirSync(join(home, ".local/state/hedge/decisions.jsonl"), { recursive: true });
-  const env = await threadModeEnv(home, { ...settings({ "pull-requests.mode": "auto" }), T3CODE_THREAD_ID: "lane" }, async () => [thread("lane")]);
-  expect(configuredMode(env).mode).toBe("supervised");
 });

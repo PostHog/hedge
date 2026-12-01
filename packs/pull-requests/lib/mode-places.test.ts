@@ -5,8 +5,8 @@ import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
-import { modeCommand, threadModeEnv } from "./mode-cli.ts";
-import { givenReader, modeQuestion, type Mode } from "./mode.ts";
+import { modeCommand } from "./mode-cli.ts";
+import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 import { checkout, cleanFixtures, graded, heldText, layer, missingAt, settings, type Target } from "./proof-testing.ts";
 
@@ -64,6 +64,7 @@ async function machine(given: Machine) {
     if (given.cards === "unreadable") throw new Error("T3 cannot read the thread");
     return (given.cards ?? []).filter((one) => sameThread(one.thread, id));
   };
+  pr.t3.threads = threads;
   return { pr, head, threads, words, reads };
 }
 
@@ -75,11 +76,11 @@ const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge 
 const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
 const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
 
-async function hookSays({ pr, head, threads, words }: At, command = merge(product)) {
+async function hookSays({ pr, head, threads }: At, command = merge(product)) {
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const env = { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: pr.env.T3CODE_THREAD_ID };
   const intent = { readText: () => undefined, checkoutRepo: () => undefined, aliases: () => ({}) };
-  const denied = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env, github, intent, reader: givenReader({ threads, words }), deadline: new Promise(() => {}) });
+  const denied = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env, github, intent, threads, deadline: new Promise(() => {}) });
   return denied?.hookSpecificOutput.permissionDecisionReason;
 }
 
@@ -104,10 +105,6 @@ const decideGap = (target: Target) => `Decide the gap yourself: run hedge decisi
 const supervisedRefused = ({ repository, pr }: Target) => `${repository}#${pr}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`;
 const askGap = (target: Target) => `Ask the user with your question tool. Question: "${gapQuestion(target)}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr}`;
 
-async function startCommands({ pr, threads }: At) {
-  pr.env.HEDGE_SETTINGS = (await threadModeEnv(pr.home, { ...pr.env }, threads)).HEDGE_SETTINGS;
-}
-
 const recordedIn = async (home: string, target: Target) => fold(await localLedger(home).read()).some((decision) => !decision.voided && decision.mark === "🤖" && decision.effect === "accept" && decision.question === gapQuestion(target) && decision.scope.prs.includes(`${target.repository}#${target.pr}`) && decision.scope.kinds?.includes("prod-shape")) ? "recorded" : "exit 0 without an accepted gap in the ledger";
 
 async function commandsRead({ pr }: At, target = product) {
@@ -128,7 +125,6 @@ async function threePlaces(given: Machine, target = product) {
   const at = await machine(given);
   const hook = await hookReads(at, target);
   const show = await showReads(at, ...target === product ? [] : ["--repo", target.repository]);
-  await startCommands(at);
   return { head: at.head, answers: { show, commands: await commandsRead(at, target), hook } };
 }
 
@@ -137,29 +133,40 @@ const full = { "pull-requests.mode": "full" };
 const supervised = { "pull-requests.mode": "supervised" };
 const granted = (thread = "thread-1") => `granted 2026-10-25 in thread ${thread}`;
 const launcherOnly = "run this command as hedge <command>, so it gets your settings";
+const noMode = (source: string, problem: string) => `No mode: ${source} could not be read (${problem}). Hedge gives no lower or higher mode in its place. Run the same command again once; when it fails again, stop and ask the user`;
+const noLedger = noMode("the decision ledger", "EISDIR: illegal operation on a directory, read");
+const noLineage = (problem: string) => noMode("the T3 lineage of thread thread-1", problem);
+const hookStops = (text: string) => `Hedge blocked this merge: ${text}.`;
 
-describe("the mode that hedge mode show, the proof and decision commands, and the merge hook resolve today", () => {
+describe("the mode that hedge mode show, the proof and decision commands, and the merge hook resolve", () => {
   test.each<[string, Machine, { show: string | string[]; commands: string; hook: string | ((head: string) => string) }]>([
     ["a heard own grant", { session: auto, ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
-    ["an unheard full grant: the commands and show count it, the hook drops it", { session: auto, grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "auto" }],
+    ["a full grant whose card answer T3 no longer holds counts in all three", { session: auto, grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "full" }],
     ["an unheard auto grant counts in all three", { session: supervised, grants: [grant("auto")] }, { show: ["auto", granted()], commands: "auto", hook: "auto" }],
     ["an inherited grant", { session: auto, threads: [thread("conductor"), thread("thread-1", "conductor")], ...heard("full", "conductor") }, { show: ["full", "inherited from thread conductor, granted 2026-10-25 in thread conductor"], commands: "full", hook: "full" }],
-    ["an incomplete lineage without a grant of its own", { session: full, threads: [thread("thread-1", "gone")], ...heard("full", "gone") }, { show: ["supervised", "the thread's lineage could not be read in full, so it has no grant of its own to go by"], commands: "supervised", hook: "supervised" }],
+    ["an incomplete lineage without a grant of its own gives no mode", { session: full, threads: [thread("thread-1", "gone")], ...heard("full", "gone") }, { show: noLineage("T3 does not list thread gone, which started thread thread-1"), commands: noLineage("T3 does not list thread gone, which started thread thread-1"), hook: hookStops(noLineage("T3 does not list thread gone, which started thread thread-1")) }],
     ["an incomplete lineage with the thread's own heard grant", { session: supervised, threads: [thread("thread-1", "gone")], ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
+    ["the thread's own older grant and a parent's newer grant: the own grant counts, in either ledger order and with T3 down", { session: auto, threads: "unreadable", grants: [grant("supervised", "conductor", "conductor", "2026-10-25T09:00:00.000Z"), grant("full")] }, { show: ["full", granted()], commands: "full", hook: "full" }],
+    ["the thread's own grant first and the parent's newer grant after it: the own grant counts, also with T3 down", { session: supervised, threads: "unreadable", grants: [grant("full"), grant("supervised", "conductor", "conductor", "2026-10-25T09:00:00.000Z")] }, { show: ["full", granted()], commands: "full", hook: "full" }],
+    ["the thread's newest own answer counts over its older one, whatever grant of another thread lies between", { session: auto, threads: "unreadable", grants: [grant("full"), grant("auto", "other", "other", "2026-10-25T10:00:00.000Z"), grant("supervised", "thread-1", "thread-1", "2026-10-25T09:00:00.000Z")] }, { show: ["supervised", granted()], commands: "supervised", hook: "supervised" }],
+    ["the thread's own answers at one instant written two ways: the stricter counts", { session: auto, threads: "unreadable", grants: [grant("supervised", "thread-1", "thread-1", "2026-10-25T08:00:00Z"), grant("full")] }, { show: ["supervised", granted()], commands: "supervised", hook: "supervised" }],
+    ["the thread's own stricter grant at the same time before its own wider grant: the stricter counts, also with T3 down", { session: auto, threads: "unreadable", grants: [grant("supervised"), grant("full")] }, { show: ["supervised", granted()], commands: "supervised", hook: "supervised" }],
+    ["a lane's newest answer recorded after a parent's newer grant: the lane's newest answer counts, never its older Full", { session: auto, threads: [thread("conductor"), thread("thread-1", "conductor")], grants: [grant("full", "thread-1", "thread-1", "2026-10-25T01:00:00.000Z"), grant("supervised", "conductor", "conductor", "2026-10-25T03:00:00.000Z"), grant("supervised", "thread-1", "thread-1", "2026-10-25T02:00:00.000Z")] }, { show: ["supervised", granted()], commands: "supervised", hook: "supervised" }],
+    ["a lane's Supervised answers with a parent's newer Full between them: the lane stays Supervised, also with T3 down", { session: auto, threads: "unreadable", grants: [grant("supervised"), grant("full", "conductor", "conductor", "2026-10-25T10:00:00.000Z"), grant("supervised", "thread-1", "thread-1", "2026-10-25T09:00:00.000Z")] }, { show: ["supervised", granted()], commands: "supervised", hook: "supervised" }],
     ["a repository default", { session: { ...auto, "pull-requests.repoModes": "example/product=full" } }, { show: ["full", "the default of example/product"], commands: "full", hook: "full" }],
     ["a profile default", { session: auto }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["the profile default of mode supervised", { session: supervised }, { show: ["supervised", "the profile default"], commands: "supervised", hook: "supervised" }],
     ["legacy autonomy end", { session: { "pull-requests.autonomy": "end" } }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
-    ["an unread ledger", { session: full, ...heard("full"), ledger: "unreadable" }, { show: ["supervised", "the decision ledger could not be read, so the thread has no grant to go by"], commands: "supervised", hook: () => unreadText("example/product") }],
-    ["unread T3 with the thread's own full grant: the commands and show count it, the hook drops it", { session: auto, threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "supervised" }],
-    ["unread T3 without a grant", { session: full, threads: "unreadable" }, { show: ["supervised", "the thread's lineage could not be read in full, so it has no grant of its own to go by"], commands: "supervised", hook: "supervised" }],
-    ["the thread words fail to read while the lineage reads: the commands and show count the full grant, the hook drops it", { session: auto, grants: [grant("full")], cards: "unreadable" }, { show: ["full", granted()], commands: "full", hook: "auto" }],
+    ["an unread ledger gives no mode", { session: full, ...heard("full"), ledger: "unreadable" }, { show: noLedger, commands: noLedger, hook: unreadText("example/product") }],
+    ["unread T3 with the thread's own full grant: all three count it", { session: auto, threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: ["full", granted()], commands: "full", hook: "full" }],
+    ["unread T3 without a grant gives no mode", { session: full, threads: "unreadable" }, { show: noLineage("T3 is down"), commands: noLineage("T3 is down"), hook: hookStops(noLineage("T3 is down")) }],
+    ["the thread words fail to read while the lineage reads: all three count the full grant", { session: auto, grants: [grant("full")], cards: "unreadable" }, { show: ["full", granted()], commands: "full", hook: "full" }],
     ["HEDGE_SETTINGS unset: show and the commands refuse to run, the hook reads the applied settings and the ledger", { session: "unset", applied: auto, ...heard("full") }, { show: launcherOnly, commands: launcherOnly, hook: "full" }],
     ["applied settings raised to full after the session started", { session: auto, applied: full }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["applied settings lowered to supervised after the session started: the session runs full, the hook supervised", { session: full, applied: supervised }, { show: ["full", "the profile default"], commands: "full", hook: "supervised" }],
     ["settings never applied: the session runs full, the hook holds it at auto", { session: full, applied: "never" }, { show: ["full", "the profile default"], commands: "full", hook: "auto" }],
     ["settings never applied, with the thread's own heard full grant", { session: auto, applied: "never", ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
-    ["no thread id, with a raw pull-requests.threadMode in the settings", { session: { ...auto, "pull-requests.threadMode": "full" }, thread: null }, { show: ["auto", "the profile default"], commands: "auto | An agent decision needs --thread with this lane's T3 thread id", hook: "auto" }],
+    ["no thread id, with a raw pull-requests.threadMode in the settings", { session: { ...auto, "pull-requests.threadMode": "full" }, thread: null }, { show: ["auto", "the profile default"], commands: "auto | An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset, so Hedge cannot tell whose mode lets the agent decide. Run it in the lane's T3 thread", hook: "auto" }],
     ["a thread id without a grant, with a raw pull-requests.threadMode in the settings", { session: { ...auto, "pull-requests.threadMode": "full" } }, { show: ["auto", "the profile default"], commands: "auto", hook: "auto" }],
     ["applied settings name no mode", { session: auto, applied: { "pull-requests.mode": "yolo" } }, { show: ["auto", "the profile default"], commands: "auto", hook: uncheckedText("pull-requests.mode is yolo, not one of supervised, auto, full") }],
     ["applied settings name no mode, and the thread has its own heard full grant", { session: auto, applied: { "pull-requests.mode": "yolo" }, ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
@@ -221,29 +228,11 @@ describe("an unread decision ledger in the merge hook", () => {
   });
 });
 
-describe("the proof and decision commands settle the grant at startup and the repository default at each call", () => {
+describe("the proof and decision commands read the grant once a run, at the first call that needs a mode, and the repository default at each call", () => {
   const later = "2026-10-25T09:00:00.000Z";
   const grantLater = ({ pr }: At, mode: Mode) => appendFileSync(ledgerPath(pr.home), `${JSON.stringify(grant(mode, "thread-1", "thread-1", later))}\n`);
 
-  test("the user's proof review --override stays refused in mode full after startup, though a newer supervised grant lands, while show and the hook read the newer grant", async () => {
-    const at = await machine({ session: auto, ...heard("full") });
-    await startCommands(at);
-    grantLater(at, "supervised");
-    expect(await commandsRead(at)).toBe("full");
-    expect(await showReads(at)).toEqual(["supervised", "granted 2026-10-25 in thread thread-1"]);
-    expect(await hookReads(at)).toBe("supervised");
-  });
-
-  test("a full grant that lands after startup leaves the commands on their startup mode, and the --override still goes to the user's answer", async () => {
-    const at = await machine({ session: supervised, cards: [card("full", "thread-1", "thread-1", later)] });
-    await startCommands(at);
-    grantLater(at, "full");
-    expect(await commandsRead(at)).toBe("supervised");
-    expect(await showReads(at)).toEqual(["full", granted()]);
-    expect(await hookReads(at)).toBe("full");
-  });
-
-  test("each run of the proof and decision entry files reads the grant at its own startup: it inherits the parent's full grant through T3, keeps it when an own supervised grant lands during the run, and the next run takes the new grant", async () => {
+  test("each run of the proof and decision entry files reads the grant once: it inherits the parent's full grant through T3, keeps it when an own supervised grant lands after that read, takes one that landed before it, and the next run takes the new grant", async () => {
     const at = await machine({ session: supervised, ...heard("full", "thread-0") });
     const stub = await startT3Stub({ shell: { projects: [], threads: [thread("thread-0"), thread("thread-1", "thread-0")] }, turnItems: { "thread-1": [] } });
     try {
@@ -281,7 +270,7 @@ describe("the proof and decision commands settle the grant at startup and the re
         return answers;
       };
       expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: overrideRefused }, { grantLanded: false, answer: decideGap(product) }, { grantLanded: false, recorded: "recorded" }]);
-      expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: overrideRefused }, { grantLanded: true, answer: decideGap(product) }, { grantLanded: true, recorded: "recorded" }]);
+      expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: overrideUnheard }, { grantLanded: true, answer: decideGap(product) }, { grantLanded: true, recorded: "recorded" }]);
       appendFileSync(ledger, readFileSync(join(landing, "grant.jsonl")));
       expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: overrideUnheard }, { grantLanded: false, answer: askGap(product) }, { grantLanded: false, recorded: "exit 0 without an accepted gap in the ledger" }]);
     } finally { await stub.stop(); }
@@ -289,14 +278,12 @@ describe("the proof and decision commands settle the grant at startup and the re
 
   test("without a grant, one startup reads each call's repository default", async () => {
     const at = await machine({ session: { ...auto, "pull-requests.repoModes": "other/tools=full" } });
-    await startCommands(at);
     expect(await commandsRead(at, product)).toBe("auto");
     expect(await commandsRead(at, tools)).toBe("full");
   });
 
   test("with a grant, the startup grant wins over each call's repository default", async () => {
     const at = await machine({ session: { ...auto, "pull-requests.repoModes": "other/tools=full" }, ...heard("auto") });
-    await startCommands(at);
     expect(await commandsRead(at, tools)).toBe("auto");
   });
 });

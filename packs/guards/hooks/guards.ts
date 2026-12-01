@@ -7,6 +7,7 @@ import { encodedCodeRisk } from "../lib/encoded.ts";
 import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
 import { gitRisk, repoList } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
+import { ledgerRisk } from "../lib/ledger.ts";
 import { shellTools } from "../lib/shell-words.ts";
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
@@ -53,7 +54,7 @@ function check(call: ToolCall, { person, owners, mainPushRepos, allowRules, unre
   const command = shellCommand(call.tool_input);
   const cwd = call.cwd ?? "/";
   return downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
-    ?? gitRisk(command, cwd, person, mainPushRepos);
+    ?? gitRisk(command, cwd, person, mainPushRepos) ?? ledgerRisk(command, person);
 }
 
 export function guard(call: ToolCall, home: string, root = "/"): Answer | undefined {
