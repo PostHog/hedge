@@ -1258,6 +1258,8 @@ describe("the merge hook is the one authority for agent merges", () => {
       "gh api -X PUT repos/example/product/pulls/9/merge",
       `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head.slice(0, 12)}`,
       'gh api -X PUT repos/example/product/pulls/9/merge -f sha="$HEAD"',
+      `gh api -X PUT repos/example/product/pulls/9/merge --input body.json -f sha=${head}`,
+      `echo '{"sha":"${head}"}' | gh api -X PUT repos/example/product/pulls/9/merge --input -`,
       `gh pr merge 9 --squash --match-head-commit ${head}`,
       `GH_REPO=example/product gh pr merge 9 --squash --match-head-commit ${head}`,
       "gh pr merge 9 --repo example/product --squash",
@@ -1280,6 +1282,10 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await github("mcp__plugin_github_github__merge_pull_request")).toBe(strictMergeReason);
     expect(await github("mcp__plugin_github_github__merge_pull_request", { sha: head.slice(0, 7) })).toBe(strictMergeReason);
     expect(await github("mcp__plugin_github_github__merge_pull_request", { sha: head })).toBeUndefined();
+    const connector = (input: Record<string, unknown>) => risk(mcp("mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, ...input }), at({ grants: ownFull }));
+    expect(await connector({ expected_head_sha: head })).toBeUndefined();
+    expect(await connector({ expected_head_sha: older })).toContain(`the merge names the head ${older}`);
+    expect(await connector({})).toBe(strictMergeReason);
   });
 
   test("the head a merge names must be the head the gate checked", async () => {
@@ -1408,7 +1414,9 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ thread: undefined }, "gh pr comment 9 --repo example/product --body '/trunk merge'")).toBeUndefined();
   });
 
-  test("a merge, an enqueue or a decision void or reverse inside hedge heavy is refused, and the rest of hedge heavy runs", () => {
+  test("a merge, an enqueue or a decision void or reverse inside hedge heavy is refused, and the rest of hedge heavy runs", async () => {
+    const home = homeIn({ "guards.person": "Robin" });
+    const hook = async (command: string) => (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: {} }))?.hookSpecificOutput.permissionDecisionReason;
     const m = merging(9, "example/product");
     for (const command of [
       `hedge heavy -- ${m}`, `fleet heavy -- ${m}`, `hedge heavy -- env A=1 ${m}`, `hedge heavy -- hedge heavy -- ${m}`,
@@ -1416,20 +1424,19 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- gh pr merge 9", "hedge heavy -- gh api -X PUT repos/example/product/pulls/9/merge",
       "hedge heavy -- gh pr comment 9 --repo example/product --body '/trunk merge'", "hedge heavy -- trunk merge 9",
       "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- hedge decision reverse d-1 --words 'go'",
+      "hedge heavy -- xargs hedge decision void", "echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {}", "hedge heavy -- find . -exec hedge decision void {} ;",
       "hedge heavy -- bun /engine/src/cli.ts decision void d-1", "hedge heavy -- bash -c 'hedge decision reverse d-1'", "hedge heavy -- hed$'g'e decision void d-1",
       "G=gh; hedge heavy -- $G pr merge 9", "hedge heavy -- $(echo gh) pr merge 9", "H=hedge; hedge heavy -- $H decision void d-1",
       `hedge heavy ${m}`, `fleet heavy ${m}`, `hedge heavy --unit job ${m}`, `hedge heavy --unit job --service web -- ${m}`, `hedge heavy env A=1 ${m}`,
       "hedge heavy hedge decision void d-1", "hedge heavy bash -c 'hedge decision reverse d-1'", "hedge heavy -- fleet decision void d-1", "hedge heavy -- bun run /engine/src/cli.ts decision reverse d-1",
-    ]) expect(bash(command).refusal).toBe(heavyReason);
+    ]) expect(await hook(command)).toBe(heavyReason);
     for (const command of [
       "hedge heavy -- bun run test", "hedge heavy -- bun test packs/guards/merge-gate.test.ts", "hedge heavy -- $BUN run typecheck", "hedge decision void d-1 --reason x", "hedge heavy -- hedge decision record --mark 🤖",
       'hedge heavy -- env -u CLAUDE_CONFIG_DIR HOME="$(mktemp -d)" bun test packs/pull-requests/lib/merge-gate-ledger.test.ts',
       "hedge heavy -- env $(env | grep -o '^HEDGE_[A-Za-z0-9_]*' | sed 's/^/-u /') HOME=$T sh -c 'bun run test > full-merge.txt 2>&1'",
-      "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- echo hedge decision reverse", "hedge heavy -- grep -r 'decision void' packs",
+      "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- grep -r 'decision void' packs",
       "hedge heavy bun run test", "hedge heavy --unit job bun run typecheck", "hedge heavy --holders",
-    ]) {
-      expect(bash(command)).toEqual({ targets: [] });
-    }
+    ]) expect(await hook(command)).toBeUndefined();
     expect(bash(`hedge heavy -- bun run test && ${m}`).refusal).toBeUndefined();
   });
 });

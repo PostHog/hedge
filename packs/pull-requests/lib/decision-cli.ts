@@ -45,7 +45,7 @@ on a merge card whose question names the PR and that head lifts the hold on each
 decision the question names as the hook's refusal does, its id with every proof kind it accepts, such as
 d-1a2b3c4d for live-run/prod-shape. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
 or enqueue from there in the same turn. Their choice of "${keepOpenChoice}" records a hold: the merge hook refuses every
-agent merge of that PR until a newer "${mergeCardChoice}" card at its head in the thread that merges. Any other choice is refused.
+direct agent merge of that PR, and agents do not enqueue it, until a newer "${mergeCardChoice}" card at its head in the thread that merges. Any other choice is refused.
 Each option other than --pr and --kind is taken once.
 record with 🤖 records the agent's own decision with the option it rejected. In mode supervised (hedge mode show) it
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
@@ -178,7 +178,7 @@ const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string,
     + "It never passes to another thread, so never hand it on or ask the user to repeat it elsewhere. A new head voids it.";
 };
 
-const holdFor = ([{ repository, pr }]: PrRef[]) => `This is the user's "${keepOpenChoice}" for ${repository}#${pr}: the merge hook refuses every agent merge of it until they choose "${mergeCardChoice}" on a newer merge card at its head, in the thread that merges.`;
+const holdFor = ([{ repository, pr }]: PrRef[]) => `This is the user's "${keepOpenChoice}" for ${repository}#${pr}: the merge hook refuses every direct agent merge of it until they choose "${mergeCardChoice}" on a newer merge card at its head, in the thread that merges. The Trunk enqueue does not check it, so do not enqueue it either.`;
 
 function checkMergeCard(scope: Scope, mark: string) {
   if (!mergeCardHead(scope)) {

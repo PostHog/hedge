@@ -28,7 +28,7 @@ export const shellAliasReason = "Hedge blocked this command: it runs a gh alias 
 const unreadVia = " (unread body)";
 export const unreadBodyNote = "The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a `/trunk merge` enqueue. If the comment does not post `/trunk merge`, give the body by its literal file path or as literal text, and it posts without this check.";
 export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`, with `--merge` or `--rebase` in place of `--squash` where the repository needs it, or the PR URL in place of the number and `--repo`, without `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked. "
-  + "The REST merge endpoint and a GitHub MCP merge tool need the full head sha as `sha`. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use one of those forms.";
+  + "The REST merge endpoint needs the full head sha as `-f sha=<full head sha>`, without `--input`, and a GitHub MCP merge tool as `sha` or `expected_head_sha`. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use one of those forms.";
 export const heavyReason = "Hedge blocked this command: `hedge heavy --` runs builds and tests. A merge, a `/trunk merge` enqueue, or `hedge decision void` or `reverse` inside it skips the checks those calls get on their own. Run it on its own.";
 const fullSha = /^[0-9a-f]{40}$/;
 const directMerge = (head: string | undefined, loose: boolean) => ({ ...head === undefined ? {} : { head }, ...loose || !fullSha.test(head ?? "") ? { refusal: strictMergeReason } : {} });
@@ -305,7 +305,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   if (comment && method === "POST" && sent.piped) return posted(false);
   const merge = endpoint.match(/^repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/merge$/);
   const sha = values(marked, "-f", "--raw-field", "-F", "--field").flatMap((field) => field.match(/^sha=(.*)$/s)?.[1] ?? []).at(-1);
-  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, false) }] };
+  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, values(gh, "--input").length > 0) }] };
   if (!sendsEnqueue({ ...scoped, piped: false }, raw)) return { targets: [] };
   if (comment && method === "POST") return posted(readsEnqueue(scoped, raw));
   return elsewhere(scoped, raw);
@@ -361,13 +361,12 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   const named = t3 ? t3Pr(input) : mcpPr(input);
   if (!named) return { targets: [], refusal: unnamedReason(merges ? "merges a PR" : "posts `/trunk merge`") };
   if (!merges) return { targets: [{ ...named, via: `${tool} comment` }] };
-  const head = t3 ? input.expectedHeadSha : input.sha;
+  const head = t3 ? input.expectedHeadSha : input.sha ?? input.expected_head_sha;
   return { targets: [{ ...named, via: tool, direct: directMerge(typeof head === "string" ? head : undefined, t3 ? input.auto === true || input.stack === true : /auto/i.test(name)) }] };
 }
 
-const hedgeArgs = (found: Command) => /^(?:hedge|fleet)$/.test(basename(found.name)) ? found.args
-  : /^(?:bun|node)$/.test(basename(found.name)) ? found.args.slice(found.args.findIndex((arg) => arg.endsWith("cli.ts")) + 1 || found.args.length) : [];
-const changesDecision = (found: Command) => { const [group, action] = hedgeArgs(found); return group === "decision" && /^(?:void|reverse)$/.test(action ?? ""); };
+const launchesHedge = (word: string) => /^(?:hedge|fleet)$/.test(basename(word)) || word.endsWith("cli.ts");
+const changesDecision = (found: Command) => [found.name, ...found.args].some((word, index, words) => launchesHedge(word) && words[index + 1] === "decision" && /^(?:void|reverse)$/.test(words[index + 2] ?? ""));
 const runsAround = (found: Command) => changesDecision(found) || (/[$`]/.test(found.name) && [found.name, ...found.args].some((word) => /^(?:merge|void|reverse)$/.test(word)));
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
