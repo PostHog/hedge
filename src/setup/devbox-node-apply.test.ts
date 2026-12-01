@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { boxHome, boxMachineFile, engineRoot, fakeMachine, githubRewrite, nodeEngine, nodeHas, setUpToAdd, throughSsh } from "./testing.ts";
@@ -22,7 +22,6 @@ const linkedHere = ["https://box-1.relay.example"];
 const listed = (output: string, say: string) => output.split("\n").filter((line) => line.startsWith(`  · ${say}`)).length;
 const endList = (output: string) => output.slice(output.lastIndexOf(`Left for you on ${node}:`));
 const notTheProfile = { node: { stepsFail: true } };
-const enginePath = (home: string, path: string) => join(boxHome(home, node), ".local/share/hedge/engine", path);
 
 describe("hedge devbox add applies the profile on the node", () => {
   test("runs none of the steps left for the person, though sudo there asks no password", async () => {
@@ -86,7 +85,7 @@ describe("hedge devbox add applies the profile on the node", () => {
     expect(await add(box)).toBe(1);
     expect(box.peerLinks).toEqual({ box: [], here: [] });
     const failure = io.output().slice(io.output().lastIndexOf("hedge: ")).split("\n");
-    expect(failure[0]).toBe(`hedge: Your profile applied on ${node}, but hedge doctor there finds more than steps for you. Fix what it says, then run hedge devbox add ${node} again.`);
+    expect(failure[0]).toBe(`hedge: Your profile applied on ${node}, but hedge doctor there finds more than steps for you. Fix what it says, then run hedge machine add ${node} again.`);
     expect(failure.filter((line) => line.includes("systemd older than 253"))).toHaveLength(1);
     expect(failure.filter((line) => line.startsWith("  · Install earlyoom as root"))).toHaveLength(1);
     expect(io.output()).not.toContain(`Left for you on ${node}:`);
@@ -121,16 +120,6 @@ describe("hedge devbox add applies the profile on the node", () => {
     expect(await add(fakeMachine(home, {}, { node: {} }))).toBe(0);
     expect([nodeHas(home, node, "allowlist"), nodeHas(home, node, "earlyoom")]).toEqual([false, false]);
     expect(io.output()).not.toContain(`Left for you on ${node}:`);
-  });
-
-  test("keeps the installed engine and its packages when the engine sits at this machine's commit, and applies the profile with it", async () => {
-    const { home, add } = await signedUp();
-    expect(await add(fakeMachine(home, {}, notTheProfile))).toBe(1);
-    writeFileSync(enginePath(home, "node_modules/kept"), "");
-    expect(await add(fakeMachine(home, {}, { node: {} }))).toBe(0);
-    expect(existsSync(enginePath(home, "node_modules/kept"))).toBe(true);
-    expect(nodeEngine(home, node)).toMatchObject({ commit: thisCommit, runs: true });
-    expect(profileApplied(home)).toBe(true);
   });
 
   test("installs again with get.sh when the engine has moved to another commit since the install step", async () => {

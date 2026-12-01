@@ -263,7 +263,7 @@ describe("the devbox over SSH", () => {
       const box = fakeMachine(home);
       const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", "", ""], box);
       expect(result.code).toBe(0);
-      expect(result.output).toContain("  ✓ No devbox for now. Add one later with hedge devbox add <host>.");
+      expect(result.output).toContain("  ✓ No devbox for now. Add one later with hedge machine add <host>.");
       expect(remote(box)).toEqual([]);
       expect(machineFile(home).devboxes).toEqual([]);
     }

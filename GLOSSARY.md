@@ -85,7 +85,7 @@ A Linux machine in the cloud, such as a Coder workspace: the hub or a node. It s
 _Avoid_: Server, remote box
 
 **Devbox**:
-A cloud box that Hedge set up, where agents and T3 threads run. A Coder workspace is a devbox from its first `hedge apply`, and signs Git commits with its Coder key.
+A Linux machine that Hedge set up, where agents and T3 threads run: a cloud box, or a plain Linux machine that `hedge machine add` reached over SSH. A Coder workspace is a devbox from its first `hedge apply`, and signs Git commits with its Coder key.
 _Avoid_: Coding box, agent box
 
 **Node**:
@@ -97,7 +97,7 @@ A machine whose name the profile lists in `devboxes`. The hub can be a member to
 _Avoid_: Listed box
 
 **Hub**:
-The one cloud box that the profile's `hub` names, with `hedge hub here`. Setup starts on it. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge devbox add`, and manages them.
+The one cloud box that the profile's `hub` names, with `hedge hub here`. Setup starts on it. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge machine add`, and manages them.
 _Avoid_: Controller, master box
 
 **T3 Connect**:

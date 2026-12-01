@@ -66,6 +66,7 @@ export type DevboxContext = {
   rerun?: string;
   engineRoot?: string;
   leftForYou?(steps: LeftStep[]): void;
+  register?: Step;
 };
 
 /** The profile's clone URL as stored, and the engine ref the profile pins. */
@@ -88,7 +89,7 @@ export function devboxQuestion(context: { terminal: Terminal; home: string; flag
       const { terminal } = context;
       const chosen = async (host: string | undefined) => {
         await context.answer(host);
-        terminal.print(host ? `  ✓ ${host}` : "  ✓ No devbox for now. Add one later with hedge devbox add <host>.");
+        terminal.print(host ? `  ✓ ${host}` : "  ✓ No devbox for now. Add one later with hedge machine add <host>.");
       };
       if (context.flag) return chosen(context.flag === skipDevbox ? undefined : context.flag);
       const hosts = sshHosts(context.home).filter(canBeDevbox);
@@ -124,6 +125,7 @@ export function devboxSteps(host: string, context: DevboxContext): Step[] {
     auto(host, "install", `Install Hedge on ${host}`, 4, context.terminal, () => install(box, host, context)),
     ...(isCoderName(host) && context.machine.has("coder") ? [auto(host, "coder", `Sign in to Coder on ${host}`, 1, context.terminal, () => coderOnBox(host, box, context))] : []),
     humanStep(on(githubSignIn(box, async () => {})), human),
+    ...(context.register ? [context.register] : []),
     auto(host, "profile", `Apply your profile on ${host}`, 3, context.terminal, () => applyProfile(box, host, context)),
     ...(context.plan === "codex" ? [] : [claudeOnBox(host, box, context)]),
     ...(context.plan === "claude" ? [] : [humanStep(on(chatgpt), human)]),
@@ -153,7 +155,7 @@ async function install(box: Machine, host: string, context: DevboxContext) {
   const hedgeOnly = `{ grep -qF '/.local/share/hedge/engine' "$installer" || { rm -f "$installer"; exit ${refused}; }; }`;
   const download = `installer=$(mktemp) && { curl -fsSL ${quote(getSh)} -o "$installer" && ${hedgeOnly} && sh "$installer" --ref ${quote(engineRef)} --install-only; s=$?; rm -f "$installer"; exit $s; }`;
   const code = await box.run(["sh", "-c", download]);
-  if (code === refused) throw new Error(`Your profile pins the engine at ${engineRef}, from before Fleet became Hedge, so Hedge does not install it on ${host}. Set engine.ref in your profile to a Hedge release, then run hedge devbox add ${host} again.`);
+  if (code === refused) throw new Error(`Your profile pins the engine at ${engineRef}, from before Fleet became Hedge, so Hedge does not install it on ${host}. Set engine.ref in your profile to a Hedge release, then run hedge machine add ${host} again.`);
   if (code !== 0) throw new Error(`Hedge did not install on the devbox. Fix what it says above, then run ${again(context)} again.`);
 }
 
@@ -165,10 +167,10 @@ const linked = `{ [ ! -L ${roleFolder} ] && [ ! -L ${roleFile} ] || exit ${refus
 
 export async function nameBox(box: Machine, host: string) {
   const read = await box.exec(["sh", "-c", `${linked} && { [ ! -f ${roleFile} ] || cat ${roleFile}; }`]);
-  if (read.code === refused) throw new Error(`~/.config/hedge or its machine.json on ${host} is a link, so Hedge does not write through it. Move the link away, then run hedge devbox add ${host} again.`);
+  if (read.code === refused) throw new Error(`~/.config/hedge or its machine.json on ${host} is a link, so Hedge does not write through it. Move the link away, then run hedge machine add ${host} again.`);
   if (read.code !== 0) throw new Error(`Hedge could not reach ${host} over SSH: ${read.output.trim()}`);
   const saved = read.stdout.trim() ? roleOf(host, read.stdout) : undefined;
-  if (saved?.name !== undefined && saved.name !== host) throw new Error(`${host} already calls itself ${String(saved.name)} in ~/.config/hedge/machine.json. Run hedge devbox add ${String(saved.name)} to keep that name, or set its name there to ${host} and run hedge devbox add ${host} again.`);
+  if (saved?.name !== undefined && saved.name !== host) throw new Error(`${host} already calls itself ${String(saved.name)} in ~/.config/hedge/machine.json. Run hedge machine add ${String(saved.name)} to keep that name, or set its name there to ${host} and run hedge machine add ${host} again.`);
   const os = await readSystem(box, host);
   if (saved?.name === host && saved.os === os) return;
   const named = { schema: 1, role: "devbox", ...saved, name: host, os };
@@ -177,7 +179,7 @@ export async function nameBox(box: Machine, host: string) {
 }
 
 function roleOf(host: string, text: string): Record<string, unknown> {
-  const unreadable = new Error(`Hedge cannot read ~/.config/hedge/machine.json on ${host}. Fix or remove it, then run hedge devbox add ${host} again.`);
+  const unreadable = new Error(`Hedge cannot read ~/.config/hedge/machine.json on ${host}. Fix or remove it, then run hedge machine add ${host} again.`);
   try {
     const role: unknown = JSON.parse(text);
     if (typeof role !== "object" || role === null || Array.isArray(role)) throw unreadable;
@@ -215,7 +217,7 @@ const coderConfig = `"\${CODER_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/co
 
 async function coderOnBox(host: string, box: Machine, context: DevboxContext) {
   const session = await coderSession(context.machine);
-  if (!session) throw new Error(`Coder is not signed in on this machine. Run coder login <your Coder address> here, then hedge devbox add ${host} again.`);
+  if (!session) throw new Error(`Coder is not signed in on this machine. Run coder login <your Coder address> here, then hedge machine add ${host} again.`);
   const state = await box.exec(["sh", "-c", `${signInState(session.address)} :`]);
   if (![0, otherSignIn, savedElsewhere].includes(state.code)) throw new Error(`Hedge could not read the Coder sign-in on ${host}: ${state.output.trim()}`);
   if (state.code !== otherSignIn && sameCoderUser(session, await coderSession(box))) return configSsh(host, box);
@@ -239,7 +241,7 @@ const signInState = (address: string) => `d=${coderConfig} a=${quote(address)} o
 
 async function signInBox(host: string, box: Machine, context: DevboxContext, address: string) {
   const here = context.machine;
-  if (!(await reachesOverHttps(box, address))) throw new Error(`${host} does not reach Coder at ${address} over HTTPS, so Hedge makes no Coder token for it and sends none. Sign ${host} in to Coder yourself: install the Coder CLI there from your Coder deployment, run coder login there with an HTTPS address it reaches, and paste a token from ${address}/cli-auth. Then run hedge devbox add ${host} again.`);
+  if (!(await reachesOverHttps(box, address))) throw new Error(`${host} does not reach Coder at ${address} over HTTPS, so Hedge makes no Coder token for it and sends none. Sign ${host} in to Coder yourself: install the Coder CLI there from your Coder deployment, run coder login there with an HTTPS address it reaches, and paste a token from ${address}/cli-auth. Then run hedge machine add ${host} again.`);
   const failed = await installCoder(box, address);
   if (failed !== undefined) throw new Error(`Hedge could not install the Coder CLI on ${host} from ${address}: ${failed}`);
   const name = `hedge-${Date.now().toString(36)}`;
@@ -519,12 +521,14 @@ async function linkBothWays(host: string, box: Machine, context: DevboxContext) 
 export type HubContext = { terminal: Terminal; machine: Machine; self?: string };
 
 const registerId = (host: string) => `devbox:${host}:register`;
+export const startedId = (host: string) => `devbox:${host}:started`;
+export const linkId = (host: string) => `devbox:${host}:link`;
+export const isStepOf = (host: string, id: string) => id.startsWith(`devbox:${host}:`);
+export const stepHost = (id: string) => /^devbox:(.+):[^:]+$/.exec(id)?.[1];
 const hubLinkId = (host: string) => `devbox:${host}:hub-link`;
 const waitsOnHub = (host: string) => [registerId(host), `devbox:${host}:profile`, hubLinkId(host)];
 
-export const notTakenByHub = (id: string, took: Map<string, boolean>) => [...took].some(([host, taken]) => !taken && waitsOnHub(host).includes(id));
-
-export function hubSteps(host: string, context: HubContext & { profileDir: string | undefined; took: Map<string, boolean> }): { register: Step; link: Step } {
+export function hubSteps(host: string, context: HubContext & { profileDir: string | undefined; unsettled: Set<string> }): { register: Step; link: Step } {
   const hubOf = async () => {
     const hub = context.profileDir ? (await loadProfile(context.profileDir)).hub : undefined;
     return hub && hub !== host ? hub : undefined;
@@ -535,9 +539,11 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     minutes: 1,
     kind: "auto",
     async run() {
+      context.terminal.print(`▶ ${register.title}`);
       await nameBox(overSsh(context.machine, host), host);
       const listedHub = await listInProfile(context.profileDir, host);
-      if (listedHub && listedHub !== host) context.took.set(host, await tellHub(context, listedHub, host));
+      if (listedHub && listedHub !== host && !(await tellHub(context, listedHub, host))) for (const id of waitsOnHub(host)) context.unsettled.add(id);
+      context.terminal.print(`  ✓ ${register.title}: done`);
     },
   };
   const link: Step = {
@@ -547,7 +553,7 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     kind: "auto",
     async run() {
       const hub = await hubOf();
-      if (hub) await linkFromHub(context, hub, host, context.took.get(host) ?? true);
+      if (hub) await linkFromHub(context, hub, host, !context.unsettled.has(registerId(host)));
     },
   };
   return { register, link };

@@ -151,7 +151,7 @@ async function relay(stdout: NodeJS.ReadableStream, proxy: Proxy, args: string[]
 type ClaudeLaunch = { args: string[]; env: NodeJS.ProcessEnv };
 
 const agentThreadHiddenTools = ["Artifact", "Workflow", "ScheduleWakeup", "ReportFindings"];
-const convexPlugin = "convex@claude-plugins-official";
+const convexPlugin = "convex@convex";
 const userCreatedThread = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function withSettings(args: string[], change: (settings: Record<string, unknown>) => void): string[] {

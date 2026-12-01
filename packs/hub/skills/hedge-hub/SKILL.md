@@ -15,7 +15,7 @@ change in the profile, push it, and roll it out from the hub.
   and the hub that the profile names. `hub.alias` is the SSH name other
   machines use for it.
 - **Devboxes**: the `devboxes` list in the profile's `hedge.json`, plus the
-  ones `hedge devbox` lists on the hub, without duplicates. Reach each one by
+  ones `hedge machine` lists on the hub, without duplicates. Reach each one by
   its SSH name.
 - **The Mac**: a T3 environment link on the hub. `t3_environment_links`
   lists it.
@@ -73,8 +73,11 @@ steps.
 
 Put shared setup in the profile and roll it out. Keep a value for one machine
 in that machine's own local files, outside the profile. To add a devbox, run
-`hedge devbox add <ssh name>` on the hub: it sets the host up as a devbox and
-lists it.
+`hedge machine add <ssh name>` on the hub: it sets the host up as a devbox and
+lists it. The host is a Coder workspace or a plain Linux machine that the hub
+reaches over SSH. A plain Linux machine also needs an SSH host for the hub,
+named as in the profile, as `SETUP.md` step 9 says. `hedge devbox add` is the
+same command on an older engine.
 
 ## Own-account balancing
 
@@ -154,7 +157,11 @@ the person's own subscriptions, never for someone else's.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the
-  settings file.
+  settings file. Hedge also sets `env.ANTHROPIC_DEFAULT_HAIKU_MODEL` to
+  `claude-haiku-5-5`. Without it, Claude Code behind the proxy runs its
+  helper calls, such as prompt hooks, on the session's main model. It leaves
+  with the route, and a Haiku model of your own replaces it. Disconnect
+  leaves it, and the next `hedge apply` removes it.
 - **Codex.** On the `codex` and `both` plans, Hedge sets Codex's
   `model_provider` to `hedge-proxy`, a provider that reads the same key file.
 - **Devboxes.** The hub's SSH tunnel to each devbox carries port 8317. On the

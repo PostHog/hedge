@@ -8,11 +8,12 @@ the agent whom to ask. Two guards start on with the pack, and the others
 start off. Ask with your question tool, in one call:
 
 - **Whether to keep the two guards that start on.** Recommend both:
-  - `shell-guards`: refuses network code piped into a shell, packages the
-    project lacks, GitHub owners outside their list, `pkill -f`, skipped Git
-    hooks, force pushes without a lease, pushes to `main`, an agent's write to
-    the decision ledger, and an agent's `hedge set` of a `guards.` setting. To
-    leave it off, add `--workflows shell-guards=off`.
+  - `shell-guards`: refuses network code piped into a shell, code decoded
+    from base64 or hex and run, packages the project lacks, GitHub owners
+    outside their list, `pkill -f`, skipped Git hooks, force pushes without
+    a lease, pushes to `main`, an agent's write to the decision ledger, and an
+    agent's `hedge set` of a `guards.` setting. To leave it off, add
+    `--workflows shell-guards=off`.
   - `package-age`: installs only package versions at least three days old.
     To leave it off, add `--workflows package-age=off`.
 - **Their first name**, for the refusal message. Add

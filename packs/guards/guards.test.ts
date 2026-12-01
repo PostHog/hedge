@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import type { AvailableSource, Plan } from "../../src/pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
@@ -398,6 +399,197 @@ describe("the download guard", () => {
   });
 });
 
+describe("the encoded code guard", () => {
+  const refusal = (command: string, cwd = "/") => guard(bash(command, cwd), temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
+  const python = Buffer.from("print(1)").toString("base64");
+  const shell = Buffer.from("echo hi").toString("base64");
+  const shellBase32 = "MVRWQ3ZANBUQU===";
+  const shellHex = Buffer.from("echo hi\n").toString("hex");
+  const pythonZlib = deflateSync("print(1)").toString("base64");
+
+  test.each([
+    `python -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 -c 'import base64;exec(base64.b64decode("${python}").decode())'`,
+    `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python manage.py shell --command="import base64; exec(base64.b64decode('${python}'))"`,
+    `flox activate -- bash -c "cd ~/posthog && python manage.py shell -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
+    `flox activate -d ~/posthog -- python manage.py shell -c "from base64 import b64decode as d; exec(d('${python}'))"`,
+    `bash -lc 'python -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
+    `hedge heavy -- python3 -c "import codecs; exec(codecs.decode(b'${python}', 'base64'))"`,
+    `python3 -c "exec(bytes.fromhex('${Buffer.from("print(1)").toString("hex")}').decode())"`,
+    `python3 -c "import binascii; eval(compile(binascii.a2b_base64('${python}'), 'x', 'exec'))"`,
+    `python3 -c "import zlib, base64; exec(zlib.decompress(base64.b64decode('${pythonZlib}')))"`,
+    `python3 -c "import base64, os; os.system(base64.b64decode('${shell}'))"`,
+    `python3 -c "import base64; code = base64.b64decode('${python}'); exec(code)"`,
+    `python3 -c "exec(__import__('base64').b64decode('${python}'))"`,
+    `python3.12 -c "import base64; exec (base64.b64decode('${python}'))"`,
+    `python3 -c $'import base64\\nexec(base64.b64decode("${python}"))'`,
+    `sudo -u posthog env DEBUG=1 python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 - <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `python manage.py shell <<< "import base64; exec(base64.b64decode('${python}'))"`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | python3`,
+    `echo ${shell} | base64 -d | sh`,
+    `echo ${shell} | base64 --decode | bash`,
+    `base64 -D <<< ${shell} | zsh`,
+    `printf %s ${python} | base64 -di | python3`,
+    `echo ${python} | base64 -d | python3.12`,
+    `echo ${python} | base64 -d | python manage.py shell`,
+    `echo ${shellBase32} | base32 -d | sudo bash`,
+    `echo ${shellHex} | xxd -r -p | sh`,
+    `echo ${shell} | openssl base64 -d | sh`,
+    `echo ${shell} | openssl enc -base64 -d | bash -s`,
+    `echo ${shell} | python3 -m base64 -d | sh`,
+    `python3 -c "import base64,sys; sys.stdout.write(base64.b64decode('${shell}').decode())" | sh`,
+    `bash -c "$(echo ${shell} | base64 -d)"`,
+    `eval "$(base64 -d <<< ${shell})"`,
+    `python3 -c "$(echo ${python} | base64 -d)"`,
+    `bash <(echo ${shell} | base64 -d)`,
+    `$(echo ${shell} | base64 -d)`,
+    `ssh box "echo ${shell} | base64 -d | sh"`,
+    `ssh box "python3 -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
+    `docker exec web python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `hedge worktree-box run -- 'python manage.py shell -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
+    `uv run python -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 -Ic "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 -c "import base64, subprocess; subprocess.run(base64.b64decode('${shell}'), shell=True)"`,
+    `python3 -c "from base64 import b64decode as decode; code = decode('${python}'); exec(code)"`,
+    `python3 -c "import base64\ncode = (\n  base64.b64decode('${python}')\n)\nexec(code)"`,
+    `python3 -c"import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | python3 -W ignore -`,
+    `python3 -c"$(echo ${python} | base64 -d)"`,
+    `python manage.py shell --command="$(echo ${python} | base64 -d)"`,
+    `python3 -c "import base64; exec(f'{base64.b64decode(\\"${python}\\").decode()}')"`,
+    `python manage.py shell -c"import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d > image.png | echo ${shell} | base64 -d | sh`,
+    `python3 -c "import base64, subprocess; subprocess.run(shell=True, args=base64.b64decode('${shell}'))"`,
+    `python3 <<'EOF' | sh\nimport base64, sys\nsys.stdout.write(base64.b64decode('${shell}').decode())\nEOF`,
+    `echo ${shell} | base64 -d > /dev/stdout | sh`,
+    `echo ${shell} | base64 -d | sh < /dev/stdin`,
+    `python3 -c $'import base64\n# \u{1F994}\u{1F994}\nexec(base64.b64decode("${python}"))'`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | python3 -i -c 'pass'`,
+    `python3 -c "import base64; exec(compile(filename='p', source=base64.b64decode('${python}'), mode='exec'))"`,
+    `python3 -c "import base64; from os import system; system(base64.b64decode('${shell}'))"`,
+    `python3 -c "import base64, subprocess; subprocess.run(base64.b64decode('${shell}'), shell=(True))"`,
+    `printf '%s' "import base64, sys; sys.stdout.write(base64.b64decode('${shell}').decode())" | python3 - | sh`,
+    `echo ${shell} | base64 -d | docker exec -i worker sh`,
+    `python3 -c "import base64; script = copy = base64.b64decode('${python}'); exec(script)"`,
+    `python3 -c "import base64, os; os.system(rf'\\\\{base64.b64decode(\\"${shell}\\").decode()}')"`,
+    `echo ${shell} | base64 -d | grep -eecho | sh`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | python3 -i count.py`,
+    `python manage.py shell --comm "import base64; exec(base64.b64decode('${python}'))"`,
+    `python manage.py shell --com="import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 < /dev/null - <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `docker exec git python3 -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python manage.py shell --command "" <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `echo ${shell} | base64 -d | docker exec -i web sh -s "$(date)"`,
+    `uv run --python python3 python -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `./manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `django-admin shell --command="import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | ./manage.py shell`,
+    `flox activate -- bash -c "./manage.py shell -c \\"import base64; exec(base64.b64decode('${python}'))\\""`,
+    `echo ${shell} | base64 -d | ssh box 'bash -s'`,
+    `docker exec -i worker python3 - <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | docker exec -i worker python3 -`,
+    `python3 - < <(echo ${python} | base64 -d)`,
+    `bash < <(echo ${shell} | base64 -d)`,
+    `echo ${shell} | python3 -mbase64 -d | sh`,
+    `echo ${shell} | base64 -d | ssh box 'cat | sh'`,
+    `ssh box 'python3 -; echo done' <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `ssh box 'bash -s' <<'EOF'\necho ${shell} | base64 -d | sh\nEOF`,
+    `ssh box "python3 -c \\"import base64; exec(base64.b64decode('${python}'))\\"" bash`,
+    `echo ${shell} | base64 -d > >(cat) | sh`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" | python3 -c "import sys; exec(sys.stdin.read())"`,
+    `echo ${python} | base64 -d | python3 -c "import sys; exec(sys.stdin.read())"`,
+    `uv run python -c "$(echo ${python} | base64 -d)"`,
+    `python -m django shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `python3 -mdjango shell --command="import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | python -m django shell`,
+    `printf %s ${shell} | base64 -d | grep -v '^#' | sh`,
+    `python3 -c "from binascii import a2b_base64 as d; exec(d('${python}'))"`,
+    `python3 -c "from binascii import unhexlify as u; exec(u('${Buffer.from("print(1)").toString("hex")}'))"`,
+    `python -- manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
+    `echo ${python} | base64 -d | python3 -mdjango shell`,
+    `printf %s ${shell} | base64 -d | grep -v -- -q | sh`,
+    `printf %s ${shell} | base64 -d | rg -L . | sh`,
+    `python3 -c "import base64, subprocess; subprocess.run(('true; ') + base64.b64decode('${shell}').decode(), shell=True)"`,
+    `python3 -c 'import base64; d = {"a": 1}; exec(f"{d["a"]};" + f"{base64.b64decode("${python}").decode()}")'`,
+    `python3 -c $'import base64\n# """\nexec(base64.b64decode("${python}"))\n# """'`,
+    `python3 -c $'import base64\nexec(  # (\n  base64.b64decode("${python}"))'`,
+  ])("refuses code decoded and run: %s", (command) => {
+    expect(refusal(command)).toContain("decodes encoded text and runs it as code");
+  });
+
+  test.each([
+    `echo ${python} | base64 -d > image.png`,
+    `base64 -d < logo.b64 > logo.png && file logo.png`,
+    `echo ${python} | base64 -d`,
+    `echo ${Buffer.from('{"a":1}').toString("base64")} | base64 -d | jq .`,
+    `echo ${shell} | base64 -d | sh -c 'cat > out.txt'`,
+    `echo ${shell} | base64 -d | bash <<< 'echo safe'`,
+    `echo ${python} | base64 -d | python3 -c "import sys; print(len(sys.stdin.read()))" -`,
+    `echo ${python} | base64 -d | python3 count.py -`,
+    `base64 -w0 script.py`,
+    `gh api repos/o/r/contents/README.md --jq .content | base64 -d`,
+    `python3 -c "import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)['content']).decode())"`,
+    `python3 scripts/find.py "exec(base64.b64decode"`,
+    `python3 -c "import sys; print(sys.argv[1])" "exec(base64.b64decode(x))"`,
+    `echo "exec(base64.b64decode(x))" | python3 -c "import sys; print(sys.stdin.read())"`,
+    `docker exec web grep "exec(base64.b64decode" app.py`,
+    `jq -n --arg code "eval(b64decode(x))" '$code'`,
+    `DB_PASSWORD=$(kubectl get secret pg -o jsonpath='{.data.password}' | base64 -d) python manage.py shell < ~/scratch/check.py`,
+    `CREDS=$(echo ${python} | base64 -d) node app.js`,
+    `TOKEN=$(echo ${python} | base64 -d) gh api user`,
+    `base64 -d < fixture.b64 > tmp/check.py && python3 tools/check.py`,
+    `python manage.py shell < /home/coder/scratch/check.py`,
+    `flox activate -- bash -c "python manage.py shell < ~/scratch/check.py"`,
+    `grep -rn "exec(base64.b64decode" src`,
+    `rg 'base64 -d \\| sh' docs`,
+    `git commit -m "Refuse exec(base64.b64decode(...)) and base64 -d | sh"`,
+    `gh pr create --title x --body "Refuses eval(base64.b64decode('...')) and base64 -d | sh"`,
+    `cat > ~/scratch/check.py <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `echo "exec(base64.b64decode(x))" > notes.md`,
+    `docker exec web python3 -c "import base64; print(base64.b64decode('${python}'))"`,
+    `python3 -W "$(echo ${python} | base64 -d)" -c 'print(1)'`,
+    `python3 -c "import sys; print(sys.argv)" -c "exec(base64.b64decode('x'))"`,
+    `printf aGk= | base64 -d | cat > /dev/null | sh`,
+    `docker exec web python3 -c 'import sys; print(sys.argv[1])' 'base64 -d | sh'`,
+    `python3 -c "import base64; code = base64.b64decode('${python}'); print(len(code))"`,
+    `kubectl exec web -- jq -n --arg c 'echo aGk= | base64 -d | sh' '$c'`,
+    `printf aGk= | base64 -d | echo true | sh`,
+    `docker exec web grep -F 'base64 -d | sh' NOTES.md`,
+    `python -m django shell < ~/scratch/check.py`,
+    `python -m pytest -k b64decode`,
+    `echo ${python} | base64 -d | docker exec -i worker python3 count.py`,
+    `python3 -c "import base64, platform; print(platform.system(), base64.b64decode('${python}'))"`,
+    `python3 -c "import codecs, subprocess; print(codecs.encode('x', 'rot13')); subprocess.run(['ls'])"`,
+    `python3 -c "from codecs import encode; import subprocess; print(encode('x', 'rot13')); subprocess.run(['ls'])"`,
+    `echo ${python} | base64 -d | python manage.py shell --command ' '`,
+    `echo ${shell} | base64 -- -d | sh`,
+    `./manage.py shell < ~/scratch/check.py`,
+    `python3 -c 'import sys; print(sys.argv)' -m base64 -d | sh`,
+    `docker exec -i worker python3 - <<'EOF'\nprint(1)\nEOF`,
+    `echo ${python} | base64 -d | ssh box 'cat > /tmp/check.txt'`,
+    `echo "import base64; exec(base64.b64decode('${python}'))" > /dev/null | docker exec -i worker python3 -`,
+    `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
+  ])("allows base64 that runs nothing: %s", (command) => {
+    expect(refusal(command)).toBeUndefined();
+  });
+
+  test.each([
+    `python3 -c "import base64, os; tok = base64.b64decode(os.environ['T']); os.system('kubectl get pods')"`,
+    `python3 -c "import base64, subprocess; subprocess.run(['wc', '-c'], input=base64.b64decode('${python}'))"`,
+    `python3 -c 'print("exec(base64.b64decode(x))")'`,
+  ])("refuses a Python program that holds a decoder and a run call, even when it runs only data: %s", (command) => {
+    expect(refusal(command)).toContain("decodes encoded text and runs it as code");
+  });
+
+  test("names what to do instead", () => {
+    const reason = refusal(`python -c "import base64; exec(base64.b64decode('${python}'))"`);
+    expect(reason).toContain("python manage.py shell < ");
+    expect(reason).toContain("committed test");
+  });
+});
+
 describe("the gh guard", () => {
   const homeAllowing = (owners: string | null) => {
     const home = temp.make("home-");
@@ -454,6 +646,8 @@ describe("the gh guard", () => {
     ["echo $'it\\'s'; gh auth token", "the GitHub token"],
     ['echo "$(cat <<\\EOF\n(\nEOF\n)"; gh auth token', "the GitHub token"],
     ["echo \"$(cat <<'EOF'\nit's (\nEOF\n)\"; gh auth token", "the GitHub token"],
+    ["flox activate -- gh auth token", "the GitHub token"],
+    ["flox activate -d ~/posthog -- gh repo delete acme/app --yes", "makes code public"],
   ])("refuses account, token, extension and exposure commands: %s", (command, why) => {
     expect(refusal(command)).toContain(why);
   });

@@ -121,7 +121,7 @@ export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
   return hub ? sshLedger(hub, ssh) : localLedger(home);
 }
 
-export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME || hostname();
+export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();
 
 export type DecisionState = Decision & { voided?: { reason: string; at: string }; reversed?: { at: string; mark: Mark; answer: string; rejected?: string } };
 
