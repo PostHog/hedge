@@ -117,7 +117,7 @@ _Avoid_: Tooltip, tutorial, info box
 ## Decisions
 
 **Decision ledger**:
-The append-only log of every decision about a pull request's proof and process, at `~/.local/state/hedge/decisions.jsonl` on the hub. Other machines read and append it over SSH. `hedge decision` records, lists, and voids its decisions, and `hedge proof gate` reads it.
+The append-only log of every decision about a pull request's proof and process, at `~/.local/state/hedge/decisions.jsonl` on the hub. Other machines read and append it over SSH. `hedge decision` records, lists, and voids its decisions, and `hedge proof gate` reads it. `hedge hub here` moves it to the new hub first: the old hub keeps its copy, which no client can read or append, beside a `decisions.jsonl.moved` file that names the new hub.
 _Avoid_: Claim file, answer log
 
 **Ask class**:

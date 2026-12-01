@@ -162,3 +162,38 @@ test("without the Hub pack, a member reads a hub that holds its own decision wit
 
   expect(await hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).toEqual([gate]);
 });
+
+test("once the hub moved, the old hub's ledger refuses reads and appends, locally and over SSH, and names the new hub", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-1");
+  hosts.up("hub-1", hub);
+  mkdirSync(join(hub, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(hub), JSON.stringify(gate) + "\n");
+  writeFileSync(`${ledgerPath(hub)}.moved`, "hub-2\n");
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-1" }));
+  const env = { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" };
+  const moved = "the hub moved to hub-2; run hedge update, then try again";
+
+  for (const ledger of [hubLedger(machineHome("node-2"), env, hosts.ssh), hubLedger(hub, env)]) {
+    await expect(ledger.read()).rejects.toThrow(moved);
+    await expect(ledger.append(gate)).rejects.toThrow(moved);
+  }
+  expect(readFileSync(ledgerPath(hub), "utf8")).toBe(JSON.stringify(gate) + "\n");
+});
+
+test("without the Hub pack, a former hub whose stopped ledger stays behind reads and appends the new hub's ledger", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const former = machineHome("hub-1");
+  mkdirSync(join(former, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(former), JSON.stringify(gate) + "\n");
+  writeFileSync(`${ledgerPath(former)}.moved`, "hub-2\n");
+  const hub = machineHome("hub-2");
+  hosts.up("hub-2", hub);
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-2" }));
+
+  await hubLedger(former, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).append(gate);
+
+  expect(readFileSync(ledgerPath(hub), "utf8")).toBe(JSON.stringify(gate) + "\n");
+});
