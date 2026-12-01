@@ -152,22 +152,24 @@ function errorText(answer: Answer, envelope: boolean) {
 }
 
 const knownErrors: Array<[RegExp, string]> = [
-  [/not logged in|please run \/login|invalid api key|authentication_error/i, "not signed in"],
-  [/unrecognized_model|unknown (provider for )?model/i, "unknown model"],
-  [/credit balance is too low/i, "out of credit"],
-  [/rate.?limit|usage limit|API Error: 429\b/i, "rate limited"],
-  [/overloaded|API Error: 529\b/i, "overloaded"],
+  [/Not logged in · Please run \/login|Invalid API key|\bauthentication_error\b/, "not signed in"],
+  [/\bunrecognized_model\b|unknown provider for model/, "unknown model"],
+  [/Credit balance is too low/, "out of credit"],
+  [/API Error: 429\b|\brate_limit_error\b|usage limit reached/, "rate limited"],
+  [/API Error: 529\b|\boverloaded_error\b/, "overloaded"],
 ];
 
 function knownClaudeError(answer: Answer) {
+  const envelope = envelopeIn(answer.stdout);
+  const reported = envelope ? failedSubtype(envelope) : "";
+  const subtype = /^error_[a-z_]+$/.test(reported) ? reported : "";
+  if (subtype && subtype !== "error_during_execution") return subtype;
   const text = [errorText(answer, true), answer.stderr ?? ""].join("\n");
   const known = knownErrors.find(([pattern]) => pattern.test(text));
   if (known) return known[1];
   const status = /API Error: (\d{3})\b/.exec(text);
   if (status) return `API error ${status[1]}`;
-  const envelope = envelopeIn(answer.stdout);
-  const subtype = envelope ? failedSubtype(envelope) : "";
-  return /^error_[a-z_]+$/.test(subtype) ? subtype : "";
+  return subtype;
 }
 
 function failure(reason: FailureReason, answer: Answer, envelope: boolean) {
