@@ -6,7 +6,7 @@ import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
-import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
+import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, newestRepoGrants, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 
 const modeOf = async (env: Env, events: LedgerEvent[], threads: ShellThread[], at: string, repository?: string) => threadMode(env, await grantOf(events, at, async () => threads)).of(repository);
@@ -312,6 +312,14 @@ describe("hedge mode", () => {
     expect(await setRepoIn(run)("supervised", "first", "own/tools")).toBe(0);
     await expect(setRepoIn(run)("full", "second", "own/tools")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, as new as this one or newer");
     expect(await setRepoIn(run)("supervised", "first", "own/tools")).toBe(0);
+  });
+
+  test("two grants for a scope at the same time resolve to the stricter mode, in either order of the ledger", () => {
+    const grant = (mode: string, message: string) => ({ type: "mode", mode, repo: "own/tools", words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message, machine: "box", at: "2026-11-27T09:00:00.000Z" }) as LedgerEvent;
+    const supervised = grant("supervised", "first");
+    const full = grant("full", "second");
+    expect(newestRepoGrants([supervised, full]).map(({ mode }) => mode)).toEqual(["supervised"]);
+    expect(newestRepoGrants([full, supervised]).map(({ mode }) => mode)).toEqual(["supervised"]);
   });
 
   const setRepoIn = (run: ModeContext) => (mode: string, message: string, scope: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", scope], run);
