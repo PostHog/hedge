@@ -1346,23 +1346,26 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
   return { problem: "missing", line: `bot threads: ${waiting} for an answer: ${threads}. Fix each one and run hedge pr bot-threads --repo ${identity.repository} --pr ${identity.pr} --fixed <URL>, or reply in the thread with why it does not hold, then run the gate again` };
 }
 
-const decisionsColumns = "question|answer|who|where";
+const decisionsColumns = ["question", "answer", "who", "where"];
 const noDecisionsLine = "No load-bearing decisions.";
-type Shown = { header?: string[]; paragraph?: string };
+type Shown = { header?: string[]; paragraph?: string; code: number };
 
 export function showsDecisions(body: string) {
   let shows = false;
-  const shown: Shown = {};
+  const shown: Shown = { code: 0 };
+  const endParagraph = () => { shows ||= shown.paragraph?.split("\n")[0].trim() === noDecisionsLine; shown.paragraph = undefined; };
   new HTMLRewriter()
-    .on("thead", { element(thead) { shown.header = []; thead.onEndTag(() => { shows ||= shown.header?.map((cell) => cell.trim().toLowerCase()).join("|") === decisionsColumns; shown.header = undefined; }); } })
+    .on("thead tr", { element(row) { shown.header = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.header?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.header = undefined; }); } })
     .on("th", { element() { shown.header?.push(""); } })
-    .on("p", { element(paragraph) { shown.paragraph = ""; paragraph.onEndTag(() => { shows ||= shown.paragraph?.split("\n")[0].trim() === noDecisionsLine; shown.paragraph = undefined; }); } })
-    .on("p code", { element() { shown.paragraph += "\0"; } })
+    .on("p", { element(paragraph) { if (shown.code) return; endParagraph(); shown.paragraph = ""; paragraph.onEndTag(endParagraph); } })
+    .on("br", { element() { if (shown.paragraph !== undefined) shown.paragraph += "\n"; } })
+    .on("pre, code", { element(code) { if (shown.paragraph !== undefined) shown.paragraph += "\0"; shown.code += 1; code.onEndTag(() => { shown.code -= 1; }); } })
     .onDocument({ text({ text }) {
       if (shown.header?.length) shown.header[shown.header.length - 1] += text;
       if (shown.paragraph !== undefined) shown.paragraph += text;
     } })
     .transform(Bun.markdown.html(body));
+  endParagraph();
   return shows;
 }
 

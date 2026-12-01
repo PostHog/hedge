@@ -271,6 +271,10 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     `Greets new members. <span title="<!--">An example</span>\n\n${table}`,
     "Greets new members.\n\n| [Question](https://example.com) | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
     "Greets new members.\n\nNo load-bearing decisions. <!-- explanation -->\n",
+    "Greets new members with `hello`.\n\nNo load-bearing decisions.\n",
+    "Greets new members.\n\nNo load-bearing decisions.<br>Involvement: no human decisions.\n",
+    "Greets new members.\n\n<p>No load-bearing decisions.\n\nInvolvement: no human decisions.\n",
+    "Greets new members.\n\n<p>No load-bearing decisions.\n",
     `Greets new members.\n\n${table}\n| File | Change |\n| --- | --- |\n| greeting.ts | Adds the greeting |\n`,
   ]) {
     pr.pullRequestState({ body });
@@ -300,6 +304,9 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "<div data-example='<p>No load-bearing decisions.</p>'>Greets new members.</div>\n",
     "<div data-example='<table><thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead></table>'>Greets new members.</div>\n",
     "Greets new members.\n\n`code` No load-bearing decisions.\n",
+    "Greets new members.\n\n<pre><code><p>No load-bearing decisions.</p></code></pre>\n",
+    "Greets new members.\n\n| Question\\|Answer\\|Who\\|Where |\n| --- |\n| Which greeting? |\n",
+    "Greets new members.\n\n<table><thead><tr><th>Question</th><th>Answer</th></tr><tr><th>Who</th><th>Where</th></tr></thead></table>\n",
   ]) {
     pr.pullRequestState({ body });
     const held = await pr.hedge("gate");
