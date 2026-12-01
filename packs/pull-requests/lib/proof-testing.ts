@@ -75,7 +75,7 @@ if [ -f "${github}/base-sha" ]; then read -r basesha < "${github}/base-sha"; els
 body='"Adds the greeting. Merge risk: medium."'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
 case "$*" in
   "api graphql "*)
-    case "$*" in *"reviewThreads(first: 50, after: "*"-f owner=example -f repo=product -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
+    case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}
     [ -f "${github}/threads-error" ] && { cat "${github}/threads-error" >&2; exit 1; }
     cat "${github}/threads-$n" 2>/dev/null || printf '{"data":{"viewer":{"login":"%s"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\\n' "$(cat "${github}/user" 2>/dev/null || echo the-user)"; exit 0;;

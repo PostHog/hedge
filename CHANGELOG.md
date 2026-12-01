@@ -61,6 +61,40 @@
 - Without a thread's lineage, `hedge mode set` records an answer in that
   thread only when it is newer than every grant in the ledger.
 
+### Batch the fixes, then gate a candidate
+
+- The setting `pull-requests.gateOnCandidate`, off by default, turns on the
+  batch-then-gate trial. After a review round, the author fixes every finding,
+  pushes once, and marks that head with `hedge proof candidate`.
+- With the setting on, `hedge proof gate` and its judge run only on a
+  candidate. Every other head is refused with a line that names the command,
+  the first gate of a pull request too. `hedge proof gate --landed` is
+  outside the trial and never refused.
+- Each mark is one file,
+  `~/.local/state/hedge/candidates/<owner>/<repo>/<pr>/<commit>`, that holds
+  the time of the mark. It is written to a temporary name and renamed into
+  place, so there is no shared ledger to race on. The gate admits a head when
+  its file exists. The path uses the repository name in lower case, so every
+  spelling of one pull request shares a mark, and it sits outside the proof
+  directory, so the gate's proof fingerprint never reads it.
+- To check the trial, count the heads that a gate checked after the first
+  review and recorded a result for, from the decision ledger that every gate
+  already shares, `~/.local/state/hedge/decisions.jsonl` on the hub, or on the
+  machine without one: the rows with `type` `gate`, read by `repository`,
+  `pr`, `commit`, `passed`, `at`, and `landed`, joined with the review rounds;
+  `at` is the time the gate checked the head, and a gate that waits with
+  `--wait` checks it when it sees CI pending and again when the wait ends.
+  Every gate row now says `landed`: `true` for a `--landed` gate. Count only
+  the rows with `landed` `false`, and each `commit` once, since a gate that
+  waits with `--wait` can share two rows for one head. Compare `repository` in
+  lower case on both sides of the join. Start from every PR reviewed in the
+  sample, so a PR with no counted head counts as zero. A refused gate writes
+  no row there, so refusals are not counted. Older builds write no `landed`,
+  so start both samples only once every machine that gates runs a build that
+  writes it.
+- The PR workflow guide waits for the final CI, asks the approval bot, and
+  marks a pull request ready only on a candidate while the setting is on.
+
 ### Add any Linux machine
 
 - `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder
