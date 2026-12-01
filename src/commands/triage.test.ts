@@ -497,6 +497,18 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "could not fetch ssh://git@ssh.github.com:443/login/device.git" });
     }],
+    ["a query after a GitHub port that hides a team repo", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetch https://github.com:443?target=acme/PostHog/hedge");
+    }],
+    ["a URL whose user part names a team repo", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetch https://acme/team-pack@github.com/PostHog/hedge");
+    }],
+    ["a URL whose host and path name a team repo", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetch https://acme/team-pack failed");
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
