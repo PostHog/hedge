@@ -16,6 +16,8 @@
   saved through the same pull, commit and push as every profile change,
   and the machine takes the hub role only after that push. When that push
   fails, it names the hub's commit and the command to drop it.
+- `hedge machine remove` of the hub says that moving an existing hub is not
+  supported yet, instead of pointing at `hedge hub here`.
 
 ### Add any Linux machine
 

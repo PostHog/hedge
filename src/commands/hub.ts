@@ -22,7 +22,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   const dir = context.profileDir;
   const git = defaultGit(dir);
   try {
-    if (!(await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])).ok) return context.print(`✗ ${dir} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${quote(dir)} branch --set-upstream-to origin/${(await git(["branch", "--show-current"])).output || "<branch>"}, then run hedge hub here again. Nothing changed.`), 1;
+    if (!(await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])).ok) return context.print(`✗ ${dir} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${quote(dir)} branch --set-upstream-to ${quote(`origin/${(await git(["branch", "--show-current"])).output || "<branch>"}`)}, then run hedge hub here again. Nothing changed.`), 1;
     await pullProfile(dir);
     const pulled = `The pull brought ${dir} up to date, and nothing else changed.`;
     const ahead = await git(["rev-list", "--count", "@{upstream}..HEAD"]);
@@ -33,7 +33,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     const hub = hubHolder(profile);
     const thisHub = hub === name && hub === machine.name;
     const hubRole = (await loadMachine(context.home))?.role === "hub";
-    if (hub && thisHub && !hubRole) return context.print(`✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. ${pulled}`), 1;
+    if (hub && thisHub && !hubRole) return context.print(profile.hub ? `✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. ${pulled}` : `✗ The Hub pack's hub.alias names ${name} the hub already, and this machine's file does not hold the hub role. ${pulled}`), 1;
     if (hub && !thisHub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}. ${pulled}`), 1;
     return await placeHere(context, name, profile);
   } catch (error) {

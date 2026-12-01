@@ -198,6 +198,21 @@ describe("hedge hub here places a first hub", () => {
     expect(await spawnGit(remote, "rev-list", "--count", "main")).toBe("1");
   });
 
+  test("a profile branch without an upstream whose name holds shell characters is quoted in the printed command", async () => {
+    const { profile, hedge, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "checkout", "-q", "-b", "x;id$(id)`id`");
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${profile} branch --set-upstream-to 'origin/x;id$(id)\`id\`', then run hedge hub here again. Nothing changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+  });
+
+  test("a machine that only the Hub pack's hub.alias names, without the hub role, refuses without a hedge apply hint, since apply cannot give it the role", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "hub-1" } }, { name: "hub-1" }, ["hub"]);
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ The Hub pack's hub.alias names hub-1 the hub already, and this machine's file does not hold the hub role. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "linux" });
+  });
+
   test("a machine named like the profile's hub, without the hub role, cannot name another machine the hub", async () => {
     const { profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "old-hub" });
     expect(await hedge(["hub", "here", "new-hub"], "old-hub")).toEqual({ code: 1, output: `✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub. The pull brought ${profile} up to date, and nothing else changed.` });
