@@ -17,7 +17,7 @@ const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => sourc
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
 const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
 
-const trim = (part: string) => part.replace(/[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
+const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
 const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string) => boolean]> = [
   [/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],

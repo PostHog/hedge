@@ -373,6 +373,15 @@ describe("hedge triage", () => {
     expect(body).toContain("## hedge doctor");
   }, 2_000);
 
+  test("a long GitHub URL with a run of punctuation inside still gives a report soon", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    writeRecords(home, `  fetch https://github.com/PostHog/hedge${".".repeat(200_000)}/`);
+    const result = await triageOn(home, ["--send"]);
+    expect(result.opened).toHaveLength(1);
+    expect(result.code).toBe(0);
+  }, 2_000);
+
   test("scrubs private source names in unpinned-source advisories in both doctor output and transcript while keeping public defaults", async () => {
     const home = temp.make("home-");
     failedMachine(home);
