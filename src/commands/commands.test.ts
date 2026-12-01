@@ -429,6 +429,8 @@ describe("hedge settings and hedge set", () => {
       ["pull-requests.reviewCeiling=many", "hedge set: pull-requests.reviewCeiling takes a number"],
       ["nope.key=1", "hedge set: nope.key: no pack has this setting."],
       ["pull-requests.mode=full", "hedge set: pull-requests.mode: no pack has this setting."],
+      ["pull-requests.repoModes=me/tools=full", "hedge set: pull-requests.repoModes: no pack has this setting."],
+      ["pull-requests.autonomy=end", "hedge set: pull-requests.autonomy: no pack has this setting."],
       ["reviewCeiling", "hedge set: reviewCeiling: write it as pack.key=value"],
     ]) {
       const refused = await hedge(home, ["set", arg!]);
