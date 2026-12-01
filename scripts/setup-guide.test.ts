@@ -8,6 +8,7 @@ import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
+import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
 import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
@@ -734,9 +735,16 @@ describe("the Mac path of the agent setup guide", () => {
       const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.example.agent\\n${fleet.loaded ? `-\\t0\\t${fleet.loaded}\\n` : ""}"` });
       return (await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` })).stdout.trim() !== "";
     };
-    const cases = { newMac: {}, config: { path: ".config/fleet" }, engine: { path: ".local/share/fleet" }, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" } };
+    const cases = { newMac: {}, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" }, ...Object.fromEntries(legacyPaths.map(([path]) => [path, { path }])) };
     const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
-    expect(results).toEqual({ newMac: false, config: true, engine: true, command: true, jobFile: true, loadedJob: true });
+    expect(results).toEqual({ newMac: false, command: true, jobFile: true, loadedJob: true, ...Object.fromEntries(legacyPaths.map(([path]) => [path, true])) });
+    const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: "/usr/bin:/bin" } });
+    expect({ code: zsh.exitCode, err: zsh.stderr.toString() }).toEqual({ code: 1, err: "" });
+  });
+
+  test("lets get.sh install gh on a Mac that lacks it, as get.sh does, and sends no one to install it by hand", () => {
+    const install = words(macStep("Mac 3. Install Hedge on this Mac"));
+    expect({ getShInstallsGh: /\bhas gh \|\| mac_gh\b/.test(readFileSync(join(root, "get.sh"), "utf8")), named: /what it adds when missing: [^.]*`gh`/.test(install), byHand: install.includes("cli.github.com") }).toEqual({ getShInstallsGh: true, named: true, byHand: false });
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
