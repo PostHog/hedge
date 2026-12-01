@@ -36,8 +36,11 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   if (pull.head !== layer.head) throw refused(layer, `its head moved to ${pull.head}. Check that head, then name it with --head`);
   const events = await io.ledger();
   const decisions = fold(events);
-  const hold = ownerHold(decisions, layer);
-  if (hold) throw refused(layer, `${person} chose "${keepOpenChoice}" for it (${hold.id}), which holds it until their newer "${mergeCardChoice}" answer`);
+  const refuseHold = (held: DecisionState[]) => {
+    const hold = ownerHold(held, layer);
+    if (hold) throw refused(layer, `${person} chose "${keepOpenChoice}" for it (${hold.id}), which holds it until their newer "${mergeCardChoice}" on a merge card at this head`);
+  };
+  refuseHold(decisions);
   const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
   const thread = io.thread;
   if (mode !== "full" && !(thread && decisions.some((decision) => mergeCardIn(decision, layer, thread)))) {
@@ -54,6 +57,7 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   if (risk) throw new Error(risk);
   if (seen.some((read) => read !== `${layer.head} ${pull.base}`)) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
   const write = await merge(layer, pull);
+  refuseHold(fold(await io.ledger()));
   const now = await io.pull(layer.repository, layer.pr);
   if (!now?.open || now.head !== layer.head || now.base !== pull.base) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
   return write();
@@ -66,7 +70,8 @@ const methods = ["merge", "squash", "rebase"] as const;
 function mergeMethod(rules: Rule[], repository: Repository) {
   const allowed = { merge: repository.allow_merge_commit, squash: repository.allow_squash_merge, rebase: repository.allow_rebase_merge };
   const lists = rules.flatMap((rule) => rule.type === "pull_request" && rule.parameters?.allowed_merge_methods ? [rule.parameters.allowed_merge_methods] : []);
-  const method = methods.find((one) => allowed[one] !== false && lists.every((list) => list.includes(one)));
+  const linear = rules.some((rule) => rule.type === "required_linear_history");
+  const method = methods.find((one) => allowed[one] !== false && !(linear && one === "merge") && lists.every((list) => list.includes(one)));
   if (!method) throw new Error("the repository and its rules allow no merge method");
   return method;
 }
@@ -94,7 +99,7 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
   const method = mergeMethod(rules, JSON.parse(await gh(["api", `repos/${repository}`])) as Repository);
   return async () => {
     await gh(["api", "-X", "PUT", `repos/${repository}/pulls/${pr}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${head}`]);
-    return `Merged ${repository}#${pr} at ${head} with a ${method} merge`;
+    return `Merged ${repository}#${pr} at ${head} by the ${method} method`;
   };
 };
 

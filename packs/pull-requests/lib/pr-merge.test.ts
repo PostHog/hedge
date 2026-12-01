@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { guard } from "../../guards/hooks/guards.ts";
 import { mergeGate, type Denial } from "../../guards/hooks/merge-gate.ts";
-import { aloneReason, realGateIO, splitStringReason, type GateIO, type Pull } from "../../guards/lib/merge-gate.ts";
+import { aloneReason, realGateIO, type GateIO, type Pull } from "../../guards/lib/merge-gate.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import type { Decision, LedgerEvent, ModeGrant } from "./decision-ledger.ts";
 import type { Mode } from "./mode.ts";
@@ -47,8 +48,9 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
     onRead?.(request.path);
     if (request.path.includes("/rules/branches/")) {
       const query = new URLSearchParams(request.path.split("?")[1]);
-      if (query.get("per_page") !== "100") throw new Error("the fake GitHub serves rules 100 to a page");
-      return JSON.stringify(rules[Number(query.get("page")) - 1] ?? []);
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      return JSON.stringify(rules.flat().slice((page - 1) * size, page * size));
     }
     if (request.path.includes("/contents/.trunk/")) {
       if (trunk === true) return "{}";
@@ -62,10 +64,11 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
 const putMerge = (method = "merge"): Request => ({ method: "PUT", path: "repos/example/product/pulls/9/merge", fields: { merge_method: method, sha: head } });
 const trunkComment: Request = { method: "POST", path: "repos/example/product/issues/9/comments", fields: { body: "/trunk merge" } };
 
-function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; later?: Pull; sequence?: Pull[]; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
+function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerLater?: LedgerEvent[]; pull?: Pull; later?: Pull; sequence?: Pull[]; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
   const { mode = "full", ledger = [pass] } = options;
   const first = "pull" in options ? options.pull : open;
   let reads = 0;
+  let ledgerReads = 0;
   let pushed: Pull | undefined;
   const io: GateIO = {
     pull: async () => {
@@ -74,7 +77,7 @@ function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; late
     },
     pullFor: async () => undefined,
     isIssue: async () => false,
-    ledger: async () => ledger,
+    ledger: async () => ledgerReads++ === 0 ? ledger : options.ledgerLater ?? ledger,
     mode: async () => mode,
     ...options.thread === null ? {} : { thread: options.thread ?? "lane" },
   };
@@ -86,7 +89,7 @@ function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; late
 describe("hedge pr merge", () => {
   test("a thread in mode full merges the PR at the head it names, and GitHub gets that head as the sha", async () => {
     const { run, writes } = setup();
-    expect(await run()).toBe(`Merged example/product#9 at ${head} with a merge merge`);
+    expect(await run()).toBe(`Merged example/product#9 at ${head} by the merge method`);
     expect(writes).toEqual([putMerge()]);
   });
 
@@ -151,6 +154,9 @@ describe("hedge pr merge", () => {
     await expect(earlierMergeRecordedLate.run()).rejects.toThrow("Keep it open");
     const otherWords = setup({ ledger: [pass, hold, merge("Ship it", { scope: { prs: [ref] } })] });
     await expect(otherWords.run()).rejects.toThrow("Keep it open");
+    const heldWhileChecking = setup({ ledger: [pass], ledgerLater: [pass, hold] });
+    await expect(heldWhileChecking.run()).rejects.toThrow('Robin chose "Keep it open" for it');
+    expect(heldWhileChecking.writes).toEqual([]);
     const otherHead = setup({ ledger: [pass, hold, merge("Merge", { scope: { prs: [ref], condition: `${moved}: merge card` } })] });
     await expect(otherHead.run()).rejects.toThrow("Keep it open");
     const lifted = setup({ ledger: [pass, hold, merge("Merge")] });
@@ -283,24 +289,32 @@ describe("the one shape it merges in", () => {
   test("any other base merges with the first method the repository and every page of its rules allow", async () => {
     const squashOnly = setup({ repository: { allow_merge_commit: false, allow_squash_merge: true } });
     await squashOnly.run();
+    const linear = setup({ rules: [[{ type: "required_linear_history" }]], repository: { allow_merge_commit: true, allow_squash_merge: true } });
+    await linear.run();
     const fullPage = Array.from({ length: 100 }, () => ({ type: "deletion" }));
     const laterPage = setup({ rules: [fullPage, [{ type: "pull_request", parameters: { allowed_merge_methods: ["rebase"] } }]] });
     await laterPage.run();
-    expect([...squashOnly.writes, ...laterPage.writes]).toEqual([putMerge("squash"), putMerge("rebase")]);
+    expect([...squashOnly.writes, ...linear.writes, ...laterPage.writes]).toEqual([putMerge("squash"), putMerge("squash"), putMerge("rebase")]);
     const none = setup({ repository: { allow_merge_commit: false, allow_squash_merge: false, allow_rebase_merge: false } });
     await expect(none.run()).rejects.toThrow("allow no merge method");
     expect(none.writes).toEqual([]);
   });
 });
 
-describe("the merge hook lets hedge pr merge run only alone", () => {
+describe("the hooks let hedge pr merge run only alone", () => {
   const plain = `hedge pr merge ${ref} --head ${head}`;
   const hook = (tool_input: Record<string, unknown>, tool_name = "Bash") => mergeGate({ tool_name, tool_input, cwd: temp.make("cwd-") }, { home: temp.make("home-"), env: {} });
   const denial = (reason: string): Denial => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
-  test("the plain command passes the hook, which leaves the checks to the command", async () => {
+  const shellGuard = (command: string) => guard({ tool_name: "Bash", tool_input: { command }, cwd: temp.make("cwd-") }, temp.make("home-"), temp.make("root-"));
+
+  test("the plain command passes both hooks, which leave the checks to the command", async () => {
     expect(await hook({ command: plain })).toBeUndefined();
+    expect(shellGuard(plain)).toBeUndefined();
     expect(await hook({ command: `  ${plain}\n` })).toBeUndefined();
+    expect(await hook({ command: 'env -S "hedge --version"' })).toBeUndefined();
+    expect(shellGuard('env -S "hedge --version"')).toBeUndefined();
+    for (const borrowed of [`T3CODE_THREAD_ID=other ${plain}`, `sudo ${plain}`, `${plain} --admin`, `env -S "${plain}"`]) expect(shellGuard(borrowed)).toEqual(denial(aloneReason));
     expect(await hook({ cmd: ["bash", "-lc", plain] }, "exec_command")).toBeUndefined();
   });
 
@@ -327,12 +341,10 @@ describe("the merge hook lets hedge pr merge run only alone", () => {
     ["a pipe", `${plain} | tee out.txt`],
     ["a redirect", `${plain} > out.txt`],
     ["an unclosed quote", `${plain} '`],
-  ])("%s fails closed", async (_, command) => {
+    ["a split string", `env -S "${plain}"`],
+  ])("%s fails closed in the merge hook and in the shell guards, which start on", async (_, command) => {
     expect(await hook({ command })).toEqual(denial(aloneReason));
-  });
-
-  test("a split string fails closed", async () => {
-    expect(await hook({ command: `env -S "${plain}"` })).toEqual(denial(splitStringReason));
+    expect(shellGuard(command)?.hookSpecificOutput.permissionDecision).toBe("deny");
   });
 
   test("a Codex argv with a trailing flag or a wrapper fails closed", async () => {

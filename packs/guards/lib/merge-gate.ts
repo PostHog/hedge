@@ -7,6 +7,7 @@ import { grantOf, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, ty
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { githubSlug } from "./git.ts";
+import { aloneRisk, splitString } from "./engine-merge.ts";
 import { commandsIn, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type MergeTarget = { repository: string; pr: number; via: string };
@@ -23,14 +24,11 @@ export const graphqlReason = `Hedge blocked this call: a GraphQL merge, auto-mer
 export const rawReason = `Hedge blocked this command: it merges a PR or posts \`/trunk merge\` straight to the GitHub API, or sends GitHub a payload the merge gate cannot read, which skips the merge gate. Enqueue with ${oneShape}.`;
 export const otherEndpointReason = `Hedge blocked this call: it writes \`/trunk merge\` somewhere other than a new PR comment, such as an edited comment or a review. Enqueue with ${oneShape}.`;
 export const unreadPayloadReason = "Hedge blocked this call: the merge gate cannot read what it sends, such as a body built from a shell variable or substitution, a file that this command writes before the call, or a path it cannot open, so it cannot tell whether the call posts `/trunk merge`. Give the body as literal text or by its literal file path, and write a file in one call, then send it with a call of its own.";
+export { aloneReason } from "./engine-merge.ts";
 export const splitStringReason = "Hedge blocked this command: `env -S` runs a command line that the merge gate cannot read. Write the gh, trunk, or curl command out as its own words.";
 export const shellAliasReason = "Hedge blocked this command: it runs a gh alias that the merge gate cannot read, a shell alias or one with arguments. Write the gh command out.";
 const unreadVia = " (unread body)";
 export const unreadBodyNote = "The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a `/trunk merge` enqueue. If the comment does not post `/trunk merge`, give the body by its literal file path or as literal text, and it posts without this check.";
-export const aloneReason = "Hedge blocked this command: `hedge pr merge` runs only alone and spelled out, as `hedge pr merge <owner/repo#number> --head <full head sha>`, with no wrapper, variable, quote, redirect, pipe, shell or other command around it, and nothing after it.";
-const canonicalMerge = /^hedge pr merge [\w./-]+#\d+ --head [0-9a-f]{40}$/;
-const engineName = (word: string) => ["hedge", "fleet"].includes(basename(word));
-const runsEngineMerge = ({ name, args }: Command) => [name, ...args].some((word, index, words) => (engineName(word) || /[$`]/.test(word)) && words[index + 1] === "pr" && words[index + 2] === "merge");
 const unnamedReason = (what: string) => `Hedge blocked this command: it ${what} without naming the PR, so the merge gate cannot check it. Name the PR by number and repository: ${oneShape}.`;
 
 /** Parses guards.merge-gate-exempt: owner/repo or owner/* entries, separated by commas or spaces. */
@@ -364,11 +362,12 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   let intent: MergeIntent = { targets: [] };
   if (shellTools.has(tool)) {
     if (!command) return intent;
-    if (/(?:^|[\s;&|(/])env\b[^\n;&|]*\s(?:-[a-zA-Z]*S|--split-string)/.test(command) && /\b(?:gh|trunk|curl|wget|hedge|fleet)\b/.test(command)) return { targets: [], refusal: splitStringReason };
+    const alone = aloneRisk(command);
+    if (alone) return { targets: [], refusal: alone };
+    if (splitString.test(command) && /\b(?:gh|trunk|curl|wget)\b/.test(command)) return { targets: [], refusal: splitStringReason };
     let commands: Command[];
     try { commands = commandsIn(command); }
-    catch { return /\b(?:hedge|fleet)\b[\s\S]*\bpr\s+merge\b/.test(command) ? { targets: [], refusal: aloneReason } : mentionsEnqueue.test(command) || graphqlMerge.test(command) || restMerge.test(command) ? { targets: [], refusal: rawReason } : intent; }
-    if (commands.some(runsEngineMerge) && !canonicalMerge.test(command.trim())) return { targets: [], refusal: aloneReason };
+    catch { return mentionsEnqueue.test(command) || graphqlMerge.test(command) || restMerge.test(command) ? { targets: [], refusal: rawReason } : intent; }
     const dirs = new Map<Scope, string[]>();
     const cwdIn = (scope: Scope | undefined): string | undefined => scope === undefined ? call.cwd : dirs.get(scope)?.at(-1) ?? cwdIn(scope.parent);
     let parts = 0;
