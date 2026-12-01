@@ -23,6 +23,15 @@ point() {
   { ln -s "$2" "$1.new.$$" && swap "$1.new.$$" "$1"; } || fail "could not point $1 at $2."
 }
 
+fetch() {
+  pause=2
+  until fetched=$(curl "$@"); do
+    [ "$pause" -le 8 ] || return 1
+    sleep "$pause"
+    pause=$((pause * 2))
+  done
+}
+
 published() {
   [ -x "$1/bin/codex" ] && "$1/bin/codex" --version >/dev/null 2>&1 9>&-
 }
@@ -66,7 +75,8 @@ if [ -e "$link" ] || [ -L "$link" ]; then
   esac
 fi
 
-latest=$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/openai/codex/releases/latest) || fail "could not find the latest Codex release."
+fetch -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/openai/codex/releases/latest || fail "could not find the latest Codex release."
+latest=$fetched
 tag=${latest##*/}
 case "$tag" in
   rust-v*) ;;
@@ -78,8 +88,8 @@ if [ ! -d "$releases/$tag" ]; then
   base="https://github.com/openai/codex/releases/download/$tag"
   asset="codex-package-$target.tar.gz"
   work=$(mktemp -d "$share/codex-new.XXXXXX")
-  curl -fsSL "$base/codex-package_SHA256SUMS" -o "$work/sums" || fail "could not download the Codex checksums from $base."
-  curl -fsSL "$base/$asset" -o "$work/$asset" || fail "could not download $base/$asset."
+  fetch -fsSL "$base/codex-package_SHA256SUMS" -o "$work/sums" || fail "could not download the Codex checksums from $base."
+  fetch -fsSL "$base/$asset" -o "$work/$asset" || fail "could not download $base/$asset."
   want=$(awk -v asset="$asset" '$2 == asset { print $1 }' "$work/sums")
   [ -n "$want" ] || fail "the Codex $tag checksums do not list $asset."
   [ "$(sha256 "$work/$asset")" = "$want" ] || fail "$asset does not match its checksum."
