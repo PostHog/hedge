@@ -94,7 +94,8 @@ const dropStaged = (home: string) => rm(stagedPath(home), { force: true });
 export async function placeLedger(move: LedgerMove) {
   if (!move.holder) return;
   const staged = await readFile(stagedPath(move.home), "utf8").catch(() => { throw new HandoffRefused("The checked copy of the ledger is gone. Run hedge hub here again"); });
-  if (!staged.startsWith(await ownLedger(move.home))) {
+  const own = await ownLedger(move.home).catch(async (error: unknown) => { await dropStaged(move.home); throw error; });
+  if (!staged.startsWith(own)) {
     await dropStaged(move.home);
     throw holdsMore(move.home, move.holder);
   }

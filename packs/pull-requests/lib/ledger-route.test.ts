@@ -115,13 +115,34 @@ test("without the Hub pack, a member whose own decisions the hub holds after oth
   expect(await hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).toEqual([other, gate]);
 });
 
-test("without the Hub pack, a member without a ledger of its own appends without reading the hub's ledger first", async () => {
+test("without the Hub pack, a member without a ledger of its own appends to a hub ledger that it cannot read", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-1");
+  hosts.up("hub-1", hub);
+  mkdirSync(join(hub, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(hub), JSON.stringify({ ...gate, pr: 41 }) + "\n");
+  chmodSync(ledgerPath(hub), 0o200);
   const profile = temp.make("profile-");
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-1" }));
-  const lines: string[] = [];
-  const ssh = async (_host: string, line: string) => (lines.push(line), { code: 0, stdout: "", stderr: "" });
 
-  await hubLedger(machineHome("node-2"), { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, ssh).append(gate);
+  await hubLedger(machineHome("node-2"), { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).append(gate);
 
-  expect(lines.map((line) => line.includes("cat >>"))).toEqual([true]);
+  chmodSync(ledgerPath(hub), 0o600);
+  expect(readFileSync(ledgerPath(hub), "utf8")).toBe(JSON.stringify({ ...gate, pr: 41 }) + "\n" + JSON.stringify(gate) + "\n");
+});
+
+test("without the Hub pack, a member refuses a hub that holds its own decisions in another order", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-1");
+  hosts.up("hub-1", hub);
+  const later = { ...gate, pr: 41 };
+  mkdirSync(join(hub, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(hub), JSON.stringify(later) + "\n" + JSON.stringify(gate) + "\n");
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-1" }));
+  const node = machineHome("node-2");
+  mkdirSync(join(node, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(node), JSON.stringify(gate) + "\n" + JSON.stringify(later) + "\n");
+
+  await expect(hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).rejects.toThrow(`this machine's own decision ledger, ${ledgerPath(node)}, holds decisions that the ledger on hub-1`);
 });

@@ -48,7 +48,7 @@ async function rebasing(dir: string) {
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; undoFailedPush?: boolean } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
   refuseLegacyPath(dir);
   const path = profileFile(dir);
   const name = basename(path);
@@ -67,11 +67,7 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
     const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
-  const saved = changed.code === 1 ? await changeOf(dir, "HEAD") : undefined;
-  if (options.push) await push(dir).catch(async (error: unknown) => {
-    if (options.undoFailedPush && saved !== undefined && (await changeOf(dir, "HEAD")) === saved) await run(dir, "git", "reset", "-q", "--keep", "HEAD~1");
-    throw error;
-  });
+  if (options.push) await push(dir);
   return changed.code === 1;
 }
 
@@ -120,10 +116,10 @@ async function push(dir: string) {
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 
-const changeOf = async (dir: string, commit: string) => {
-  const shown = await run(dir, "git", "show", "-U0", "--format=%s", commit);
-  return shown.stdout.split("\n").filter((line) => !line.startsWith("@@") && !line.startsWith("index ")).join("\n");
-};
+export async function hasUnpushedCommits(dir: string) {
+  const ahead = await run(dir, "git", "rev-list", "--count", "@{upstream}..HEAD");
+  return ahead.ok && Number(ahead.stdout.trim()) > 0;
+}
 
 export function pushFailed(dir: string, stderr: string) {
   const reason = gitReason(stderr);

@@ -18,8 +18,8 @@ export type ChangeContext = {
 };
 
 /** Commits and pushes the change, then applies it here; other machines take it at their next update. */
-export async function saveAndApply(context: ChangeContext, answers: Partial<ProfileFile>, what: string, saved?: () => Promise<void>, options: { undoFailedPush?: boolean } = {}) {
-  await saveAnswers(context.profileDir, answers, { push: true, ...options });
+export async function saveAndApply(context: ChangeContext, answers: Partial<ProfileFile>, what: string, saved?: () => Promise<void>) {
+  await saveAnswers(context.profileDir, answers, { push: true });
   context.print(`✓ Saved ${what} in your profile and pushed it.`);
   await saved?.();
   const code = await context.apply();

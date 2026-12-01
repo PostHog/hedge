@@ -123,10 +123,19 @@ async function ownEvents(home: string) {
   }
 }
 
+function heldInOrder(own: LedgerEvent[], hubs: LedgerEvent[]) {
+  const theirs = hubs.map((event) => JSON.stringify(event));
+  let at = 0;
+  for (const event of own) {
+    at = theirs.indexOf(JSON.stringify(event), at) + 1;
+    if (!at) return false;
+  }
+  return true;
+}
+
 function unlessOwnDecisions(home: string, hub: string, ledger: Ledger): Ledger {
   const refuseMissing = (own: LedgerEvent[], hubs: LedgerEvent[]) => {
-    const held = new Set(hubs.map((event) => JSON.stringify(event)));
-    if (own.some((event) => !held.has(JSON.stringify(event)))) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions that the ledger on ${hub}, the profile's hub, lacks. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
+    if (!heldInOrder(own, hubs)) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions that the ledger on ${hub}, the profile's hub, lacks or holds in another order. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
   };
   return {
     read: async () => {
