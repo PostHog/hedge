@@ -337,6 +337,7 @@ describe("the background work guard", () => {
     ["only a subagent runs", [claudeSays("Done.")], [running("a1", "subagent")], {}, "lane"],
     ["the stop was sent back once", [...started("bgate1"), claudeSays("Done.")], [running("bgate1")], { stop_hook_active: true }, "lane"],
     ["the session is outside T3", [...started("bgate1"), claudeSays("Done.")], [running("bgate1")], {}, ""],
+    ["the last message asks the person to sign in", [...started("blogin1"), claudeSays("Open https://example.com/device and enter this code: ABCD-1234.")], [running("blogin1")], {}, "lane"],
   ] as const)("lets the stop through when %s", async (_, lines, inFlight, extra, threadId) => {
     expect(await background([...lines], [...inFlight], extra, threadId)).toBeUndefined();
   });
