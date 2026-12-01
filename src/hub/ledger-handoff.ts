@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
 import { appendLedger, ledgerFile, ledgerPath, readLedger } from "./ledger.ts";
@@ -57,8 +57,10 @@ async function probeFromAny(check: LedgerCheck) {
 }
 
 async function refuseUnwritable(home: string) {
-  if (!existsSync(ledgerPath(home))) return;
-  await access(ledgerPath(home), constants.W_OK).catch(() => { throw new HandoffRefused(`This machine's decision ledger, ${ledgerPath(home)}, cannot be appended to. Give this account write access to it, then run hedge hub here again`); });
+  const path = ledgerPath(home);
+  if (!(await lstat(path).catch(() => undefined))) return;
+  if (!(await stat(path).catch(() => undefined))?.isFile()) throw new HandoffRefused(`This machine's decision ledger, ${path}, is not a file. Move it away, then run hedge hub here again`);
+  await access(path, constants.W_OK).catch(() => { throw new HandoffRefused(`This machine's decision ledger, ${path}, cannot be appended to. Give this account write access to it, then run hedge hub here again`); });
 }
 
 export async function checkLedger(check: LedgerCheck) {
@@ -75,12 +77,25 @@ async function refuseHeldLock(path: string): Promise<never> {
 export async function oneMoveAtATime<T>(home: string, move: () => Promise<T>): Promise<T> {
   const path = ledgerPath(home, lockFile);
   const claim = `${path}.${process.pid}.${Date.now()}`;
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(claim, String(process.pid), { mode: 0o600, flag: "wx" });
+  await claimBeside(path, claim);
   try { await link(claim, path).catch((error: NodeJS.ErrnoException) => error.code === "EEXIST" ? refuseHeldLock(path) : Promise.reject(error)); }
   finally { await rm(claim, { force: true }); }
   try { return await move(); }
   finally { await rm(path, { force: true }); }
+}
+
+async function claimBeside(path: string, claim: string) {
+  try {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await writeFile(claim, String(process.pid), { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+    throw new HandoffRefused(`This account cannot write to ${nearestDir(dirname(path))}, where the decision ledger goes. Give it write access, then run hedge hub here again`);
+  }
+}
+
+function nearestDir(path: string): string {
+  return existsSync(path) || dirname(path) === path ? path : nearestDir(dirname(path));
 }
 
 function running(pid: number) {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { filesAdapter } from "../reconciler/apply.ts";
+import { hubCommand } from "./hub.ts";
 import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
 import { sshHosts } from "../testing/ssh-hosts.ts";
 
@@ -354,6 +355,107 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     otherMachine("node-2");
     expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ This machine's decision ledger, ${home}/.local/state/hedge/decisions.jsonl, cannot be appended to. Give this account write access to it, then run hedge hub here again. The profile names no hub yet, and nothing changed.` });
     expect((await pushed()).hub).toBeUndefined();
+  });
+
+  const loadedBefore = (machine: Awaited<ReturnType<typeof hedgeMachine>>, profileFields: Record<string, unknown>, settings: Record<string, unknown>) => {
+    const lines: string[] = [];
+    const context = { profileDir: machine.profile, profile: profileFields, plan: { machine: { name: "hub-1", role: "linux", os: "linux", profileDir: machine.profile }, settings }, print: (line: string) => lines.push(line), apply: async () => 0, home: machine.home, ssh: machine.hosts.runner };
+    return { lines, context: context as unknown as Parameters<typeof hubCommand>[1] };
+  };
+
+  test("a pull between loading the profile and reading its tip that turns on the Hub pack's hub.alias refuses and pushes nothing", async () => {
+    const machine = await hedgeMachine({ devboxes: ["node-2"] });
+    machine.otherMachine("node-2");
+    machine.hosts.up("hub-1", machine.home);
+    const loaded = loadedBefore(machine, { devboxes: ["node-2"] }, {});
+    await machine.changeRemote({ settings: { "hub.alias": "old-hub" } });
+    await spawnGit(machine.profile, "pull", "-q", "--ff-only");
+    expect(await hubCommand(["here"], loaded.context)).toBe(1);
+    expect(loaded.lines).toEqual(["✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub, and nothing changed."]);
+    expect((await machine.pushed()).hub).toBeUndefined();
+    expect(machine.machineFile().role).toBe("linux");
+  });
+
+  test("a pull between loading the profile and reading its tip that adds a member checks the ledger from that member", async () => {
+    const machine = await hedgeMachine();
+    machine.hosts.up("hub-1", machine.home);
+    const loaded = loadedBefore(machine, {}, {});
+    await machine.changeRemote({ devboxes: ["node-2"] });
+    await spawnGit(machine.profile, "pull", "-q", "--ff-only");
+    expect(await hubCommand(["here"], loaded.context)).toBe(1);
+    expect(loaded.lines).toEqual(["✗ node-2 could not read the decision ledger through hub-1: ssh: connect to host node-2 port 22: Connection refused. The profile names no hub yet, and nothing changed."]);
+    expect((await machine.pushed()).hub).toBeUndefined();
+  });
+
+  test("a branch switch in the profile checkout while its files move to the hub says the hub is published and the checkout needs a look, and saves nothing", async () => {
+    const { home, remote, profile, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    const hook = join(profile, ".git/hooks/post-index-change");
+    writeFileSync(hook, `#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE\n[ "$(git symbolic-ref -q HEAD)" = refs/heads/main ] && [ "$(git rev-parse main)" = "$(git --git-dir='${remote}' rev-parse main)" ] && git --git-dir='${remote}' show main:hedge.json | grep -q '"hub": "hub-1"' && mkdir '${home}/switched' 2>/dev/null && git checkout -q -b topic\nexit 0\n`);
+    chmodSync(hook, 0o755);
+    const placed = await hedge(["hub", "here"]);
+    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✓ Published the hub, hub-1, in your profile. ${profile} changed while its files moved to the hub. Look at it with git -C ${profile} status, then run hedge hub here again.`)]);
+    expect(placed.output).not.toContain("nothing changed");
+    expect(await spawnGit(profile, "symbolic-ref", "--short", "HEAD")).toBe("topic");
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("refuses a first hub whose ledger is a link to nothing or a directory, and pushes nothing", async () => {
+    for (const plant of [(path: string) => symlinkSync(`${path}.gone`, path), (path: string) => mkdirSync(path)]) {
+      const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+      const ledger = join(home, ".local/state/hedge/decisions.jsonl");
+      mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+      plant(ledger);
+      hosts.up("hub-1", home);
+      otherMachine("node-2");
+      expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ This machine's decision ledger, ${ledger}, is not a file. Move it away, then run hedge hub here again. The profile names no hub yet, and nothing changed.` });
+      expect((await pushed()).hub).toBeUndefined();
+    }
+  });
+
+  test("names a first hub whose ledger is a link to a file this account can append to, and keeps the link and the file as they are", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const ledger = join(home, ".local/state/hedge/decisions.jsonl");
+    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+    writeFileSync(join(home, "kept.jsonl"), events);
+    symlinkSync(join(home, "kept.jsonl"), ledger);
+    hosts.up("hub-1", home);
+    otherMachine("node-2");
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(lstatSync(ledger).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(home, "kept.jsonl"), "utf8")).toBe(events);
+    expect((await pushed()).hub).toBe("hub-1");
+  });
+
+  test("refuses a first hub without members when this account cannot write where its ledger goes", async () => {
+    const { home, hedge, pushed } = await hedgeMachine();
+    const state = join(home, ".local/state");
+    mkdirSync(state, { recursive: true });
+    chmodSync(state, 0o500);
+    try {
+      expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ This account cannot write to ${state}, where the decision ledger goes. Give it write access, then run hedge hub here again. The profile names no hub yet, and nothing changed.` });
+    } finally {
+      chmodSync(state, 0o700);
+    }
+    expect((await pushed()).hub).toBeUndefined();
+  });
+
+  test("signs the hub's commit when the profile checkout signs its commits, and refuses when it cannot sign", async () => {
+    const { home, remote, profile, hedge, pushed } = await hedgeMachine();
+    await spawnGit(profile, "config", "commit.gpgSign", "true");
+    await spawnGit(profile, "config", "gpg.program", "false");
+    const refused = await hedge(["hub", "here"]);
+    expect([refused.code, refused.output]).toEqual([1, expect.stringContaining(`✗ ${profile}: could not commit the new profile`)]);
+    expect((await pushed()).hub).toBeUndefined();
+    const signer = join(home, "sign");
+    writeFileSync(signer, "#!/bin/sh\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nstub\\n-----END PGP SIGNATURE-----\\n'\n");
+    chmodSync(signer, 0o755);
+    await spawnGit(profile, "config", "gpg.program", signer);
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(await spawnGit(home, "--git-dir", remote, "cat-file", "commit", "main")).toContain("\ngpgsig -----BEGIN PGP SIGNATURE-----");
   });
 
   test("a second hedge hub here that starts while the first places the hub refuses, and the first finishes", async () => {
