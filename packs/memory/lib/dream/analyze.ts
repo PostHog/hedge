@@ -124,7 +124,7 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
-type Envelope = { is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown; api_error_status?: unknown; api_error_type?: unknown };
+type Envelope = { type?: unknown; is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown; api_error_status?: unknown; api_error_type?: unknown };
 
 function envelopeIn(stdout: string): Envelope | undefined {
   try {
@@ -142,12 +142,15 @@ const apiErrorTypes = ["invalid_request_error", "authentication_error", "billing
 
 function errorOf(stdout: string) {
   const envelope = envelopeIn(stdout);
-  if (!envelope || (envelope.is_error !== true && !failedSubtype(envelope))) return undefined;
+  if (!envelope) return undefined;
+  const fields: Envelope = envelope.type === "result" ? envelope : {};
+  const subtype = failedSubtype(fields);
+  if (envelope.is_error !== true && !subtype) return undefined;
   const result = typeof envelope.result === "string" ? envelope.result.trim() : "";
-  const errors = Array.isArray(envelope.errors) ? envelope.errors.filter((item): item is string => typeof item === "string").join("\n").trim() : "";
-  const status = Number.isInteger(envelope.api_error_status) && (envelope.api_error_status as number) >= 100 && (envelope.api_error_status as number) <= 599 ? envelope.api_error_status as number : 0;
-  const type = apiErrorTypes.find((known) => known === envelope.api_error_type) ?? "";
-  return { message: result || errors, subtype: failedSubtype(envelope), status, type };
+  const errors = Array.isArray(fields.errors) ? fields.errors.filter((item): item is string => typeof item === "string").join("\n").trim() : "";
+  const status = Number.isInteger(fields.api_error_status) && (fields.api_error_status as number) >= 100 && (fields.api_error_status as number) <= 599 ? fields.api_error_status as number : 0;
+  const type = apiErrorTypes.find((known) => known === fields.api_error_type) ?? "";
+  return { message: result || errors, subtype, status, type };
 }
 
 function errorText(answer: Answer, envelope: boolean) {

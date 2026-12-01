@@ -358,6 +358,10 @@ test("a failed Claude check never keeps text it printed outside its envelope, wh
   }
 });
 
+test("a failed Claude check reads failure fields only from a result envelope", async () => {
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "assistant", subtype: "error_max_turns", errors: ["private fixture text"] }), stderr: "" })).detail).toBe("");
+});
+
 test("a failed Claude check whose envelope names only the generic error subtype keeps its stderr", async () => {
   const { detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }), stderr: "[claude-code:unrecognized_model]\n" });
   expect(detail).toBe("[claude-code:unrecognized_model]");
@@ -434,6 +438,7 @@ test("findings.md and the run name a failed Claude analyst's cause only from the
     ["exit 1", { code: 1, stdout: envelope({ is_error: true, api_error_status: 999, result: "API Error: 999" }), stderr: "API Error: Request rejected (429)\n" }],
     ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns", is_error: true, errors: [`the session hit a rate limit ${secret}`] }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: "error_private_fixture_marker" }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: JSON.stringify({ type: "assistant", subtype: "error_max_turns", is_error: true, api_error_status: 429, api_error_type: "rate_limit_error", errors: [secret] }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: `error ${secret}` }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: `API Error: 500 overloaded_error, not logged in ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
