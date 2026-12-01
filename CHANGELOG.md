@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### `hedge triage` opens a public issue only when it can prove the report is safe
+
+- `hedge triage` offers the public issue, with option 1 or `--send`, only
+  when it proves that the report names no private pack source. The profile,
+  the setup draft and the apply ledger must use only Hedge's default sources
+  and the engine's packs. The whole setup transcript, the setup timings and
+  the failure record must name no `--team` value and no repository outside
+  the defaults. `HEDGE_PROFILE_DIR` must be unset or name the same profile.
+- In every other case, and when one of these files does not read or parse,
+  it says that it cannot prove the report holds no private names and saves
+  the report to a file. `--send` then exits 1. A newcomer whose first setup
+  failed before it saved a profile still gets the public issue.
+
 ### The proof gate needs the Decisions table
 
 - `hedge proof gate` fails a PR whose body has neither a Decisions table
