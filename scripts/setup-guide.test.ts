@@ -742,7 +742,7 @@ esac | jq -r "$expr"` });
       return child.stdout.toString().trim().split("\n").filter(Boolean);
     };
     const own = ["ada/ada-hedge", "Ada/hedge-profile", "ada/fleet-profile", "Team-Org/ada-hedge", "team-org/hedge-profile-ada", "other-org/fleet-profile-ada"];
-    for (const shell of ["sh", "zsh"]) {
+    for (const shell of ["sh", ...(Bun.which("zsh") ? ["zsh"] : [])]) {
       const results = await Promise.all(own.map(async (repo) => (await found(shell, [repo, "team-org/hedge-profile", "someone/ada-hedge"])).length === 1));
       expect({ own: results, topic: await found(shell, ["ada/my-setup"], "ada/my-setup"), none: await found(shell, ["team-org/hedge-profile", "team-org/bob-hedge", "someone/ada-hedge"]) }).toEqual({ own: own.map(() => true), topic: ["ada/my-setup"], none: [] });
     }
@@ -761,8 +761,10 @@ esac | jq -r "$expr"` });
     const cases = { newMac: {}, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" }, ...Object.fromEntries(legacyPaths.map(([path]) => [path, { path }])) };
     const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
     expect(results).toEqual({ newMac: false, command: true, jobFile: true, loadedJob: true, ...Object.fromEntries(legacyPaths.map(([path]) => [path, true])) });
-    const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: "/usr/bin:/bin" } });
-    expect({ code: zsh.exitCode, err: zsh.stderr.toString() }).toEqual({ code: 1, err: "" });
+    if (Bun.which("zsh")) {
+      const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: "/usr/bin:/bin" } });
+      expect({ code: zsh.exitCode, err: zsh.stderr.toString() }).toEqual({ code: 1, err: "" });
+    }
   });
 
   test("lets get.sh install gh on a Mac that lacks it, as get.sh does, and sends no one to install it by hand", () => {
