@@ -55,7 +55,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
       terminal,
       done: machineFile.setup.done,
       async save(done) {
-        machineFile.setup = { ...machineFile.setup, done: done.filter((id) => !unsettled.has(id)) };
+        machineFile.setup = { ...machineFile.setup, done: done.filter((id) => !unsettled.has(id) && id !== hub.register.id && id !== hub.link.id) };
         await remember();
       },
     });
