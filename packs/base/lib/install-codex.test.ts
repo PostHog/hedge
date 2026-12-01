@@ -83,6 +83,7 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
     [
       "out='' url='' effective=''",
       'while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -w) effective=1; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done',
+      `echo "$(cat "${bin}/clock" 2>/dev/null || echo 0) $url" >> "${bin}/requests"`,
       `fails=$(cat "${bin}/github-fails" 2>/dev/null || echo 0)`,
       `seen="${bin}/seen.$(printf '%s' "$url" | cksum | cut -d' ' -f1)"`,
       'tries=$(cat "$seen" 2>/dev/null || echo 0)',
@@ -99,7 +100,7 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
       'cp "$file" "$out"',
     ].join("\n"),
   );
-  stub(bin, "sleep", ":");
+  stub(bin, "sleep", `echo $(($(cat "${bin}/clock" 2>/dev/null || echo 0) + $1)) > "${bin}/clock"`);
   stub(bin, "bun", 'case "$*" in "remove -g @openai/codex") rm -rf "$HOME/.bun/bin/codex" "$HOME/.bun/install/global/node_modules/@openai/codex" ;; esac');
   return {
     bin,
@@ -107,6 +108,7 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
     publish: (name: string) => release(root, [targets[0] ?? ""], { tag: name }),
     withdraw: (name: string, target: string) => rmSync(join(root, name, `codex-package-${target}.tar.gz`)),
     calls: () => (existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8") : ""),
+    requestedAt: (url: string) => (existsSync(join(bin, "requests")) ? readFileSync(join(bin, "requests"), "utf8") : "").split("\n").filter((line) => line.endsWith(` ${url}`)).map((line) => Number(line.split(" ")[0])),
   };
 }
 
@@ -307,9 +309,7 @@ describe("install-codex.sh", () => {
     const result = await install(box);
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain("could not download https://github.com/openai/codex/releases/download/rust-v10.0.0/codex-package-x86_64-unknown-linux-musl.tar.gz.");
-    const lines = box.calls().split("\n");
-    expect(lines.filter((line) => line.startsWith("curl ") && line.includes("rust-v10.0.0/codex-package-"))).toHaveLength(4);
-    expect(lines.filter((line) => line.startsWith("sleep "))).toEqual(["sleep 2", "sleep 4", "sleep 8"]);
+    expect(box.requestedAt("https://github.com/openai/codex/releases/download/rust-v10.0.0/codex-package-x86_64-unknown-linux-musl.tar.gz")).toEqual([0, 2, 6, 14]);
     expect(await version(box.home)).toBe("codex-cli 9.9.9 x86_64-unknown-linux-musl");
     expect(readdirSync(join(box.home, ".local/share/hedge")).filter((name) => name.startsWith("codex-new."))).toEqual([]);
   });
