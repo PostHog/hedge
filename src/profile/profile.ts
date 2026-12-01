@@ -71,6 +71,13 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   return changed.code === 1;
 }
 
+export async function pushedHub(dir: string) {
+  const prefix = await run(dir, "git", "rev-parse", "--show-prefix");
+  const shown = await run(dir, "git", "show", `@{upstream}:${prefix.stdout}${basename(profileFile(dir))}`);
+  try { return shown.ok ? (JSON.parse(shown.stdout) as ProfileFile).hub : undefined; }
+  catch { return undefined; }
+}
+
 type HubMachine = { name?: string; role: MachineRole };
 
 export function hubHolder(profile: Pick<ProfileFile, "hub" | "packs" | "settings">) {

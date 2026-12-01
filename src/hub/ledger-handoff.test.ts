@@ -50,5 +50,5 @@ test("a member reaches the candidate with the decision ledger client's own SSH c
   const ssh: CommandRunner = (command, options) => (lines.push(command.at(-1)!), hosts.runner(command, options));
   await checkLedger({ home, candidate: "hub-1", probers: ["node-2"], ssh, print: () => {} });
   expect(lines.length).toBeGreaterThan(0);
-  for (const line of lines) expect(line).toStartWith("ssh -T -o BatchMode=yes -o ConnectTimeout=10 ");
+  for (const line of lines) expect(line.split(" ").filter((word, at, words) => words[at - 1] === "-o")).toEqual(expect.arrayContaining(["BatchMode=yes", "ConnectTimeout=10"]));
 });

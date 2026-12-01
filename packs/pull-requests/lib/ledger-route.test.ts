@@ -164,3 +164,18 @@ test("without the Hub pack, a member reads a hub that holds its own decision wit
 
   expect(await hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).toEqual([gate]);
 });
+
+test("without the Hub pack, a profile that cannot be parsed, such as one caught mid-write, refuses the ledger and writes no decision", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-1");
+  hosts.up("hub-1", hub);
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), '{"schema": 1, "hu');
+  const node = machineHome("node-2");
+  const env = { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" };
+
+  await expect(hubLedger(node, env, hosts.ssh).append(gate)).rejects.toThrow(`could not read the profile, ${join(profile, "hedge.json")}`);
+  await expect(hubLedger(node, env, hosts.ssh).read()).rejects.toThrow(`could not read the profile, ${join(profile, "hedge.json")}`);
+  expect(existsSync(ledgerPath(node))).toBe(false);
+  expect(existsSync(ledgerPath(hub))).toBe(false);
+});

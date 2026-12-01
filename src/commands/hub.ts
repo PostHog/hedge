@@ -1,6 +1,6 @@
 import type { CommandRunner } from "../adapters/run.ts";
 import { checkLedger, HandoffRefused, oneMoveAtATime } from "../hub/ledger-handoff.ts";
-import { hubAlready, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
+import { hubAlready, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullProfile, pushedHub, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
@@ -24,7 +24,8 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     const profile = await loadProfile(context.profileDir);
     const hub = otherHub(profile, name, { name: machine.name, role: (await loadMachine(context.home))?.role ?? machine.role });
     if (hub) return context.print(`✗ ${hubAlready(hub)}`), 1;
-    return await oneMoveAtATime(context.home, () => placeHere(context, name, profile)).catch((error) => refused(context, error, profile.hub));
+    const pushed = await pushedHub(context.profileDir);
+    return await oneMoveAtATime(context.home, () => placeHere(context, name, profile, pushed)).catch((error) => refused(context, error, pushed));
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
     throw error;
@@ -37,10 +38,10 @@ function refused(context: HubContext, error: unknown, hub: string | undefined) {
   return 1;
 }
 
-async function placeHere(context: HubContext, name: string, profile: Profile) {
+async function placeHere(context: HubContext, name: string, profile: Profile, pushed: string | undefined) {
   const { machine } = context.plan;
   const dir = context.profileDir;
-  if (profile.hub !== name || machine.name !== name) await checkFromMembers(context, name, profile);
+  if (pushed !== name || machine.name !== name) await checkFromMembers(context, name, profile);
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
   await saveAnswers(dir, { hub: name, systems: { ...profile.systems, [name]: machine.os } }, { push: true });
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);

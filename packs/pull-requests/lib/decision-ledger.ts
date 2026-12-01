@@ -110,7 +110,12 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
 }
 
 export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
-  const hub = ledgerHub(home, env);
+  let hub: string | undefined;
+  try { hub = ledgerHub(home, env); }
+  catch (error) {
+    if (!(error instanceof HubUnreachable)) throw error;
+    return { read: () => Promise.reject(error), append: () => Promise.reject(error) };
+  }
   if (!hub) return localLedger(home);
   return viaHubPack(env) ? sshLedger(hub, ssh) : unlessOwnDecisions(home, hub, sshLedger(hub, ssh));
 }

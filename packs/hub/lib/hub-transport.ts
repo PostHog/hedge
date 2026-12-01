@@ -34,6 +34,17 @@ function profileHub(env: Env): string | undefined {
   let named: unknown;
   try { named = profileFileOf(env).hub; }
   catch { return undefined; }
+  return checkedHub(named);
+}
+
+function readableProfileHub(env: Env): string | undefined {
+  let named: unknown;
+  try { named = profileFileOf(env).hub; }
+  catch (error) { throw new HubUnreachable(`could not read the profile, ${profileFile(env.HEDGE_PROFILE_DIR!)}: ${(error as Error).message}. No decision was read or written; run the command again once the profile is whole`); }
+  return checkedHub(named);
+}
+
+function checkedHub(named: unknown) {
   if (named === undefined) return undefined;
   if (typeof named !== "string" || !validHost(named)) throw new Error("The profile's hub must be the SSH name of a machine.");
   return named;
@@ -42,7 +53,7 @@ function profileHub(env: Env): string | undefined {
 export const viaHubPack = (env: Env) => optionalStringSetting("hub.alias", env) !== undefined;
 
 export function ledgerHub(home: string, env: Env, host = hostname()) {
-  const hub = profileHub({ ...env, HEDGE_PROFILE_DIR: env.HEDGE_PROFILE_DIR ?? savedMachine(home)?.profileDir });
+  const hub = readableProfileHub({ ...env, HEDGE_PROFILE_DIR: env.HEDGE_PROFILE_DIR ?? savedMachine(home)?.profileDir });
   const target = hub ?? optionalStringSetting("hub.alias", env);
   if (!target) return undefined;
   return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : target;
