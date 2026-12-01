@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -526,6 +526,14 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "  fetch https://[2001:db8::1]/acme/team-pack.git failed");
     }],
+    ["a diagnostic line that ends like Hedge's yes/no prompt", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  remote: Missing repo? (Y/n) yes");
+    }],
+    ["a folder where the machine file belongs", (home) => {
+      writeRecords(home);
+      mkdirSync(join(home, ".config/hedge/machine.json"), { recursive: true });
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -701,6 +709,54 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.opened).toEqual([]);
     expect(result.output).toContain(refusal);
     expect(result.saved[0]).toContain("the linked line");
+  });
+
+  test("a machine file with a deeply nested field still gives a report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const machine = JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"));
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machine, extra: 0 }).replace("0}", `${"[".repeat(60_000)}${"]".repeat(60_000)}}`));
+    const result = await triageOn(home, ["--send"]);
+    expect(result.code).toBe(0);
+    expect(result.opened).toHaveLength(1);
+  });
+
+  test("an engine pack file that changes on disk while doctor runs keeps the report off the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const engine = temp.make("engine-");
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    const manifest = join(engine, "packs/pull-requests/pack.json");
+    writeFileSync(manifest, readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    const send = github(issues);
+    let calls = 0;
+    const capture: CommandRunner = async (command, options) => {
+      if (!calls++) writeFileSync(manifest, `${readFileSync(manifest, "utf8")}\n`);
+      return send(command, options);
+    };
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture, hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
+  test("--save writes a name near the file system's limit and a writable file in a folder it cannot write", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const long = join(home, `${"r".repeat(250)}.md`);
+    expect((await triageOn(home, ["--save", long])).code).toBe(0);
+    expect(readFileSync(long, "utf8")).toContain("## Setup transcript");
+    const locked = join(home, "locked");
+    mkdirSync(locked);
+    const path = join(locked, "report.md");
+    writeFileSync(path, "old\n", { mode: 0o644 });
+    chmodSync(locked, 0o500);
+    const result = await triageOn(home, ["--save", path]);
+    chmodSync(locked, 0o700);
+    expect(result.code).toBe(0);
+    expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 
   test("an empty teams file keeps the public route", async () => {

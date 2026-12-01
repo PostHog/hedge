@@ -1,12 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { access, link, lstat, open, rm } from "node:fs/promises";
+import { link, open, rm } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
-import { writePrivateFile } from "../files/private.ts";
 import { FlagError } from "../setup/flags.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
@@ -214,13 +213,7 @@ async function save(report: TriageReport, context: TriageContext, chosen?: strin
 
 async function write(report: TriageReport, context: TriageContext, chosen?: string) {
   const text = `# ${report.title}\n\n${report.body}\n`;
-  if (chosen) {
-    const existing = await lstat(chosen).catch(() => undefined);
-    if (existing?.isSymbolicLink()) throw new FlagError(`${chosen} is a link; pass the file it points to`);
-    if (existing && !existing.isFile()) throw new FlagError(`${chosen} is not a regular file`);
-    if (existing && (!(existing.mode & 0o222) || !(await access(chosen, constants.W_OK).then(() => true, () => false)))) throw new FlagError(`${chosen} is read-only`);
-    return await writePrivateFile(chosen, text), chosen;
-  }
+  if (chosen) return await saveTo(chosen, text), chosen;
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
   const written = join(context.home, `.hedge-triage-${randomBytes(6).toString("hex")}`);
   const file = await open(written, "wx", 0o600);
@@ -239,6 +232,25 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
     }
   } finally {
     await rm(written, { force: true });
+  }
+}
+
+const saveRefusals: Record<string, string> = { ELOOP: "is a link; pass the file it points to", EACCES: "is read-only", EPERM: "is read-only", EROFS: "is read-only", ENXIO: "is not a regular file", EISDIR: "is not a regular file" };
+
+async function saveTo(chosen: string, text: string) {
+  const file = await open(chosen, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600).catch((error: NodeJS.ErrnoException) => {
+    const refusal = saveRefusals[error.code ?? ""];
+    throw refusal ? new FlagError(`${chosen} ${refusal}`) : error;
+  });
+  try {
+    const kind = await file.stat();
+    if (!kind.isFile()) throw new FlagError(`${chosen} is not a regular file`);
+    if (!(kind.mode & 0o222)) throw new FlagError(`${chosen} is read-only`);
+    await file.chmod(0o600);
+    await file.truncate(0);
+    await file.writeFile(text);
+  } finally {
+    await file.close();
   }
 }
 

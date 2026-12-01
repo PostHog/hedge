@@ -2,7 +2,8 @@ import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
-import { loadMachine, loadProfile } from "../profile/profile.ts";
+import { profileFile } from "../legacy.ts";
+import { loadMachine, loadProfile, machinePath } from "../profile/profile.ts";
 import { readLedger } from "../reconciler/ledger.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
@@ -35,16 +36,20 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
       return undefined;
     }
   };
+  const linked = () => void (unreadable = true);
+  const machineText = await strictly(() => readText(machinePath(home), linked));
   const machine = await strictly(() => loadMachine(home));
+  const profileText = machine?.profileDir ? await strictly(() => readText(profileFile(machine.profileDir!), linked)) : undefined;
   const profile = machine?.profileDir ? await strictly(() => loadProfile(machine.profileDir!)) : undefined;
   const draft = await strictly(() => draftOf(machine));
-  const linked = () => void (unreadable = true);
   const failure = await strictly(() => readRecord(failurePath(home), asFailure, linked));
   const timings = await strictly(() => readRecord(timingsPath(home), asTimings, linked));
   if (failure?.exact === false || timings?.exact === false) unreadable = true;
   const log = (await strictly(() => readText(transcriptPath(home), linked))) ?? "";
+  const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   const ledger = await strictly(() => readLedger(home));
   const enginePacks = await strictly(() => packNames(engineRoot));
+  const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => ["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked) ?? "")));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
   const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json"), linked));
   const noTeams = await strictly(() => teams === undefined || isEmptyList(JSON.parse(teams)));
@@ -58,9 +63,9 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
-    [log.replace(/\? \((?:Y\/n|y\/N)\) (?:y|yes|n|no)?$/gim, "?"), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
+    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, secrets, teams, given, unreadable]);
+  const fingerprint = JSON.stringify([machineText, profileText, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
