@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
@@ -38,14 +38,15 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const machine = await strictly(() => loadMachine(home));
   const profile = machine?.profileDir ? await strictly(() => loadProfile(machine.profileDir!)) : undefined;
   const draft = await strictly(() => draftOf(machine));
-  const failure = await strictly(() => readRecord(failurePath(home), asFailure));
-  const timings = await strictly(() => readRecord(timingsPath(home), asTimings));
+  const linked = () => void (unreadable = true);
+  const failure = await strictly(() => readRecord(failurePath(home), asFailure, linked));
+  const timings = await strictly(() => readRecord(timingsPath(home), asTimings, linked));
   if (failure?.exact === false || timings?.exact === false) unreadable = true;
-  const log = (await strictly(() => readText(transcriptPath(home)))) ?? "";
+  const log = (await strictly(() => readText(transcriptPath(home), linked))) ?? "";
   const ledger = await strictly(() => readLedger(home));
   const enginePacks = await strictly(() => packNames(engineRoot));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
-  const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json")));
+  const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json"), linked));
   const noTeams = await strictly(() => teams === undefined || isEmptyList(JSON.parse(teams)));
   const sources = [...(profile?.sources ?? []), ...(draft?.sources ?? [])];
   const packs = [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.pack).concat(profile?.packs ?? [], draft?.packs ?? [], secrets ?? []);
@@ -75,9 +76,12 @@ export function namesOnlyPublicRepos(text: string) {
 
 const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
-function readText(path: string): string | undefined {
+function readText(path: string, linked: () => void): string | undefined {
   try {
-    if (!lstatSync(path).isFile()) throw new Error(`${path} is not a regular file`);
+    if (!lstatSync(path).isFile()) {
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${path} is not a regular file`);
+      linked();
+    }
     return readFileSync(path, "utf8");
   } catch (error) {
     if (absent(error)) return undefined;
@@ -94,8 +98,8 @@ function folders(path: string): string[] {
   }
 }
 
-function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => { value: T; exact: boolean }): { value: T; exact: boolean; text: string } | undefined {
-  const text = readText(path);
+function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => { value: T; exact: boolean }, linked: () => void): { value: T; exact: boolean; text: string } | undefined {
+  const text = readText(path, linked);
   if (text === undefined) return undefined;
   const parsed: unknown = JSON.parse(text);
   if (!isRecord(parsed)) throw new Error(`${path} is not a record`);

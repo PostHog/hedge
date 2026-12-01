@@ -685,6 +685,20 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.code).toBe(0);
   });
 
+  test("a setup log that links to a readable file refuses the public route but keeps the transcript in the saved report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    writeRecords(home, "  the linked line");
+    const log = join(logs(home), "setup.log");
+    writeFileSync(join(home, "real.log"), readFileSync(log));
+    rmSync(log);
+    symlinkSync(join(home, "real.log"), log);
+    const result = await triageOn(home, ["--send"]);
+    expect(result.opened).toEqual([]);
+    expect(result.output).toContain(refusal);
+    expect(result.saved[0]).toContain("the linked line");
+  });
+
   test("an empty teams file keeps the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
