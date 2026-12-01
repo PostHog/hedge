@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
+import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, type Ssh } from "./decision-ledger.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
 import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
@@ -219,10 +219,24 @@ describe("hedge mode", () => {
     ], threads, printed);
     expect(await set(run, "full", "mode full", "lane-first", "conductor", "lane")).toBe(0);
     expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
-    await expect(set(run, "supervised", "mode supervised", "lane-between", "conductor", "lane")).rejects.toThrow("Thread conductor has a grant in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one, so this answer would not count for thread lane");
+    await expect(set(run, "supervised", "mode supervised", "lane-between", "conductor", "lane")).rejects.toThrow("Thread conductor has a grant in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one or as new and stricter, so this answer would not count for thread lane");
     await expect(set(run, "full", "mode full", "lane-tie", "conductor", "lane")).rejects.toThrow("so this answer would not count for thread lane");
     await modeCommand(["show", "--thread", "lane"], run);
     expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: granted");
+  });
+
+  test("an answer that a parent's newer grant overtakes while it is recorded prints the mode the ledger gives, not the one asked for", async () => {
+    const printed: string[] = [];
+    const parent: ModeGrant = { type: "mode", mode: "supervised", for: "conductor", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "parent", machine: "box", at: "2026-11-27T09:00:00.000Z" };
+    const rows: string[] = [];
+    const ssh: Ssh = async (_hub, _command, input) => {
+      if (input === undefined) return { code: 0, stdout: rows.join(""), stderr: "" };
+      rows.push(`${JSON.stringify(parent)}\n`, input);
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), ssh, env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
+    expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised for thread lane, as a grant recorded at the same moment decides over the answer for mode full\nlabel: mode:supervised");
   });
 
   test("an older answer never replaces a newer grant, and an answer for one lane never blocks another", async () => {
@@ -266,7 +280,7 @@ describe("hedge mode", () => {
       card("mode full", "Which mode should thread lane run in?", "own", "2026-11-27T12:00:00.000Z", "lane"),
     ], [thread("root"), thread("conductor", "root"), thread("lane", "conductor"), thread("other")], []);
     const orphaned = { ...run, threads: async () => [thread("root"), thread("lane", "conductor"), thread("other")] };
-    const refused = (thread: string, mode: string) => `T3 gives no lineage for thread lane, and the ledger holds a grant for thread ${thread} in mode ${mode}, as new as this answer or newer`;
+    const refused = (thread: string, mode: string) => `T3 gives no lineage for thread lane, and the ledger holds a grant for thread ${thread} in mode ${mode}, newer than this answer or as new and stricter`;
     expect(await set(run, "supervised", "mode supervised", "parent", "root")).toBe(0);
     for (const [mode, message] of [["full", "stale"], ["auto", "tie"]] as const) {
       await expect(set(orphaned, mode, `mode ${mode}`, message, "lane")).rejects.toThrow(refused("root", "supervised"));
