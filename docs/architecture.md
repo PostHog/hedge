@@ -328,8 +328,11 @@ and Hedge does not wrap it in a unit.
     route Hedge writes has a record. When the hub hands a box over, it runs
     `hedge apply` on the box as its own SSH step after connect.
   - *One route:* a provider's route is one unit. For Claude it is the
-    base URL and the key helper. For Codex it is `model_provider` and the
-    `hedge-proxy` table. When another pack or the profile sets a key over
+    base URL and the key helper, with `ANTHROPIC_DEFAULT_HAIKU_MODEL` riding
+    along: it leaves with the route, but a Haiku model of your own replaces
+    Hedge's and keeps the rest. Without it, Claude Code behind the proxy runs
+    helper calls such as prompt hooks on the session's main model. For Codex
+    it is `model_provider` and the `hedge-proxy` table. When another pack or the profile sets a key over
     any part of the unit, or the route check drops a part, the whole unit
     leaves the plan. `wholeRoutes` applies this rule in resolve, after the
     profile overrides, and in apply, after the checks, so `hedge apply`

@@ -54,7 +54,7 @@
       "id": "shell-guards",
       "name": "Shell guards",
       "default": true,
-      "sentence": "Agents cannot pipe network code into a shell, run a package the project lacks, change how Git maps URLs, use gh outside your GitHub owners, kill their own shell with pkill -f, skip Git hooks, force-push without a lease, or push to main of a repository that takes pull requests.",
+      "sentence": "Agents cannot pipe network code into a shell, run code they decoded from base64 or hex, run a package the project lacks, change how Git maps URLs, use gh outside your GitHub owners, kill their own shell with pkill -f, skip Git hooks, force-push without a lease, or push to main of a repository that takes pull requests.",
       "settings": [
         "guards.owners",
         "guards.main-push-repos",
