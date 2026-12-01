@@ -67,8 +67,14 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
     const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
-  if (options.push) await push(dir);
+  if (options.push) await pushProfile(dir);
   return changed.code === 1;
+}
+
+export function hubHolder(profile: Pick<ProfileFile, "hub" | "packs" | "settings">) {
+  if (profile.hub) return profile.hub;
+  const alias = profile.packs?.includes("hub") ? profile.settings?.["hub.alias"] : undefined;
+  return typeof alias === "string" ? alias : undefined;
 }
 
 const bringUpToDate = (dir: string, committed: boolean) => `Commit or discard the changes in ${dir} that are not committed. Bring it up to date with git -C ${dir} pull --rebase${committed ? ", or drop setup's commit" : ""}, then run the same hedge setup command again.`;
@@ -76,6 +82,8 @@ const bringUpToDate = (dir: string, committed: boolean) => `Commit or discard th
 export const divergedFromOrigin = (dir: string) => `${bothChanged(dir, "origin")} ${bringUpToDate(dir, false)}`;
 
 export const pushedFirst = (dir: string, committed: boolean) => `another machine pushed to your profile before setup could. ${bringUpToDate(dir, committed)}`;
+
+export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, profileFile(dir), answers);
 
 async function pullUnder(dir: string, path: string, answers: Partial<ProfileFile>) {
   const before = await readJson(path);
@@ -91,7 +99,7 @@ export function bothChanged(dir: string, other: string) {
 
 export type GitRunner = (args: string[]) => Promise<{ ok: boolean; output: string }>;
 
-const defaultGit = (dir: string): GitRunner => async (args) => {
+export const defaultGit = (dir: string): GitRunner => async (args) => {
   const result = await run(dir, "git", ...args);
   return { ok: result.ok, output: result.ok ? result.stdout : result.stderr || result.stdout };
 };
@@ -107,7 +115,7 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-async function push(dir: string) {
+export async function pushProfile(dir: string) {
   const pushed = await run(dir, "git", "push", "-q");
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);
