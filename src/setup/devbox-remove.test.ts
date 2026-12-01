@@ -53,7 +53,8 @@ test("hedge devbox remove takes a replaced hub out of the profile and unlinks it
 test("hedge devbox remove refuses the hub the profile names, and says what to unlink when T3 Code here does not know the host", async () => {
   const { home, io, hedge } = await macWithMachines("coder.hedge-hub-2");
   expect(await hedge(["devbox", "remove", "coder.hedge-hub-2"], fakeMachine(home, {}, { hereLinks: linkedHere }))).toBe(1);
-  expect(io.output()).toContain("coder.hedge-hub-2 is your hub. Run hedge hub here on the new hub first, then hedge machine remove coder.hedge-hub-2.");
+  expect(io.output()).toContain("coder.hedge-hub-2 is the hub, and moving an existing hub is not supported yet. The hub stays coder.hedge-hub-2, and nothing changed.");
+  expect(io.output()).not.toContain("hedge hub here");
   expect((await pushedAnswers(home)).devboxes).toContain("coder.hedge-hub-2");
 
   const unknown = fakeMachine(home, {}, { hereLinks: [], unreachable: ["coder.old-hub"] });

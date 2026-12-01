@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { filesAdapter } from "../reconciler/apply.ts";
@@ -47,13 +47,25 @@ async function hedgeMachine(profileFields: Record<string, unknown> = {}, machine
     const code = await main(args, { home, engineRoot: engine, platform, env, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter], hostname: () => host });
     return { code, output: lines.join("\n") };
   };
+
   return {
     home,
+    remote,
+    profile,
     hedge,
+    changeRemote: async (fields: Record<string, unknown>) => {
+      const clone = temp.make("other-clone-");
+      await spawnGit(clone, "clone", "-q", remote, "profile");
+      const file = join(clone, "profile/hedge.json");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...fields }, null, 2) + "\n");
+      await spawnGit(join(clone, "profile"), "commit", "-qam", "Change on another machine");
+      await spawnGit(join(clone, "profile"), "push", "-q");
+    },
     machineFile: () => JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")),
     pushed: async () => JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main:hedge.json")),
   };
 }
+
 
 const hubless = "Note: Your profile lists devboxes but names no hub, so this machine leaves out 1 item that runs on the hub. Run hedge hub here on the machine that should be the hub.";
 
@@ -61,10 +73,10 @@ const coderWorkspace = (name: string) => ({ CODER: "true", CODER_AGENT_URL: "htt
 
 describe("hedge hub here", () => {
   test("in a Coder workspace, names the hub by the SSH name coder config-ssh gives it, so every machine reaches it by that name", async () => {
-    const { hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["coder.hedge-node-1"] }, {}, [], coderWorkspace("hedge-hub"));
+    const { home, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["coder.hedge-node-1"] }, {}, [], coderWorkspace("hedge-hub"));
     const named = await hedge(["hub", "here"], "hedge-hub");
     expect(named.code).toBe(0);
-    expect(named.output).toStartWith("✓ Saved the hub, coder.hedge-hub, on Linux, in your profile and pushed it.");
+    expect(named.output).toContain("✓ Saved the hub, coder.hedge-hub, on Linux, in your profile and pushed it.");
     expect(await pushed()).toMatchObject({ hub: "coder.hedge-hub", systems: { "coder.hedge-hub": "linux" } });
     expect(machineFile()).toMatchObject({ name: "coder.hedge-hub", role: "hub" });
   });
@@ -75,16 +87,18 @@ describe("hedge hub here", () => {
   });
 
   test("names this machine the hub in the profile, pushes it, and the hub's items run here", async () => {
-    const { hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     expect(await hedge(["run", "placed/placed-worker"])).toEqual({ code: 2, output: "hedge run: placed/placed-worker does not run here: your profile names no hub. Run hedge hub here on the machine that should be the hub." });
     const before = await hedge(["doctor"]);
     expect(before.output).toContain(hubless);
 
     const named = await hedge(["hub", "here"]);
     expect(named.code).toBe(0);
-    expect(named.output).toStartWith("✓ Saved the hub, hub-1, on Linux, in your profile and pushed it.");
+    expect(named.output).toContain("✓ Saved the hub, hub-1, on Linux, in your profile and pushed it.");
     expect(named.output).toContain("This machine has it now. Your other machines pick it up at their next hedge update.");
     expect(await pushed()).toMatchObject({ hub: "hub-1", devboxes: ["node-2"] });
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(await spawnGit(home, "--git-dir", remote, "rev-parse", "main"));
+    expect(await spawnGit(profile, "status", "--porcelain")).toBe("");
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
 
     expect(await hedge(["run", "placed/placed-worker"])).toEqual({ code: 0, output: "placed-worker ran" });
@@ -92,12 +106,13 @@ describe("hedge hub here", () => {
     expect(await hedge(["hub", "status"])).toEqual({ code: 0, output: "This machine: hub-1, the hub.\nThe hub: hub-1." });
   });
 
-  test("records the hub's system beside its name, and keeps what the profile records for other machines", async () => {
-    const { hedge, pushed } = await hedgeMachine({ hub: "old-hub", systems: { "old-hub": "linux" } });
+  test("on a Mac, records the hub's system beside its name, and keeps what the profile records for other machines", async () => {
+    const { home, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"], systems: { "node-2": "linux" } });
     const named = await hedge(["hub", "here", "my-mac"], "my-mac", "darwin");
     expect(named.code).toBe(0);
-    expect(named.output).toStartWith("✓ Saved the hub, my-mac, on macOS, in your profile and pushed it.");
-    expect(await pushed()).toMatchObject({ hub: "my-mac", systems: { "old-hub": "linux", "my-mac": "darwin" } });
+    expect(named.output).toContain("✓ Saved the hub, my-mac, on macOS, in your profile and pushed it.");
+    expect(await pushed()).toMatchObject({ hub: "my-mac", systems: { "node-2": "linux", "my-mac": "darwin" } });
+    expect(machineFile()).toMatchObject({ name: "my-mac", role: "hub" });
   });
 
   test("takes the SSH name the other nodes use when the host name differs", async () => {
@@ -124,6 +139,272 @@ describe("hedge hub here", () => {
     expect(readFileSync(join(home, "victim"), "utf8")).toBe("keep\n");
     expect(lstatSync(path).isSymbolicLink()).toBe(false);
     expect(machineFile().role).toBe("hub");
+  });
+});
+
+describe("hedge hub here places a first hub", () => {
+  const rejectPushes = (remote: string) => {
+    writeFileSync(join(remote, "hooks/pre-receive"), "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
+    chmodSync(join(remote, "hooks/pre-receive"), 0o755);
+  };
+
+  test("refuses while the profile names another hub, since moving an existing hub is not supported yet, and changes nothing", async () => {
+    const { home, profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "new-hub" });
+    const head = await spawnGit(profile, "rev-parse", "HEAD");
+    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: `✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(head);
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(machineFile()).toMatchObject({ role: "linux", name: "new-hub" });
+  });
+
+  test("refuses while the Hub pack's hub.alias names another hub and the profile names none, and changes nothing", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } }, {}, ["hub"]);
+    expect(await hedge(["hub", "here", "new-hub"])).toEqual({ code: 1, output: `✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+    expect(machineFile().role).toBe("linux");
+    expect((await hedge(["settings"])).output).toMatch(/hub\.alias\s.*old-hub/);
+  });
+
+  test("a push that the remote rejects keeps the hub's commit, shows how to see it, prints no reset or push, and a rerun guides the drop", async () => {
+    const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const saved = machineFile();
+    rejectPushes(remote);
+    const placed = await hedge(["hub", "here"]);
+    expect(placed).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: remote: protected branch. Fix that, then try again. The push failed, so the remote does not name hub-1 the hub yet, and ${profile} holds a commit that its remote lacks. See it with git -C ${profile} log origin/main..HEAD, then run hedge hub here again to retry.` });
+    expect(placed.output).not.toMatch(/reset|git -C \S+ push/);
+    expect(JSON.parse(await spawnGit(profile, "show", "HEAD:hedge.json")).hub).toBe("hub-1");
+    expect((await spawnGit(home, "--git-dir", remote, "rev-list", "main")).split("\n")).not.toContain(await spawnGit(profile, "rev-parse", "HEAD"));
+    expect(machineFile()).toEqual({ ...saved, name: "hub-1" });
+    expect((await pushed()).hub).toBeUndefined();
+
+    expect((await hedge(["hub", "here"])).output).toBe(`✗ ${profile} has 1 commit that its remote lacks. Check it with git -C ${profile} log @{upstream}..HEAD; to drop it, run git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.`);
+    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
+    rmSync(join(remote, "hooks/pre-receive"));
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a run with an explicit SSH name that stops right after its push recovers through hedge apply, which saves the hub role", async () => {
+    const { home, remote, hedge, machineFile, pushed } = await hedgeMachine({}, { name: "old-name" });
+    const machinePath = join(home, ".config/hedge/machine.json");
+    const atStop = join(home, "machine-at-stop.json");
+    writeFileSync(join(remote, "hooks/post-receive"), `#!/bin/sh\ncp '${machinePath}' '${atStop}'\n`);
+    chmodSync(join(remote, "hooks/post-receive"), 0o755);
+    expect((await hedge(["hub", "here", "new-name"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("new-name");
+    expect(JSON.parse(readFileSync(atStop, "utf8"))).toMatchObject({ name: "new-name", role: "linux" });
+
+    writeFileSync(machinePath, readFileSync(atStop));
+    rmSync(join(remote, "hooks/post-receive"));
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "new-name", role: "hub" });
+  });
+
+  test("a change to the machine file while the push runs survives the saved hub role", async () => {
+    const { home, remote, hedge, machineFile } = await hedgeMachine({ devboxes: ["node-2"] });
+    const machinePath = join(home, ".config/hedge/machine.json");
+    const progressed = join(home, "machine-with-progress.json");
+    writeFileSync(progressed, JSON.stringify({ ...machineFile(), setup: { done: ["devbox"] } }));
+    writeFileSync(join(remote, "hooks/pre-receive"), `#!/bin/sh\ncp '${progressed}' '${machinePath}'\n`);
+    chmodSync(join(remote, "hooks/pre-receive"), 0o755);
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub", setup: { done: ["devbox"] } });
+  });
+
+  test("a machine file that still names a Fleet-path profile places the hub through its Hedge copy and then names the copy", async () => {
+    const { home, remote, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const legacy = join(home, ".local/share/fleet/profile");
+    const copy = join(home, ".local/share/hedge/profile");
+    await spawnGit(home, "clone", "-q", remote, legacy);
+    await spawnGit(home, "clone", "-q", remote, copy);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machineFile(), profileDir: legacy }));
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub", profileDir: copy });
+  });
+
+  test("a failed push names the configured remote and branch, quoted, in the command that shows the commit", async () => {
+    const { remote, profile, hedge } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "remote", "rename", "origin", "home-remote");
+    await spawnGit(profile, "checkout", "-q", "-b", "x;id$(id)");
+    await spawnGit(profile, "push", "-q", "-u", "home-remote", "x;id$(id)");
+    rejectPushes(remote);
+    expect((await hedge(["hub", "here"])).output).toEndWith(`See it with git -C ${profile} log 'home-remote/x;id$(id)..HEAD', then run hedge hub here again to retry.`);
+  });
+
+  test("refuses a profile branch without an upstream before it pulls, names how to set one, and changes nothing", async () => {
+    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "branch", "--unset-upstream");
+    const head = await spawnGit(profile, "rev-parse", "HEAD");
+    const saved = machineFile();
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${profile} branch --set-upstream-to origin/main, then run hedge hub here again. Nothing changed.` });
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(head);
+    expect(machineFile()).toEqual(saved);
+    expect((await pushed()).hub).toBeUndefined();
+    expect(await spawnGit(remote, "rev-list", "--count", "main")).toBe("1");
+  });
+
+  test("a profile branch without an upstream names the configured remote, not origin, in the printed command", async () => {
+    const { profile, hedge } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "remote", "rename", "origin", "home-remote");
+    await spawnGit(profile, "branch", "--unset-upstream");
+    expect((await hedge(["hub", "here"])).output).toBe(`✗ ${profile} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${profile} branch --set-upstream-to home-remote/main, then run hedge hub here again. Nothing changed.`);
+  });
+
+  test("an untracked hedge.json beside a committed legacy fleet.json that names a hub refuses before the pull, and changes nothing", async () => {
+    const { home, remote, profile, hedge, machineFile } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "hub-1" });
+    await spawnGit(profile, "mv", "hedge.json", "fleet.json");
+    await spawnGit(profile, "commit", "-q", "-m", "The legacy name");
+    await spawnGit(profile, "push", "-q");
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "fleet.json"), "utf8")), hub: undefined }, null, 2) + "\n");
+    const head = await spawnGit(profile, "rev-parse", "HEAD");
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile} holds profile files that are untracked or not committed: hedge.json. Commit or discard them, then run hedge hub here again. Nothing changed.` });
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(head);
+    expect(JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main:fleet.json")).hub).toBe("old-hub");
+    expect(await spawnGit(home, "--git-dir", remote, "ls-tree", "--name-only", "main")).toBe("fleet.json");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a changed hedge.json that is not committed refuses, and the hub stays", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "hub-1" });
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")), hub: undefined }, null, 2) + "\n");
+    const refused = await hedge(["hub", "here"]);
+    expect([refused.code, refused.output]).toEqual([1, expect.stringContaining("has changes that are not committed")]);
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a profile branch without an upstream whose name holds shell characters is quoted in the printed command", async () => {
+    const { profile, hedge, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "checkout", "-q", "-b", "x;id$(id)`id`");
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${profile} branch --set-upstream-to 'origin/x;id$(id)\`id\`', then run hedge hub here again. Nothing changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+  });
+
+  test("a machine that only the Hub pack's hub.alias names, without the hub role, refuses without a hedge apply hint, since apply cannot give it the role", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "hub-1" } }, { name: "hub-1" }, ["hub"]);
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ The Hub pack's hub.alias names hub-1 the hub already, and this machine's file does not hold the hub role. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "linux" });
+  });
+
+  test("a machine named like the profile's hub, without the hub role, cannot name another machine the hub", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "old-hub" });
+    expect(await hedge(["hub", "here", "new-hub"], "old-hub")).toEqual({ code: 1, output: `✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(machineFile()).toMatchObject({ name: "old-hub", role: "linux" });
+  });
+
+  test("another machine cannot take the profile's hub by asking for its name", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "new-hub" });
+    expect(await hedge(["hub", "here", "old-hub"], "new-hub")).toEqual({ code: 1, output: `✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(machineFile()).toMatchObject({ name: "new-hub", role: "linux" });
+  });
+
+  test("refuses while the profile checkout holds commits its remote lacks, such as one that drops the hub, and changes nothing", async () => {
+    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "new-hub" });
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")), hub: undefined }, null, 2) + "\n");
+    await spawnGit(profile, "commit", "-qam", "Drop the hub here");
+    const head = await spawnGit(profile, "rev-parse", "HEAD");
+    const saved = machineFile();
+    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: `✗ ${profile} has 1 commit that its remote lacks. Check it with git -C ${profile} log @{upstream}..HEAD; to drop it, run git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(head);
+    expect(machineFile()).toEqual(saved);
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(await spawnGit(remote, "rev-list", "--count", "main")).toBe("1");
+  });
+
+  test("a profile in a folder whose name starts with a space places the hub in that folder's file on the remote, and reads that folder, not a sibling without the space", async () => {
+    const { home, remote, profile, hedge, machineFile } = await hedgeMachine({ devboxes: ["node-2"] }, { name: "hub-1" });
+    for (const folder of [" team", "team"]) mkdirSync(join(profile, folder));
+    cpSync(join(profile, "hedge.json"), join(profile, " team/hedge.json"));
+    writeFileSync(join(profile, "team/hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")), hub: "hub-1" }, null, 2) + "\n");
+    await spawnGit(profile, "add", " team/hedge.json", "team/hedge.json");
+    await spawnGit(profile, "commit", "-q", "-m", "Two team profiles");
+    await spawnGit(profile, "push", "-q");
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machineFile(), profileDir: join(profile, " team") }));
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+    expect(JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main: team/hedge.json")).hub).toBe("hub-1");
+    expect(await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main")).toBe("3");
+  });
+
+  test("on the hub that the profile already names, such as after a run that stopped once its apply failed, runs again without a new commit", async () => {
+    const { home, remote, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    const commits = await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main");
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main")).toBe(commits);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a machine named like the profile's hub whose machine file is not the hub refuses, and changes nothing", async () => {
+    const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "hub-1", systems: { "hub-1": "linux" }, devboxes: ["node-2"] });
+    const commits = await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main");
+    const before = machineFile();
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ The profile names hub-1 the hub already, and this machine's file does not hold the hub role. If this is hub-1 and a hedge hub here stopped after its push, run hedge apply; it saves the role. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect(machineFile()).toEqual(before);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main")).toBe(commits);
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a hub.alias that the Hub pack left behind after it was turned off names no hub, so the first hub is placed", async () => {
+    const { home, hedge, pushed } = await hedgeMachine({ devboxes: ["node-2"], settings: { "hub.alias": "old-hub" } });
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+  });
+
+  test("a pull that lands after the CLI loads the profile, drops its hub and leaves the Hub pack's hub.alias on another machine, refuses and pushes nothing", async () => {
+    const owned = { hub: "hub-1", systems: { "hub-1": "linux" }, devboxes: ["node-2"], packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } };
+    const { home, remote, profile, hedge, changeRemote, machineFile, pushed } = await hedgeMachine(owned, { name: "hub-1" }, ["hub"]);
+    await changeRemote({ devboxes: ["node-2", "node-3"] });
+    const gap = join(home, "gap");
+    const hook = join(profile, ".git/hooks/reference-transaction");
+    writeFileSync(hook, `#!/bin/sh\n[ "$1" = committed ] && grep -q refs/remotes/origin/main || exit 0\nunset GIT_DIR GIT_INDEX_FILE\nmkdir '${gap}' 2>/dev/null || exit 0\ngit clone -q '${remote}' '${gap}/profile' && cd '${gap}/profile' && grep -v '"hub": "hub-1",' hedge.json > kept.json && mv kept.json hedge.json && git commit -qam 'Drop the hub' && git push -q\n`);
+    chmodSync(hook, 0o755);
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"))).toMatchObject({ devboxes: ["node-2", "node-3"], settings: { "hub.alias": "old-hub" } });
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")).hub).toBeUndefined();
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(await spawnGit(home, "--git-dir", remote, "rev-parse", "main"));
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a profile in a folder of its repository gets the hub in that folder's hedge.json, and the repository's own hedge.json stays as it was", async () => {
+    const { home, remote, profile, hedge, machineFile } = await hedgeMachine({ devboxes: ["node-2"] });
+    mkdirSync(join(profile, "team"));
+    cpSync(join(profile, "hedge.json"), join(profile, "team/hedge.json"));
+    await spawnGit(profile, "add", "team/hedge.json");
+    await spawnGit(profile, "commit", "-q", "-m", "A team profile");
+    await spawnGit(profile, "push", "-q");
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machineFile(), profileDir: join(profile, "team") }));
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main:team/hedge.json")).hub).toBe("hub-1");
+    expect(JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main:hedge.json")).hub).toBeUndefined();
+  });
+
+  test("signs the hub's commit when the profile checkout signs its commits, and refuses when it cannot sign", async () => {
+    const { home, remote, profile, hedge, pushed } = await hedgeMachine();
+    await spawnGit(profile, "config", "commit.gpgSign", "true");
+    await spawnGit(profile, "config", "gpg.program", "false");
+    const refused = await hedge(["hub", "here"]);
+    expect([refused.code, refused.output]).toEqual([1, expect.stringContaining(`✗ ${profile}: could not commit answers`)]);
+    expect((await pushed()).hub).toBeUndefined();
+    const key = join(home, "signing-key");
+    expect(Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", key]).exitCode).toBe(0);
+    writeFileSync(join(home, "allowed-signers"), `test@example.com ${readFileSync(`${key}.pub`, "utf8")}`);
+    await spawnGit(profile, "config", "gpg.format", "ssh");
+    await spawnGit(profile, "config", "user.signingKey", key);
+    await spawnGit(profile, "reset", "-q", "--hard");
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    await spawnGit(home, "--git-dir", remote, "-c", `gpg.ssh.allowedSignersFile=${join(home, "allowed-signers")}`, "verify-commit", "main");
   });
 });
 
@@ -158,10 +439,23 @@ describe("the profile names the hub", () => {
     expect(machineFile().name).toBe("box-a");
   });
 
-  test("the profile's hub wins over the Hub pack's hub.alias, so the pack reaches the hub that hedge hub here named", async () => {
-    const { hedge } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } }, {}, ["hub"]);
-    expect((await hedge(["hub", "here", "new-hub"])).code).toBe(0);
-    expect((await hedge(["settings"])).output).toMatch(/hub\.alias\s.*new-hub/);
+  test("the profile's hub wins over the Hub pack's hub.alias, so the pack on a hub saved before hedge hub here reaches the name it gave", async () => {
+    const { hedge } = await hedgeMachine({ hub: "new-hub", packs: ["placed", "hub"], settings: { "hub.alias": "old-name" } }, { role: "hub", name: "new-hub" }, ["hub"]);
+    expect((await hedge(["settings"], "new-hub")).output).toMatch(/hub\.alias\s.*new-hub/);
+  });
+
+  test("a hub that the Hub pack's hub.alias named under another SSH name refuses to take the profile's hub under a new name, and changes nothing", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "old-name" } }, { role: "hub" }, ["hub"]);
+    expect(await hedge(["hub", "here", "new-hub"])).toEqual({ code: 1, output: `✗ old-name is the hub already, and moving an existing hub is not supported yet. The hub stays old-name. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect((await pushed()).hub).toBeUndefined();
+    expect(machineFile().role).toBe("hub");
+  });
+
+  test("a hub that the Hub pack's hub.alias names by this machine's name takes the profile's hub", async () => {
+    const { hedge, machineFile, pushed } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "hub-1" } }, { role: "hub", name: "hub-1" }, ["hub"]);
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
   test("a hub that is not an SSH host name fails to load the profile", async () => {

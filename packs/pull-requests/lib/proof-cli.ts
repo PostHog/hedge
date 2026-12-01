@@ -25,6 +25,7 @@ import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, changedFiles, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, reviewTier, tierCeiling, tierLenses, topLevel, type ReviewTier } from "./proof-checkout.ts";
 import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { armOf, pathOf, readTriage, treatedBudget, triageSetting, type TriageSetting } from "./proof-triage.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
@@ -506,6 +507,9 @@ the hub and the tier from the merge-risk callout at HEAD; with the hub unreachab
 gate fails closed. It prints each 🤖 acceptance that lapsed. The setting
 pull-requests.reviewTimeoutMinutes limits the judge, and spent quota stops it early, as for hedge proof review.
 HEDGE_PROOF_JUDGE replaces its command, and HEDGE_PROOF_JUDGE_MODEL its model.
+With the setting pull-requests.gateOnCandidate on, the gate and its judge run only on a head marked with hedge proof
+candidate; every other head is refused with exit 1, and --json prints the code and the reason. A --landed run is
+outside the trial and never refused.
 --json prints the proof summary instead of the lines, with the gate's exit code: each owed kind as pending, ran,
 reused, carried, gap (with the decision that accepts it, or the 🤖 decision that lapsed and why), or missing; the
 review and its unanswered findings; the head; CI; the tier; the judge at HEAD as pass, fail, unavailable, or skipped
@@ -518,17 +522,25 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const { print } = context;
       const wait = waitMinutes(options.get("--wait"));
       const head = identity();
+      const landed = flags.has("--landed");
       let onEnd: { onEnd?: true } = {};
       const clock = () => context.now?.() ?? new Date();
       const startedAt = clock();
+      if (!landed && gatesOnCandidate(context.env)) {
+        checkMarksRef(context.home, head);
+        if (!await isCandidate(context.home, head)) {
+          print(flags.has("--json") ? JSON.stringify({ code: 1, reason: `refused: ${refusal(head)}` }) : `gate: refused (${refusal(head)})`);
+          return 1;
+        }
+      }
       let gate: FinalGate;
       let gatedAt = startedAt;
       let waited: Waited | undefined;
       let unshared: Shared | undefined;
       try {
-        const gateHead = () => finalGate(head, context, { landed: flags.has("--landed") });
+        const gateHead = () => finalGate(head, context, { landed });
         gate = await gateHead();
-        if (gate.code === ciRunningCode && wait) unshared = await shareGateResult(head, false, clock(), context);
+        if (gate.code === ciRunningCode && wait) unshared = await shareGateResult(head, false, clock(), context, landed);
         if (gate.code === ciRunningCode && wait && !unshared?.failed) {
           waited = await untilCiFinishes(head, context, wait);
           gatedAt = clock();
@@ -538,12 +550,12 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         if (gate.code === 0) onEnd = await ranOnEnd(context, head.repository);
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        const failure = error instanceof RoundBusy || error instanceof NoMode ? undefined : await shareGateResult(head, false, gatedAt, context);
+        const failure = error instanceof RoundBusy || error instanceof NoMode ? undefined : await shareGateResult(head, false, gatedAt, context, landed);
         if (failure?.failed) throw new Error(`${message}. ${failure.line}`);
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, { ...onEnd, ...heldGaps(gate) });
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) });
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
@@ -551,6 +563,30 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
       else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card] : [], gate.verdict]) print(line);
       return gate.code;
+    },
+  },
+  candidate: {
+    usage: "candidate",
+    summary: `Mark HEAD as a candidate: the head you pushed once after you fixed every finding of a review round. With the
+setting ${candidateSetting} on, hedge proof gate and its judge run only on a head marked candidate, and refuse every
+other head with exit 1 and a line that names this command, the first gate of a PR too. hedge proof gate --landed is
+outside the trial and never refused. HEAD must be the PR's head on GitHub. Wait for the final CI and ask the approval
+bot only on a candidate. Each mark is one file, ${candidateMarks}, holding the time of the mark; it is written to a
+temporary name and renamed into place. To count the heads that a gate checked after the first review, read the rows with type "gate"
+in the decision ledger that every gate run shares, on the hub or on this machine without one, by repository, pr, commit,
+passed, at (when the gate checked the head; --wait checks at pending CI and again at the end) and landed, join at with the PR's review rounds, count only the rows with landed false, as a --landed gate
+writes true and older builds write none, and count each commit once: a gate that waits with --wait can share two rows
+for one head. Compare repository in lower case, start from every reviewed PR, so one with no counted head counts as
+zero, and start both samples once every machine that gates writes landed. A refused gate writes no row.
+With the setting off, the default, this command records nothing and the gate runs on every head.`,
+    examples: ["hedge proof candidate"],
+    run: async ({ files }, identity, context) => {
+      if (files.length) throw usageError("candidate", `Unexpected argument ${files[0]}. hedge proof candidate marks HEAD; mark another pushed commit with --commit <sha>`);
+      if (!gatesOnCandidate(context.env)) { context.print(`${candidateSetting} is off: the gate runs on every head, so there is nothing to mark`); return 0; }
+      const head = identity();
+      checkMarksRef(context.home, head);
+      for (const line of await markCandidate(context.home, head, readPullRequest(head, context.run).head, context.now?.() ?? new Date())) context.print(line);
+      return 0;
     },
   },
   miss: {
@@ -1278,9 +1314,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
   try {
-    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), ...passed ? held : {} });
+    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} });
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

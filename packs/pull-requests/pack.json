@@ -113,6 +113,23 @@
       ]
     },
     {
+      "key": "pull-requests.gateOnCandidate",
+      "question": "Should the proof gate run only on a head the author marked as a candidate, after fixing every finding of a review round and pushing once?",
+      "type": "choice",
+      "default": "off",
+      "ask": "never",
+      "choices": [
+        {
+          "value": "off",
+          "label": "No, run it on every head"
+        },
+        {
+          "value": "on",
+          "label": "Yes, only on a candidate"
+        }
+      ]
+    },
+    {
       "key": "pull-requests.mergeCommand",
       "question": "Which command merges a pull request when the repo names no merge method? Leave it empty to merge as the rollout skill says.",
       "type": "string",
