@@ -133,7 +133,7 @@ manages that home as the account's own.
    `/usr/bin:/bin:/usr/sbin:/sbin`. This `PATH` holds no `gh`, so `get.sh`
    installs `gh` from its pinned release into `~/.local/bin`. `~/.proof/bin`
    holds only a stand-in `t3`, because setup checks for `t3` before the
-   GitHub sign-in.
+   GitHub sign-in. `check_t3_app` removes that stand-in.
 4. The newcomer runs
    `curl -fsSL <get.sh> | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday --plan both`.
    Setup stops at the GitHub sign-in with its instruction. The installed
@@ -167,7 +167,11 @@ manages that home as the account's own.
    no file, LaunchAgent, or launchd switch of Hedge.
 8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
-   homes before it loaded. `check_t3_app` holds no check yet.
+   homes before it loaded. `check_t3_app` takes the stand-in `t3` off
+   `PATH`, links the `gh` that `get.sh` installed, signed out, and runs the
+   installed `hedge setup`. It must stop at its first step with the line to
+   open the T3 Code app once and put its `t3` on `PATH`, and leave no
+   `~/.local/bin/t3` and no `~/.t3`.
    `check_first_run` signs in to the sandbox GitHub account, which has no
    profile repo yet, and puts a signed-in stand-in `claude` on the `PATH`,
    with no `codex`. It runs the one-liner with `--preset everyday` and no

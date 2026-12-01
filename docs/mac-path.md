@@ -69,10 +69,9 @@ the tools step:
 Then it installs the engine, puts `hedge` on the login shell's `PATH`, and
 starts `hedge setup`. With `SHELL` empty, a Mac takes zsh, the Mac default,
 so the `PATH` line goes into `~/.zprofile`. It installs no `t3`, so setup
-needs a `t3` on `PATH` already, and stops without one. Setup's message then
-says to install it with `get.sh`, which does not help on a Mac until setup
-finds the T3 Code app's own `t3`. This is a preview until the Mac install
-is rehearsed.
+needs a `t3` on `PATH` already. Without one, setup stops and says to open
+the T3 Code app once, which writes its `t3` to `~/.t3/bin`, and to put
+`~/.t3/bin` on `PATH`. This is a preview until the Mac install is rehearsed.
 
 With the switch, `-- --dry-run` works as on Linux: it does the tools step,
 installs the engine and its packages, and the `PATH` line in the login
