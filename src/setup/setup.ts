@@ -35,8 +35,8 @@ export type SetupOptions = {
   /** The environment the standalone check reads, and that tells a Coder workspace apart. */
   env?: Record<string, string | undefined>;
   clock?: { now(): number };
-  /** False when this run named a --team value that it could not record, so it keeps no timings that could show it. */
-  timings?: boolean;
+  /** False once the setup record has lost a team source, so setup keeps no more timings that could show it. */
+  records?: () => boolean;
   /** Called with the team sources of a profile that setup finds, before it prints anything about them. */
   foundTeams?: (repos: string[]) => void;
 };
@@ -277,7 +277,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
-  const timings = options.timings === false ? { record: async () => {}, usable: async () => {} } : openTimings(options.home, clock.now(), unfinished);
+  const log = openTimings(options.home, clock.now(), unfinished);
+  const keeps = () => options.records?.() !== false;
+  const timings = { record: async (step: Parameters<typeof log.record>[0]) => (keeps() ? log.record(step) : undefined), usable: async (at: number) => (keeps() ? log.usable(at) : undefined) };
   try {
     const result = await runSteps(steps, {
       terminal,

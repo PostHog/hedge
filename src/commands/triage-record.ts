@@ -1,5 +1,6 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { repoKey } from "../pack/sources.ts";
 import type { Terminal } from "../setup/terminal.ts";
 
 export const stateDir = (home: string) => join(home, ".local", "state", "hedge");
@@ -19,8 +20,8 @@ export type SetupTimings = { started?: string; usable?: string; steps: TimedStep
 
 export type Recorder = {
   terminal: Terminal;
-  /** False when the run named a --team value that it could not record: it then writes no record that could show the value. */
-  kept: boolean;
+  /** False once the run has a team source that it could not record: it then writes no record that could show it. */
+  kept(): boolean;
   /** Records team sources that the run learns, such as those of a profile it finds, so triage hides them. */
   teams(values: string[]): void;
   print(line: string): void;
@@ -47,6 +48,7 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
   const named = args.flatMap((arg, index) => (arg === "--team" && index + 1 < args.length ? [args[index + 1]!] : arg.startsWith("--team=") ? [arg.slice("--team=".length)] : []));
   const keepTeams = (values: string[]) => !values.length || Boolean(ready && quietly(() => (appendFileSync(teamsPath(home), `\n${JSON.stringify(values)}\n`, { mode: 0o600 }), true)));
   let recorded = ready && keepTeams(named);
+  let lost = !recorded && named.length > 0;
   const write = (line: string) => void (recorded && quietly(() => appendFileSync(path, `${line}\n`, { mode: 0o600 })));
   write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, " ")).join(" ")}` : ""} at ${now.toISOString()}`);
   let header: string | undefined;
@@ -58,9 +60,9 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
   };
   return {
     print,
-    kept: !named.length || Boolean(recorded),
+    kept: () => !lost,
     teams(values) {
-      if (!keepTeams(values)) recorded = false;
+      if (!keepTeams(values)) [recorded, lost] = [false, true];
     },
     terminal: {
       ...terminal,
@@ -125,7 +127,13 @@ export function transcriptTail(home: string, lines: number): { lines: string[]; 
 
 export function recordedTeams(home: string): string[] {
   const words = readTeamValues(home).flatMap((value) => value.split(/\s+/));
-  return [...new Set([...words.filter((word) => word && !word.startsWith("-")), ...headerTeams(home)])];
+  const values = [...words.filter((word) => word && !word.startsWith("-")), ...headerTeams(home)];
+  return [...new Set(values.flatMap((value) => [value, ...githubSlug(value)]))];
+}
+
+function githubSlug(value: string) {
+  const key = repoKey(value);
+  return key.startsWith("github:") ? [key.slice("github:".length)] : [];
 }
 
 function headerTeams(home: string): string[] {
