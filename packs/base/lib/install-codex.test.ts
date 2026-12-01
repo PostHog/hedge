@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { main } from "../../../src/cli.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
@@ -9,7 +10,19 @@ import type { CommandRunner } from "../../../src/adapters/run.ts";
 import { apply } from "../../../src/reconciler/apply.ts";
 
 const temp = tempDirs();
-afterEach(() => temp.cleanup());
+const stalledGroups = new Set<number>();
+const stalledGates = new Set<number>();
+afterEach(() => {
+  for (const group of stalledGroups) {
+    try {
+      process.kill(-group, "SIGKILL");
+    } catch {}
+  }
+  stalledGroups.clear();
+  for (const held of stalledGates) closeSync(held);
+  stalledGates.clear();
+  temp.cleanup();
+});
 const onLinux = test.skipIf(process.platform !== "linux");
 const script = join(import.meta.dir, "install-codex.sh");
 const engineRoot = join(import.meta.dir, "../../..");
@@ -70,9 +83,16 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
     [
       "out='' url='' effective=''",
       'while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -w) effective=1; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done',
+      `echo "$(cat "${bin}/clock" 2>/dev/null || echo 0) $url" >> "${bin}/requests"`,
+      `fails=$(cat "${bin}/github-fails" 2>/dev/null || echo 0)`,
+      `seen="${bin}/seen.$(printf '%s' "$url" | cksum | cut -d' ' -f1)"`,
+      'tries=$(cat "$seen" 2>/dev/null || echo 0)',
+      'echo $((tries + 1)) > "$seen"',
+      `[ ! -f "${bin}/stall-lookup" ] || [ -z "$effective" ] || [ "$tries" -gt 0 ] || { echo "looking up $url" >&2; read -r _ < "${bin}/gate"; }`,
+      'if [ "$tries" -lt "$fails" ]; then [ -z "$effective" ] || printf \'%s\' "$url"; echo "curl: (22) The requested URL returned error: 503" >&2; exit 22; fi',
       `latest=$(cat "${root}/latest")`,
       `[ -z "$effective" ] || { printf '%s' "https://github.com/openai/codex/releases/tag/$latest"; exit 0; }`,
-      `[ ! -f "${bin}/term-on-download" ] || case "$url" in *.tar.gz) kill -TERM "$PPID"; exit 22 ;; esac`,
+      `[ ! -f "${bin}/stall-download" ] || case "$url" in *.tar.gz) echo "downloading $url" >&2; read -r _ < "${bin}/gate"; exit 22 ;; esac`,
       'case "$url" in https://github.com/openai/codex/releases/download/*) ;; *) exit 22 ;; esac',
       'rest=${url#https://github.com/openai/codex/releases/download/}',
       `file="${root}/$rest"`,
@@ -80,18 +100,43 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
       'cp "$file" "$out"',
     ].join("\n"),
   );
+  stub(bin, "sleep", `echo $(($(cat "${bin}/clock" 2>/dev/null || echo 0) + $1)) > "${bin}/clock"`);
   stub(bin, "bun", 'case "$*" in "remove -g @openai/codex") rm -rf "$HOME/.bun/bin/codex" "$HOME/.bun/install/global/node_modules/@openai/codex" ;; esac');
   return {
     bin,
     home,
     publish: (name: string) => release(root, [targets[0] ?? ""], { tag: name }),
+    withdraw: (name: string, target: string) => rmSync(join(root, name, `codex-package-${target}.tar.gz`)),
     calls: () => (existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8") : ""),
+    requestedAt: (url: string) => (existsSync(join(bin, "requests")) ? readFileSync(join(bin, "requests"), "utf8") : "").split("\n").filter((line) => line.endsWith(` ${url}`)).map((line) => Number(line.split(" ")[0])),
   };
 }
 
 async function install(box: { bin: string; home: string }, path = `${box.bin}:${box.home}/.local/bin:/usr/bin:/bin`, env: Record<string, string> = {}) {
   const child = Bun.spawn(["/bin/sh", script], { env: { HOME: box.home, PATH: path, ...env }, stdout: "pipe", stderr: "pipe" });
   return { code: await child.exited, stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text() };
+}
+
+function openGate(gate: string) {
+  const held = openSync(gate, constants.O_RDWR | constants.O_NONBLOCK);
+  writeSync(held, "\n");
+  stalledGates.add(held);
+}
+
+async function stopWhenStalled(box: { bin: string; home: string }, stop: "group" | "installer") {
+  const gate = join(box.bin, "gate");
+  expect(Bun.spawnSync(["mkfifo", gate]).exitCode).toBe(0);
+  const child = spawn("/bin/sh", [script], { env: { HOME: box.home, PATH: `${box.bin}:/usr/bin:/bin` }, stdio: ["ignore", "ignore", "pipe"], detached: true });
+  stalledGroups.add(child.pid!);
+  const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+  let stopped = false;
+  for await (const chunk of child.stderr!) {
+    if (stopped || !/^(downloading|looking up) /m.test(String(chunk))) continue;
+    stopped = true;
+    process.kill(stop === "group" ? -child.pid! : child.pid!, "SIGTERM");
+    if (stop === "installer") openGate(gate);
+  }
+  return exited;
 }
 
 async function version(home: string) {
@@ -230,11 +275,49 @@ describe("install-codex.sh", () => {
     expect(readdirSync(join(box.home, ".local/share/hedge")).filter((name) => name.startsWith("codex-new."))).toEqual([]);
   });
 
-  onLinux("removes its partial download when it is stopped", async () => {
+  onLinux("rides out GitHub errors on every request it makes", async () => {
     const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
-    writeFileSync(join(box.bin, "term-on-download"), "");
+    writeFileSync(join(box.bin, "github-fails"), "3");
+    expect(await install(box)).toMatchObject({ code: 0, stdout: "codex-cli 9.9.9 x86_64-unknown-linux-musl\n" });
+    expect(await version(box.home)).toBe("codex-cli 9.9.9 x86_64-unknown-linux-musl");
+  });
+
+  onLinux("gives up and installs nothing when GitHub keeps failing", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    writeFileSync(join(box.bin, "github-fails"), "4");
     const result = await install(box);
     expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("could not find the latest Codex release.");
+    expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
+  });
+
+  onLinux("sends GitHub no further request once it is stopped during a failing release lookup", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    writeFileSync(join(box.bin, "github-fails"), "4");
+    writeFileSync(join(box.bin, "stall-lookup"), "");
+    expect(await stopWhenStalled(box, "installer")).toBe(143);
+    expect(box.calls().split("\n").filter((line) => line.startsWith("curl "))).toHaveLength(1);
+    expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
+  });
+
+  onLinux("keeps the old install and leaves no partial download when the package download keeps failing", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    expect((await install(box)).code).toBe(0);
+    await box.publish("rust-v10.0.0");
+    box.withdraw("rust-v10.0.0", "x86_64-unknown-linux-musl");
+    writeFileSync(join(box.bin, "calls.log"), "");
+    const result = await install(box);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("could not download https://github.com/openai/codex/releases/download/rust-v10.0.0/codex-package-x86_64-unknown-linux-musl.tar.gz.");
+    expect(box.requestedAt("https://github.com/openai/codex/releases/download/rust-v10.0.0/codex-package-x86_64-unknown-linux-musl.tar.gz")).toEqual([0, 2, 6, 14]);
+    expect(await version(box.home)).toBe("codex-cli 9.9.9 x86_64-unknown-linux-musl");
+    expect(readdirSync(join(box.home, ".local/share/hedge")).filter((name) => name.startsWith("codex-new."))).toEqual([]);
+  });
+
+  onLinux("removes its partial download when it is stopped", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    writeFileSync(join(box.bin, "stall-download"), "");
+    expect(await stopWhenStalled(box, "group")).toBe(143);
     expect(readdirSync(join(box.home, ".local/share/hedge"))).toEqual(["codex.lock"]);
     expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
   });

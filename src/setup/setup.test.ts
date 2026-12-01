@@ -46,6 +46,24 @@ describe("hedge setup questions", () => {
     expect(result.skipped).toEqual([["base/codex-cli"], []]);
   });
 
+  test("on a Mac without t3 on PATH, stops at the first step and says to put the T3 Code app's t3 on PATH, though the app wrote it", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
+    expect(result.code).toBe(1);
+    expect(result.output).not.toContain("Sign in to GitHub");
+    expect(result.output).toContain("T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.");
+    expect(result.output).not.toContain("get.sh");
+  });
+
+  test("on Linux, a missing t3 still points to get.sh", async () => {
+    const home = temp.make("home-");
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }));
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain("t3 is missing. Install it with get.sh, then run hedge setup again.");
+  });
+
   test("keeps the name and role that apply saves, though setup writes its progress after apply", async () => {
     const home = temp.make("home-");
     const path = join(home, ".config/hedge/machine.json");

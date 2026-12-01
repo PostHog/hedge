@@ -1,17 +1,17 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
-import type { AvailableSource, FetchedSource, KnownMachine, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
-import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
+import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
-import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
+import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileStep, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
@@ -87,11 +87,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     return 2;
   }
   const appliedWhole = checked(progress.done) && !progress.done.includes("apply-codex");
+  const planDefault = defaultPlan(box);
   const context: QuestionContext = {
     terminal,
     flags,
     catalog,
     draft: progress.draft,
+    defaultPlan: planDefault,
     timeZone: options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     draftMayBeBehind: Boolean(machine.profileDir),
     async answer(fields) {
@@ -134,6 +136,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     engineRoot: options.engineRoot,
     nonInteractive: flags.nonInteractive,
     draft: progress.draft,
+    defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
     async saved(dir) {
@@ -226,7 +229,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
     });
     if (result.unanswered.length) return printNeeds(terminal, steps(), result.unanswered), 2;
-    const { plan } = planFor(context, machine);
+    const { profile, plan } = planFor(context, machine);
     const summary = {
       role: machine.role,
       packs: plan.packs.filter((pack) => pack.available && pack.name !== "base").map((pack) => title(pack.name, catalog.packs)),
@@ -237,6 +240,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         catalog.packs.map((pack) => pack.manifest),
         (machine.devboxes ?? []).map((host) => ({ host, plan: planFor(context, asDevbox(machine)).plan })),
       ),
+      firstPrompt: firstPrompt(profile.packs, options.home, profile.plan),
       usableSeconds: usableSeconds(readTimings(options.home)),
     };
     for (const line of doneScreen(summary)) terminal.print(line);
@@ -258,7 +262,7 @@ type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, pl
 
 function planFor(context: QuestionContext, machine: KnownMachine) {
   const draft = context.draft.packs ? context.draft : { ...context.draft, ...picksFrom(context.flags, context.catalog) };
-  const profile = draftProfile(draft);
+  const profile = draftProfile(draft, context.defaultPlan);
   const fetched = new Set(context.catalog.sources.map((source) => source.ref.name));
   return { profile, plan: resolve(profile, machine, [...context.catalog.sources, ...profile.sources.filter((ref) => !fetched.has(ref.name)).map(notFetched)]) };
 }
@@ -272,7 +276,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
   const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, asDevbox(machine)).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
   return [
-    bootstrapStep(context.terminal, box.has),
+    bootstrapStep(context.terminal, box.has, options.platform),
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
@@ -324,28 +328,35 @@ function teamRefs(draft: Draft) {
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
-function bootstrapStep(terminal: Terminal, has: Machine["has"]): Step {
+const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";
+
+const installWithGetSh = (missing: string[]) => `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install ${missing.length === 1 ? "it" : "them"} with get.sh, then run hedge setup again.`;
+
+function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupOptions["platform"]): Step {
   return {
     id: "bootstrap",
     title: "Install the basics",
     minutes: 4,
     kind: "auto",
     async run() {
-      const missing = ["git", "gh", "bun", "t3"].filter((tool) => !has(tool));
-      if (missing.length) throw new Error(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install them with get.sh, then run hedge setup again.`);
+      const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
+      const appMissing = platform === "darwin" && !has("t3");
+      if (platform !== "darwin" && !has("t3")) missing.push("t3");
+      const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appMissing ? [t3FromTheApp] : [])];
+      if (problems.length) throw new Error(problems.join(" "));
       terminal.print("  ✓ Git, gh, Bun and T3 Code are installed");
     },
   };
 }
 
-export function draftProfile(draft: Draft, dir = ""): Profile {
+export function draftProfile(draft: Draft, plan: AiPlan): Profile {
   return {
     schema: 1,
-    dir,
+    dir: "",
     engine: { repo: engineRepo, ref: "main", channel: "release" },
     sources: draft.sources ?? defaultSources,
     packs: draft.packs ?? [],
-    plan: draft.plan ?? "both",
+    plan: draft.plan ?? plan,
     settings: draft.settings ?? {},
     workflows: draft.workflows ?? {},
   };

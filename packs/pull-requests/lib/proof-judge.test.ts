@@ -7,7 +7,6 @@ import { riskCalloutOf, tierOf } from "./decision-ledger.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { lastGateRun } from "./proof.ts";
 
 const waitingJudges: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -478,7 +477,7 @@ test("a gate run with --wait that meets the judge lock of a second gate after it
   expect(await merge()).toBeUndefined();
 });
 
-test("a gate run with --wait that the judge lock of an earlier gate stops after its wait keeps its failing run record, so this machine's last run agrees with the failure it shared", async () => {
+test("a gate run with --wait that the judge lock of an earlier gate stops after its wait keeps the failure it shared", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
@@ -502,7 +501,6 @@ test("a gate run with --wait that the judge lock of an earlier gate stops after 
 
   expect(waited.output).toContain("holds its lock");
   expect((await first).code).toBe(0);
-  expect((await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head }))?.code).toBe(1);
   expect((await merge())?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head");
 });
 

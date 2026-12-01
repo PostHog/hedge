@@ -21,6 +21,26 @@
   decisions that the hub's ledger lacks refuses the hub's ledger and names
   its own file.
 
+### Setup explains a secret Git name and email
+
+- Step 5 of `SETUP.md` tells the person why the template parameter script
+  marks a `git_name` or `git_email` secret: the word "author" in a Git
+  author name or email. When the Coder web form describes it as only their
+  Git commit name or email, they keep its default or type their own. The
+  agent never asks for it.
+
+### The shell guards refuse encoded code
+
+- The `shell-guards` workflow refuses a command that decodes base64, hex, or
+  a similar encoding and runs the result with Python or a shell. Examples are
+  `python -c "exec(base64.b64decode('…'))"`, `manage.py shell -c` with the
+  same code, and `base64 -d | sh`. Security scanners report such a run as an
+  attack. The refusal tells the agent to write the script to a named file and
+  run it by path, or to write a committed test.
+- Decoding that runs nothing still works, such as `base64 -d > image.png`.
+- The shell guards read the command after `flox activate --`, as they read
+  the command after `hedge heavy --`.
+
 ### Antigravity in T3 Code on a Linux machine
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's
@@ -121,6 +141,16 @@
   `macos-26` runner for each pull request: a newcomer's one-liner from that
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
+
+### On a Mac, the T3 Code app updates itself
+
+- On a Mac, Hedge no longer sets the T3 Code app's update channel. The app
+  keeps the channel it has: a Mac that Hedge set to nightly stays on
+  nightly until you change it in the app.
+- The nightly update job skips `t3 update` on a Mac. On Linux it still
+  updates T3 Code every night.
+- `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
+  is nothing to adopt.
 
 ### A machine knows its system
 
