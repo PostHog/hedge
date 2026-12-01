@@ -85,7 +85,7 @@ describe("hedge devbox add applies the profile on the node", () => {
     expect(await add(box)).toBe(1);
     expect(box.peerLinks).toEqual({ box: [], here: [] });
     const failure = io.output().slice(io.output().lastIndexOf("hedge: ")).split("\n");
-    expect(failure[0]).toBe(`hedge: Your profile applied on ${node}, but hedge doctor there finds more than steps for you. Fix what it says, then run hedge devbox add ${node} again.`);
+    expect(failure[0]).toBe(`hedge: Your profile applied on ${node}, but hedge doctor there finds more than steps for you. Fix what it says, then run hedge machine add ${node} again.`);
     expect(failure.filter((line) => line.includes("systemd older than 253"))).toHaveLength(1);
     expect(failure.filter((line) => line.startsWith("  · Install earlyoom as root"))).toHaveLength(1);
     expect(io.output()).not.toContain(`Left for you on ${node}:`);

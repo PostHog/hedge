@@ -166,11 +166,12 @@ describe("how the wrapper starts Claude for T3", () => {
     expect(await child.exited).toBe(0);
     const argv = readFileSync(join(dir, "argv"), "utf8").trimEnd().split("\n");
     const settingsAt = argv.indexOf("--settings");
+    const settingsText = settingsAt >= 0 ? argv[settingsAt + 1] : argv.find((arg) => arg.startsWith("--settings="))?.slice("--settings=".length);
     return {
       entrypoint: readFileSync(join(dir, "entrypoint"), "utf8").trim(),
       ttl: readFileSync(join(dir, "ttl"), "utf8").trim(),
       argv,
-      settings: settingsAt >= 0 && argv[settingsAt + 1]!.startsWith("{") ? JSON.parse(argv[settingsAt + 1]!) as Record<string, unknown> : undefined,
+      settings: settingsText?.startsWith("{") ? JSON.parse(settingsText) as Record<string, unknown> : undefined,
     };
   }
 
@@ -200,10 +201,11 @@ describe("how the wrapper starts Claude for T3", () => {
 
   test("turns the Convex plugin off outside a Convex project and keeps T3's other settings", async () => {
     const plain = await launch(["-p", "go", "--settings", '{"fastMode":false,"enabledPlugins":{"other@x":true}}'], { T3CODE_THREAD_ID: userThread });
-    expect(plain.settings).toEqual({ fastMode: false, enabledPlugins: { "other@x": true, "convex@claude-plugins-official": false } });
+    expect(plain.settings).toEqual({ fastMode: false, enabledPlugins: { "other@x": true, "convex@convex": false } });
     const inline = await launch(["-p", "go", '--settings={"fastMode":true}'], agentThread);
-    expect(inline.argv).toContain('--settings={"fastMode":true,"enabledPlugins":{"convex@claude-plugins-official":false}}');
-    expect((await launch(["-p", "go"], agentThread)).settings).toEqual({ enabledPlugins: { "convex@claude-plugins-official": false } });
+    expect(inline.argv).not.toContain("--settings");
+    expect(inline.settings).toEqual({ fastMode: true, enabledPlugins: { "convex@convex": false } });
+    expect((await launch(["-p", "go"], agentThread)).settings).toEqual({ enabledPlugins: { "convex@convex": false } });
     const convex = await launch(["-p", "go", "--settings", '{"fastMode":false}'], agentThread, (cwd) => mkdirSync(join(cwd, "convex")));
     expect(convex.settings).toEqual({ fastMode: false });
     expect((await launch(["-p", "go", "--settings", "/path/to/settings.json"], agentThread)).argv).toContain("/path/to/settings.json");

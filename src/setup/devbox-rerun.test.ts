@@ -57,7 +57,7 @@ function callItself(home: string, name: string) {
   writeFileSync(rolePath(home), JSON.stringify({ schema: 1, role: "devbox", name, os: "linux" }) + "\n");
 }
 
-const unfinished = "node-2 is not added yet. Run hedge devbox add node-2 to finish adding it.";
+const unfinished = "node-2 is not added yet. Run hedge machine add node-2 to finish adding it.";
 
 describe("hedge devbox add is safe to run again", () => {
   test("a failed install registers the machine nowhere, lists it as not added yet, and running it again adds it", async () => {
@@ -65,7 +65,7 @@ describe("hedge devbox add is safe to run again", () => {
     const failing = fakeMachine(home, {}, { failRun: true });
 
     expect(await add(failing)).toBe(1);
-    expect(io.output()).toContain("hedge: Hedge did not install on the devbox. Fix what it says above, then run hedge devbox add node-2 again.");
+    expect(io.output()).toContain("hedge: Hedge did not install on the devbox. Fix what it says above, then run hedge machine add node-2 again.");
     await expectRegisteredNowhere(home, failing);
     expect(await list(failing)).toBe(0);
     expect(io.output()).toContain(unfinished);
@@ -129,7 +129,7 @@ describe("hedge devbox add is safe to run again", () => {
     expect(io.output()).toEndWith(`\n${unfinished}`);
     expect(io.output()).not.toContain("node-2 is your devbox now");
     expect(await list(box)).toBe(0);
-    expect(io.output()).toEndWith(`${unfinished}\nAdd one with hedge devbox add <ssh host>.`);
+    expect(io.output()).toEndWith(`${unfinished}\nAdd one with hedge machine add <ssh host>.`);
   });
 
   test("hedge devbox remove of an add that stopped before the machine was registered changes nothing, and once the add ran again it removes the machine", async () => {
@@ -168,7 +168,7 @@ describe("hedge devbox add is safe to run again", () => {
     await spawnGit(profilePath(home), "remote", "set-url", "--push", "origin", remote);
     const retry = io.output().length;
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
-    expect(io.output().slice(retry)).toContain("hedge: node-2 is not one of your devboxes. hedge devbox lists them.");
+    expect(io.output().slice(retry)).toContain("hedge: node-2 is not one of your devboxes. hedge machine lists them.");
     expect((await pushedAnswers(home)).devboxes).toContain("node-2");
 
     const listed = io.output().length;
@@ -186,7 +186,7 @@ describe("hedge devbox add is safe to run again", () => {
 
     const removed = io.output().length;
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
-    expect(io.output().slice(removed)).toContain("hedge: node-2 is not one of your devboxes. hedge devbox lists them.");
+    expect(io.output().slice(removed)).toContain("hedge: node-2 is not one of your devboxes. hedge machine lists them.");
     expect((await pushedAnswers(home)).devboxes).toContain("node-2");
 
     const listed = io.output().length;

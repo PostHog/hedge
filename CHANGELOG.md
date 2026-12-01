@@ -12,19 +12,54 @@
   ledger and appends a probe through the new hub's SSH name, with the same
   shell command that clients append with. Each member is tried in turn. A
   ledger that this account cannot append to refuses the hub.
-- The profile change is pushed before this machine's branch takes it. A
-  push that fails leaves the branch and the saved machine as they were, and
-  says to run `hedge hub here` again. It refuses while the profile has
-  changes that are not committed or commits that its remote lacks.
+- The profile change is pushed only while the remote branch still sits at
+  the commit that the check read. This machine then takes it with a
+  fast-forward pull on the same branch, and saves itself as the hub only
+  when the pulled profile names it. Otherwise it says the hub is published
+  and saves nothing here. A push that fails changes nothing. It refuses
+  while the profile has changes that are not committed or commits that its
+  remote lacks, and when no member with an SSH host name can probe.
 - The decision ledger finds the hub by the profile's `hub` with or without
   the Hub pack. Without the Hub pack, a member whose own ledger holds
   decisions that the hub's ledger lacks refuses the hub's ledger and names
   its own file.
 
+### Add any Linux machine
+
+- `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder
+  workspace, or a plain Linux machine that the hub reaches over SSH.
+  `hedge machine remove <ssh host>` takes one out, and `hedge machine` lists
+  them. `hedge devbox add`, `hedge devbox remove`, and `hedge devbox` are the
+  same commands and keep working.
+- Hedge's advice to run an add or a removal again names `hedge machine`.
+- A pack command named `machine` is reserved by the engine. A profile with
+  such a pack no longer resolves, not even for `hedge packs --remove`:
+  rename the command, or take the pack out of `hedge.json` by hand.
+
 ### An add redoes every step on the machine
 
 - `hedge devbox add` now redoes every step on the machine on each run, and
   registers the machine only after its checks pass.
+
+### Setup asks where a team profile goes
+
+- When a team pack keeps profiles in its GitHub org and no profile exists
+  yet, setup asks where the profile goes: in the org, recommended, or in
+  your own account. `hedge setup --chat` and `--non-interactive` list it as
+  `--set base.profileOwner=<org|own>` and create nothing until it is
+  answered. A name you type for a profile in your account now wins.
+- The note on how to move a personal profile to the org prints until you set
+  `base.profileOwner=own`, and it says so.
+- Setup creates no profile repo while this machine's profile clone points at
+  another repo. It names both repos and asks you to move the clone away or
+  point its origin at the new repo.
+- Setup writes nothing when the profile repo it finds is not where
+  `base.profileOwner` puts it, and names both. When the org refuses a repo you
+  chose to keep there, setup stops instead of making one in your account.
+- Setup acknowledges an owner answer without a claim about who can read the
+  repo, and an optional setting such as a Slack member ID by its name only.
+- `hedge setup --chat` lists an optional setting that setup asks, such as a
+  Slack member ID, as a question. `--set <pack.key>=` skips it.
 
 ### Setup explains a secret Git name and email
 

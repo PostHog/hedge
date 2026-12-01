@@ -58,9 +58,11 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge settings     List the settings of your packs
   hedge set [--set] <pack.key=value>...
                      Change settings
+  hedge machine [add|remove <ssh host>]
+                     List the machines you added, add a Linux machine over SSH, or remove one
   hedge devbox [add|remove <ssh host>]
-                     List your devboxes, make an SSH host one, or remove one you replaced
-  hedge devbox address
+                     The same as hedge machine
+  hedge machine address
                      Print this machine's T3 Connect address
   hedge hub here [<ssh name>]
                      Make this machine the hub of your profile
@@ -76,7 +78,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -93,7 +95,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "update") return await runUpdate(rest, options);
     if (command === "refresh") return await runRefresh(rest, options);
     if (Object.hasOwn(changes, command) || command === "hub") return await change(command as keyof typeof changes | "hub", rest, options);
-    if (command === "devbox") return await devbox(rest, options);
+    if (command === "devbox" || command === "machine") return await devbox(command, rest, options);
     if (command === "run") return await runItem(rest, options);
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
@@ -217,16 +219,16 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   return report.ok ? 0 : 1;
 }
 
-async function devbox(args: string[], options: CliOptions) {
+async function devbox(command: string, args: string[], options: CliOptions) {
   const terminal = options.terminal ?? { ...ttyTerminal(), print: options.print };
   const machine = { ...realMachine, ...options.setup?.machine };
   if (asksAddress(args)) return await printAddress({ terminal, machine });
   const { plan } = await loadPlan(options, undefined, { fetch: false });
   try {
-    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan });
+    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
-    options.print(`hedge devbox: ${error.message}`);
+    options.print(`hedge ${command}: ${error.message}`);
     return 2;
   }
 }

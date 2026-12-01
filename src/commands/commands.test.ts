@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { AvailableSource, ProfileFile } from "../pack/types.ts";
@@ -321,6 +321,30 @@ export default {
     cli.kill("SIGINT");
     await cli.exited;
     expect(await hold2Closed).toBe(0);
+  });
+});
+
+describe("a profile that turns on a pack with a command named machine", () => {
+  test("stops hedge machine and hedge apply with the pack and the command named, and changes nothing", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const source = join(home, ".local/share/hedge/sources/team");
+    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    mkdirSync(join(source, "packs/team/commands"), { recursive: true });
+    writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules." }));
+    writeFileSync(join(source, "packs/team/commands/machine.ts"), "export {};\n");
+    const dir = join(home, "profile");
+    const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
+    const before = await pushed();
+    const fetched = [join(home, ".local/share/hedge/sources"), join(home, "profile/.git")];
+    const files = () => readdirSync(home, { recursive: true, withFileTypes: true }).flatMap((entry) => (entry.isFile() && !fetched.some((dir) => entry.parentPath.startsWith(dir)) ? [join(entry.parentPath, entry.name)] : []));
+    const filesBefore = files();
+    for (const args of [["machine"], ["apply"]]) {
+      const result = await hedge(home, args);
+      expect([result.code, result.output]).toEqual([1, expect.stringContaining("team: command machine is reserved by the engine")]);
+    }
+    expect(files()).toEqual(filesBefore);
+    expect(await pushed()).toEqual(before);
   });
 });
 
