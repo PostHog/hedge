@@ -720,14 +720,17 @@ describe("the Mac path of the agent setup guide", () => {
     expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
   });
 
-  test("its hedge setup command stops on a new Mac when the person has a profile already, and leaves that profile as it was", async () => {
+  test("on a new Mac where Mac 1's lookup finds the person's profile, its hedge setup command without what Mac 1 leaves out starts from that profile and writes no picks over it", async () => {
     const home = temp.make("home-");
-    const run = (preset: string, plan: string) => hedgeSetup(home, macSetupArgs().replace("<id>", preset).replace("<claude|codex|both>", plan).split(" "), [], fakeMachine(home), undefined, 0, "darwin");
-    expect((await run("starter", "codex")).code).toBe(0);
+    const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+    expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
-    const second = await run("everyday", "claude");
-    expect({ code: second.code, stop: second.output.includes(macStep("Mac 4. Set up Hedge").match(/When it stops with `([^`]+)`/)![1]!), pushed: await pushedAnswers(home), checkout: existsSync(profilePath(home)) }).toMatchObject({ code: 1, stop: true, pushed: { packs: ["pull-requests"], plan: "codex" }, checkout: false });
+    const check = words(macStep("Mac 1. Check this Mac"));
+    const leftOut = [...(check.match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const second = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
+    expect({ foundLeavesOut: check.includes("Each line it prints is a profile of theirs. Then leave out the same questions and flags as on a Mac where Hedge is set up"), code: second.code, prompts: second.prompts, pushed: await pushedAnswers(home), saved: { packs: savedAnswers(home).packs, plan: savedAnswers(home).plan } }).toMatchObject({ foundLeavesOut: true, code: 0, prompts: [], pushed: { packs: ["pull-requests"], plan: "codex" }, saved: { packs: ["pull-requests"], plan: "codex" } });
   });
 
   test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
