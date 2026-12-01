@@ -363,8 +363,7 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   return { targets: [{ ...named, via: tool, direct: t3 ? directMerge(head, input.auto === true || input.stack === true) : /auto/i.test(name) ? { refusal: strictMergeReason } : {} }] };
 }
 
-const runTimeName = (found: Command) => /[$`]/.test(found.name) || found.leadingSubstitutions.length > 0;
-const runsAround = (found: Command) => [found.name, ...found.args].some((word, index, words) => (word === "decision" && /^(?:void|reverse)$/.test(words[index + 1] ?? "")) || (runTimeName(found) && /merge|void|reverse/.test(word)));
+const runsAround = (found: Command) => [found.name, ...found.args].some((word, index, words) => (word === "decision" && /^(?:void|reverse)$/.test(words[index + 1] ?? "")) || (/[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word)));
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 
