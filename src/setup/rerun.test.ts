@@ -434,6 +434,14 @@ async function oldPack(ref: SourceRef): Promise<FetchedSource> {
   return { ref, dir: team, packs: await loadPacks(team) };
 }
 
+async function addByHand(home: string, source: SourceRef, packs: string[]) {
+  const file = join(profilePath(home), "hedge.json");
+  const answers = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...answers, sources: [...answers.sources, source], packs: [...answers.packs, ...packs] }, null, 2) + "\n");
+  await spawnGit(profilePath(home), "commit", "-q", "-am", "add a source by hand");
+  await spawnGit(profilePath(home), "push", "-q", "origin", "main");
+}
+
 async function withTeamSwitch() {
   const home = temp.make("home-");
   expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"], [], teamMachine(home), teamPack)).code).toBe(0);
@@ -521,18 +529,24 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication", "--devbox", "skip"])).code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
   });
-  test("a team source added by hand to the profile's hedge.json, with its pack, is fetched and listed by the next hedge setup", async () => {
+  test("a team source added by hand to the profile's hedge.json, with its pack, is fetched by the next hedge setup, which applies and checks again", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
-    const file = join(profilePath(home), "hedge.json");
-    const answers = JSON.parse(readFileSync(file, "utf8"));
-    writeFileSync(file, JSON.stringify({ ...answers, sources: [...answers.sources, { name: "posthog", repo: "acme-corp/team-pack", ref: "main" }], packs: [...answers.packs, "posthog"] }, null, 2) + "\n");
-    await spawnGit(profilePath(home), "commit", "-q", "-am", "add the team source");
-    await spawnGit(profilePath(home), "push", "-q", "origin", "main");
+    await addByHand(home, { name: "posthog", repo: "acme-corp/team-pack", ref: "main" }, ["posthog"]);
     const fetched: string[] = [];
     const result = await hedgeSetup(home, ["--non-interactive"], [], fakeMachine(home), async (ref) => (fetched.push(ref.name), teamPack(ref)));
-    expect([result.code, fetched]).toEqual([0, ["posthog"]]);
+    expect([result.code, fetched, result.applied.length, result.doctored.length]).toEqual([0, ["posthog"], 1, 1]);
     expect(result.output).toContain("  This machine    Quality gates, Posthog. hedge doctor passes.");
+  });
+
+  test("a source named engine in the profile's hedge.json never stands in for the engine", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    await addByHand(home, { name: "engine", repo: "acme-corp/engine-copy", ref: "main" }, []);
+    const tried: string[] = [];
+    const result = await hedgeSetup(home, ["--non-interactive"], [], fakeMachine(home), async (ref) => (tried.push(ref.name), { ref, error: "offline" }));
+    expect([result.code, tried]).toEqual([0, []]);
+    expect(result.output).toContain("  This machine    Quality gates. hedge doctor passes.");
   });
 
   test("on a new machine, an older draft's team source gives way to the source of that name in the reused profile", async () => {

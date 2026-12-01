@@ -132,10 +132,9 @@ Add the source to `sources` and its pack to `packs`:
 "packs": [..., "<pack>"]
 ```
 
-Commit and push the change, then run `hedge apply`, which fetches the source
-and installs its pack, and `hedge setup` again for the pack's sign-ins. When the team pack names a profile org, setup
-keeps your personal profile and prints the two commands that move it to the
-org. When your profile already lives in a team's org, setup on a new machine
+Commit and push the change, then run `hedge setup` again. Setup fetches the
+source, asks what the pack needs, applies it, and runs its sign-ins.
+When your profile already lives in a team's org, setup on a new machine
 does not find it. Clone it first, then run `hedge setup`:
 `git clone https://github.com/<org>/<login>-hedge ~/.local/share/hedge/profile`.
 

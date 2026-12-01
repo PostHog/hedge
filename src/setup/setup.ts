@@ -59,6 +59,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const tried = new Set<string>();
   const loadTeams = async () => {
+    let added = 0;
     for (const ref of teamRefs(progress.draft)) {
       const loaded = catalog.sources.find((source) => source.ref.name === ref.name);
       if (loaded && loaded.ref.repo === ref.repo && loaded.ref.ref === ref.ref) continue;
@@ -68,10 +69,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       tried.add(asked);
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
-      else catalog.add(fetched);
+      else catalog.add(fetched), added++;
     }
+    return added;
   };
-  if (progress.done.includes("github")) await loadTeams();
+  const sourcesSinceLastRun = progress.done.includes("github") ? await loadTeams() : 0;
   try {
     flags = parseSetupFlags(args);
     const saved = progress.draft;
@@ -81,7 +83,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
       ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
     ];
-    if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
+    if (reopened.length || sourcesSinceLastRun || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
     if (Object.keys(fromFlags).length) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
@@ -315,7 +317,7 @@ function profileDraft(profile: Profile): Draft {
 }
 
 function teamRefs(draft: Draft) {
-  const skills = new Set(defaultSources.map((source) => source.name));
+  const skills = new Set(["engine", ...defaultSources.map((source) => source.name)]);
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
