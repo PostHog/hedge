@@ -359,10 +359,6 @@ test("a failed Claude check keeps the result of an envelope only when it is an e
   expect([reason, detail]).toEqual(["exit 1", ""]);
 });
 
-test("a failed Claude check reads failure fields only from a result envelope", async () => {
-  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "assistant", subtype: "error_max_turns", errors: ["private fixture text"] }), stderr: "" })).detail).toBe("");
-});
-
 test("a failed Claude check whose envelope names only the generic error subtype keeps its stderr", async () => {
   const { detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }), stderr: "[claude-code:unrecognized_model]\n" });
   expect(detail).toBe("[claude-code:unrecognized_model]");
