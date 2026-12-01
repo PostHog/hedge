@@ -493,6 +493,17 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "=== hedge setup --teams=acme at 2026-11-11T10:00:00.000Z");
     }],
+    ["a teams file that is a dangling link", (home) => {
+      defaultsMachine(home);
+      symlinkSync(join(home, "gone.json"), join(home, ".config/hedge/teams.json"));
+    }],
+    ["a teams file that is a pipe", (home) => {
+      defaultsMachine(home);
+      expect(Bun.spawnSync(["mkfifo", join(home, ".config/hedge/teams.json")]).exitCode).toBe(0);
+    }],
+    ["a profile engine pin on a team branch", (home) => {
+      defaultsMachine(home, { ...defaultsProfile, engine: { ...defaultsProfile.engine, ref: "acme/team-pack" } });
+    }],
     ["a secrets path that is a file, not a folder", (home) => {
       defaultsMachine(home);
       mkdirSync(join(home, ".config/hedge"), { recursive: true });
