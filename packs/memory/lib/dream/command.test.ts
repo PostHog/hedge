@@ -434,6 +434,7 @@ test("findings.md and the run name a fixed cause for a failed Claude analyst, ne
   const answers: Array<[string, Awaited<ReturnType<Spawn>>, ("claude" | "codex")?]> = [
     ["exit 1 (not signed in)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Not logged in · Please run /login ${secret}` }), stderr: "" }],
     ["exit 1 (unknown model)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `API Error: 400 unknown provider for model ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
+    ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Your apiKeyHelper script is failing · This usually means you need to re-authenticate with your provider ${secret}` }), stderr: "" }],
     ["exit 1 (overloaded)", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
     ["exit 1 (out of credit)", { code: 1, stdout: `${secret}\nCredit balance is too low\n`, stderr: "" }],
     ["exit 1 (rate limited)", { code: 1, stdout: "", stderr: `${secret} API Error: 429 rate_limit_error\n` }],

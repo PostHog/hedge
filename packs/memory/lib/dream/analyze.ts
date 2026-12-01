@@ -153,6 +153,7 @@ function errorText(answer: Answer, envelope: boolean) {
 
 const knownErrors: Array<[RegExp, string]> = [
   [/Not logged in · Please run \/login|Invalid API key|\bauthentication_error\b/, "not signed in"],
+  [/apiKeyHelper script is failing/, "key helper failed"],
   [/\bunrecognized_model\b|unknown provider for model/, "unknown model"],
   [/Credit balance is too low/, "out of credit"],
   [/API Error: 429\b|\brate_limit_error\b|usage limit reached/, "rate limited"],
