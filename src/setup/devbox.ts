@@ -66,7 +66,7 @@ export type DevboxContext = {
   rerun?: string;
   engineRoot?: string;
   leftForYou?(steps: LeftStep[]): void;
-  register: Step;
+  register?: Step;
 };
 
 /** The profile's clone URL as stored, and the engine ref the profile pins. */
@@ -125,7 +125,7 @@ export function devboxSteps(host: string, context: DevboxContext): Step[] {
     auto(host, "install", `Install Hedge on ${host}`, 4, context.terminal, () => install(box, host, context)),
     ...(isCoderName(host) && context.machine.has("coder") ? [auto(host, "coder", `Sign in to Coder on ${host}`, 1, context.terminal, () => coderOnBox(host, box, context))] : []),
     humanStep(on(githubSignIn(box, async () => {})), human),
-    context.register,
+    ...(context.register ? [context.register] : []),
     auto(host, "profile", `Apply your profile on ${host}`, 3, context.terminal, () => applyProfile(box, host, context)),
     ...(context.plan === "codex" ? [] : [claudeOnBox(host, box, context)]),
     ...(context.plan === "claude" ? [] : [humanStep(on(chatgpt), human)]),
@@ -529,6 +529,10 @@ const hubLinkId = (host: string) => `devbox:${host}:hub-link`;
 const waitsOnHub = (host: string) => [registerId(host), `devbox:${host}:profile`, hubLinkId(host)];
 
 export function hubSteps(host: string, context: HubContext & { profileDir: string | undefined; unsettled: Set<string> }): { register: Step; link: Step } {
+  const hubOf = async () => {
+    const hub = context.profileDir ? (await loadProfile(context.profileDir)).hub : undefined;
+    return hub && hub !== host ? hub : undefined;
+  };
   const register: Step = {
     id: registerId(host),
     title: `List ${host} in your profile`,
@@ -548,8 +552,8 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     minutes: 1,
     kind: "auto",
     async run() {
-      const named = context.profileDir ? (await loadProfile(context.profileDir)).hub : undefined;
-      if (named && named !== host && !(await linkFromHub(context, named, host, !context.unsettled.has(registerId(host))))) context.unsettled.add(hubLinkId(host));
+      const hub = await hubOf();
+      if (hub) await linkFromHub(context, hub, host, !context.unsettled.has(registerId(host)));
     },
   };
   return { register, link };
@@ -584,12 +588,11 @@ export async function linkFromHub({ machine, terminal, self }: HubContext, hub: 
   const onTheHub = self === hub;
   const id = await boxEnvironmentId(machine, host);
   const link = id === undefined ? undefined : (await t3Links(onTheHub ? machine : overSsh(machine, hub))).find((entry) => entry.environmentId === id);
-  if (link?.status === "reachable") return terminal.print(`✓ The hub, ${hub}, reaches ${host} in T3 Code.`), true;
+  if (link?.status === "reachable") return terminal.print(`✓ The hub, ${hub}, reaches ${host} in T3 Code.`);
   const linked = hubTook && (await machine.exec(onHub(hub, ["peers", "link", host]), { timeoutMs: hubLinkLimitMs })).code === 0;
   const fix = onTheHub ? `run hedge peers link ${host} here now` : `run ssh ${hub} ${quote(`${remotePath} hedge peers link ${host}`)} now`;
   const state = link ? `lists ${host} in T3 Code as ${link.status ?? "not reachable"}` : `has not linked ${host} in T3 Code yet`;
   terminal.print(linked ? `✓ The hub, ${hub}, linked ${host} in T3 Code.` : `· The hub, ${hub}, ${state}. To link it, ${fix}.`);
-  return linked;
 }
 
 export type T3Link = { environmentId: string; label?: string; status?: string };

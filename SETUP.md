@@ -118,10 +118,6 @@ repeat one. Skip a topic that does not fit their picks:
 Say whether the step runs once or again later. The install and each sign-in
 run again on every `hedge machine add` of a box, and a sign-in that still
 holds passes at once. `hedge update` runs again every night by itself.
-Plain `hedge setup` never touches a devbox. `hedge setup --devbox <host>`
-runs every step of that box again each time. A box added before the profile
-names a hub is not linked from the hub: once the profile names one, run
-`hedge setup --devbox <host>` again.
 
 ## 1. Check this machine and Coder
 

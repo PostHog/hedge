@@ -16,8 +16,8 @@
 
 ### An add redoes every step on the machine
 
-- `hedge devbox add` and `hedge setup --devbox` now redo every step on the
-  target on each run, and register the machine only after its checks pass.
+- `hedge devbox add` now redoes every step on the machine on each run, and
+  registers the machine only after its checks pass.
 
 ### Antigravity in T3 Code on a Linux machine
 
