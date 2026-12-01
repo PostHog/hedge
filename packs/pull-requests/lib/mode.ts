@@ -117,10 +117,12 @@ export function repoGrantOf(events: LedgerEvent[], repository?: string): Resolve
   return grant && resolvedGrant(grant);
 }
 
-export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & { inherited: boolean }) | undefined {
+export function grantFor(events: LedgerEvent[], chain: string[], lineageUnknown = false): (ModeGrant & { inherited: boolean }) | undefined {
   const grants = events.filter(isGrant);
   for (const [index, thread] of chain.entries()) {
-    const latest = grants.filter((grant) => sameThread(grant.for, thread)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+    const above = (earlier: ModeGrant) => lineageUnknown || chain.slice(index).some((one) => sameThread(earlier.for, one));
+    const counted = grants.filter((grant, at) => sameThread(grant.for, thread) && !grants.slice(0, at).some((earlier) => above(earlier) && Date.parse(earlier.at) > Date.parse(grant.at)));
+    const latest = counted.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
     if (latest) return { ...latest, inherited: index > 0 };
   }
   return undefined;
@@ -130,7 +132,7 @@ export const newestGrant = (events: LedgerEvent[]) => events.filter(isGrant).sor
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;
-  const grant = grantFor(events, [thread]) ?? grantFor(events, await chainOf(thread, threads));
+  const grant = grantFor(events, [thread], true) ?? grantFor(events, await chainOf(thread, threads));
   if (!grant) return undefined;
   const said = `${grant.at.slice(0, 10)} in thread ${grant.thread}`;
   return { mode: grant.mode, from: grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}` };
