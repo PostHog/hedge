@@ -1348,15 +1348,16 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
 
 const decisionsColumns = ["question", "answer", "who", "where"];
 const noDecisionsLine = "No load-bearing decisions.";
-type Shown = { row?: string[]; paragraph?: string; code: number };
+type Shown = { row?: string[]; paragraph?: string; code: number; quote: number };
 
 export function showsDecisions(body: string) {
   if (typeof Bun.markdown?.html !== "function") return undefined;
   let shows = false;
-  const shown: Shown = { code: 0 };
+  const shown: Shown = { code: 0, quote: 0 };
   const endParagraph = () => { shows ||= shown.paragraph?.split("\n").some((line) => line.trim() === noDecisionsLine) ?? false; shown.paragraph = undefined; };
   new HTMLRewriter()
-    .on("table tr", { element(row) { shown.row = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.row?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.row = undefined; }); } })
+    .on("blockquote", { element(quote) { shown.quote += 1; quote.onEndTag(() => { shown.quote -= 1; }); } })
+    .on("table tr", { element(row) { if (shown.quote) return; shown.row = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.row?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.row = undefined; }); } })
     .on("th", { element() { shown.row?.push(""); } })
     .on("p", { element(paragraph) { if (shown.code) return; endParagraph(); shown.paragraph = ""; paragraph.onEndTag(endParagraph); } })
     .on("br", { element() { if (shown.paragraph !== undefined) shown.paragraph += "\n"; } })
@@ -1370,7 +1371,7 @@ export function showsDecisions(body: string) {
   return shows;
 }
 
-function decisionsStatus(identity: ProofIdentity, head: PushedHead): Status | undefined {
+export function decisionsStatus(identity: ProofIdentity, head: PushedHead): Status | undefined {
   if (!("body" in head) || head.body === undefined) return undefined;
   const shows = showsDecisions(head.body);
   if (shows) return undefined;

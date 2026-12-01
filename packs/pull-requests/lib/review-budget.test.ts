@@ -269,6 +269,7 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     `Greets new members.\n\n\`\`\`git status\`\`\` runs first.\n\n${table}`,
     `Greets new members.\n\n- A step with an example:\n\n  \`\`\`sh\n  git status\n\n${table}`,
     `Greets new members. <span title="<!--">An example</span>\n\n${table}`,
+    `Greets new members.\n\n> A note from the issue.\n\n${table}`,
     "Greets new members.\n\n| [Question](https://example.com) | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
     "Greets new members.\n\nNo load-bearing decisions. <!-- explanation -->\n",
     "Greets new members with `hello`.\n\nNo load-bearing decisions.\n",
@@ -310,6 +311,8 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\n| Question\\|Answer\\|Who\\|Where |\n| --- |\n| Which greeting? |\n",
     "Greets new members.\n\n<table><thead><tr><th>Question</th><th>Answer</th></tr><tr><th>Who</th><th>Where</th></tr></thead></table>\n",
     "Greets new members.\n\n<thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead>\n",
+    "Greets new members.\n\n> Some context.\n| Question | Answer | Who | Where |\n> | --- | --- | --- | --- |\n> | Which greeting? | A short one | 🤖 Agent | none |\n",
+    "Greets new members.\n\n> | Question | Answer | Who | Where |\n> | --- | --- | --- | --- |\n> | Which greeting? | A short one | 🤖 Agent | none |\n",
     "Greets new members.\n\n| Step | Result | By | Link |\n| --- | --- | --- | --- |\n| Question | Answer | Who | Where |\n",
   ]) {
     pr.pullRequestState({ body });
@@ -331,6 +334,14 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
   const edited = await pr.hedge("gate");
   expect(edited.code).toBe(1);
   expect(edited.output).toContain("decisions: the PR body has no Decisions table");
+
+  pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
+  const third = `cp "${github}/edited-body" "${github}/body"`;
+  const second = `printf '%s\\n' '${third}' > "${github}/while-reading"`;
+  pr.whileGithubReadsPull(`printf '%s\\n' '${second.replaceAll("'", "'\\''")}' > "${github}/while-reading"`);
+  const judging = await pr.hedge("gate");
+  expect(judging.code).toBe(1);
+  expect(judging.output).toContain("gate: fail (exit 1): decisions: the PR body has no Decisions table");
 
   pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
   const markdown = Bun.markdown;
