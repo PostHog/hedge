@@ -11,11 +11,13 @@
   and whose machine file holds the hub role; when the role is missing, it
   says to run `hedge apply` if this is that machine.
 - It refuses a profile branch without an upstream and names how to set
-  one. It pulls the profile first, checks the hub on what it pulled, and
-  refuses while the checkout holds commits its remote lacks. The hub is
-  saved through the same pull, commit and push as every profile change,
-  and the machine takes the hub role only after that push. When that push
-  fails, it names the hub's commit and the command to drop it.
+  one, and it refuses while a profile file is untracked or not committed.
+  It pulls the profile first, checks the hub on what it pulled, and
+  refuses while the checkout holds commits its remote lacks, naming only
+  how to check and drop them. The hub is saved through the same pull,
+  commit and push as every profile change, and the machine takes the hub
+  role only after that push. When that push fails, it names the hub's
+  commit, and the command to drop it only while that commit is the newest.
 - `hedge machine remove` of the hub says that moving an existing hub is not
   supported yet, instead of pointing at `hedge hub here`.
 

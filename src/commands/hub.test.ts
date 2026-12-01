@@ -178,7 +178,7 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toEqual(saved);
     expect((await pushed()).hub).toBeUndefined();
 
-    expect((await hedge(["hub", "here"])).output).toBe(`✗ ${profile} has 1 commit that its remote lacks. Push it with git -C ${profile} push, or drop it with git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.`);
+    expect((await hedge(["hub", "here"])).output).toBe(`✗ ${profile} has 1 commit that its remote lacks. Check it with git -C ${profile} log @{upstream}..HEAD; to drop it, run git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.`);
     await spawnGit(profile, "reset", "-q", "--keep", `${commit}~1`);
     rmSync(join(remote, "hooks/pre-receive"));
     expect((await hedge(["hub", "here"])).code).toBe(0);
@@ -196,6 +196,52 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toEqual(saved);
     expect((await pushed()).hub).toBeUndefined();
     expect(await spawnGit(remote, "rev-list", "--count", "main")).toBe("1");
+  });
+
+  test("a profile branch without an upstream names the configured remote, not origin, in the printed command", async () => {
+    const { profile, hedge } = await hedgeMachine({ devboxes: ["node-2"] });
+    await spawnGit(profile, "remote", "rename", "origin", "home-remote");
+    await spawnGit(profile, "branch", "--unset-upstream");
+    expect((await hedge(["hub", "here"])).output).toBe(`✗ ${profile} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${profile} branch --set-upstream-to home-remote/main, then run hedge hub here again. Nothing changed.`);
+  });
+
+  test("an untracked hedge.json beside a committed legacy fleet.json that names a hub refuses before the pull, and changes nothing", async () => {
+    const { home, remote, profile, hedge, machineFile } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "hub-1" });
+    await spawnGit(profile, "mv", "hedge.json", "fleet.json");
+    await spawnGit(profile, "commit", "-q", "-m", "The legacy name");
+    await spawnGit(profile, "push", "-q");
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "fleet.json"), "utf8")), hub: undefined }, null, 2) + "\n");
+    const head = await spawnGit(profile, "rev-parse", "HEAD");
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile} holds profile files that are untracked or not committed: hedge.json. Commit or discard them, then run hedge hub here again. Nothing changed.` });
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(head);
+    expect(JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main:fleet.json")).hub).toBe("old-hub");
+    expect(await spawnGit(home, "--git-dir", remote, "ls-tree", "--name-only", "main")).toBe("fleet.json");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a changed hedge.json that is not committed refuses, and the hub stays", async () => {
+    const { profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "hub-1" });
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")), hub: undefined }, null, 2) + "\n");
+    const refused = await hedge(["hub", "here"]);
+    expect([refused.code, refused.output]).toEqual([1, expect.stringContaining("has changes that are not committed")]);
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a push that fails after another commit landed on top of the hub's commit names the hub's commit and prints no reset, so the other commit is never dropped", async () => {
+    const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    rejectPushes(remote);
+    writeFileSync(join(profile, ".git/hooks/pre-push"), "#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\nsed -i 's/\"plan\": \"claude\"/\"plan\": \"codex\"/' hedge.json && git commit -qam 'Another change' >/dev/null\nexit 0\n");
+    chmodSync(join(profile, ".git/hooks/pre-push"), 0o755);
+    const placed = await hedge(["hub", "here"]);
+    const commit = await spawnGit(profile, "rev-parse", "--short", "HEAD~1");
+    expect(await spawnGit(profile, "log", "-1", "--format=%s")).toBe("Another change");
+    expect(JSON.parse(await spawnGit(profile, "show", `${commit}:hedge.json`)).hub).toBe("hub-1");
+    expect(JSON.parse(await spawnGit(profile, "show", "HEAD:hedge.json")).plan).toBe("codex");
+    expect(placed).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: remote: protected branch. Fix that, then try again. The commit ${commit} naming hub-1 the hub is in ${profile} but not on its remote, and newer commits follow it. Check git -C ${profile} log @{upstream}..HEAD before you drop anything, then run hedge hub here again.` });
+    expect(placed.output).not.toContain("reset");
+    expect((await pushed()).hub).toBeUndefined();
+    expect(machineFile().role).toBe("linux");
   });
 
   test("a profile branch without an upstream whose name holds shell characters is quoted in the printed command", async () => {
@@ -233,15 +279,15 @@ describe("hedge hub here places a first hub", () => {
     await spawnGit(profile, "commit", "-qam", "Drop the hub here");
     const head = await spawnGit(profile, "rev-parse", "HEAD");
     const saved = machineFile();
-    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: `✗ ${profile} has 1 commit that its remote lacks. Push it with git -C ${profile} push, or drop it with git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.` });
+    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: `✗ ${profile} has 1 commit that its remote lacks. Check it with git -C ${profile} log @{upstream}..HEAD; to drop it, run git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.` });
     expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(head);
     expect(machineFile()).toEqual(saved);
     expect((await pushed()).hub).toBe("old-hub");
     expect(await spawnGit(remote, "rev-list", "--count", "main")).toBe("1");
   });
 
-  test("a profile in a folder whose name starts with a space reads the remote's hub from that folder, not from a sibling without the space", async () => {
-    const { home, profile, hedge, machineFile } = await hedgeMachine({ devboxes: ["node-2"] }, { name: "hub-1" });
+  test("a profile in a folder whose name starts with a space places the hub in that folder's file on the remote, and reads that folder, not a sibling without the space", async () => {
+    const { home, remote, profile, hedge, machineFile } = await hedgeMachine({ devboxes: ["node-2"] }, { name: "hub-1" });
     for (const folder of [" team", "team"]) mkdirSync(join(profile, folder));
     cpSync(join(profile, "hedge.json"), join(profile, " team/hedge.json"));
     writeFileSync(join(profile, "team/hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")), hub: "hub-1" }, null, 2) + "\n");
@@ -251,7 +297,8 @@ describe("hedge hub here places a first hub", () => {
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machineFile(), profileDir: join(profile, " team") }));
     expect((await hedge(["hub", "here"])).code).toBe(0);
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
-    expect(JSON.parse(await spawnGit(profile, "show", "HEAD: team/hedge.json")).hub).toBe("hub-1");
+    expect(JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main: team/hedge.json")).hub).toBe("hub-1");
+    expect(await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main")).toBe("3");
   });
 
   test("on the hub that the profile already names, such as after a run that stopped once its apply failed, runs again without a new commit", async () => {
