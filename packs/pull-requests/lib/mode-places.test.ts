@@ -297,6 +297,13 @@ describe("the proof and decision commands read the grant once a run, at the firs
     expect(await commandsRead(at, tools)).toBe("full");
   });
 
+  test("one agent decision over two repositories refuses for the one without a grant, even after the other's full grant", async () => {
+    const at = await machine({ events: [repoGrant("full", tools.repository)] });
+    const both = (first: Target, second: Target) => at.pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", `${first.repository}#${first.pr}`, "--pr", `${second.repository}#${second.pr}`, "--question", "One call for both?", "--answer", "Yes", "--rejected", "No", "--reason", "Same change").then(({ output }) => output, (error: Error) => error.message);
+    expect(await both(tools, product)).toBe(supervisedRefused(product));
+    expect(await both(product, tools)).toBe(supervisedRefused(product));
+  });
+
   test("with a thread grant, the startup grant wins over each call's repository grant", async () => {
     const at = await machine({ events: [repoGrant("full", tools.repository)], ...heard("auto") });
     expect(await commandsRead(at, tools)).toBe("auto");
