@@ -841,14 +841,16 @@ or a machine at home, can be a node too. Give it an SSH host in the hub's
 
 Hedge on the machine reaches the hub over SSH under the hub's host in the
 profile, `coder.<hub>`. It uses that host for the hub's served ports, such
-as the MCP gateway and the proxy, for credentials the hub serves, and for
-commands that run on the hub. The add does not set that host up on a plain
-machine. Give the machine an SSH host named `coder.<hub>` in its own
-`~/.ssh/config` that reaches the hub in batch mode, for example with
-`coder login` and `coder config-ssh` there. The add checks that route
-itself: when the machine cannot reach the hub, applying the profile there
-reports that it could not pull a credential from the hub, and says to run
-`ssh coder.<hub> true` on the machine to see why.
+as the MCP gateway, for credentials the hub serves, and for commands that
+run on the hub. The add does not set that host up on a plain machine. Give
+the machine an SSH host named `coder.<hub>` in its own `~/.ssh/config` that
+reaches the hub in batch mode, for example with `coder login` and
+`coder config-ssh` there. The add checks that route only when the profile
+pulls a credential from the hub: when the machine cannot reach the hub
+then, applying the profile there reports that it could not pull a
+credential from the hub, and says to run `ssh coder.<hub> true` on the
+machine to see why. Otherwise nothing checks the route before the machine
+uses the hub.
 
 Then run item 3 with that host:
 

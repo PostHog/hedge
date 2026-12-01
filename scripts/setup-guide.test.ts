@@ -681,9 +681,9 @@ describe("the agent setup guide", () => {
     expect(io.output()).toContain("node-2 is your devbox now.");
   });
 
-  test("the guide has the person give a plain Linux machine its SSH host for the hub before the add, and leaves the check to the add", () => {
-    expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`.");
-    expect(words(hubStep())).toContain("The add checks that route itself: when the machine cannot reach the hub, applying the profile there reports that it could not pull a credential from the hub, and says to run `ssh coder.<hub> true` on the machine to see why.");
+  test("the guide has the person give a plain Linux machine its SSH host for the hub before the add, and says when the add checks it", () => {
+    expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`. It uses that host for the hub's served ports, such as the MCP gateway, for credentials the hub serves, and for commands that run on the hub.");
+    expect(words(hubStep())).toContain("The add checks that route only when the profile pulls a credential from the hub: when the machine cannot reach the hub then, applying the profile there reports that it could not pull a credential from the hub, and says to run `ssh coder.<hub> true` on the machine to see why. Otherwise nothing checks the route before the machine uses the hub.");
     const code = codeIn(hubStep());
     expect(code).not.toContain(" -W ");
     expect(code).toContain(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
