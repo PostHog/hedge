@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { main } from "../../../src/cli.ts";
@@ -11,6 +11,7 @@ import { apply } from "../../../src/reconciler/apply.ts";
 
 const temp = tempDirs();
 const stalledGroups = new Set<number>();
+const stalledGates = new Set<number>();
 afterEach(() => {
   for (const group of stalledGroups) {
     try {
@@ -18,6 +19,8 @@ afterEach(() => {
     } catch {}
   }
   stalledGroups.clear();
+  for (const held of stalledGates) closeSync(held);
+  stalledGates.clear();
   temp.cleanup();
 });
 const onLinux = test.skipIf(process.platform !== "linux");
@@ -102,6 +105,7 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
     bin,
     home,
     publish: (name: string) => release(root, [targets[0] ?? ""], { tag: name }),
+    withdraw: (name: string, target: string) => rmSync(join(root, name, `codex-package-${target}.tar.gz`)),
     calls: () => (existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8") : ""),
   };
 }
@@ -109,6 +113,12 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
 async function install(box: { bin: string; home: string }, path = `${box.bin}:${box.home}/.local/bin:/usr/bin:/bin`, env: Record<string, string> = {}) {
   const child = Bun.spawn(["/bin/sh", script], { env: { HOME: box.home, PATH: path, ...env }, stdout: "pipe", stderr: "pipe" });
   return { code: await child.exited, stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text() };
+}
+
+function openGate(gate: string) {
+  const held = openSync(gate, constants.O_RDWR | constants.O_NONBLOCK);
+  writeSync(held, "\n");
+  stalledGates.add(held);
 }
 
 async function stopWhenStalled(box: { bin: string; home: string }, stop: "group" | "installer") {
@@ -122,7 +132,7 @@ async function stopWhenStalled(box: { bin: string; home: string }, stop: "group"
     if (stopped || !/^(downloading|looking up) /m.test(String(chunk))) continue;
     stopped = true;
     process.kill(stop === "group" ? -child.pid! : child.pid!, "SIGTERM");
-    if (stop === "installer") writeFileSync(gate, "\n");
+    if (stop === "installer") openGate(gate);
   }
   return exited;
 }
@@ -286,6 +296,22 @@ describe("install-codex.sh", () => {
     expect(await stopWhenStalled(box, "installer")).toBe(143);
     expect(box.calls().split("\n").filter((line) => line.startsWith("curl "))).toHaveLength(1);
     expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
+  });
+
+  onLinux("keeps the old install and leaves no partial download when the package download keeps failing", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    expect((await install(box)).code).toBe(0);
+    await box.publish("rust-v10.0.0");
+    box.withdraw("rust-v10.0.0", "x86_64-unknown-linux-musl");
+    writeFileSync(join(box.bin, "calls.log"), "");
+    const result = await install(box);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("could not download https://github.com/openai/codex/releases/download/rust-v10.0.0/codex-package-x86_64-unknown-linux-musl.tar.gz.");
+    const lines = box.calls().split("\n");
+    expect(lines.filter((line) => line.startsWith("curl ") && line.includes("rust-v10.0.0/codex-package-"))).toHaveLength(4);
+    expect(lines.filter((line) => line.startsWith("sleep "))).toEqual(["sleep 2", "sleep 4", "sleep 8"]);
+    expect(await version(box.home)).toBe("codex-cli 9.9.9 x86_64-unknown-linux-musl");
+    expect(readdirSync(join(box.home, ".local/share/hedge")).filter((name) => name.startsWith("codex-new."))).toEqual([]);
   });
 
   onLinux("removes its partial download when it is stopped", async () => {
