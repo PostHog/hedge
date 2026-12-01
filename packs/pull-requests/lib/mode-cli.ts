@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoModeQuestion, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -30,10 +30,10 @@ thread. A thread that another thread started inherits its mode until a grant of 
 own, such as a side fix, takes the defaults. An older answer never replaces a newer grant.
 
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
-\`<scope>\` run in?" with the same options, the scope in inline code so that it shows as written; the scope must be the
-one the question names. Describe "mode full" as
-"Merges pull requests in every repository this scope covers on its own, also where a repository wants your approval
-for each one". A thread without a grant of its
+\`<scope>\` run in? Full merges pull requests in every repository this scope covers on its own, also where a repository
+wants your approval for each one." with the same options, the scope in inline code so that it shows as written; the
+scope must be the one the question names. A Full answer counts only on a question that carries that second sentence:
+T3 keeps the question, not the option descriptions. A thread without a grant of its
 own or from the thread that started it runs in the mode of the most specific scope that covers its repository, and
 for one scope the newest answer counts.`;
 
@@ -79,11 +79,11 @@ async function show(parsed: Parsed, context: ModeContext) {
   return 0;
 }
 
-async function heardAnswer(mode: Mode, words: string, thread: string, question: string, answers: (answered: string) => boolean, parsed: Parsed, context: ModeContext) {
+async function heardAnswer(mode: Mode, words: string, thread: string, question: string, answers: (answered: string) => boolean, parsed: Parsed, context: ModeContext, start = question) {
   const ask = `ask them with your question tool: "${question}", with the options ${modeChoices.map((choice) => `"${choice}"`).join(", ")}, in thread ${thread}`;
   const heard = await heardInThread(thread, words, parsed.options.get("--message"), context);
   if (heard.source !== "question") throw new Error(`"${heard.text}" is a typed message. A mode switches only on the user's answer to your question tool; ${ask}`);
-  if (!answers(heard.answered)) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${question}"; ${ask}`);
+  if (!answers(heard.answered)) throw new Error(`The user chose "${heard.text}" on a question that does not start with "${start}"; ${ask}`);
   if (grantedBy(heard.text) !== mode || grantedBy(words) !== mode) throw new Error(`The user chose "${heard.text}", not "mode ${mode}"`);
   return { heard, ask };
 }
@@ -119,7 +119,8 @@ async function setRepo(mode: Mode, named: string, words: string, thread: string,
   if (parsed.options.has("--for")) throw new Error("Pass --for or --repo, not both. Run hedge mode --help");
   if (!isScope(named)) throw new Error(`--repo takes owner/name, owner/* or *, not ${named}`);
   const scope = named.toLowerCase();
-  const { heard, ask } = await heardAnswer(mode, words, thread, repoModeQuestion(scope), (answered) => { const asked = repoAskedFor(answered); return asked !== undefined && isScope(asked) && asked.toLowerCase() === scope; }, parsed, context);
+  const { heard, ask } = await heardAnswer(mode, words, thread, repoModeQuestion(scope), (answered) => { const asked = repoAskedFor(answered); return asked !== undefined && isScope(asked) && asked.toLowerCase() === scope; }, parsed, context, repoQuestionStart(scope));
+  if (mode === "full" && !disclosesFull(heard.answered)) throw new Error(`The user chose "${heard.text}" on a question that does not say what mode full does there: "${repoFullDisclosure}" A Full repository grant is the user's merge approval there, and T3 keeps the question, not the option descriptions; ${ask}`);
   const ledger = ledgerOf(context);
   const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await readModeLedger(context.env, () => ledger.read());

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
@@ -8,6 +8,8 @@ import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, ty
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
 import { chainOf, commandModes, configuredMode, fullHeldAtAuto, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
+
+const disclosure = "Full merges pull requests in every repository this scope covers on its own, also where a repository wants your approval for each one.";
 
 const modeOf = async (env: Env, events: LedgerEvent[], threads: ShellThread[], at: string, repository?: string) => threadMode(env, await grantOf(events, at, async () => threads)).of(repository);
 
@@ -318,9 +320,9 @@ describe("hedge mode", () => {
   test("set --repo records the answer for the exact scope its question names, so a thread's answer or a narrower card never widens to a repository", async () => {
     const printed: string[] = [];
     const run = context([
-      card("mode full", "Which mode should repository `own/*` run in? Every repository of own.", "owner"),
+      card("mode full", `Which mode should repository \`own/*\` run in? Every repository of own. ${disclosure}`, "owner"),
       card("mode full", "Which mode should thread conductor run in?", "thread-card"),
-      card("mode full", "Which mode should repository `own/tools` run in?", "narrow"),
+      card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "narrow"),
       typed("mode full"),
     ], threads, printed);
     const setRepo = (scope: string, message: string) => modeCommand(["set", "full", "--thread", "conductor", "--message", message, "--words", '2026-11-27 "mode full"', "--repo", scope], run);
@@ -347,11 +349,28 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
   });
 
+  test("a Full repository grant needs a question that says Full merges there alone, since T3 keeps the question and not the option descriptions", async () => {
+    const printed: string[] = [];
+    const run = context([
+      card("mode full", "Which mode should repository `own/*` run in? Every repository of own.", "generic"),
+      card("mode full", "Which mode should repository `own/*` run in? Full merges pull requests in every repository this scope covers.", "partial"),
+      card("mode supervised", "Which mode should repository `own/*` run in?", "strict", "2026-11-27T11:00:00.000Z"),
+      card("mode full", `Which mode should repository \`own/*\` run in?\n**${disclosure.replace("on its own", "on  its own")}**`, "disclosed", "2026-11-27T12:00:00.000Z"),
+    ], threads, printed);
+    const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/*"], run);
+    for (const message of ["generic", "partial"]) await expect(setRepo("full", message)).rejects.toThrow(`on a question that does not say what mode full does there: "${disclosure}"`);
+    await expect(setRepo("full", "generic")).rejects.toThrow(`ask them with your question tool: "Which mode should repository \`own/*\` run in? ${disclosure}"`);
+    expect(existsSync(join(run.home, ".local/state/hedge/decisions.jsonl"))).toBe(false);
+    expect(await setRepo("supervised", "strict")).toBe(0);
+    expect(await setRepo("full", "disclosed")).toBe(0);
+    expect(printed.at(-1)).toStartWith("Mode: Full for repository own/*");
+  });
+
   test("an older answer for a repository scope never replaces a newer one", async () => {
     const run = context([
       card("mode supervised", "Which mode should repository `own/tools` run in?", "late", "2026-11-27T09:00:00.000Z"),
-      card("mode full", "Which mode should repository `own/tools` run in?", "early", "2026-11-27T08:00:00.000Z"),
-      card("mode full", "Which mode should repository `own/tools` run in?", "oldest", "2026-11-27T07:00:00.000Z"),
+      card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "early", "2026-11-27T08:00:00.000Z"),
+      card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "oldest", "2026-11-27T07:00:00.000Z"),
     ], threads, []);
     const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/tools"], run);
     expect(await setRepo("full", "early")).toBe(0);
@@ -362,18 +381,18 @@ describe("hedge mode", () => {
   test("a repository answer that a newer grant overtakes while it is recorded says that the newer grant decides", async () => {
     const printed: string[] = [];
     const newer = { type: "mode", mode: "supervised", repo: "own/tools", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "newer", machine: "box", at: "2026-11-27T09:00:00.000Z" } as LedgerEvent;
-    const run = { ...context([card("mode full", "Which mode should repository `own/tools` run in?", "older")], threads, printed), ssh: racingHub(newer), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
+    const run = { ...context([card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "older")], threads, printed), ssh: racingHub(newer), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
     expect(await setRepoIn(run)("full", "older", "own/tools")).toBe(0);
     expect(printed.at(-1)).toStartWith("Mode: Supervised for repository own/tools, as a grant recorded while this answer was written decides over the answer for mode full.");
     const same: string[] = [];
     const sameMode = { ...newer, mode: "full", words: '2026-11-27 "mode full"' } as LedgerEvent;
-    const again = { ...context([card("mode full", "Which mode should repository `own/tools` run in?", "older")], threads, same), ssh: racingHub(sameMode), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
+    const again = { ...context([card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "older")], threads, same), ssh: racingHub(sameMode), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
     expect(await setRepoIn(again)("full", "older", "own/tools")).toBe(0);
     expect(same.at(-1)).toStartWith("Mode: Full for repository own/tools, as a grant recorded while this answer was written decides over the answer for mode full.");
   });
 
   test("two times written differently for the same instant are one time, so the wider answer after the stricter one is refused", async () => {
-    const run = context([card("mode full", "Which mode should repository `own/tools` run in?", "wide", "2026-11-27T08:00:00.000Z")], threads, []);
+    const run = context([card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "wide", "2026-11-27T08:00:00.000Z")], threads, []);
     const strict = { type: "mode", mode: "supervised", repo: "own/tools", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "strict", machine: "box", at: "2026-11-27T08:00:00Z" };
     mkdirSync(dirname(ledgerPath(run.home)), { recursive: true });
     writeFileSync(ledgerPath(run.home), `${JSON.stringify(strict)}\n`);
@@ -383,7 +402,7 @@ describe("hedge mode", () => {
   test("of two answers for a scope at the same time, the stricter one counts in either order of recording", async () => {
     const answers = [
       card("mode supervised", "Which mode should repository `own/tools` run in?", "strict", "2026-11-27T09:00:00.000Z"),
-      card("mode full", "Which mode should repository `own/tools` run in?", "wide", "2026-11-27T09:00:00.000Z"),
+      card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "wide", "2026-11-27T09:00:00.000Z"),
     ];
     const strictFirst = context(answers, threads, []);
     expect(await setRepoIn(strictFirst)("supervised", "strict", "own/tools")).toBe(0);
@@ -401,7 +420,7 @@ describe("hedge mode", () => {
   test("a wider repository answer names the narrower grants that still come first", async () => {
     const printed: string[] = [];
     const setRepo = setRepoIn(context([
-      card("mode full", "Which mode should repository `own/tools` run in?", "narrow"),
+      card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "narrow"),
       card("mode supervised", "Which mode should repository `*` run in?", "every", "2026-11-27T09:00:00.000Z"),
     ], threads, printed));
     expect(await setRepo("full", "narrow", "own/tools")).toBe(0);
@@ -412,17 +431,17 @@ describe("hedge mode", () => {
   test("a repository card names its scope in inline code, so no emphasis can hide part of it", async () => {
     const printed: string[] = [];
     const setRepo = setRepoIn(context([
-      card("mode full", "Which mode should repository `own/site` run in? Full merges alone.", "code"),
-      card("mode full", "“Which mode should repository `own/*` run in?”", "quoted"),
-      card("mode full", "Which mode should repository `own/_tools_` run in?", "underscores"),
-      card("mode full", "Which mode should repository own/tools run in?", "plain"),
-      card("mode full", "Which mode should repository own/_tools_ run in?", "emphasis"),
-      card("mode full", "**Which mode should repository `own/tools` run in?**", "bold-question"),
-      card("mode full", "*Which mode should repository `example/*` run in?", "italic-star"),
-      card("mode full", "Which mode should repository `own/**` run in?", "code-stars"),
-      card("mode full", "Which mode should repository `*****` run in?", "five-stars"),
-      card("mode full", "Which mode should repository `own/..` run in?", "dots"),
-      card("mode full", "Which mode should repository `\u212Aite/*` run in?", "kelvin"),
+      card("mode full", `Which mode should repository \`own/site\` run in? Full merges alone. ${disclosure}`, "code"),
+      card("mode full", `“Which mode should repository \`own/*\` run in?” ${disclosure}`, "quoted"),
+      card("mode full", `Which mode should repository \`own/_tools_\` run in? ${disclosure}`, "underscores"),
+      card("mode full", `Which mode should repository own/tools run in? ${disclosure}`, "plain"),
+      card("mode full", `Which mode should repository own/_tools_ run in? ${disclosure}`, "emphasis"),
+      card("mode full", `**Which mode should repository \`own/tools\` run in?** ${disclosure}`, "bold-question"),
+      card("mode full", `*Which mode should repository \`example/*\` run in? ${disclosure}`, "italic-star"),
+      card("mode full", `Which mode should repository \`own/**\` run in? ${disclosure}`, "code-stars"),
+      card("mode full", `Which mode should repository \`*****\` run in? ${disclosure}`, "five-stars"),
+      card("mode full", `Which mode should repository \`own/..\` run in? ${disclosure}`, "dots"),
+      card("mode full", `Which mode should repository \`\u212Aite/*\` run in? ${disclosure}`, "kelvin"),
     ], threads, printed));
     await expect(setRepo("full", "kelvin", "kite/*")).rejects.toThrow('does not start with "Which mode should repository `kite/*` run in?"');
     await expect(setRepo("full", "kelvin", "\u212Aite/*")).rejects.toThrow("--repo takes owner/name, owner/* or *, not \u212Aite/*");
@@ -444,7 +463,7 @@ describe("hedge mode", () => {
 
   test("a repository grant's source never starts with the words an earlier mode-full skill reads as the thread's own grant", async () => {
     const printed: string[] = [];
-    const run = context([card("mode full", "Which mode should repository `own/tools` run in?", "tools")], threads, printed);
+    const run = context([card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "tools")], threads, printed);
     expect(await setRepoIn(run)("full", "tools", "own/tools")).toBe(0);
     await modeCommand(["show", "--thread", "side-fix", "--repo", "own/tools"], run);
     const from = /\nfrom: (.*)\n/.exec(printed.at(-1)!)?.[1] ?? "";
@@ -454,7 +473,7 @@ describe("hedge mode", () => {
 
   test("show matches a grant for * only for a named repository", async () => {
     const printed: string[] = [];
-    const run = context([card("mode full", "Which mode should repository `*` run in?", "every")], threads, printed);
+    const run = context([card("mode full", `Which mode should repository \`*\` run in? ${disclosure}`, "every")], threads, printed);
     expect(await setRepoIn(run)("full", "every", "*")).toBe(0);
     const { repository: _, ...outside } = run;
     await modeCommand(["show", "--thread", "side-fix"], outside);
@@ -466,7 +485,7 @@ describe("hedge mode", () => {
 
   test("a repository answer the ledger holds prints its mode when the hub drops after the read-back", async () => {
     const printed: string[] = [];
-    const run = context([card("mode full", "Which mode should repository `own/tools` run in?", "late")], threads, printed);
+    const run = context([card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "late")], threads, printed);
     const remote = temp.make("hub-home-");
     let appended = false;
     let reads = 0;
@@ -487,7 +506,7 @@ describe("hedge mode", () => {
 
   test("a repository answer recorded only in a row that grants nothing is recorded again", async () => {
     const printed: string[] = [];
-    const run = context([card("mode full", "Which mode should repository `own/tools` run in?", "answer")], threads, printed);
+    const run = context([card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "answer")], threads, printed);
     const file = join(run.home, ".local/state/hedge/decisions.jsonl");
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `${JSON.stringify({ type: "mode", mode: "auto", repo: "own/tools", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "answer", machine: "box", at: "2026-11-27T08:00:00.000Z" })}\n`);
@@ -499,7 +518,7 @@ describe("hedge mode", () => {
 
   test("the narrower grants a wider answer names are read without case, as the resolver reads them", async () => {
     const printed: string[] = [];
-    const run = context([card("mode full", "Which mode should repository `*` run in?", "every", "2026-11-27T10:00:00.000Z")], threads, printed);
+    const run = context([card("mode full", `Which mode should repository \`*\` run in? ${disclosure}`, "every", "2026-11-27T10:00:00.000Z")], threads, printed);
     const file = join(run.home, ".local/state/hedge/decisions.jsonl");
     mkdirSync(dirname(file), { recursive: true });
     const row = (mode: string, repo: string, at: string) => JSON.stringify({ type: "mode", mode, repo, words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message: `m-${at}`, machine: "box", at });

@@ -15,7 +15,11 @@ export const modeLabel = (mode: Mode) => `mode:${mode}`;
 const legacyAutonomy = "pull-requests.autonomy";
 
 export const modeQuestion = (thread: string) => `Which mode should thread ${thread} run in?`;
-export const repoModeQuestion = (scope: string) => `Which mode should repository \`${scope}\` run in?`;
+export const repoFullDisclosure = "Full merges pull requests in every repository this scope covers on its own, also where a repository wants your approval for each one.";
+export const repoQuestionStart = (scope: string) => `Which mode should repository \`${scope}\` run in?`;
+export const repoModeQuestion = (scope: string) => `${repoQuestionStart(scope)} ${repoFullDisclosure}`;
+const plainText = (text: string) => text.replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+export const disclosesFull = (question: string) => plainText(question).includes(plainText(repoFullDisclosure));
 export const modeChoices = modes.map((mode) => `mode ${mode}`);
 
 export function grantedBy(choice: string): Mode | undefined {
