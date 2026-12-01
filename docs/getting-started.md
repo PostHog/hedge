@@ -228,7 +228,8 @@ yourself, or neither.
 Hedge offers the public issue only when it can prove that the report names no
 private pack source. Your profile, your setup draft and your installed packs
 must use only Hedge's default sources and packs, and the setup records must
-name no `--team` value and no repository outside them. When Hedge cannot read
+name no `--team` value and no repository outside them. A `teams.json` file
+in `~/.config/hedge` must hold no team. When Hedge cannot read
 one of these files or cannot prove this, it saves the report to a file, and
 `--send` saves it too. Setup prints the name of your profile repo before it
 makes the repo, so once setup gets that far Hedge always saves the report to a

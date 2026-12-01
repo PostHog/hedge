@@ -43,6 +43,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledger = await strictly(() => readLedger(home));
   const enginePacks = await strictly(() => packNames(engineRoot));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
+  const teams: unknown = await strictly(() => JSON.parse(readText(join(home, ".config/hedge/teams.json")) ?? "[]"));
   const sources = [...(profile?.sources ?? []), ...(draft?.sources ?? [])];
   const packs = [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.pack).concat(profile?.packs ?? [], draft?.packs ?? [], secrets ?? []);
   const engines = [profile?.engine.repo, draft?.engine].filter((repo) => repo !== undefined);
@@ -52,9 +53,10 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     sources.every((source) => defaultSources.some((known) => known.name === source.name && known.repo === source.repo)) &&
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
-    [log.replace(/\? \((?:Y\/n|y\/N)\) /g, "? "), failure?.text ?? "", timings?.text ?? "", (ledger?.human ?? []).map((step) => step.undo).join("\n")].every(namesOnlyPublicRepos) &&
+    Array.isArray(teams) && teams.length === 0 &&
+    [log.replace(/\? \((?:Y\/n|y\/N)\) (?:y|yes|n|no)?$/gim, "?"), failure?.text ?? "", timings?.text ?? "", (ledger?.human ?? []).map((step) => step.undo).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, secrets, given, unreadable]);
+  const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
@@ -116,7 +118,7 @@ function asTimings(file: Record<string, unknown>): { value: SetupTimings; exact:
   if (!Array.isArray(file.steps)) throw new Error("not setup timings");
   const valid = (step: unknown): step is TimedStep => isRecord(step) && isText(step.id) && ["title", "start", "end", "outcome", "error"].every((key) => step[key] === undefined || isText(step[key])) && (step.blocked === undefined || typeof step.blocked === "boolean");
   const steps = file.steps.filter(valid);
-  return { value: { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps }, exact: steps.length === file.steps.length };
+  return { value: { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps }, exact: steps.length === file.steps.length && [file.started, file.usable].every((value) => value === undefined || isText(value)) };
 }
 
 function draftOf(machine: MachineFile | undefined): Draft {

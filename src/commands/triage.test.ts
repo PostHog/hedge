@@ -473,6 +473,26 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "Fetch failed? (Y/n) was the repo." });
     }],
+    ["a transcript line that holds Hedge's yes/no prompt and goes on past the answer", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  Fetch failed? (Y/n) was the repo.");
+    }],
+    ["timings whose start time is not text", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-timings.json"), { schema: 1, started: 123, steps: [] });
+    }],
+    ["a teams file with a team in it", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".config/hedge/teams.json"), [{ org: "acme", source: { name: "acme-tools", repo: "acme/acme-tools", ref: "main" } }]);
+    }],
+    ["a teams file that does not parse", (home) => {
+      defaultsMachine(home);
+      writeFileSync(join(home, ".config/hedge/teams.json"), "[");
+    }],
+    ["a misspelled --team value in the transcript", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "=== hedge setup --teams=acme at 2026-11-11T10:00:00.000Z");
+    }],
     ["a secrets path that is a file, not a folder", (home) => {
       defaultsMachine(home);
       mkdirSync(join(home, ".config/hedge"), { recursive: true });
@@ -606,6 +626,15 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.output).toEndWith(`hedge triage: ${join(home, "report.md")} is a link; pass the file it points to`);
     expect(lstatSync(join(home, "report.md")).isSymbolicLink()).toBe(true);
     expect(readFileSync(target, "utf8")).toBe("kept\n");
+  });
+
+  test("an empty teams file keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    writeJson(join(home, ".config/hedge/teams.json"), []);
+    const result = await triageOn(home, ["--send"]);
+    expect(result.opened).toHaveLength(1);
+    expect(result.code).toBe(0);
   });
 
   test("a note that holds Hedge's yes/no prompt with a repo in it keeps the report off the public route", async () => {
