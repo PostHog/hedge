@@ -44,7 +44,8 @@ function providers() {
     if (cli === "claude" && home) dropDelisted(home);
     if (verb === "list" && cli === "claude") return { code: 0, stdout: JSON.stringify(installed.claude.map((id) => ({ id, scope: "user", version: "1", enabled: true }))) };
     if (verb === "list") return { code: 0, stdout: JSON.stringify({ installed: installed.codex.map((pluginId) => ({ pluginId, version: "1.0.0", installed: true, enabled: true })), available: [] }) };
-    if (verb === "marketplace" && rest[0] === "list") return { code: 0, stdout: "[]" };
+    if (verb === "marketplace" && rest[0] === "list") return { code: 0, stdout: JSON.stringify(marketplaces.map((source) => ({ name: marketplaceOf(claudeMarketplaces[source]![0]!), source }))) };
+    if (verb === "marketplace" && rest[0] === "add" && !claudeMarketplaces[rest[1]!]) return { code: 1, stdout: "", stderr: `✘ Failed to add marketplace: ${rest[1]} not found` };
     if (verb === "marketplace" && rest[0] === "add") marketplaces.push(rest[1]!);
     if (verb === "install" && !catalog().includes(rest[0]!)) return { code: 1, stdout: "", stderr: `✘ Plugin "${rest[0]}" not found in any configured marketplace` };
     if (verb === "install" || verb === "add") {
