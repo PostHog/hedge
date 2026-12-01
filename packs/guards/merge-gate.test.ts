@@ -1261,6 +1261,8 @@ describe("the merge hook is the one authority for agent merges", () => {
       `gh api -X PUT repos/example/product/pulls/9/merge --input body.json -f sha=${head}`,
       `echo '{"sha":"${head}"}' | gh api -X PUT repos/example/product/pulls/9/merge --input -`,
       `gh pr merge 9 --squash --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --squash=false --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --squash --rebase --match-head-commit ${head}`,
       `GH_REPO=example/product gh pr merge 9 --squash --match-head-commit ${head}`,
       "gh pr merge 9 --repo example/product --squash",
       `gh pr merge 9 --repo example/product --squash --match-head-commit ${head.slice(0, 12)}`,
@@ -1395,6 +1397,8 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t0), card(t0, { id: "same-time" }), reverse('2026-11-16 "Keep it open"')] })).toContain(reversed);
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Keep it open"'), card(t2)] })).toBeUndefined();
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Merge it after all"')] })).toBeUndefined();
+    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('"Keep it open" on 2026-11-16')] })).toContain(reversed);
+    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('On 2026-11-16 they wrote “Keep it open (Recommended)”')] })).toContain(reversed);
   });
 
   test("every direct merge path gets the grant check, exempt repositories included, and the Trunk enqueue keeps its own path", async () => {
@@ -1425,7 +1429,9 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- hedge decision reverse d-1 --words 'go'",
       "echo d-1 | hedge heavy -- xargs hedge decision void --reason x", "echo d-1 | hedge heavy -- xargs -n 1 hedge decision void --reason x",
       `echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {} --words '2026-12-01 "Keep it open"'`,
-      "hedge heavy -- find ids -type f -exec hedge decision void {} --reason x \\;", "hedge heavy -- find ids -execdir bun /engine/src/cli.ts decision void {} --reason x +",
+      "hedge heavy -- find ids -type f -exec hedge decision void {} --reason x \\;", "hedge heavy -- find ids -exec env A=1 hedge decision void {} --reason x \\;",
+      "echo d-1 | hedge heavy -- xargs timeout 60 hedge decision void --reason x", 'O="--unit job"; hedge heavy $O -- gh api -X PUT repos/example/product/pulls/9/merge',
+      `O="--unit job"; hedge heavy $O -- gh pr comment 9 --repo example/product --body '/trunk merge'`, "hedge heavy -- find ids -execdir bun /engine/src/cli.ts decision void {} --reason x +",
       "hedge heavy -- bun /engine/src/cli.ts decision void d-1", "hedge heavy -- bash -c 'hedge decision reverse d-1'", "hedge heavy -- hed$'g'e decision void d-1",
       "G=gh; hedge heavy -- $G pr merge 9", "hedge heavy -- $(echo gh) pr merge 9", "H=hedge; hedge heavy -- $H decision void d-1",
       `hedge heavy ${m}`, `fleet heavy ${m}`, `hedge heavy --unit job ${m}`, `hedge heavy --unit job --service web -- ${m}`, `hedge heavy env A=1 ${m}`,
@@ -1439,6 +1445,6 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- find . -name 'decision*' -print", "hedge heavy -- xargs -a hedge decision void",
       "hedge heavy bun run test", "hedge heavy --unit job bun run typecheck", "hedge heavy --holders",
     ]) expect(await hook(command)).toBeUndefined();
-    expect(bash(`hedge heavy -- bun run test && ${m}`).refusal).toBeUndefined();
+    expect(await risk(bash(`hedge heavy -- bun run test && ${m}`), at())).toContain(askRobin);
   });
 });

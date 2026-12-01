@@ -69,7 +69,13 @@ const heavyValued = new Set(["--unit", "--service", "--stop"]);
 
 function afterHeavy(texts: string[], index: number): number {
   let at = index + 2;
-  while (heavyValued.has(texts[at] ?? "") || texts[at] === "--holders") at += texts[at] === "--holders" ? 1 : 2;
+  while (at < texts.length) {
+    const word = texts[at]!;
+    if (heavyValued.has(word)) at += 2;
+    else if (word === "--holders") at += 1;
+    else if (word !== "--" && (word.startsWith("-") || /[$`]/.test(word)) && texts.includes("--", at)) at = texts.indexOf("--", at);
+    else break;
+  }
   return texts[at] === "--" ? at + 1 : at;
 }
 

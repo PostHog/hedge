@@ -281,8 +281,9 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const named = namedPr(gh, found, cwd, io);
     if (!named) return { targets: [], refusal: unnamedReason("merges a PR") };
     const byUrl = prUrl.test(gh.operands.find((operand) => !operand.startsWith("-")) ?? "");
-    const method = ["--merge", "-m", "--squash", "-s", "--rebase", "-r"].some((flag) => gh.flags.has(flag));
-    const loose = !method || !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
+    const enabled = (flag: string) => (gh.flags.get(flag) ?? []).some((value) => !/^(?:false|f|0)$/i.test(value));
+    const methods = [["--merge", "-m"], ["--squash", "-s"], ["--rebase", "-r"]].filter((names) => names.some(enabled)).length;
+    const loose = methods !== 1 || !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
     return { targets: [{ ...named, via: "gh pr merge", direct: directMerge(values(marked, "--match-head-commit").at(-1), loose) }] };
   }
   if (gh.group !== "api") return { targets: [] };
@@ -371,11 +372,19 @@ function changesDecision([name = "", ...args]: string[]): boolean {
   const program = basename(name);
   if (/^(?:hedge|fleet)$/.test(program)) return args[0] === "decision" && /^(?:void|reverse)$/.test(args[1] ?? "");
   if (/^(?:bun|node)$/.test(program)) return args.some((arg, index) => arg.endsWith("cli.ts") && changesDecision(["hedge", ...args.slice(index + 1)]));
-  if (program === "find") return args.some((arg, index) => /^-(?:exec|execdir|ok|okdir)$/.test(arg) && changesDecision(args.slice(index + 1)));
+  if (program === "find") return args.some((arg, index) => /^-(?:exec|execdir|ok|okdir)$/.test(arg) && runsDecision(args.slice(index + 1, terminatorAt(args, index + 1))));
   if (program !== "xargs") return false;
   let at = 0;
   while (args[at]?.startsWith("-")) at += xargsValued.has(args[at]!) ? 2 : 1;
-  return changesDecision(args.slice(at));
+  return runsDecision(args.slice(at));
+}
+
+const terminatorAt = (args: string[], from: number) => { const at = args.findIndex((arg, index) => index >= from && (arg === ";" || arg === "+")); return at < 0 ? args.length : at; };
+
+function runsDecision(words: string[]): boolean {
+  if (!words.length) return false;
+  try { return commandsIn(words.map((word) => `'${word.replace(/'/g, "'\\''")}'`).join(" ")).some((found) => changesDecision([found.name, ...found.args])); }
+  catch { return true; }
 }
 const runsAround = (found: Command) => changesDecision([found.name, ...found.args]) || (/[$`]/.test(found.name) && [found.name, ...found.args].some((word) => /^(?:merge|void|reverse)$/.test(word)));
 
@@ -498,7 +507,7 @@ const picked = (answer: string, choice: string) => [choice, `${choice} (Recommen
 
 function heldSince(decision: DecisionState, layer: Layer): number | undefined {
   if (decision.class !== "merge" || !namesLayer(decision, layer)) return undefined;
-  if (decision.reversed && picked(decision.answer, keepOpenChoice)) return Date.parse(decision.reversed.at);
+  if (decision.reversed && [decision.answer, ...[...decision.answer.matchAll(/["“]([^"”]*)["”]/g)].map((match) => match[1]!)].some((said) => picked(said, keepOpenChoice))) return Date.parse(decision.reversed.at);
   const first = decision.reversed ?? decision;
   return first.mark === "👤" && picked(first.answer, keepOpenChoice) ? Date.parse(decision.at) : undefined;
 }
