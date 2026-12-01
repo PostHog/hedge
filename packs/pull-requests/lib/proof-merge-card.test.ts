@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { checkout, cleanFixtures, graded, reviewHead, settings, inMode, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
-const knownIssues = "\n## Known issues\n\n- major: feature.txt:1 The greeting repeats on reload.\n- major: feature.txt:2 The farewell is missing.\n";
+const knownIssues = `\n## Known issues\n\n- major: feature.txt:1 The greeting repeats on reload.\n- major: feature.txt:2 The farewell is missing.\n${noDecisions}`;
 const reason = "No production read access";
 
 async function agentAcceptedGap(body = graded("non-critical", "medium")) {
