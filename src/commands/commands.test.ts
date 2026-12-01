@@ -324,6 +324,26 @@ export default {
   });
 });
 
+describe("a profile that turns on a pack with a command named machine", () => {
+  test("stops hedge machine and hedge apply with the pack and the command named, and changes nothing", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const source = join(home, ".local/share/hedge/sources/team");
+    await cachedCheckout(source, { name: "team", repo: "team/packs", ref: "main" });
+    mkdirSync(join(source, "packs/team/commands"), { recursive: true });
+    writeFileSync(join(source, "packs/team/pack.json"), JSON.stringify({ schema: 1, name: "team", summary: "Team rules." }));
+    writeFileSync(join(source, "packs/team/commands/machine.ts"), "export {};\n");
+    const dir = join(home, "profile");
+    const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as ProfileFile;
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, sources: [...file.sources, { name: "team", repo: "team/packs", ref: "main" }], packs: [...file.packs, "team"] }, null, 2) + "\n");
+    const before = await pushed();
+    for (const args of [["machine"], ["apply"]]) {
+      const result = await hedge(home, args);
+      expect([result.code, result.output, result.applied]).toEqual([1, expect.stringContaining("team: command machine is reserved by the engine"), []]);
+    }
+    expect(await pushed()).toEqual(before);
+  });
+});
+
 describe("hedge packs with a profile that still names an old pack", () => {
   test("adds or removes exactly the name given and saves an old name as written, so removing recovery leaves Hub fully on", async () => {
     const { home, elsewhere, pushed } = await machineWithProfile();

@@ -69,20 +69,34 @@ function machine(saved: MachineFile, extra: Record<string, string> = {}) {
     const ports = words.flatMap((word, index) => (words[index - 1] === "-L" ? [word] : []));
     return { to: words.at(-1), batch: words.includes("BatchMode=yes"), ports };
   };
-  return { apply, forward, writeProfile };
+  return { apply, forward, writeProfile, home };
 }
 
-test("a plain Linux node outside Coder also dials the hub under the profile's hub name when it applies", async () => {
+function resolvingSsh(home: string, config: string) {
+  mkdirSync(join(home, ".ssh"), { recursive: true });
+  writeFileSync(join(home, ".ssh/config"), config);
+  writeFileSync(
+    join(home, ".local/bin/ssh"),
+    `#!/bin/sh\nfor host; do :; done\nname=$(awk -v host="$host" '$1 == "Host" { inside = ($2 == host) } inside && $1 == "HostName" { print $2; exit }' "$HOME/.ssh/config")\n[ -n "$name" ] || { echo "ssh: Could not resolve hostname $host" >&2; exit 255; }\nprintf '%s\\n' "$@" "$name"\n`,
+    { mode: 0o755 },
+  );
+}
+
+const hubOnly = "Host other\n  HostName other.example\n";
+
+test("a plain Linux node outside Coder dials the hub under the profile's hub name, which its SSH host for the hub resolves", async () => {
   const hedge = machine({ schema: 1, role: "devbox", name: "node-2" });
+  resolvingSsh(hedge.home, `${hubOnly}Host hub-1\n  HostName hub.example\n`);
   expect((await hedge.apply()).code).toBe(0);
-  expect(hedge.forward()).toMatchObject({ to: "hub-1", batch: true });
+  expect(hedge.forward()).toEqual({ to: "hub.example", batch: true, ports: ["127.0.0.1:4555:127.0.0.1:4555"] });
 });
 
-test("a plain Linux node dials a hub that the profile names by its coder. alias under that alias", async () => {
+test("a plain Linux node dials a hub that the profile names by its coder. alias under that alias, and only that alias", async () => {
   const hedge = machine({ schema: 1, role: "devbox", name: "node-2" });
   hedge.writeProfile({ hub: "coder.hub-1" });
+  resolvingSsh(hedge.home, `${hubOnly}Host hub-1\n  HostName wrong.example\nHost coder.hub-1\n  HostName hub.example\n`);
   expect((await hedge.apply()).code).toBe(0);
-  expect(hedge.forward()).toMatchObject({ to: "coder.hub-1", batch: true });
+  expect(hedge.forward()).toEqual({ to: "hub.example", batch: true, ports: ["127.0.0.1:4555:127.0.0.1:4555"] });
 });
 
 test("a node's apply starts one forward to the hub with the catalog's ports", async () => {

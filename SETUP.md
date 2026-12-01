@@ -917,21 +917,9 @@ ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/
 
 `<ssh host>` is the box's SSH host on the Mac: `coder.<name>` for a Coder
 workspace. For a plain Linux machine, give the Mac the same SSH host as the
-hub has for it in step 9. When the Mac cannot reach the machine itself, add
-`ProxyJump coder.<hub>` to that SSH host on the Mac, with the `HostName` the
-hub uses. ssh takes the first `ProxyJump` or `ProxyCommand` it reads for a
-host, so put that host's block above any block that sets `ProxyCommand` for
-it. The jump only routes the connection: the machine must accept the Mac's
-own key for the person's user. Check it from the Mac; it prints nothing and
-exits 0 when it works:
-
-```sh
-ssh -o BatchMode=yes <ssh host> true
-```
-
-Once the Mac reaches the machine directly, remove the `ProxyJump` line. On
-an engine from before `hedge machine`, run
-`hedge devbox address` instead.
+hub has for it in step 9. Pairing a machine that the Mac reaches only through
+a jump host is not supported yet. On an engine from before `hedge machine`,
+run `hedge devbox address` instead.
 
 It asks the T3 Code server that runs on that box, so it finds the address
 also when `t3 connect status` does not print it. When it says that T3

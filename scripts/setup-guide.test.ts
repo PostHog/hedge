@@ -695,13 +695,10 @@ describe("the agent setup guide", () => {
     expect(code).not.toContain(" -W ");
     expect(code).toContain(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
   });
-  test("the guide promises no change only for the first check, and pairs a machine the Mac cannot reach through the hub", () => {
+  test("the guide promises no change only for the first check, and says it cannot pair a machine the Mac reaches only through a jump host", () => {
     expect(words(hubStep())).toContain("It checks the machine over SSH before it installs anything, and again right before it registers the machine. When the first check fails, it stops, changes nothing, and says what to fix. When the later check fails, it registers nothing.");
-    expect(words(step(10))).toContain("When the Mac cannot reach the machine itself, add `ProxyJump coder.<hub>` to that SSH host on the Mac, with the `HostName` the hub uses.");
-    expect(words(step(10))).toContain("ssh takes the first `ProxyJump` or `ProxyCommand` it reads for a host, so put that host's block above any block that sets `ProxyCommand` for it.");
-    expect(words(step(10))).toContain("The jump only routes the connection: the machine must accept the Mac's own key for the person's user.");
-    expect(codeIn(step(10))).toContain("ssh -o BatchMode=yes <ssh host> true\n");
-    expect(words(step(10))).toContain("Once the Mac reaches the machine directly, remove the `ProxyJump` line.");
+    expect(words(step(10))).toContain("Pairing a machine that the Mac reaches only through a jump host is not supported yet.");
+    expect(step(10)).not.toContain("ProxyJump");
     expect(words(hubStep())).toContain("When it says the hub has not linked the node yet, run the command it prints. It names the node by the host the add was given, such as `coder.<node>` or a plain machine's SSH host.");
   });
 
