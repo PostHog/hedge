@@ -254,7 +254,7 @@ describe("hedge mode", () => {
   test("set prints the recorded mode from the lineage it read before the write, so T3 going down after the write fails nothing", async () => {
     const printed: string[] = [];
     const other: ModeGrant = { type: "mode", mode: "supervised", for: "side-fix", words: '2026-11-27 "mode supervised"', thread: "side-fix", message: "other", machine: "box", at: "2026-11-27T10:00:00.000Z" };
-    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), threads: async () => { if (readFileSync(ledgerPath(run.home), "utf8").split("\n").filter(Boolean).some((line) => JSON.parse(line).for === "lane")) throw new Error("T3 restarted"); return threads; } };
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), threads: async () => { if ((await localLedger(run.home).read()).length > 1) throw new Error("T3 restarted"); return threads; } };
     mkdirSync(dirname(ledgerPath(run.home)), { recursive: true });
     writeFileSync(ledgerPath(run.home), `${JSON.stringify(other)}\n`);
     expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
