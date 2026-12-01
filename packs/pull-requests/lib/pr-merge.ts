@@ -76,7 +76,8 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
   const base = encodeURIComponent(pull.base);
   const rules: Rule[] = [];
   for (let page = 1; ; page++) {
-    const found = JSON.parse(await gh(["api", `repos/${repository}/rules/branches/${base}?per_page=100&page=${page}`])) as Rule[];
+    const found: unknown = JSON.parse(await gh(["api", `repos/${repository}/rules/branches/${base}?per_page=100&page=${page}`]));
+    if (!Array.isArray(found) || !found.every((rule) => typeof rule?.type === "string")) throw new Error(`GitHub did not answer the rules of ${pull.base} in ${repository} with a list of rules, so hedge pr merge cannot tell how ${pull.base} takes merges`);
     rules.push(...found);
     if (found.length < 100) break;
   }

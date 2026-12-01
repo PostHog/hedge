@@ -29,7 +29,7 @@ const merge = (answer: string, extra: Partial<Decision> = {}, at = "2026-12-01T0
 const override: LedgerEvent = merge("Override the gate", { scope: { prs: [ref], kinds: ["gate-override"], condition: `${head}: incident fix` }, where: { thread: "other", machine: "hub" } });
 
 type Request = { method: string; path: string; fields: Record<string, string> };
-type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | "directory" | Error; merged?: object; onRead?: (path: string) => void };
+type GitHub = { rules?: unknown[][] | string; repository?: object; trunk?: boolean | "directory" | Error; merged?: object; onRead?: (path: string) => void };
 function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk = false, merged, onRead }: GitHub = {}) {
   const writes: Request[] = [];
   const gh = async (call: string[]) => {
@@ -53,7 +53,7 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
       const query = new URLSearchParams(request.path.split("?")[1]);
       const size = Number(query.get("per_page") ?? 30);
       const page = Number(query.get("page") ?? 1);
-      return JSON.stringify(rules.flat().slice((page - 1) * size, page * size));
+      return typeof rules === "string" ? rules : JSON.stringify(rules.flat().slice((page - 1) * size, page * size));
     }
     if (request.path.includes("/contents/.trunk/")) {
       if (trunk === true) return JSON.stringify({ type: "file", path: ".trunk/trunk.yaml" });
@@ -295,7 +295,11 @@ describe("the one shape it merges in", () => {
     await expect(directory.run()).rejects.toThrow("has no .trunk/trunk.yaml there");
     const unreadable = setup({ rules: [[{ type: "update" }]], trunk: new Error("gh api failed: HTTP 502") });
     await expect(unreadable.run()).rejects.toThrow("HTTP 502");
-    expect([...noTrunk.writes, ...native.writes, ...directory.writes, ...unreadable.writes]).toEqual([]);
+    const text = setup({ rules: JSON.stringify("unavailable") });
+    await expect(text.run()).rejects.toThrow("did not answer the rules of main");
+    const shapeless = setup({ rules: [[{ name: "queue" }]] });
+    await expect(shapeless.run()).rejects.toThrow("did not answer the rules of main");
+    expect([...noTrunk.writes, ...native.writes, ...directory.writes, ...unreadable.writes, ...text.writes, ...shapeless.writes]).toEqual([]);
   });
 
   test("any other base merges with the first method the repository and every page of its rules allow", async () => {
@@ -328,6 +332,8 @@ describe("the hooks let hedge pr merge run only alone", () => {
     expect(await hook({ command: `  ${plain}\n` })).toBeUndefined();
     expect(await hook({ command: 'env -S "hedge --version"' })).toBeUndefined();
     expect(shellGuard('env -S "hedge --version"')).toBeUndefined();
+    expect(shellGuard("printf '%s %s %s' '$HOME' '$PATH' merge")).toBeUndefined();
+    expect(await hook({ command: "printf '%s %s %s' '$HOME' '$PATH' merge" })).toBeUndefined();
     expect(shellGuard("hedge proof gate --repo example/product --pr 9 --commit $(git rev-parse HEAD)")).toBeUndefined();
     expect(await hook({ command: "hedge proof gate --repo example/product --pr 9 --commit $(git rev-parse HEAD)" })).toBeUndefined();
     for (const borrowed of [`T3CODE_THREAD_ID=other ${plain}`, `sudo ${plain}`, `${plain} --admin`, `env -S "${plain}"`]) expect(shellGuard(borrowed)).toEqual(denial(aloneReason));
@@ -343,6 +349,7 @@ describe("the hooks let hedge pr merge run only alone", () => {
     ["a substitution for the command", `"$(command -v hedge)" pr merge ${ref} --head ${head}`],
     ["a variable for the group", `g=pr; hedge $g merge ${ref} --head ${head}`],
     ["a variable for the action", `T3CODE_THREAD_ID=other hedge pr $a ${ref} --head ${head}`],
+    ["variables for the command and the group", `h=hedge; g=pr; $h $g merge ${ref} --head ${head}`],
     ["a substitution for the action", `hedge pr "$(echo merge)" ${ref} --head ${head}`],
     ["an env assignment", `T3CODE_THREAD_ID=other ${plain}`],
     ["an env wrapper", `env T3CODE_THREAD_ID=other ${plain}`],
