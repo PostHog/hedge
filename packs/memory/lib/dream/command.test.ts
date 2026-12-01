@@ -7,7 +7,7 @@ import type { Result } from "../../../hub/lib/coder.ts";
 import type { Digest } from "./digest.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
-import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, modelAnalyst, modelAsk, render, type Analyst, type Spawn } from "./analyze.ts";
+import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, failureOf, modelAnalyst, modelAsk, reasonOf, render, type Analyst, type Spawn } from "./analyze.ts";
 import { dreamCommand, dreamPeers, type DreamIo } from "./command.ts";
 import { remoteLauncher } from "../../../../src/hub/ssh.ts";
 
@@ -339,6 +339,38 @@ test("a Claude error result that exits 0 is a bad answer with its message", asyn
   expect([reason, detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
 });
 
+test("a failed Claude check keeps no text of the errors list in its envelope, which redaction can miss, and names a known subtype only as its cause", async () => {
+  const errors = [`auth ghp_${"d4".repeat(18)}`, "API Error: 529 overloaded"];
+  const listed = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors }), stderr: "" });
+  expect([reasonOf(listed), listed.detail, failureOf(listed)]).toEqual(["exit 1", "", "exit 1"]);
+  const turns = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns", errors }), stderr: "Warning: the key helper took 2 s\n" });
+  expect([reasonOf(turns), turns.detail, failureOf(turns)]).toEqual(["exit 1 (error_max_turns)", "Warning: the key helper took 2 s", "exit 1 (error_max_turns): Warning: the key helper took 2 s"]);
+});
+
+test("a failed Claude check never keeps text it printed outside its envelope, which can hold the model's answer", async () => {
+  for (const stdout of ["Credit balance is too low\n", 'starting\n{"type":"result","structured_output":{"verdict":"partial answer from the note']) {
+    expect(await failureFrom("claude", { code: 1, stdout, stderr: "Warning: the key helper took 2 s\n" }).then(({ detail }) => detail)).toBe("Warning: the key helper took 2 s");
+    expect(await failureFrom("claude", { code: 1, stdout, stderr: "" }).then(({ detail }) => detail)).toBe("");
+  }
+});
+
+test("a failed Claude check keeps the result of an envelope only when it is an error, as the result can be the model's answer", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: false, result: "partial answer from the note" }), stderr: "" });
+  expect([reason, detail]).toEqual(["exit 1", ""]);
+});
+
+test("a failed Claude check whose envelope names only the generic error subtype keeps its stderr", async () => {
+  const { detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }), stderr: "[claude-code:unrecognized_model]\n" });
+  expect(detail).toBe("[claude-code:unrecognized_model]");
+});
+
+test("a timed-out or cut-off Claude check keeps no printed text, which can hold the model's answer", async () => {
+  const timedOut = await failureFrom("claude", { code: 137, timedOut: true, stdout: "partial answer from the note", stderr: "" });
+  expect([timedOut.reason, timedOut.detail]).toEqual(["timed out", ""]);
+  const cut = await failureFrom("claude", { code: 1, stdout: '{"type":"result","structured_output":{"verdict":"partial answer from the note', stderr: "" });
+  expect([cut.reason, cut.detail]).toEqual(["exit 1", ""]);
+});
+
 test("a Claude error envelope that exits 0 with an empty result keeps its stderr", async () => {
   const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" });
   expect([reason, detail]).toEqual(["bad answer", "Error: not signed in"]);
@@ -390,6 +422,42 @@ test("final finding 4: collect saves the machines it could not reach in the run,
 });
 
 const filesIn = (root: string): string[] => readdirSync(root, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesIn(join(root, entry.name)) : [join(root, entry.name)]);
+
+test("findings.md and the run name a failed Claude analyst's cause only from the structured fields of its envelope, never its error text, and no cause for Codex", async () => {
+  const secret = ["PASSWORD=", "fake", "AnalystError", "88993"].join("");
+  const envelope = (fields: object) => JSON.stringify({ type: "result", ...fields });
+  const answers: Array<[string, Awaited<ReturnType<Spawn>>, ("claude" | "codex")?]> = [
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "success", is_error: true, stop_reason: "refusal", result: `Not logged in · Please run /login ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 400, invalid_request_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 400, api_error_type: "invalid_request_error", result: `API Error: 400 unknown provider for model claude-authentication_error ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 401, authentication_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 401, api_error_type: "authentication_error", result: `Your apiKeyHelper script is failing ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 429, rate_limit_error)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 429, api_error_type: "rate_limit_error", result: `You've hit your weekly limit ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 504, timeout_error)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 504, api_error_type: "timeout_error", result: `Request timed out ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503, api_error_type: `${secret}_error` }), stderr: "key helper: Invalid API key, used the fallback\n" }],
+    ["exit 1", { code: 1, stdout: envelope({ is_error: true, api_error_status: 999, result: "API Error: 999" }), stderr: "API Error: Request rejected (429)\n" }],
+    ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns", is_error: true, errors: [`the session hit a rate limit ${secret}`] }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "error_private_fixture_marker" }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: JSON.stringify({ type: "assistant", subtype: "error_max_turns", is_error: true, api_error_status: 429, api_error_type: "rate_limit_error", errors: [secret] }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: `error ${secret}` }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: `API Error: 500 overloaded_error, not logged in ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
+    ["exit 1", { code: 1, stdout: `${secret}\nNot logged in · Please run /login\n`, stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [`Not logged in to the upstream proxy ${secret}`] }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: `Not logged in to the upstream proxy ${secret}` }), stderr: "" }],
+    ["bad answer (API error 401, authentication_error)", { code: 0, stdout: envelope({ is_error: true, api_error_status: 401, api_error_type: "authentication_error", result: `Invalid API key ${secret}` }) }],
+    ["timed out", { code: 137, timedOut: true, stdout: `{"type":"result","is_error":true,"api_error_status":429,"result":"${secret}`, stderr: "" }],
+    ["exit 1", { code: 1, stdout: "", stderr: `user: why did the rate limit hit? API Error: 500 ${secret}\n` }, "codex"],
+  ];
+  for (const [reason, answer, provider = "claude"] of answers) {
+    const home = hubHome();
+    const run = twoDigests(home);
+    const { io: dream, said } = io(home, { onPeer: async () => ok(), analyst: () => modelAnalyst(lookup(provider), home, {}, async () => answer) });
+    expect([reason, await dreamCommand(["run"], dream)]).toEqual([reason, 1]);
+    expect([reason, readFileSync(join(run, "findings.md"), "utf8")]).toEqual([reason, expect.stringContaining(`Analysts failed on:\n- a.json: ${reason}\n- b.json: ${reason}`)]);
+    expect([reason, ["a.json", "b.json"].some((file) => said.at(-1)?.includes(`every analyst failed, the first on ${file}: ${reason}. Findings`))]).toEqual([reason, true]);
+    const leaked = [...filesIn(join(home, ".local/state/hedge/dream")).filter((path) => readFileSync(path, "utf8").includes("AnalystError")), ...said.filter((text) => text.includes("AnalystError"))];
+    expect([reason, leaked]).toEqual([reason, []]);
+  }
+});
 
 test("recheck finding 4: findings.md and the run name only a fixed failure category for an analyst, never its error text", async () => {
   const secret = ["PASSWORD=", "fake", "AnalystError", "88993"].join("");
