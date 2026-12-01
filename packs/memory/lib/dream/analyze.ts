@@ -124,7 +124,7 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
-type Envelope = { is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown };
+type Envelope = { is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown; api_error_status?: unknown };
 
 function envelopeIn(stdout: string): Envelope | undefined {
   try {
@@ -136,19 +136,22 @@ function envelopeIn(stdout: string): Envelope | undefined {
 }
 
 const failedSubtype = (envelope: Envelope) => typeof envelope.subtype === "string" && envelope.subtype.startsWith("error") ? envelope.subtype : "";
+const genericSubtype = "error_during_execution";
 
 function errorOf(stdout: string) {
   const envelope = envelopeIn(stdout);
   if (!envelope || (envelope.is_error !== true && !failedSubtype(envelope))) return undefined;
   const result = typeof envelope.result === "string" ? envelope.result.trim() : "";
   const errors = Array.isArray(envelope.errors) ? envelope.errors.filter((item): item is string => typeof item === "string").join("\n").trim() : "";
-  return { message: result || errors, subtype: failedSubtype(envelope) };
+  const status = Number.isInteger(envelope.api_error_status) && (envelope.api_error_status as number) >= 100 && (envelope.api_error_status as number) <= 599 ? envelope.api_error_status as number : 0;
+  return { message: result || errors, subtype: failedSubtype(envelope), status };
 }
 
 function errorText(answer: Answer, envelope: boolean) {
   const reported = envelope ? errorOf(answer.stdout) : undefined;
   const printed = envelope && !answer.timedOut && !envelopeIn(answer.stdout) && !answer.stdout.trimStart().startsWith("{") ? answer.stdout : "";
-  return reported?.message || [answer.stderr ?? "", printed].map((part) => part.trim()).filter(Boolean).join("\n") || reported?.subtype || "";
+  const specific = reported?.subtype === genericSubtype ? "" : reported?.subtype ?? "";
+  return reported?.message || [answer.stderr ?? "", printed, specific].map((part) => part.trim()).filter(Boolean).join("\n") || reported?.subtype || "";
 }
 
 const knownErrors: Array<[RegExp, string]> = [
@@ -156,21 +159,26 @@ const knownErrors: Array<[RegExp, string]> = [
   [/apiKeyHelper script is failing/, "key helper failed"],
   [/\bunrecognized_model\b|unknown provider for model/, "unknown model"],
   [/Credit balance is too low/, "out of credit"],
-  [/API Error: 429\b|\brate_limit_error\b|usage limit reached/, "rate limited"],
+  [/API Error: 429\b|\brate_limit_error\b|usage limit reached|You've hit your \w+ limit/, "rate limited"],
   [/API Error: 529\b|\boverloaded_error\b/, "overloaded"],
+  [/API Error: (Connection error|Request timed out)/, "no connection"],
 ];
 
-function knownClaudeError(answer: Answer) {
-  const envelope = envelopeIn(answer.stdout);
-  const reported = envelope ? failedSubtype(envelope) : "";
-  const subtype = /^error_[a-z_]+$/.test(reported) ? reported : "";
-  if (subtype && subtype !== "error_during_execution") return subtype;
-  const text = [errorText(answer, true), answer.stderr ?? ""].join("\n");
+const statusCauses: Record<number, string> = { 401: "not signed in", 429: "rate limited", 529: "overloaded" };
+
+function causeIn(text: string) {
   const known = knownErrors.find(([pattern]) => pattern.test(text));
   if (known) return known[1];
   const status = /API Error: (\d{3})\b/.exec(text);
-  if (status) return `API error ${status[1]}`;
-  return subtype;
+  return status ? `API error ${status[1]}` : "";
+}
+
+function knownClaudeError(answer: Answer) {
+  const reported = errorOf(answer.stdout);
+  const subtype = /^error_[a-z_]+$/.test(reported?.subtype ?? "") ? reported!.subtype : "";
+  if (subtype && subtype !== genericSubtype) return subtype;
+  if (reported?.status) return statusCauses[reported.status] ?? `API error ${reported.status}`;
+  return causeIn(errorText(answer, true)) || causeIn(answer.stderr ?? "") || subtype;
 }
 
 function failure(reason: FailureReason, answer: Answer, envelope: boolean) {

@@ -364,6 +364,11 @@ test("a failed Claude check whose envelope names only the generic error subtype 
   expect([detail, known]).toEqual(["[claude-code:unrecognized_model]", "unknown model"]);
 });
 
+test("a failed Claude check keeps a specific error subtype next to a warning on stderr", async () => {
+  const { detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns" }), stderr: "Warning: the key helper took 2 s\n" });
+  expect(detail).toBe("Warning: the key helper took 2 s\nerror_max_turns");
+});
+
 test("a timed-out or cut-off Claude check keeps no printed text, which can hold the model's answer", async () => {
   const timedOut = await failureFrom("claude", { code: 137, timedOut: true, stdout: "partial answer from the note", stderr: "" });
   expect([timedOut.reason, timedOut.detail]).toEqual(["timed out", ""]);
@@ -434,6 +439,12 @@ test("findings.md and the run name a fixed cause for a failed Claude analyst, ne
   const answers: Array<[string, Awaited<ReturnType<Spawn>>, ("claude" | "codex")?]> = [
     ["exit 1 (not signed in)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Not logged in · Please run /login ${secret}` }), stderr: "" }],
     ["exit 1 (unknown model)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `API Error: 400 unknown provider for model ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
+    ["exit 1 (overloaded)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: 529 overloaded" }), stderr: "key helper: dropped a cached key, Invalid API key, used the fallback\n" }],
+    ["exit 1 (rate limited)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 429, result: `You've hit your weekly limit ${secret}` }), stderr: "" }],
+    ["exit 1 (rate limited)", { code: 1, stdout: envelope({ is_error: true, result: `You've hit your weekly limit · resets Monday ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503, result: secret }), stderr: "" }],
+    ["exit 1 (no connection)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: Connection error." }), stderr: "" }],
+    ["exit 1 (no connection)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: Request timed out." }), stderr: "" }],
     ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Your apiKeyHelper script is failing · This usually means you need to re-authenticate with your provider ${secret}` }), stderr: "" }],
     ["exit 1 (overloaded)", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
     ["exit 1 (out of credit)", { code: 1, stdout: `${secret}\nCredit balance is too low\n`, stderr: "" }],
