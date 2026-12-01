@@ -70,6 +70,11 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
     [
       "out='' url='' effective=''",
       'while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -w) effective=1; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done',
+      `fails=$(cat "${bin}/github-fails" 2>/dev/null || echo 0)`,
+      `seen="${bin}/seen.$(printf '%s' "$url" | cksum | cut -d' ' -f1)"`,
+      'tries=$(cat "$seen" 2>/dev/null || echo 0)',
+      'echo $((tries + 1)) > "$seen"',
+      'if [ "$tries" -lt "$fails" ]; then [ -z "$effective" ] || printf \'%s\' "$url"; echo "curl: (22) The requested URL returned error: 503" >&2; exit 22; fi',
       `latest=$(cat "${root}/latest")`,
       `[ -z "$effective" ] || { printf '%s' "https://github.com/openai/codex/releases/tag/$latest"; exit 0; }`,
       `[ ! -f "${bin}/term-on-download" ] || case "$url" in *.tar.gz) kill -TERM "$PPID"; exit 22 ;; esac`,
@@ -80,6 +85,7 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
       'cp "$file" "$out"',
     ].join("\n"),
   );
+  stub(bin, "sleep", ":");
   stub(bin, "bun", 'case "$*" in "remove -g @openai/codex") rm -rf "$HOME/.bun/bin/codex" "$HOME/.bun/install/global/node_modules/@openai/codex" ;; esac');
   return {
     bin,
@@ -228,6 +234,22 @@ describe("install-codex.sh", () => {
     expect(readlinkSync(join(codexHome(box.home), "current"))).toBe(`releases/${tag}`);
     expect(readdirSync(join(box.home, ".local/bin"))).toEqual(["codex"]);
     expect(readdirSync(join(box.home, ".local/share/hedge")).filter((name) => name.startsWith("codex-new."))).toEqual([]);
+  });
+
+  onLinux("rides out GitHub errors on every request it makes", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    writeFileSync(join(box.bin, "github-fails"), "3");
+    expect(await install(box)).toMatchObject({ code: 0, stdout: "codex-cli 9.9.9 x86_64-unknown-linux-musl\n" });
+    expect(await version(box.home)).toBe("codex-cli 9.9.9 x86_64-unknown-linux-musl");
+  });
+
+  onLinux("gives up and installs nothing when GitHub keeps failing", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    writeFileSync(join(box.bin, "github-fails"), "4");
+    const result = await install(box);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("could not find the latest Codex release.");
+    expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
   });
 
   onLinux("removes its partial download when it is stopped", async () => {
