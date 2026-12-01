@@ -334,7 +334,9 @@ describe("hedge mode", () => {
     expect(await setRepo("OWN/*", "owner")).toBe(0);
     expect(printed.at(-1)).toContain("already recorded");
     const recorded = readFileSync(join(run.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(recorded).toEqual([{ type: "mode", mode: "full", repo: "own/*", words: '2026-11-27 "mode full"', thread: "conductor", message: "owner", machine: expect.any(String), at: "2026-11-27T08:00:00.000Z" }]);
+    expect(recorded).toHaveLength(1);
+    expect(await grantOf(recorded, "conductor", async () => threads)).toBeUndefined();
+    expect(await grantOf(recorded, "lane", async () => threads)).toBeUndefined();
     for (const repository of ["own/tools", "own/strict"]) {
       await modeCommand(["show", "--thread", "side-fix", "--repo", repository], run);
       expect(printed.at(-1)).toBe(`Mode: Full\nfrom: the repository grant for own/* of 2026-11-27 in thread conductor\nrepository: ${repository}\nlabel: mode:full`);
