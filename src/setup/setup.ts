@@ -74,10 +74,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
   const savedTeams = teamRefs(progress.draft.sources);
-  const flagHeld = team && savedTeams.find((ref) => ref.name === team.name);
-  const catalog = await loadCatalog(options.engineRoot, savedTeams.filter((ref) => ref.name !== team?.name), options.home);
-  if (team) catalog.teams.push(flagHeld ?? team);
-  const joinsTeam = team !== undefined && !flagHeld;
+  const catalog = await loadCatalog(options.engineRoot, savedTeams, options.home);
+  const joinsTeam = team !== undefined && !savedTeams.some((ref) => ref.name === team.name);
+  if (team && joinsTeam) catalog.teams.push(team);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const answer = async (fields: Draft) => {
     Object.assign(progress.draft, fields);
@@ -86,14 +85,21 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   let flagSource: AvailableSource | undefined;
   const flagTicked = () => (flagSource?.packs ?? []).map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
-  const heldFlagTeam = (team: SourceRef) => {
-    const held = teamRefs(progress.draft.sources).find((ref) => ref.name === team.name);
-    if (held && held.repo.toLowerCase() !== team.repo.toLowerCase()) throw new TeamSourceFailed(team, `the source ${team.name} already comes from another repo here`);
-    return held;
+  const heldFlagTeam = (team: SourceRef, sources = progress.draft.sources) => {
+    const named = teamRefs(sources).filter((ref) => ref.name === team.name);
+    if (named.some((ref) => ref.repo.toLowerCase() !== team.repo.toLowerCase())) throw new TeamSourceFailed(team, `the source ${team.name} already comes from another repo here`);
+    return named.length > 0;
+  };
+  const fetchSavedTeams = async () => {
+    for (const ref of teamRefs(progress.draft.sources)) {
+      if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
+      const fetched = await fetchTeam(ref);
+      if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
+      else catalog.add(fetched);
+    }
   };
   const fetchFlagTeam = async () => {
-    if (!team) return;
-    heldFlagTeam(team);
+    if (!team || heldFlagTeam(team)) return;
     const fetched = await fetchTeam(team);
     const failure = "error" in fetched ? fetched.error : fetched.stale ? `only a cached copy loads: ${fetched.stale}` : fetched.packs.length ? undefined : "it has no packs";
     if (failure || "error" in fetched) throw new TeamSourceFailed(team, failure ?? "");
@@ -110,12 +116,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   if (progress.done.includes("github")) {
     catalog.teamsKnown = true;
-    for (const ref of teamRefs(progress.draft.sources)) {
-      if (ref.name === team?.name || catalog.sources.some((source) => source.ref.name === ref.name)) continue;
-      const fetched = await fetchTeam(ref);
-      if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
-      else catalog.add(fetched);
-    }
+    await fetchSavedTeams();
     try {
       await fetchFlagTeam();
       await keepFlagTeam();
@@ -159,6 +160,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
+    await fetchSavedTeams();
     await fetchFlagTeam();
     catalog.teamsKnown = true;
     if (!machine.profileDir) await startFromExisting();
@@ -170,6 +172,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ? [...new Set([...progress.draft.packs, ...flagTicked()])] : catalog.teamPacks);
     if (!existing) return;
+    if (team) heldFlagTeam(team, existing.sources);
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });

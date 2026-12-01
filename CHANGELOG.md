@@ -112,12 +112,13 @@
   runs on that machine take the source from the profile. A new machine needs
   the team's command again. Setup no longer checks the membership of a GitHub
   org that the engine names.
-- Setup fetches the source that `--team` names from GitHub at `main`, the
-  flag's ref, also when the profile pins it to a commit, and never takes it
-  from the cache. When the fetch fails, falls back to a cached copy, or finds
-  no packs, setup stops with exit 1, names the source, and saves and pushes
-  nothing for it. It also stops when the profile already takes a source of
-  that name from another repo.
+- When the profile does not hold the source that `--team` names, setup
+  fetches it from GitHub at `main` and never takes it from the cache. When the
+  fetch fails, falls back to a cached copy, or finds no packs, setup stops
+  with exit 1, names the source, and saves and pushes nothing for it. It also
+  stops when the profile takes a source of that name from another repo. A
+  source the profile holds loads as on any rerun, and the GitHub sign-in
+  fetches the profile's team sources that are not in the cache.
 - `--team` refuses with exit 2 a value that is no `<owner>/<repo>`, the repo
   of Hedge or of a default source, and an owner that has the name of Hedge
   itself, of a default source, or of a Hedge pack. The source takes the name
