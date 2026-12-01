@@ -497,6 +497,7 @@ describe("the encoded code guard", () => {
     `ssh box 'python3 -; echo done' <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `ssh box 'bash -s' <<'EOF'\necho ${shell} | base64 -d | sh\nEOF`,
     `ssh box "echo ${shell} | base64 -d | sh" bash`,
+    `echo ${shell} | base64 -d > >(cat) | sh`,
     `echo "import base64; exec(base64.b64decode('${python}'))" | python3 -c "import sys; exec(sys.stdin.read())"`,
     `echo ${python} | base64 -d | python3 -c "import sys; exec(sys.stdin.read())"`,
     `uv run python -c "$(echo ${python} | base64 -d)"`,

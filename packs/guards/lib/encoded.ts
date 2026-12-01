@@ -88,7 +88,7 @@ const stdinFromFile = (command: Command) => command.redirects.some((raw) => {
   const target = raw.match(/^0?<(?![<&>])\s*(.*)$/s)?.[1];
   return target !== undefined && !standardStream.test(target);
 });
-const writesOutput = (command: Command) => command.outputs.some((target) => !standardStream.test(target));
+const writesOutput = (command: Command) => command.outputs.some((target) => !standardStream.test(target) && !target.startsWith(">("));
 
 function readsProgramFromStdin(command: Command): boolean {
   if (shells.has(command.name)) {
