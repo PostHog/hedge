@@ -38,6 +38,17 @@ waits for the person's merge word for that head. That word is their "Merge"
 answer on a merge card, and it counts only in the T3 thread that asked it, so
 that thread merges or enqueues the PR itself.
 
+`hedge pr merge <owner/repo#number> --head <full head sha>` is the one
+command an agent merges with. It merges the PR, or posts `/trunk merge` where
+only a merge queue may update the base branch. It refuses when the head
+moved, when the person chose "Keep it open" for the PR, when the thread runs
+in no mode full and the person chose no "Merge" on a merge card for that head
+in that thread, or when the merge gate refuses the head. It refuses every
+other argument. To let agents run it without the auto-mode review, add
+`Bash(hedge pr merge *)` to Claude's `permissions.allow`. Codex runs it
+without asking. The `merge-gate` hook refuses the command unless it runs alone
+and spelled out, with no wrapper, variable or shell around it.
+
 When the person adds Claude allow rules that let agents request reviewers or
 post `/trunk merge` without the auto-mode review, list the same rules, one per
 line, in `guards.allow-rules`. The shell guards then refuse each command such a
