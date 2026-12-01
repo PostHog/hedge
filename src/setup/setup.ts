@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
-import { cachedSource, fetchSource } from "../pack/sources.ts";
+import { cachedSource, fetchSource, repoKey } from "../pack/sources.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
@@ -15,8 +15,7 @@ import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./d
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
-import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
-import { readTeams, sameSource, saveTeams, takenBy, withTeam, type TeamEntry } from "./teams.ts";
+import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources, teamFromFlag, type TeamSource } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
 
@@ -41,8 +40,6 @@ export type SetupOptions = {
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
 const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
-const signInWithAnswers = ["github", ...answersChanged];
-
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
@@ -57,46 +54,56 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
-  const written = await readTeams(options.home);
-  let teams: TeamEntry[];
-  try {
-    flags = parseSetupFlags(args);
-    teams = (flags.team === undefined ? written : withTeam(written, flags.team, progress.draft.sources ?? [])).map((team) => (team.pending && teamRefs(progress.draft).some((ref) => sameSource(ref, team.source)) ? { org: team.org, source: team.source } : team));
-  } catch (error) {
-    if (!(error instanceof FlagError)) throw error;
-    terminal.print(`hedge setup: ${error.message}`);
-    return 2;
-  }
-  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home, teams);
+  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
-  const verified = new Map<string, FetchedSource>();
-  const fetchTeam = (ref: SourceRef) => verified.get(`${ref.name} ${ref.repo.toLowerCase()}`) ?? (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
-  const fetchSaved = async () => {
+  const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
+  const saved = (team: TeamSource) => teamRefs(progress.draft).some((ref) => repoKey(ref.repo) === repoKey(team.source.repo));
+  const checkTeam = async ({ org, source }: TeamSource): Promise<AvailableSource> => {
+    const held = teamRefs(progress.draft).find((ref) => ref.name === source.name);
+    const fetched = held || !(await memberSources(box, [{ org, source }])).length ? undefined : await fetchTeam(source);
+    const twin = fetched && !("error" in fetched) && fetched.packs.find((pack) => catalog.packs.some((loaded) => loaded.manifest.name === pack.manifest.name));
+    const failure = held
+      ? `the source name ${source.name} is taken by ${held.repo}. Remove that source from your profile first, or run hedge setup --team ${held.repo}`
+      : !fetched
+        ? `your GitHub account is not an active member of the ${org} org. --team takes a team repo in a GitHub org`
+        : "error" in fetched
+          ? `its packs could not be fetched (${fetched.error})`
+          : fetched.stale
+            ? `its packs could not be fetched fresh (${fetched.stale})`
+            : !fetched.packs.length
+              ? "it has no packs"
+              : twin
+                ? `its pack ${twin.manifest.name} has the name of a pack Hedge already has`
+                : undefined;
+    if (failure || !fetched || "error" in fetched) throw new Error(`--team ${source.repo}: ${failure}. Setup saved nothing for it.`);
+    return fetched;
+  };
+  let verified: AvailableSource | undefined;
+  if (progress.done.includes("github")) {
+    catalog.teamsKnown = true;
     for (const ref of teamRefs(progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
       else catalog.add(fetched);
     }
-  };
-  if (progress.done.includes("github")) {
-    catalog.teamsKnown = true;
-    await fetchSaved();
-  }
-  if (progress.done.includes("github") && teams.some((team) => team.pending)) {
-    catalog.teamsKnown = false;
-    const rejoined = [...signInWithAnswers, ...(hasPicks(flags) ? ["packs"] : [])];
-    progress.done = progress.done.filter((id) => !rejoined.some((step) => id === step || id.startsWith(`${step}:`)));
   }
   try {
-    const saved = progress.draft;
-    const picked = picksFrom(flags, catalog, saved);
+    flags = parseSetupFlags(args);
+    catalog.teams = flags.team === undefined ? [] : [teamFromFlag(flags.team)];
+    const joining = catalog.teams.find((team) => !saved(team));
+    const late = Boolean(joining) && progress.done.includes("github");
+    if (joining) catalog.teamsKnown = false;
+    if (joining && late) verified = await checkTeam(joining);
+    const draft = progress.draft;
+    const picked = picksFrom(flags, catalog, draft);
     const fromFlags = settingsFrom(flags, catalog);
     const reopened = [
-      ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
-      ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
+      ...(hasPicks(flags) && (late || JSON.stringify(picked) !== JSON.stringify({ packs: draft.packs, workflows: draft.workflows ?? {} })) ? ["packs"] : []),
+      ...(flags.plan && flags.plan !== draft.plan ? ["plans"] : []),
+      ...(late ? ["github"] : []),
     ];
-    if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
+    if (reopened.length || Object.entries(fromFlags).some(([key, value]) => draft.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
     if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog)) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
@@ -107,7 +114,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     terminal.print(`hedge setup: ${error.message}`);
     return 2;
   }
-  if (JSON.stringify(teams) !== JSON.stringify(written)) await saveTeams(options.home, teams);
   const appliedWhole = checked(progress.done) && !progress.done.includes("apply-codex");
   const planDefault = defaultPlan(box);
   const context: QuestionContext = {
@@ -124,64 +130,28 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
-  const dropTeam = async (entry: TeamEntry) => saveTeams(options.home, (await readTeams(options.home)).filter((team) => team.source.name !== entry.source.name));
-  const checkPending = async () => {
-    const pending = (await readTeams(options.home)).filter((team) => team.pending);
-    for (const entry of pending) {
-      const fetched = (await memberSources(box, [entry])).length ? await (options.fetchSource ?? fetchSource)(entry.source, sourceCache(options.home)) : undefined;
-      const failure = !fetched ? `your GitHub account is not an active member of the ${entry.org} org` : "error" in fetched ? `its packs could not be fetched (${fetched.error})` : fetched.stale ? `its packs could not be fetched fresh (${fetched.stale})` : !fetched.packs.length ? "it has no packs" : undefined;
-      if (failure) {
-        await dropTeam(entry);
-        throw new Error(`--team ${entry.source.repo}: ${failure}. Setup saved nothing for it. Fix that, then run hedge setup --team ${entry.source.repo} again.`);
-      }
-      verified.set(`${entry.source.name} ${entry.source.repo.toLowerCase()}`, fetched!);
-    }
-    return pending;
-  };
-  const undoJoin = async (joining: TeamEntry[], before: Draft) => {
-    for (const key of Object.keys(progress.draft)) delete progress.draft[key as keyof Draft];
-    Object.assign(progress.draft, before);
-    await remember();
-    for (const entry of joining) await dropTeam(entry);
-  };
   const addTeamSources = async () => {
-    const before = structuredClone(progress.draft);
-    const joining = await checkPending();
-    try {
-      for (const ref of await memberSources(box, await readTeams(options.home))) {
-        if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
-        const fetched = await fetchTeam(ref);
-        if ("error" in fetched) {
-          terminal.print(`  · You are in the ${ref.repo.split("/")[0]} org, but its pack could not be fetched (${fetched.error}). Setup goes on without it.`);
-          continue;
-        }
-        catalog.add(fetched);
-        const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
-        const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
-        await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
-        terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
-      }
-      catalog.teamsKnown = true;
-      if (!machine.profileDir) await startFromExisting(joining);
-      picksFrom(flags, catalog, progress.draft);
-      const fromFlags = settingsFrom(flags, catalog);
-      if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
-    } catch (error) {
-      if (joining.length) await undoJoin(joining, before);
-      throw error;
+    for (const team of catalog.teams.filter((item) => !saved(item))) {
+      const fetched = verified ?? (await checkTeam(team));
+      const ref = team.source;
+      catalog.add(fetched);
+      const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
+      const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
+      await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
+      terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
     }
+    catalog.teamsKnown = true;
+    if (!machine.profileDir) await startFromExisting();
+    picksFrom(flags, catalog, progress.draft);
+    const fromFlags = settingsFrom(flags, catalog);
+    if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
-  const startFromExisting = async (joining: TeamEntry[]) => {
+  const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return;
-    for (const entry of joining) {
-      const held = existing.sources.find((ref) => ref.name === entry.source.name && !sameSource(ref, entry.source));
-      if (held) throw takenBy(entry.source.repo, entry.source.name, held.repo);
-    }
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
-    await fetchSaved();
   };
   const profile = () => profileSteps({
     terminal,
@@ -422,7 +392,7 @@ function notFetched(ref: SourceRef): FetchedSource {
 }
 
 /** The engine's packs plus each team source this machine has fetched, such as an org's private pack. */
-export async function loadCatalog(engineRoot: string, team: SourceRef[], home: string, teams: TeamEntry[] = []): Promise<Catalog> {
+export async function loadCatalog(engineRoot: string, team: SourceRef[], home: string): Promise<Catalog> {
   const presets = (await Bun.file(join(engineRoot, "presets.json")).json()) as Preset[];
   const engine: AvailableSource = { ref: { name: "engine", repo: engineRepo, ref: "main" }, dir: engineRoot, packs: await loadPacks(engineRoot) };
   const catalog: Catalog = {
@@ -431,7 +401,7 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
     packs: [...engine.packs],
     teamPacks: [],
     teamsKnown: false,
-    teams: [...new Set([...teams.map((entry) => entry.source.name), ...team.map((ref) => ref.name)])],
+    teams: [],
     add(source) {
       catalog.sources.push(source);
       catalog.packs.push(...source.packs);

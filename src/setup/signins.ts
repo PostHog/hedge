@@ -5,10 +5,30 @@ import { parse } from "smol-toml";
 import { environmentToken, tokenScopes } from "../adapters/identity/github.ts";
 import type { ModelRow, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
+import { defaultSources, engineRepo } from "./defaults.ts";
+import { FlagError } from "./flags.ts";
 import { SignInKept, type SignIn } from "./human.ts";
-import type { TeamEntry } from "./teams.ts";
 
 export const githubScopes = ["repo", "read:org", "admin:public_key", "admin:ssh_signing_key", "workflow"];
+
+/** A team pack source that setup offers to members of a GitHub org. */
+export type TeamSource = { org: string; source: SourceRef };
+
+const ownerName = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+const repoName = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
+
+/** The team source that `hedge setup --team <owner>/<repo>` names: the owner's org, under the owner's name, at main. */
+export function teamFromFlag(value: string): TeamSource {
+  const [owner = "", repo = "", ...rest] = value.split("/");
+  const refuse = (why: string): never => {
+    throw new FlagError(`--team ${value}: ${why}`);
+  };
+  if (rest.length || !ownerName.test(owner) || !repoName.test(repo) || /^\.+$/.test(repo)) refuse("name a GitHub repo as <owner>/<repo>");
+  const name = owner.toLowerCase();
+  const taken = [{ name: "engine", repo: engineRepo }, ...defaultSources].find((source) => source.repo.toLowerCase() === value.toLowerCase() || source.name === name);
+  if (taken) refuse(`Hedge's own source ${taken.repo} takes that ${taken.repo.toLowerCase() === value.toLowerCase() ? "repo" : "name"}`);
+  return { org: owner, source: { name, repo: value, ref: "main" } };
+}
 
 export async function githubScopesMissing(machine: Machine): Promise<string[] | undefined> {
   const status = await machine.exec(["gh", "auth", "status", "--active", "--hostname", "github.com"]);
@@ -44,7 +64,7 @@ export function githubSignIn(machine: Machine, signedIn: () => Promise<void>): S
 }
 
 /** The team sources whose org this GitHub account belongs to. */
-export async function memberSources(machine: Machine, teams: TeamEntry[]): Promise<SourceRef[]> {
+export async function memberSources(machine: Machine, teams: TeamSource[]): Promise<SourceRef[]> {
   const sources: SourceRef[] = [];
   for (const { org, source } of teams) {
     const membership = await machine.exec(["gh", "api", `user/memberships/orgs/${org}`, "--jq", ".state"]);

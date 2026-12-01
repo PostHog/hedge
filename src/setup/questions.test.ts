@@ -8,7 +8,7 @@ import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { parseSetupFlags } from "./flags.ts";
 import { profilePath } from "./profile.ts";
 import { packList, settingSteps, type Catalog, type Draft } from "./questions.ts";
-import { engineRoot, fakeMachine, githubRepo, machineFile, pushedAnswers, scripted, joinTeam } from "./testing.ts";
+import { engineRoot, fakeMachine, githubRepo, machineFile, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -38,8 +38,8 @@ function teamSource(settings: PackSetting[], name = "posthog"): (ref: SourceRef)
 
 async function unattendedSetup(home: string, timeZone: string, { settings = [teamRegion], plan = "claude", set = [] as string[], picks = ["--preset", "starter", "--devbox", "skip"], pack = "posthog" } = {}) {
   const io = scripted([]);
-  const box = fakeMachine(joinTeam(home), {}, { org: true });
-  return main(["setup", "--non-interactive", ...picks, "--plan", plan, ...set.flatMap((value) => ["--set", value])], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone, fetchSource: teamSource(settings, pack) } });
+  const box = fakeMachine(home, {}, { org: true });
+  return main(["setup", "--non-interactive", "--team", "PostHog/team-pack", ...picks, "--plan", plan, ...set.flatMap((value) => ["--set", value])], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone, fetchSource: teamSource(settings, pack) } });
 }
 
 async function pushFromAnotherMachine(home: string, settings: Record<string, string>) {

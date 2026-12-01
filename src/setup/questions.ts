@@ -3,6 +3,7 @@ import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Pr
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
+import type { TeamSource } from "./signins.ts";
 import type { Terminal } from "./terminal.ts";
 
 export type Draft = Partial<Pick<ProfileFile, "packs" | "plan" | "settings" | "workflows" | "sources">> & {
@@ -22,13 +23,14 @@ export type Catalog = {
   teamPacks: string[];
   /** True once GitHub sign-in has shown which team sources this person may use. */
   teamsKnown: boolean;
-  teams: string[];
+  /** The team source that this run's --team names, if any. */
+  teams: TeamSource[];
   add(source: AvailableSource): void;
 };
 
 /** Team sources that GitHub sign-in has yet to decide on: their packs may name more workflows and settings. */
 function pendingTeams(catalog: Pick<Catalog, "sources" | "teamsKnown" | "teams">) {
-  return catalog.teamsKnown ? [] : catalog.teams.filter((name) => !catalog.sources.some((loaded) => loaded.ref.name === name));
+  return catalog.teamsKnown ? [] : catalog.teams.map(({ source }) => source.name).filter((name) => !catalog.sources.some((loaded) => loaded.ref.name === name));
 }
 
 const laterWorkflow = (catalog: Pick<Catalog, "sources" | "teamsKnown" | "teams">) => pendingTeams(catalog).length > 0;
@@ -113,7 +115,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   if (!preset) throw new FlagError(`--preset ${presetId}: choose ${catalog.presets.map((item) => item.id).join(", ")}`);
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
-  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...catalog.teams]);
+  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...catalog.teams.map((team) => team.source.name)]);
   for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);

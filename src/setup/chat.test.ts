@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
-import { fakeMachine, hedgeSetup, machineFile, joinTeam } from "./testing.ts";
+import { fakeMachine, hedgeSetup, machineFile } from "./testing.ts";
 import { timingsPath, type Timings } from "./timings.ts";
 
 isolateGit();
@@ -37,8 +37,8 @@ describe("hedge setup --chat", () => {
 
   test("leaves a sign-in that needs the keyboard open, and says to run it in a terminal, once the machine is usable", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(joinTeam(home), { coder: 50 }, { org: true, startedAt: start });
-    const result = await hedgeSetup(home, ["--chat", "--plan", "claude", "--devbox", "skip"], [], box, teamSource());
+    const box = fakeMachine(home, { coder: 50 }, { org: true, startedAt: start });
+    const result = await hedgeSetup(home, ["--chat", "--team", "PostHog/team-pack", "--plan", "claude", "--devbox", "skip"], [], box, teamSource());
     expect(result.code).toBe(2);
     expect(result.output).toContain("✓ Ready to use. Start a new thread in T3 Code now. Setup goes on with: Sign in to Coder, Check everything.");
     expect(result.output).toContain("  In a terminal, run: sh -c 'coder login'");
@@ -122,8 +122,8 @@ describe("usable before the rest", () => {
 
   test("signs in to a pack before the devbox question, since that sign-in can add the SSH hosts the question offers", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(joinTeam(home), { coder: 1 }, { org: true, startedAt: start });
-    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", "", "", ""], box, teamSource("acme"));
+    const box = fakeMachine(home, { coder: 1 }, { org: true, startedAt: start });
+    const result = await hedgeSetup(home, ["--plan", "claude", "--team", "PostHog/team-pack"], ["", "", "", "", ""], box, teamSource("acme"));
     const signIn = result.output.indexOf("Sign in to Coder");
     expect(signIn).toBeGreaterThan(-1);
     expect(signIn).toBeLessThan(result.output.indexOf("No devbox for now"));

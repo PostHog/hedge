@@ -5,26 +5,20 @@
 ### A team's setup command names its pack source
 
 - The engine names no team any more. `hedge setup --team <owner>/<repo>`,
-  also as `get.sh -- --team <owner>/<repo>`, adds a team's pack source to
-  `~/.config/hedge/teams.json`. After the GitHub sign-in, setup checks that
-  the account is an active member of the owner's org and fetches the repo
-  at `main` from GitHub, never from the cache. When the check or the fetch
-  fails, or the repo has no packs, setup stops with exit 1, names the repo,
-  and drops the entry.
-  Then setup ticks the team's packs as before. The entry waits until the
-  profile holds the source, so a run that stops on a team question joins
-  on the run that answers it.
-- `--team` refuses with exit 2 a value that is no `<owner>/<repo>`, Hedge's
-  own repo or default sources, and a source name that the teams file, the
-  setup answers or the profile hold for another repo, also a profile that
-  setup finds after the GitHub sign-in. A refused command writes no entry,
-  and a join that setup refuses after the sign-in leaves the answers as
-  they were.
-- A `--team` on a machine past the GitHub sign-in runs the sign-in step, the
-  profile, apply and the check again, and the packs step when the command
-  picks packs or workflows, so the profile gets the team.
-- When setup finds an existing profile, it fetches the profile's team
-  sources before the questions.
+  also as `get.sh -- --team <owner>/<repo>`, names a team's pack source for
+  this run. Setup checks that the account is an active member of the
+  owner's GitHub org and fetches the repo at `main` from GitHub, never from
+  the cache. When the check or the fetch fails, the repo has no packs, or
+  one of its packs has the name of a pack Hedge has, setup stops with exit
+  1, names the repo, and saves no team data. Then setup ticks the team's
+  packs and saves the source in your answers, as it did for the built-in
+  team, so the next runs keep it without the flag.
+- `--team` refuses with exit 2 a value that is no `<owner>/<repo>` and
+  Hedge's own repo or default sources. A repo whose name your answers hold
+  for another repo stops with exit 1 and names both.
+- On a machine past the GitHub sign-in, `--team` for a repo that your
+  answers do not hold checks it first, then runs the sign-in step, the
+  profile, apply and the check again. A failed check changes nothing.
 - A pack with `"ownDevbox": true` in its `pack.json` makes its own devbox:
   setup asks for no SSH devbox while that pack is picked and loaded.
 - Setup that proposes a profile in your own account prints "If your team

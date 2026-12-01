@@ -761,12 +761,6 @@ export async function setUpToAdd(home: string, host: string, setupArgs: string[]
   return { io, add };
 }
 
-export function joinTeam(home: string, team = { org: "PostHog", source: { name: "posthog", repo: "PostHog/team-pack", ref: "main" } }) {
-  mkdirSync(join(home, ".config/hedge"), { recursive: true });
-  writeFileSync(join(home, ".config/hedge/teams.json"), JSON.stringify([team]));
-  return home;
-}
-
 export const machineFile = (home: string) => JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"));
 
 /** The answers in the profile clone on this machine. */

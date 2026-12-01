@@ -93,8 +93,9 @@ When your team gave you a setup command, run that instead. It ends in
 `-- --team <owner>/<repo>`, the GitHub repo of your team's packs. After the
 GitHub sign-in, setup checks that you are an active member of the owner's
 org, fetches that repo, and ticks its packs. When either fails, setup stops
-with exit 1 and names the repo. The next runs on this machine keep the team.
-Each new machine needs the team's command again.
+with exit 1, names the repo, and saves no team data. Your answers keep the
+team, so later runs need no flag. A new machine needs the team's command
+again.
 
 `get.sh` puts `~/.local/bin` and `~/.bun/bin` on your `PATH` in your login
 file, which this shell has already read. Before the next steps, put them on

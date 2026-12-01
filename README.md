@@ -63,9 +63,9 @@ Base and Hub are in every Hedge. You pick the rest.
 ### Team packs
 
 A team keeps its own packs in a GitHub repo, and gives its members a setup
-command with `--team <owner>/<repo>`. Setup writes the team to
-`~/.config/hedge/teams.json` and offers the team's packs to active members of
-the owner's GitHub org. Two fields in a team pack's `pack.json` change setup:
+command with `--team <owner>/<repo>`. Setup offers the team's packs to active
+members of the owner's GitHub org and saves the source in the member's
+answers. Two fields in a team pack's `pack.json` change setup:
 
 - `"profileOrg": "<org>"` keeps each member's profile as `<login>-hedge` in
   that org.
