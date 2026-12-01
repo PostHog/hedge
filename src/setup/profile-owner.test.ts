@@ -5,7 +5,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { fakeMachine, githubRepo, hedgeSetup, markRepo, pushedAnswers, teamMachine } from "./testing.ts";
+import { fakeMachine, githubRepo, githubRewrite, hedgeSetup, pushedAnswers, teamMachine } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -21,6 +21,8 @@ function teamSource(pack: { profileOrg?: string; settings?: PackSetting[] }): (r
 }
 
 const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string; publicRepos?: string[]; orgs?: string[] } = {}) => hedgeSetup(home, args, replies, teamMachine(home, {}, options), teamSource({ profileOrg: "acme" }));
+
+const cloneProfile = (home: string, repo: string) => spawnGit(home, "-c", githubRewrite(home), "clone", "-q", "--config", githubRewrite(home), `https://github.com/${repo}.git`, profilePath(home));
 
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
@@ -165,13 +167,17 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect((await pushedAnswers(home)).settings).toEqual({});
   });
 
-  test("with the team pack removed but org chosen, setup still finds the person's profile in the org on a fresh machine", async () => {
+  test("with the team pack removed but org chosen, setup stops at the person's profile in the org on a fresh machine and uses it once cloned", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
 
-    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"], [], { orgs: ["acme"] });
+    const args = ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"];
+    const stopped = await teamSetup(home, args, [], { orgs: ["acme"] });
+    expect([stopped.code, stopped.output]).toEqual([1, expect.stringContaining("Hedge found your profile in a GitHub org: acme/nora-hedge. Hedge made and pushed nothing.")]);
+    await cloneProfile(home, "acme/nora-hedge");
+    const rerun = await teamSetup(home, args, [], { orgs: ["acme"] });
     expect(rerun.code).toBe(0);
     expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
@@ -237,42 +243,79 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
     expect(answers.packs).toEqual(["pull-requests", "posthog"]);
     expect(answers.sources.map((source: SourceRef) => source.name)).toContain("posthog");
   };
+  const head = (home: string, repo: string) => spawnGit(home, "--git-dir", githubRepo(home, repo), "rev-parse", "main");
+  const failsFirst = { orgs: ["acme"], orgsFail: "HTTP 502: Bad Gateway", orgsFailTimes: 1 };
+  const unlisted = "  · Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway), so it cannot tell whether one of them holds it.";
+  const page = (orgs: string[], sso = "") => `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n${sso}\r\n${JSON.stringify(orgs.map((login) => ({ login })))}\n`;
+  const stopped = (home: string, repos: string) => `Hedge found your profile in a GitHub org: ${repos}. Hedge made and pushed nothing. To use it, clone it to ${profilePath(home)} and run hedge setup again. To make a new profile in your own GitHub account instead, run hedge setup --set base.profileOwner=own.`;
 
-  test("finds it and makes no personal repo, without a person, in a chat run, and with a person", async () => {
+  test("stops and names it without a person, in a chat run and with a person, and uses it once it is cloned", async () => {
     for (const [args, replies] of [[quiet, []], [["--chat", "--devbox", "skip"], []], [["--devbox", "skip"], Array(10).fill("")]] as const) {
       const home = await orgOnlyProfile();
-      const result = await newMachine(home, [...args], [...replies], { orgs: ["acme"] });
-      expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
+      const before = await head(home, "acme/nora-hedge");
+      const result = await newMachine(home, [...args, ...starter], [...replies], { orgs: ["acme"] });
+      expect([result.code, result.output]).toEqual([1, expect.stringContaining(stopped(home, "acme/nora-hedge"))]);
+      expect(await head(home, "acme/nora-hedge")).toBe(before);
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+      await cloneProfile(home, "acme/nora-hedge");
+      const again = await newMachine(home, [...args], [...replies], { orgs: ["acme"] });
+      expect([again.code, again.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
       expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
       await unchanged(home);
     }
   });
 
-  test("finds it in the one org of two that has it", async () => {
+  test("stops at the save of a resumed run that sees the org profile only then", async () => {
     const home = await orgOnlyProfile();
-    const result = await newMachine(home, quiet, [], { orgs: ["other", "acme"] });
-    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
+    const before = await head(home, "acme/nora-hedge");
+    const first = await newMachine(home, ["--devbox", "skip"], [], { orgs: [] });
+    expect([first.code, JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).setup.done]).toEqual([130, expect.arrayContaining(["github"])]);
+    const resumed = await newMachine(home, [...quiet, ...starter], [], { orgs: ["acme"] });
+    expect([resumed.code, resumed.output]).toEqual([1, expect.stringContaining(stopped(home, "acme/nora-hedge"))]);
+    expect(await head(home, "acme/nora-hedge")).toBe(before);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
-  test("finds a repo in an org that carries the person's profile topic under another name", async () => {
-    const home = await orgOnlyProfile();
-    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/agents-nora"));
-    markRepo(home, "acme/agents-nora", "hedge-for-nora");
-    const result = await newMachine(home, quiet, [], { orgs: ["acme"] });
-    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/agents-nora")]);
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-    await unchanged(home, "acme/agents-nora");
+  test("stops at an org repo with one of the older profile names", async () => {
+    for (const repo of ["acme/hedge-profile-nora", "acme/fleet-profile-nora"]) {
+      const home = await orgOnlyProfile();
+      renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, repo));
+      const result = await newMachine(home, [...quiet, ...starter], [], { orgs: ["acme"] });
+      expect([result.code, result.output]).toEqual([1, expect.stringContaining(stopped(home, repo))]);
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    }
   });
 
-  test("stops and names each repo when two orgs hold a profile of the person", async () => {
+  test("names each repo when more than one org holds one", async () => {
     const home = await orgOnlyProfile();
     cpSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "beta/nora-hedge"), { recursive: true });
-    const result = await newMachine(home, quiet, [], { orgs: ["acme", "beta"] });
-    expect(result.code).toBe(1);
-    expect(result.output).toContain("acme/nora-hedge");
-    expect(result.output).toContain("beta/nora-hedge");
+    const result = await newMachine(home, [...quiet, ...starter], [], { orgs: ["acme", "beta"] });
+    expect([result.code, result.output]).toEqual([1, expect.stringContaining("Hedge found your profile in a GitHub org: acme/nora-hedge, beta/nora-hedge.")]);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("reads every page of the org list", async () => {
+    const home = await orgOnlyProfile();
+    const result = await newMachine(home, [...quiet, ...starter], [], { orgsOutput: page(["other"]) + page(["acme"]) + page(["third"]) });
+    expect([result.code, result.output]).toEqual([1, expect.stringContaining(stopped(home, "acme/nora-hedge"))]);
+  });
+
+  test("makes a new profile in the person's own account with base.profileOwner=own, whatever the orgs hold", async () => {
+    for (const options of [{ orgs: ["acme"] }, { orgs: ["acme"], orgsFail: "HTTP 502: Bad Gateway" }]) {
+      const home = await orgOnlyProfile();
+      const before = await head(home, "acme/nora-hedge");
+      const result = await newMachine(home, [...quiet, ...starter, "--set", "base.profileOwner=own"], [], options);
+      expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Created the private repo nora/nora-hedge")]);
+      expect(result.output).not.toContain("Hedge found your profile in a GitHub org");
+      expect(result.output).not.toContain("could not look for your profile");
+      expect(await head(home, "acme/nora-hedge")).toBe(before);
+    }
+  });
+
+  test("lists the orgs once in a run: the save uses the list from sign-in", async () => {
+    const home = await orgOnlyProfile();
+    const result = await newMachine(home, [...quiet, ...starter], [], { orgs: [], orgsAfterFirst: ["acme"] });
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Created the private repo nora/nora-hedge")]);
   });
 
   test("uses the profile in the person's own account before any org", async () => {
@@ -288,10 +331,6 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
     const result = await newMachine(home, quiet, [], { orgs: ["acme"] });
     expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo nora/nora-hedge")]);
   });
-
-  const head = (home: string, repo: string) => spawnGit(home, "--git-dir", githubRepo(home, repo), "rev-parse", "main");
-  const failsFirst = { orgs: ["acme"], orgsFail: "HTTP 502: Bad Gateway", orgsFailTimes: 1 };
-  const unlisted = "  · Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway), so it cannot tell whether one of them holds it.";
 
   test("stops and pushes nothing over the org profile when the org list fails at sign-in and works later in the run", async () => {
     for (const args of [quiet, ["--chat", "--devbox", "skip"]]) {
@@ -317,65 +356,6 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
     const own = await newMachine(home, ["--devbox", "skip", ...starter], ["y", ...Array(10).fill("")], failsFirst);
     expect([own.code, own.output]).toEqual([0, expect.stringContaining("  ✓ Created the private repo nora/nora-hedge")]);
     expect(await head(home, "acme/nora-hedge")).toBe(before);
-  });
-
-  test("makes a profile in the person's own account when they pass base.profileOwner=own and the org list fails", async () => {
-    const home = await orgOnlyProfile();
-    const before = await head(home, "acme/nora-hedge");
-    const result = await newMachine(home, [...quiet, ...starter, "--set", "base.profileOwner=own"], [], { orgsFail: "HTTP 502: Bad Gateway" });
-    expect(result.output.split("\n").filter((line) => line.includes("could not look for your profile"))).toEqual(["  · Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway), so it looked in your own account only."]);
-    expect([result.code, existsSync(githubRepo(home, "nora/nora-hedge"))]).toEqual([0, true]);
-    expect(await head(home, "acme/nora-hedge")).toBe(before);
-  });
-
-  test("stops when GitHub cannot read a repo it finds in an org", async () => {
-    const home = await orgOnlyProfile();
-    const result = await newMachine(home, [...quiet, ...starter], [], { orgs: ["acme"], contentsFail: "HTTP 502: Bad Gateway" });
-    expect(result.code).toBe(1);
-    expect(result.output).toContain("Hedge could not look for your profile in your GitHub orgs (could not read acme/nora-hedge: HTTP 502: Bad Gateway)");
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-  });
-
-  test("skips an org repo with the profile's name or topic that holds no hedge.json", async () => {
-    const home = temp.make("home-");
-    for (const repo of ["acme/nora-hedge", "acme/agents-nora"]) await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, repo));
-    markRepo(home, "acme/agents-nora", "hedge-for-nora");
-    const result = await hedgeSetup(home, [...quiet, ...starter], [], fakeMachine(home, {}, { orgs: ["acme"] }));
-    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Created the private repo nora/nora-hedge")]);
-    for (const repo of ["acme/nora-hedge", "acme/agents-nora"]) await expect(spawnGit(home, "--git-dir", githubRepo(home, repo), "rev-parse", "--verify", "-q", "main")).rejects.toThrow();
-  });
-
-  test("finds an older profile in an org that keeps its answers in fleet.json", async () => {
-    const home = await orgOnlyProfile();
-    const work = temp.make("legacy-");
-    await spawnGit(work, "clone", "-q", githubRepo(home, "acme/nora-hedge"), "profile");
-    await spawnGit(join(work, "profile"), "mv", "hedge.json", "fleet.json");
-    await spawnGit(join(work, "profile"), "commit", "-q", "-m", "an older profile");
-    await spawnGit(join(work, "profile"), "push", "-q", "origin", "main");
-    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/fleet-profile-nora"));
-    const result = await newMachine(home, quiet, [], { orgs: ["acme"] });
-    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/fleet-profile-nora")]);
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-  });
-
-  test("stops in every run and names an org profile the person is not an admin of", async () => {
-    for (const [args, replies] of [[quiet, []], [["--chat", "--devbox", "skip"], []], [["--devbox", "skip"], Array(10).fill("")]] as const) {
-      const home = await orgOnlyProfile();
-      const before = await head(home, "acme/nora-hedge");
-      const result = await newMachine(home, [...args, ...starter], [...replies], { orgs: ["acme"], notAdmin: ["acme/nora-hedge"] });
-      expect(result.code).toBe(1);
-      expect(result.output).toContain("Hedge found acme/nora-hedge in a GitHub org, but you are not an admin of it, so Hedge cannot tell that it is your profile.");
-      expect(await head(home, "acme/nora-hedge")).toBe(before);
-      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-    }
-  });
-
-  const page = (orgs: string[], sso = "") => `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n${sso}\r\n${JSON.stringify(orgs.map((login) => ({ login })))}\n`;
-
-  test("reads every page of the org list", async () => {
-    const home = await orgOnlyProfile();
-    const result = await newMachine(home, quiet, [], { orgsOutput: page(["other"]) + page(["acme"]) + page(["third"]) });
-    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
   });
 
   test("stops when a later page is cut short for SAML, or gh prints no HTTP response or no JSON", async () => {

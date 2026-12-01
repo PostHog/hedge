@@ -7,16 +7,15 @@
 - Setup no longer checks whether you are in one team's org, and the engine
   names no team's repository. A team's packs come from a team source in your
   profile. One command to add that source is planned.
-- On a new machine with no profile in your own account, setup looks for
-  your profile in each GitHub org you belong to, by the name setup gives it
-  there or by your profile topic. A repo counts only when it holds
-  `hedge.json`, or `fleet.json` for an older profile, and you are an admin
-  of it; a match you are not an admin of stops setup and is named. Setup
-  looks once per run. When it finds more than one, it stops and names them.
-  When GitHub does not list your orgs, or leaves out orgs that need SAML
-  single sign-on, setup stops and makes nothing. Run by a person,
-  it first asks whether to make a new profile in your own account.
-  `--set base.profileOwner=own` makes one in any run.
+- On a new machine with no profile in your own account, setup looks in
+  each GitHub org you belong to for a repo with one of the usual profile
+  names. It never takes one on its own: when it finds one, it stops, names
+  it, and makes nothing. Clone it to the profile folder once and run setup
+  again, or pass `--set base.profileOwner=own` to make a new profile in your
+  own account. Setup looks once per run. When GitHub does not list your
+  orgs, or leaves out orgs that need SAML single sign-on, setup stops the
+  same way; run by a person, it first asks whether to make a new profile in
+  your own account.
 - On a new machine, while your profile lists a team source that is not
   loaded there yet, setup keeps your profile's packs and workflow switches
   as they are. A preset, a change of picks, `--add`, `--remove` and
