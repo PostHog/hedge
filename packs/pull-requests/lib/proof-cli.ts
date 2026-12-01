@@ -427,7 +427,7 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
 the judge weigh them. Exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
 is not reviewed, a blocker or major finding has no answer, a "## Known issues" section of the PR body lists a blocker
 or misses a finding answered known, the PR body has neither a Decisions table (Question | Answer | Who | Where) nor
-the line "No load-bearing decisions.", outside code blocks and HTML comments,
+the line "No load-bearing decisions." where the body renders as GitHub Markdown, not in code or a comment,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
 or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
