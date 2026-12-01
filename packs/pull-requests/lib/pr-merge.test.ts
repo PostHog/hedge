@@ -6,7 +6,7 @@ import { aloneReason, realGateIO, splitStringReason, type GateIO, type Pull } fr
 import { tempDirs } from "../../../src/testing/git.ts";
 import { localLedger, type Decision, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import type { Mode } from "./mode.ts";
-import { ghMerger, mergeUsage, prMerge } from "./pr-merge.ts";
+import { ghMerger, mergeCommand, mergeUsage, prMerge } from "./pr-merge.ts";
 import { checkout, cleanFixtures } from "./proof-testing.ts";
 
 const temp = tempDirs();
@@ -27,21 +27,42 @@ const merge = (answer: string, extra: Partial<Decision> = {}, at = "2026-12-01T0
 });
 const override: LedgerEvent = merge("Override the gate", { scope: { prs: [ref], kinds: ["gate-override"], condition: `${head}: incident fix` }, where: { thread: "other", machine: "hub" } });
 
-type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean };
+type Request = { method: string; path: string; fields: Record<string, string> };
+type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | Error };
 function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk = false }: GitHub = {}) {
-  const writes: string[][] = [];
+  const writes: Request[] = [];
   const gh = async (call: string[]) => {
-    const path = call.find((word) => word.startsWith("repos/"))!;
-    if (call.includes("-f")) { writes.push(call); return "{}"; }
-    if (path.includes("/rules/branches/")) return JSON.stringify(rules);
-    if (path.includes("/contents/.trunk/")) { if (trunk) return "{}"; throw new Error("gh api failed: HTTP 404"); }
+    const request: Request = { method: "GET", path: "", fields: {} };
+    let paginate = false;
+    let jq: string | undefined;
+    for (let index = 1; index < call.length; index++) {
+      const word = call[index]!;
+      if (word === "-X") request.method = call[++index]!;
+      else if (word === "-f") {
+        const [key = "", ...value] = call[++index]!.split("=");
+        request.fields[key] = value.join("=");
+        if (request.method === "GET") request.method = "POST";
+      } else if (word === "--paginate") paginate = true;
+      else if (word === "--jq") jq = call[++index];
+      else if (word.startsWith("-")) throw new Error(`the fake GitHub does not know ${word}`);
+      else request.path = word;
+    }
+    if (request.method !== "GET") { writes.push(request); return "{}"; }
+    if (request.path.includes("/rules/branches/")) {
+      if (jq !== ".[] | @json") throw new Error(`the fake GitHub does not run the jq ${jq}`);
+      return (paginate ? rules : rules.slice(0, 1)).flat().map((rule) => JSON.stringify(rule)).join("\n");
+    }
+    if (request.path.includes("/contents/.trunk/")) {
+      if (trunk === true) return "{}";
+      throw trunk || new Error("gh api failed: gh: Not Found (HTTP 404)");
+    }
     return JSON.stringify(repository);
   };
   return { gh, writes };
 }
 
-const putMerge = (method = "merge") => ["api", "-X", "PUT", "repos/example/product/pulls/9/merge", "-f", `merge_method=${method}`, "-f", `sha=${head}`];
-const trunkComment = ["api", "repos/example/product/issues/9/comments", "-f", "body=/trunk merge"];
+const putMerge = (method = "merge"): Request => ({ method: "PUT", path: "repos/example/product/pulls/9/merge", fields: { merge_method: method, sha: head } });
+const trunkComment: Request = { method: "POST", path: "repos/example/product/issues/9/comments", fields: { body: "/trunk merge" } };
 
 function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; later?: Pull; thread?: string | null } & GitHub = {}) {
   const { mode = "full", ledger = [pass] } = options;
@@ -181,6 +202,27 @@ describe("hedge pr merge", () => {
     await prMerge(args, io(), ghMerger(remote.gh), settings);
     expect(remote.writes).toEqual([putMerge()]);
   });
+
+  test("a repository skips the gate only while both the applied and the resolved settings exempt it", async () => {
+    const home = temp.make("merge-home-");
+    const state = join(home, ".local/state/hedge");
+    mkdirSync(state, { recursive: true });
+    const exempt = JSON.stringify({ "guards.person": "Robin", "guards.merge-gate-exempt": "example/product" });
+    writeFileSync(join(state, "settings.json"), exempt);
+    const grant: ModeGrant = { type: "mode", mode: "full", for: "lane", words: '2026-12-01 "mode full"', thread: "lane", message: "m-grant", machine: "box", at: "2026-12-01T07:00:00Z" };
+    writeFileSync(join(state, "decisions.jsonl"), JSON.stringify(grant) + "\n");
+    const where = { github: { pull: async () => open, pullFor: async () => undefined }, threads: async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle" }] };
+    const run = (resolved: string) => {
+      const remote = github();
+      return { remote, done: mergeCommand(args, home, { HEDGE_SETTINGS: resolved, T3CODE_THREAD_ID: "lane" }, remote.gh, where) };
+    };
+    const revoked = run(JSON.stringify({ "guards.person": "Robin" }));
+    await expect(revoked.done).rejects.toThrow("`hedge proof gate` has not passed at the head of example/product#9");
+    expect(revoked.remote.writes).toEqual([]);
+    const both = run(exempt);
+    await both.done;
+    expect(both.remote.writes).toEqual([putMerge()]);
+  });
 });
 
 describe("the one shape it merges in", () => {
@@ -195,7 +237,9 @@ describe("the one shape it merges in", () => {
     await expect(noTrunk.run()).rejects.toThrow("has no .trunk/trunk.yaml there");
     const native = setup({ rules: [[{ type: "merge_queue" }]] });
     await expect(native.run()).rejects.toThrow("GitHub's merge queue");
-    expect([...noTrunk.writes, ...native.writes]).toEqual([]);
+    const unreadable = setup({ rules: [[{ type: "update" }]], trunk: new Error("gh api failed: HTTP 502") });
+    await expect(unreadable.run()).rejects.toThrow("HTTP 502");
+    expect([...noTrunk.writes, ...native.writes, ...unreadable.writes]).toEqual([]);
   });
 
   test("any other base merges with the first method the repository and every page of its rules allow", async () => {

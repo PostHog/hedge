@@ -1,5 +1,6 @@
-import { gateSettings, hookGateIO, type GateSettings } from "../../guards/hooks/merge-gate.ts";
-import { chose, isExempt, mergeCardIn, mergeGateRisk, namesLayer, type GateIO, type Layer, type MergeTarget, type Pull } from "../../guards/lib/merge-gate.ts";
+import { resolvedSettings } from "../../base/lib/settings.ts";
+import { gateSettings, hookGateIO, type GateSettings, type Where } from "../../guards/hooks/merge-gate.ts";
+import { chose, exemptList, isExempt, mergeCardIn, mergeGateRisk, namesLayer, type GateIO, type Layer, type MergeTarget, type Pull } from "../../guards/lib/merge-gate.ts";
 import { fold, isUsers, keepOpenChoice, live, mergeCardChoice, type DecisionState, type Env } from "./decision-ledger.ts";
 import { runGh, type Gh } from "./gh.ts";
 
@@ -63,10 +64,14 @@ function mergeMethod(rules: Rule[], repository: Repository) {
 
 export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pull) => {
   const base = encodeURIComponent(pull.base);
-  const rules = (JSON.parse(await gh(["api", "--paginate", "--slurp", `repos/${repository}/rules/branches/${base}`])) as Rule[][]).flat();
+  const lines = await gh(["api", "--paginate", "--jq", ".[] | @json", `repos/${repository}/rules/branches/${base}`]);
+  const rules = lines.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Rule);
   if (rules.some((rule) => rule.type === "merge_queue")) throw new Error(`${pull.base} takes merges only through GitHub's merge queue, which hedge pr merge does not enter`);
   if (rules.some((rule) => rule.type === "update")) {
-    const trunk = await gh(["api", `repos/${repository}/contents/.trunk/trunk.yaml?ref=${base}`]).then(() => true, () => false);
+    const trunk = await gh(["api", `repos/${repository}/contents/.trunk/trunk.yaml?ref=${base}`]).then(() => true, (error: Error) => {
+      if (/HTTP 404/.test(error.message)) return false;
+      throw error;
+    });
     if (!trunk) throw new Error(`only a merge queue may update ${pull.base}, and ${repository} has no .trunk/trunk.yaml there, so hedge pr merge knows no queue to enter`);
     await gh(["api", `repos/${repository}/issues/${pr}/comments`, "-f", "body=/trunk merge"]);
     return `Posted /trunk merge on ${repository}#${pr} at ${head}: the Trunk merge queue takes it from here`;
@@ -76,8 +81,9 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
   return `Merged ${repository}#${pr} at ${head} with a ${method} merge`;
 };
 
-export function mergeCommand(args: string[], home: string, env: Env): Promise<string> {
-  parseMerge(args);
+export function mergeCommand(args: string[], home: string, env: Env, gh: Gh = runGh, where: Pick<Where, "github" | "threads"> = {}): Promise<string> {
+  const { repository } = parseMerge(args);
   const settings = gateSettings(home);
-  return prMerge(args, hookGateIO({ home, env }, settings), ghMerger(runGh), settings);
+  const exempt = isExempt(repository, exemptList(resolvedSettings(env)["guards.merge-gate-exempt"])) ? settings.exempt : [];
+  return prMerge(args, hookGateIO({ home, env, ...where }, settings), ghMerger(gh), { ...settings, exempt });
 }
