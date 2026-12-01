@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -67,6 +67,15 @@ describe("hedge setup questions", () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
     writeFileSync(join(home, ".t3/bin/t3"), "not a launcher\n", { mode: 0o644 });
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { offPath: ["t3"] }), undefined, 0, "darwin");
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain(`${join(home, ".t3/bin/t3")} is there but does not run. Move it away, open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.`);
+  });
+
+  test("on a Mac whose ~/.t3/bin/t3 is a link to nothing, says to move it away before opening the T3 Code app", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".t3/bin"), { recursive: true });
+    symlinkSync(join(home, "Applications/T3 Code.app/Contents/Resources/t3"), join(home, ".t3/bin/t3"));
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { offPath: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).not.toBe(0);
     expect(result.output).toContain(`${join(home, ".t3/bin/t3")} is there but does not run. Move it away, open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.`);

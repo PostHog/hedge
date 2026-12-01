@@ -175,7 +175,7 @@ async function triage(args: string[], options: CliOptions) {
     return lines;
   };
   try {
-    return await triageCommand(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, path: options.env?.PATH, terminal: options.terminal ?? { ...ttyTerminal(), print: options.print }, capture: options.capture ?? spawnRunner, hostname: (options.hostname ?? hostname)(), doctor });
+    return await triageCommand(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, terminal: options.terminal ?? { ...ttyTerminal(), print: options.print }, capture: options.capture ?? spawnRunner, hostname: (options.hostname ?? hostname)(), doctor });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     options.print(`hedge triage: ${error.message}`);
