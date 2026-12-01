@@ -301,7 +301,17 @@ describe("hedge mode", () => {
     const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/tools"], run);
     expect(await setRepo("full", "early")).toBe(0);
     expect(await setRepo("supervised", "late")).toBe(0);
-    await expect(setRepo("full", "oldest")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one");
+    await expect(setRepo("full", "oldest")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, as new as this one or newer");
+  });
+
+  test("a second answer for a scope with the same time is refused, so the order of recording never decides", async () => {
+    const run = context([
+      card("mode supervised", "Which mode should repository `own/tools` run in?", "first", "2026-11-27T09:00:00.000Z"),
+      card("mode full", "Which mode should repository `own/tools` run in?", "second", "2026-11-27T09:00:00.000Z"),
+    ], threads, []);
+    expect(await setRepoIn(run)("supervised", "first", "own/tools")).toBe(0);
+    await expect(setRepoIn(run)("full", "second", "own/tools")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, as new as this one or newer");
+    expect(await setRepoIn(run)("supervised", "first", "own/tools")).toBe(0);
   });
 
   const setRepoIn = (run: ModeContext) => (mode: string, message: string, scope: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", scope], run);
