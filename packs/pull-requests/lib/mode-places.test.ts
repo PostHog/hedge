@@ -182,7 +182,7 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
 
 const later = "2026-10-26T08:00:00.000Z";
 const repoGrant = (mode: Mode, repo: string, when = at): RepoGrant => ({ type: "mode", mode, repo, words: `2026-10-25 "mode ${mode}"`, thread: "conductor", message: `r-${mode}-${repo}-${when}`, machine: "box", at: when });
-const forRepo = (scope: string, when = at) => `granted for repository ${scope} ${when.slice(0, 10)} in thread conductor`;
+const forRepo = (scope: string, when = at) => `the repository grant for ${scope} of ${when.slice(0, 10)} in thread conductor`;
 const noThread = "An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset, so Hedge cannot tell whose mode lets the agent decide. Run it in the lane's T3 thread";
 
 describe("a repository grant gives the same mode in show, the commands and the hook", () => {

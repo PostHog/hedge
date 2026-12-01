@@ -109,7 +109,7 @@ const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 
 
 export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.filter(isRepoGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || strictness(b.mode) - strictness(a.mode)).map((grant) => [grant.repo.toLowerCase(), { ...grant, repo: grant.repo.toLowerCase() }])).values()];
 
-const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `granted for repository ${grant.repo} ${grant.at.slice(0, 10)} in thread ${grant.thread}` });
+const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `the repository grant for ${grant.repo} of ${grant.at.slice(0, 10)} in thread ${grant.thread}` });
 
 export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
   const grant = newestRepoGrants(events).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo, repository)))

@@ -337,7 +337,7 @@ describe("hedge mode", () => {
     expect(recorded).toEqual([{ type: "mode", mode: "full", repo: "own/*", words: '2026-11-27 "mode full"', thread: "conductor", message: "owner", machine: expect.any(String), at: "2026-11-27T08:00:00.000Z" }]);
     for (const repository of ["own/tools", "own/strict"]) {
       await modeCommand(["show", "--thread", "side-fix", "--repo", repository], run);
-      expect(printed.at(-1)).toBe(`Mode: Full\nfrom: granted for repository own/* 2026-11-27 in thread conductor\nrepository: ${repository}\nlabel: mode:full`);
+      expect(printed.at(-1)).toBe(`Mode: Full\nfrom: the repository grant for own/* of 2026-11-27 in thread conductor\nrepository: ${repository}\nlabel: mode:full`);
     }
     await modeCommand(["show", "--thread", "side-fix", "--repo", "other/tools"], run);
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
@@ -435,7 +435,17 @@ describe("hedge mode", () => {
     expect(await setRepoIn(run)("supervised", "every", "*")).toBe(0);
     const { repository: _, ...outside } = run;
     await modeCommand(["show", "--thread", "side-fix"], outside);
-    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: granted for repository * 2026-11-27 in thread conductor\nrepository: unknown");
+    expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: the repository grant for * of 2026-11-27 in thread conductor\nrepository: unknown");
+  });
+
+  test("a repository grant's source never starts with the words an earlier mode-full skill reads as the thread's own grant", async () => {
+    const printed: string[] = [];
+    const run = context([card("mode full", "Which mode should repository `own/tools` run in?", "tools")], threads, printed);
+    expect(await setRepoIn(run)("full", "tools", "own/tools")).toBe(0);
+    await modeCommand(["show", "--thread", "side-fix", "--repo", "own/tools"], run);
+    const from = /\nfrom: (.*)\n/.exec(printed.at(-1)!)?.[1] ?? "";
+    expect(from).toStartWith("the repository grant for own/tools");
+    expect(from).not.toMatch(/^(?:granted|inherited from thread)/);
   });
 
   test("show matches a grant for * only for a named repository", async () => {
@@ -480,7 +490,7 @@ describe("hedge mode", () => {
     expect(await setRepoIn(run)("full", "answer", "own/tools")).toBe(0);
     expect(printed.at(-1)).toBe("Mode: Full for repository own/tools. A thread's own or inherited grant still comes first.");
     await modeCommand(["show", "--thread", "side-fix"], run);
-    expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: granted for repository own/tools");
+    expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: the repository grant for own/tools");
   });
 
   test("the narrower grants a wider answer names are read without case, as the resolver reads them", async () => {
