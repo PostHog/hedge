@@ -8,7 +8,8 @@
   team's repository. A team's pack comes only from a pack source that your
   profile lists.
 - To add one, put the source in `sources` and its pack in `packs` of
-  `hedge.json` in your profile, push, and run `hedge setup` again:
+  `hedge.json` in your profile, push, run `hedge apply`, then run
+  `hedge setup` again for the pack's sign-ins:
   `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` and
   `"<pack>"`.
 - On a new machine, setup fetches the team sources that your profile lists.

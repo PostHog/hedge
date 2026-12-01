@@ -547,9 +547,10 @@ Every command in this step runs on the hub over SSH. Wait until
    `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` to the
    `sources` list and `"<pack>"` to the `packs` list, the source and pack as
    the prompt names them. In that folder, run
-   `git commit -am "Add the <name> pack source" && git push`. Then run the
-   setup command again: it fetches the source and sets up its pack. When the
-   profile already lists the source, skip this.
+   `git commit -am "Add the <name> pack source" && git push`. Then run
+   `hedge apply` on the hub the same way as the setup command. It fetches
+   the source and installs its pack. Then run the setup command again for
+   the pack's sign-ins. When the profile already lists the source, skip this.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:

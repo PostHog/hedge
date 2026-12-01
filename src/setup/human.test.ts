@@ -185,6 +185,15 @@ describe("hedge setup sign-ins", () => {
     expect(box.calls.map((call) => call.command.join(" "))).toContain("gh auth status --active --hostname github.com");
   });
 
+  test("a team source that cannot be fetched is tried once per run, before and after the profile lookup", async () => {
+    const home = temp.make("home-");
+    const tried: string[] = [];
+    const offline = async (ref: SourceRef): Promise<FetchedSource> => (tried.push(ref.name), { ref, error: "offline" });
+    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], teamMachine(home), offline);
+    expect([result.code, tried]).toEqual([0, ["posthog"]]);
+    expect(result.output.split("\n").filter((line) => line.includes("could not be fetched"))).toEqual(["  · The posthog pack could not be fetched (offline). Setup goes on without it."]);
+  });
+
   test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack once the sign-in has fetched it", async () => {
     const home = temp.make("home-");
     const fetch = teamSource();
