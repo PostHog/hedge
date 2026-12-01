@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { filesAdapter } from "../reconciler/apply.ts";
 import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
+import { sshHosts } from "../testing/ssh-hosts.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -42,18 +43,36 @@ async function hedgeMachine(profileFields: Record<string, unknown> = {}, machine
   const profile = join(home, "profile");
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile, ...machineFields }));
+  const hosts = sshHosts(temp.make("ssh-"));
   const hedge = async (args: string[], host = "hub-1", platform: NodeJS.Platform = "linux") => {
     const lines: string[] = [];
-    const code = await main(args, { home, engineRoot: engine, platform, env, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter], hostname: () => host });
+    const code = await main(args, { home, engineRoot: engine, platform, env, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter], hostname: () => host, capture: hosts.runner });
     return { code, output: lines.join("\n") };
+  };
+  const otherMachine = (name: string, ledger?: string) => {
+    const other = temp.make(`${name}-`);
+    if (ledger !== undefined) writeLedger(other, ledger);
+    hosts.up(name, other);
+    return other;
   };
   return {
     home,
     hedge,
+    hosts,
+    otherMachine,
     machineFile: () => JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")),
     pushed: async () => JSON.parse(await spawnGit(home, "--git-dir", remote, "show", "main:hedge.json")),
   };
 }
+
+function writeLedger(home: string, text: string) {
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), text);
+}
+
+const ledgerOf = (home: string) => readFileSync(join(home, ".local/state/hedge/decisions.jsonl"), "utf8");
+const stateFiles = (home: string) => existsSync(join(home, ".local/state/hedge")) ? readdirSync(join(home, ".local/state/hedge")).filter((name) => name.includes("decisions")).sort() : [];
+const events = ['{"type":"gate","pr":1}', '{"type":"gate","pr":2}', '{"type":"ga'].join("\n");
 
 const hubless = "Note: Your profile lists devboxes but names no hub, so this machine leaves out 1 item that runs on the hub. Run hedge hub here on the machine that should be the hub.";
 
@@ -61,10 +80,12 @@ const coderWorkspace = (name: string) => ({ CODER: "true", CODER_AGENT_URL: "htt
 
 describe("hedge hub here", () => {
   test("in a Coder workspace, names the hub by the SSH name coder config-ssh gives it, so every machine reaches it by that name", async () => {
-    const { hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["coder.hedge-node-1"] }, {}, [], coderWorkspace("hedge-hub"));
+    const { home, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["coder.hedge-node-1"] }, {}, [], coderWorkspace("hedge-hub"));
+    otherMachine("coder.hedge-node-1");
+    hosts.up("coder.hedge-hub", home);
     const named = await hedge(["hub", "here"], "hedge-hub");
     expect(named.code).toBe(0);
-    expect(named.output).toStartWith("✓ Saved the hub, coder.hedge-hub, on Linux, in your profile and pushed it.");
+    expect(named.output).toContain("✓ Saved the hub, coder.hedge-hub, on Linux, in your profile and pushed it.");
     expect(await pushed()).toMatchObject({ hub: "coder.hedge-hub", systems: { "coder.hedge-hub": "linux" } });
     expect(machineFile()).toMatchObject({ name: "coder.hedge-hub", role: "hub" });
   });
@@ -75,14 +96,16 @@ describe("hedge hub here", () => {
   });
 
   test("names this machine the hub in the profile, pushes it, and the hub's items run here", async () => {
-    const { hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const { home, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
     expect(await hedge(["run", "placed/placed-worker"])).toEqual({ code: 2, output: "hedge run: placed/placed-worker does not run here: your profile names no hub. Run hedge hub here on the machine that should be the hub." });
     const before = await hedge(["doctor"]);
     expect(before.output).toContain(hubless);
 
     const named = await hedge(["hub", "here"]);
     expect(named.code).toBe(0);
-    expect(named.output).toStartWith("✓ Saved the hub, hub-1, on Linux, in your profile and pushed it.");
+    expect(named.output).toContain("✓ Saved the hub, hub-1, on Linux, in your profile and pushed it.");
     expect(named.output).toContain("This machine has it now. Your other machines pick it up at their next hedge update.");
     expect(await pushed()).toMatchObject({ hub: "hub-1", devboxes: ["node-2"] });
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
@@ -93,10 +116,12 @@ describe("hedge hub here", () => {
   });
 
   test("records the hub's system beside its name, and keeps what the profile records for other machines", async () => {
-    const { hedge, pushed } = await hedgeMachine({ hub: "old-hub", systems: { "old-hub": "linux" } });
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub", systems: { "old-hub": "linux" } });
+    otherMachine("old-hub");
+    hosts.up("my-mac", home);
     const named = await hedge(["hub", "here", "my-mac"], "my-mac", "darwin");
     expect(named.code).toBe(0);
-    expect(named.output).toStartWith("✓ Saved the hub, my-mac, on macOS, in your profile and pushed it.");
+    expect(named.output).toContain("✓ Saved the hub, my-mac, on macOS, in your profile and pushed it.");
     expect(await pushed()).toMatchObject({ hub: "my-mac", systems: { "old-hub": "linux", "my-mac": "darwin" } });
   });
 
@@ -124,6 +149,82 @@ describe("hedge hub here", () => {
     expect(readFileSync(join(home, "victim"), "utf8")).toBe("keep\n");
     expect(lstatSync(path).isSymbolicLink()).toBe(false);
     expect(machineFile().role).toBe("hub");
+  });
+});
+
+describe("hedge hub here moves the decision ledger before it names the hub", () => {
+  test("copies the hub's ledger here as it is, has the hub read the copy and write a probe through this machine, then names this machine the hub", async () => {
+    const { home, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "new-hub" });
+    const old = otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
+    const moved = await hedge(["hub", "here"], "new-hub");
+    expect(moved.output).toStartWith("✓ Copied the decision ledger from old-hub.\n✓ old-hub read the copy and wrote a probe through new-hub.\n✓ Saved the hub, new-hub, on Linux, in your profile and pushed it.");
+    expect(moved.code).toBe(0);
+    expect(ledgerOf(home)).toBe(events);
+    expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
+    expect(ledgerOf(old)).toBe(events);
+    expect(await pushed()).toMatchObject({ hub: "new-hub" });
+    expect(machineFile()).toMatchObject({ name: "new-hub", role: "hub" });
+  });
+
+  test("a hub that does not answer leaves the hub, the ledger and the saved role as they were", async () => {
+    const { home, hedge, hosts, machineFile, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    hosts.up("new-hub", home);
+    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: "✗ Could not read the decision ledger on old-hub: ssh: connect to host old-hub port 22: Connection refused. The hub stays old-hub, and nothing changed." });
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(machineFile()).toMatchObject({ role: "linux", name: "new-hub" });
+    expect(stateFiles(home)).toEqual([]);
+  });
+
+  test("a hub that cannot reach this machine leaves the hub, the ledger and the saved role as they were", async () => {
+    const { home, hedge, otherMachine, machineFile, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    const old = otherMachine("old-hub", events);
+    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: "✓ Copied the decision ledger from old-hub.\n✗ old-hub could not read the copy through new-hub: ssh: connect to host new-hub port 22: Connection refused. The hub stays old-hub, and nothing changed." });
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(machineFile()).toMatchObject({ role: "linux", name: "new-hub" });
+    expect(stateFiles(home)).toEqual([]);
+    expect(stateFiles(old)).toEqual(["decisions.jsonl"]);
+  });
+
+  test("refuses while this machine's own ledger holds decisions that the hub's lacks, and names both files", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
+    writeLedger(home, '{"type":"gate","pr":3}\n');
+    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: `✗ This machine's decision ledger, ${home}/.local/state/hedge/decisions.jsonl, holds decisions that the one on old-hub, ~/.local/state/hedge/decisions.jsonl, lacks. Keep the decisions you need in one of them, move the other aside, and run hedge hub here again. The hub stays old-hub, and nothing changed.` });
+    expect(ledgerOf(home)).toBe('{"type":"gate","pr":3}\n');
+    expect((await pushed()).hub).toBe("old-hub");
+  });
+
+  test("replaces the copy that a stopped move left here, since the hub's ledger holds all of it", async () => {
+    const { home, hedge, hosts, otherMachine } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
+    writeLedger(home, events.split("\n")[0]!);
+    expect((await hedge(["hub", "here"], "new-hub")).code).toBe(0);
+    expect(ledgerOf(home)).toBe(events);
+  });
+
+  test("names the first hub with its own ledger as it is, once a member read it and wrote a probe through this machine", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    writeLedger(home, events);
+    hosts.up("hub-1", home);
+    otherMachine("node-2", '{"type":"gate","pr":9}\n');
+    const named = await hedge(["hub", "here"]);
+    expect(named.output).toStartWith("✓ node-2 read the decision ledger and wrote a probe through hub-1.\n✓ Saved the hub, hub-1,");
+    expect(ledgerOf(home)).toBe(events);
+    expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
+    expect((await pushed()).hub).toBe("hub-1");
+  });
+
+  test("a member that cannot reach the first hub leaves the profile without a hub", async () => {
+    const { home, hedge, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    writeLedger(home, events);
+    otherMachine("node-2");
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: "✗ node-2 could not read the decision ledger through hub-1: ssh: connect to host hub-1 port 22: Connection refused. The profile names no hub yet, and nothing changed." });
+    expect((await pushed()).hub).toBeUndefined();
+    expect(machineFile().role).toBe("linux");
+    expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
   });
 });
 
@@ -159,9 +260,12 @@ describe("the profile names the hub", () => {
   });
 
   test("the profile's hub wins over the Hub pack's hub.alias, so the pack reaches the hub that hedge hub here named", async () => {
-    const { hedge } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } }, {}, ["hub"]);
+    const { home, hedge, hosts, otherMachine } = await hedgeMachine({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } }, {}, ["hub"]);
+    otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
     expect((await hedge(["hub", "here", "new-hub"])).code).toBe(0);
     expect((await hedge(["settings"])).output).toMatch(/hub\.alias\s.*new-hub/);
+    expect(ledgerOf(home)).toBe(events);
   });
 
   test("a hub that is not an SSH host name fails to load the profile", async () => {

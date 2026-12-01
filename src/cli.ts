@@ -255,7 +255,7 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
     humanLeft: () => humanStepsLeft(plan, { home: options.home, run: options.run, sleep: options.clock?.sleep }),
   };
   try {
-    return await (command === "hub" ? hubCommand(args, { ...context, home: options.home }) : changes[command](args, context));
+    return await (command === "hub" ? hubCommand(args, { ...context, home: options.home, ssh: options.capture ?? spawnRunner }) : changes[command](args, context));
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     options.print(`hedge ${command}: ${error.message}`);

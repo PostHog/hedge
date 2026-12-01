@@ -38,12 +38,14 @@ function profileHub(env: Env): string | undefined {
   return named;
 }
 
-export function remoteHub(home: string, env: Env, host = hostname()) {
-  const alias = optionalStringSetting("hub.alias", env);
-  if (!alias) return undefined;
+export function ledgerHub(home: string, env: Env, host = hostname()) {
   const hub = profileHub(env);
-  return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : (hub ?? alias);
+  const target = hub ?? optionalStringSetting("hub.alias", env);
+  if (!target) return undefined;
+  return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : target;
 }
+
+export const remoteHub = (home: string, env: Env, host = hostname()) => optionalStringSetting("hub.alias", env) ? ledgerHub(home, env, host) : undefined;
 
 export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-1)!;
 
