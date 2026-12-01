@@ -2,7 +2,6 @@ import { writeFileSync } from "node:fs";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
-import { t3Command } from "../adapters/t3/command.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { loadMachine, loadProfile } from "../profile/profile.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
@@ -16,7 +15,6 @@ export type TriageContext = {
   home: string;
   engineRoot: string;
   platform: NodeJS.Platform;
-  path?: string;
   terminal: Terminal;
   capture: CommandRunner;
   hostname: string;
@@ -119,18 +117,15 @@ const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
 
 async function versionLines(context: TriageContext, profile: Profile | undefined) {
   const os = context.platform === "darwin" ? ["sw_vers", "-productVersion"] : ["sh", "-c", '. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"'];
-  const lookup = (tool: string) => Bun.which(tool, context.path === undefined ? undefined : { PATH: context.path });
-  const t3 = t3Command(context.home, context.platform, (tool) => lookup(tool) !== null);
-  const t3Path = t3 === "t3" ? lookup(t3) : t3;
-  const tools: Array<[string, string[] | undefined]> = [
-    ["T3 Code", t3Path ? [t3Path, "--version"] : undefined],
+  const tools: Array<[string, string[]]> = [
+    ["T3 Code", ["t3", "--version"]],
     ["Claude Code", ["claude", "--version"]],
     ["Codex", ["codex", "--version"]],
     ["gh", ["gh", "--version"]],
     ["Git", ["git", "--version"]],
     ["OS", os],
   ];
-  const found = await Promise.all([["Engine", await engineVersion(context)] as const, ...tools.map(async ([label, command]) => [label, command ? await firstLine(context, command) : undefined] as const)]);
+  const found = await Promise.all([["Engine", await engineVersion(context)] as const, ...tools.map(async ([label, command]) => [label, await firstLine(context, command)] as const)]);
   const lines = found.map(([label, value]) => `- ${label}: ${value ?? "not found"}`);
   const osLine = lines.pop()!;
   return [

@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export const appLauncher = ".t3/bin/t3";
@@ -12,7 +12,16 @@ export function t3Command(home: string, os: string, onPath: (tool: string) => bo
 
 export function unrunnableLauncher(home: string): string | undefined {
   const launcher = join(home, appLauncher);
-  return existsSync(launcher) && !runnable(launcher) ? launcher : undefined;
+  return present(launcher) && !runnable(launcher) ? launcher : undefined;
+}
+
+function present(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function runnable(path: string): boolean {
