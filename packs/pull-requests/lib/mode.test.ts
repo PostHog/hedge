@@ -523,7 +523,7 @@ describe("hedge mode", () => {
   });
 
   test("show reads no repository from an origin on another host or a local path, even one whose name or path holds github.com", async () => {
-    for (const origin of ["https://notgithub.com/own/strict", "https://git.example.net/github.com/own/strict.git", "git@github.com.example.net:own/strict.git", "github.com/own/strict", "evil.example:x@github.com:own/strict", "https://github.com/own/strict!", "https://github.com/own/*"]) {
+    for (const origin of ["https://notgithub.com/own/strict", "https://git.example.net/github.com/own/strict.git", "git@github.com.example.net:own/strict.git", "github.com/own/strict", "evil.example:x@github.com:own/strict", "https://github.com/own/strict!", "https://github.com/own/*", "https:github.com/unused/../own/strict", "https://github.com/unused/../own/strict", "https://github.com:443/own/strict", "https://github.com/own/str%69ct"]) {
       const printed: string[] = [];
       const { repository: _, ...run } = context([], threads, printed);
       Bun.spawnSync(["git", "init", "-q", run.cwd]);
