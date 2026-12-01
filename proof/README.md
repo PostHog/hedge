@@ -167,7 +167,13 @@ manages that home as the account's own.
    no file, LaunchAgent, or launchd switch of Hedge.
 8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
-   homes before it loaded. They hold no check yet.
+   homes before it loaded. `check_t3_app` holds no check yet.
+   `check_first_run` signs in to the sandbox GitHub account, which has no
+   profile repo yet, and puts a signed-in stand-in `claude` on the `PATH`,
+   with no `codex`. It runs the one-liner with `--preset everyday` and no
+   `--plan`. Setup must reach its done screen with exit 0, push a profile
+   with plan `claude`, ask no ChatGPT sign-in, give the `/build` prompt, and
+   install the build skill at `~/.claude/skills/build/SKILL.md`.
 9. On exit it prints a failure report when a check failed, boots out each
    launchd job it loaded, and removes its work folder. When launchd still
    runs a Hedge job, it keeps the folder and exits non-zero.
@@ -175,8 +181,10 @@ manages that home as the account's own.
 ## What is real
 
 Everything but GitHub and T3 Code: get.sh's downloads, the Claude Code and
-Codex installs, launchd, and the login shell. The `gh` that `get.sh`
-installed stays signed out up to the sign-in stop. A launchd job runs with the runner
+Codex installs, launchd, and the login shell. `check_first_run` is the one
+exception: its `claude` is a stand-in that is signed in and answers a
+request, and its home has no `codex`. The `gh` that `get.sh` installed stays
+signed out up to the sign-in stop. A launchd job runs with the runner
 user's real `HOME`, not the proof's home, so the marker shows that launchd
 started Hedge's job, not what the job did. The launcher run with the
 proof's home shows what the job does.

@@ -31,6 +31,7 @@ export type QuestionContext = {
   draft: Draft;
   /** Saves answers to the machine file's draft before the step counts as done. */
   answer(fields: Draft): Promise<void>;
+  defaultPlan: AiPlan;
   /** This machine's IANA time zone, such as Europe/Berlin, when it has one. */
   timeZone: string | undefined;
   draftMayBeBehind?: boolean;
@@ -174,11 +175,11 @@ async function askPlan(context: QuestionContext): Promise<StepOutcome> {
   const { terminal, flags, draft } = context;
   const show = (plan: AiPlan) => terminal.print(`  ✓ ${planLabels[plan]}`);
   if (flags.plan) return context.answer({ plan: flags.plan }).then(() => show(flags.plan!));
-  if (flags.nonInteractive) return show(draft.plan ?? "both");
+  if (flags.nonInteractive) return show(draft.plan ?? context.defaultPlan);
   terminal.print("? Which AI plans do you pay for?");
   terminal.print("  You get only the sign-ins and model defaults that match.");
   const order: AiPlan[] = ["both", "claude", "codex"];
-  const fallback = order.indexOf(draft.plan ?? "both");
+  const fallback = order.indexOf(draft.plan ?? context.defaultPlan);
   const index = await chooseFrom(terminal, order.map((plan) => planLabels[plan]), fallback, planLabels[order[fallback]!]);
   await context.answer({ plan: order[index] });
   show(order[index]!);

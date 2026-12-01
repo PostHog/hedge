@@ -55,7 +55,7 @@ async function ask(timeZone: string | undefined, args: string[] = []) {
   const lines: string[] = [];
   const draft: Draft = {};
   const terminal = { print: (line: string) => void lines.push(line), ask: async () => "" };
-  const context = { terminal, flags: parseSetupFlags(args), catalog: {} as Catalog, draft, timeZone, answer: async (fields: Draft) => void Object.assign(draft, fields) };
+  const context = { terminal, flags: parseSetupFlags(args), catalog: {} as Catalog, draft, defaultPlan: "claude" as const, timeZone, answer: async (fields: Draft) => void Object.assign(draft, fields) };
   await settingSteps(context, [region])[0]!.run();
   return { settings: draft.settings, output: lines.join("\n") };
 }

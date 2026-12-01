@@ -6,7 +6,7 @@ import { spawnRunner, type CommandRunner } from "../run.ts";
 import { codexHookTrust, isTrustOf } from "./codex-hooks.ts";
 import { checkPath, get, json, keyPath, overlaps, remove, same, samePath, set, toml, type Document, type Field, type Format } from "./fields.ts";
 import { declaredMarketplaces, reconcilePlugins } from "./plugins.ts";
-import { proxyRoute } from "./proxy-route.ts";
+import { anchorsRoute, hedgeRoute, proxyRoute } from "./proxy-route.ts";
 import { claudeJson, isMcpServer, reconcileServers, wantedServers } from "./claude-servers.ts";
 import { linkOnPath, optional, readState, withLock, writeWithBackups, type Write } from "./store.ts";
 
@@ -121,19 +121,27 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
   const removed: string[] = [];
   const route = proxyRoute[target.provider];
   const routeOnDisk = (route?.fields ?? []).filter((item) => same(get(current, item.path), item.value));
-  const onRoute = (field: Field) => route?.fields.some((item) => samePath(item.path, field.path) && same(item.value, field.value)) ?? false;
+  const anchors = (field: Field) => anchorsRoute(target.provider, field.path, field.value);
   const oldOf = (field: Field) => previous.find((item) => samePath(item.path, field.path));
   const keeps = (field: Field) => {
     const value = get(current, field.path);
     const old = oldOf(field);
     return !same(value, field.value) && value !== undefined && !(old && same(value, old.value)) && !adopt;
   };
-  const routeHeld = wanted.some((field) => onRoute(field) && keeps(field));
+  const routeHeld = wanted.some((field) => anchors(field) && keeps(field));
+  const hubRider = (field: Field) => hedgeRoute(target.provider, field.path, field.value, field.pack) && !anchors(field);
   const reconcile = (fields: Field[]) => {
     const applied: Field[] = [];
     for (const field of fields) {
       const old = oldOf(field);
-      if (keeps(field) || (routeHeld && onRoute(field))) {
+      if (hubRider(field) && !keeps(field) && (routeHeld || (!same(old?.value, field.value) && !adopt && same(get(current, field.path), field.value)))) {
+        if (routeHeld && old && same(get(current, field.path), old.value)) {
+          remove(current, field.path);
+          removed.push(field.path.join("."));
+        }
+        continue;
+      }
+      if (keeps(field) || (routeHeld && hedgeRoute(target.provider, field.path, field.value, field.pack))) {
         if (keeps(field)) kept.push(field.path.join("."));
         if (old) record.push(old);
         continue;
