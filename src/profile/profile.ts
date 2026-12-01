@@ -67,15 +67,13 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
     const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
-  if (options.push) await push(dir);
+  if (options.push) await pushProfile(dir);
   return changed.code === 1;
 }
 
-export const pushedHub = (dir: string) => hubAt(dir, "@{upstream}");
-
-export async function hubAt(dir: string, revision: string) {
+export async function pushedHub(dir: string) {
   const prefix = await run(dir, "git", "rev-parse", "--show-prefix");
-  const shown = await run(dir, "git", "show", `${revision}:${prefix.stdout}${basename(profileFile(dir))}`);
+  const shown = await run(dir, "git", "show", `@{upstream}:${prefix.raw.replace(/\n$/, "")}${basename(profileFile(dir))}`);
   try { return shown.ok ? (JSON.parse(shown.stdout) as ProfileFile).hub : undefined; }
   catch { return undefined; }
 }
@@ -100,6 +98,8 @@ const bringUpToDate = (dir: string, committed: boolean) => `Commit or discard th
 export const divergedFromOrigin = (dir: string) => `${bothChanged(dir, "origin")} ${bringUpToDate(dir, false)}`;
 
 export const pushedFirst = (dir: string, committed: boolean) => `another machine pushed to your profile before setup could. ${bringUpToDate(dir, committed)}`;
+
+export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, profileFile(dir), answers);
 
 async function pullUnder(dir: string, path: string, answers: Partial<ProfileFile>) {
   const before = await readJson(path);
@@ -131,7 +131,7 @@ export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, g
   return false;
 }
 
-async function push(dir: string) {
+export async function pushProfile(dir: string) {
   const pushed = await run(dir, "git", "push", "-q");
   if (pushed.ok) return;
   if (!pushedBehind(pushed.stderr)) throw pushFailed(dir, pushed.stderr);
@@ -264,7 +264,7 @@ async function readJson(path: string): Promise<Record<string, unknown> | undefin
 async function run(cwd: string, ...command: string[]) {
   const process = Bun.spawn(command, { cwd, env: withoutRepoEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
-  return { ok: code === 0, code, stdout: stdout.trim(), stderr: stderr.trim() };
+  return { ok: code === 0, code, raw: stdout, stdout: stdout.trim(), stderr: stderr.trim() };
 }
 
 const aiPlans = ["claude", "codex", "both"];
