@@ -118,7 +118,7 @@ describe("the devbox over SSH", () => {
     const box = fakeMachine(home, {}, { serverWithoutLinkState: ["box"] });
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-1"], ["", "", ""], box);
     expect(result.code).not.toBe(0);
-    expect(result.output).toContain("node-1 has no T3 Connect address yet. Update T3 Code on node-1, then run hedge setup --devbox node-1 again.");
+    expect(result.output).toContain("node-1 has no T3 Connect address yet. Update T3 Code on node-1, then run hedge setup again.");
     expect(box.calls.map((call) => call.command.join(" "))).not.toContainEqual(expect.stringContaining("t3 environment link"));
     expect(box.sessions().filter((session) => !session.revoked)).toEqual([]);
   });
@@ -139,7 +139,7 @@ describe("the devbox over SSH", () => {
     const box = fakeMachine(home, {}, { tunnelStartsAfter: Number.POSITIVE_INFINITY });
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-1"], ["", "", ""], box);
     expect(result.code).not.toBe(0);
-    expect(result.output).toContain("node-1 has no T3 Connect tunnel: T3 Code there says Relay managed tunnel limit reached: this account allows at most 3 tunnels. Free one: run t3 connect logout on a machine that no longer needs T3 Connect, or unlink it in T3 Connect. Then run systemctl --user restart t3code.service on node-1, and run hedge setup --devbox node-1 again.");
+    expect(result.output).toContain("node-1 has no T3 Connect tunnel: T3 Code there says Relay managed tunnel limit reached: this account allows at most 3 tunnels. Free one: run t3 connect logout on a machine that no longer needs T3 Connect, or unlink it in T3 Connect. Then run systemctl --user restart t3code.service on node-1, and run hedge setup again.");
     expect(result.output).not.toContain("Update T3 Code on node-1");
   });
 
@@ -147,7 +147,7 @@ describe("the devbox over SSH", () => {
     const home = nodeWithServiceLog(`${serverStart}${limitRefusal}${serverStart}[10:09:40.300] WARN (#12): Relay client exited; restarting\n`);
     const box = fakeMachine(home, {}, { tunnelStartsAfter: Number.POSITIVE_INFINITY });
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-1"], ["", "", ""], box);
-    expect(result.output).toContain("node-1 has no T3 Connect address yet. Update T3 Code on node-1, then run hedge setup --devbox node-1 again.");
+    expect(result.output).toContain("node-1 has no T3 Connect address yet. Update T3 Code on node-1, then run hedge setup again.");
     expect(result.output).not.toContain("tunnel limit");
   });
 
@@ -166,7 +166,7 @@ describe("the devbox over SSH", () => {
     const home = homeWithHosts();
     const box = fakeMachine(home, {}, server);
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-1"], ["", "", ""], box);
-    expect(result.output).toContain("node-1 has no T3 Connect address yet. Update T3 Code on node-1, then run hedge setup --devbox node-1 again.");
+    expect(result.output).toContain("node-1 has no T3 Connect address yet. Update T3 Code on node-1, then run hedge setup again.");
     expect(box.sessions()).toEqual([]);
   });
 
@@ -254,7 +254,7 @@ describe("the devbox over SSH", () => {
     const box = fakeMachine(home, {}, { connectHere: true, serverWithoutLinkState: ["here"] });
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-1"], ["", "", ""], box);
     expect(result.code).toBe(1);
-    expect(result.output).toContain("T3 Connect is on here, but Hedge could not find this machine's tunnel address. Update T3 Code here, then run hedge setup --devbox node-1 again so node-1 links back.");
+    expect(result.output).toContain("T3 Connect is on here, but Hedge could not find this machine's tunnel address. Update T3 Code here, then run hedge setup again so node-1 links back.");
     expect(result.output).not.toContain("because T3 Connect is off here");
   });
 

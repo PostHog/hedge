@@ -9,7 +9,7 @@ import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.t
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
-import { devboxQuestion, devboxSteps, hubSteps, isStepOf, overSsh, profileForBox, skipDevbox, type DevboxContext } from "./devbox.ts";
+import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
@@ -171,21 +171,18 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     };
     return codexOnly.length ? [first, later(codex)] : [first];
   };
-  let target = flags.devbox === skipDevbox ? undefined : flags.devbox;
-  const checkTarget = async (host: string) => preflight(overSsh(box, host), host, { rerun: `hedge setup --devbox ${host}`, profileUrl: (await profileForBox(box, machine.profileDir)).url });
-  const fresh = (done: string[]) => done.filter((id) => !target || !isStepOf(target, id));
   const question = devboxQuestion({
     terminal,
     home: options.home,
     flag: flags.devbox,
     nonInteractive: flags.nonInteractive,
     async answer(host) {
-      if (host) await checkTarget(host);
-      target = host;
+      if (host) await preflight(overSsh(box, host), host, { rerun: host === flags.devbox ? `hedge setup --devbox ${host}` : "hedge setup", profileUrl: (await profileForBox(box, machine.profileDir)).url });
       machine.devboxes = host ? [host] : [];
       await remember();
     },
   });
+  const unsettled = new Set<string>();
   const devbox: Devbox = {
     question,
     pushed: (step) => ({
@@ -196,12 +193,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         return outcome;
       },
     }),
-    steps: (plan) => {
-      const host = target;
-      if (!host || !machine.devboxes?.includes(host)) return [];
-      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled: new Set() });
-      const register: Step = { ...hub.register, run: async () => (await checkTarget(host), hub.register.run()) };
-      return [...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir), rerun: `hedge setup --devbox ${host}`, register }), hub.link];
+    steps: (host, plan) => {
+      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
+      return [hub.register, ...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
     },
   };
   const check = () =>
@@ -216,7 +210,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [profile, ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
   try {
-    if (target && machine.devboxes?.includes(target)) await checkTarget(target);
     const result = await runSteps(steps, {
       terminal,
       clock,
@@ -226,9 +219,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         await timings.usable(clock.now());
         if (later.length) terminal.print(`\n✓ Ready to use. Start a new thread in T3 Code now. Setup goes on with: ${later.join(", ")}.`);
       },
-      done: fresh(progress.done),
+      done: progress.done,
       async save(done) {
-        progress.done = fresh(done);
+        progress.done = done.filter((id) => !unsettled.has(id));
         await remember();
       },
     });
@@ -256,12 +249,12 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (!(error instanceof Stopped)) throw error;
     const next = steps().find((step) => !progress.done.includes(step.id));
     terminal.print("");
-    terminal.print(`Stopped. Run hedge setup${target ? ` --devbox ${target}` : ""} again to pick up${next ? ` at ${next.title}` : ""}.`);
+    terminal.print(`Stopped. Run hedge setup again to pick up${next ? ` at ${next.title}` : ""}.`);
     return 130;
   }
 }
 
-type Devbox = { question: Step; pushed(step: Step): Step; steps(plan: { ai: DevboxContext["plan"]; models: DevboxContext["models"] }): Step[] };
+type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, plan: { ai: DevboxContext["plan"]; models: DevboxContext["models"] }): Step[] };
 
 function planFor(context: QuestionContext, machine: KnownMachine) {
   const draft = context.draft.packs ? context.draft : { ...context.draft, ...picksFrom(context.flags, context.catalog) };
@@ -290,7 +283,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
     ...settingSteps(context, devboxAsk).map(devbox.pushed),
     ...(plan.ai === "codex" ? [] : [humanStep(claudeSignIn(box), human)]),
     ...(plan.ai === "claude" ? [] : [chatgptStep(chatgptSignIn(box, plan.models), human, plan)].map((step) => (plan.ai === "both" ? later(step) : step))),
-    ...(sshDevbox ? devbox.steps(plan).map(later) : []),
+    ...(sshDevbox ? (machine.devboxes ?? []).flatMap((host) => devbox.steps(host, plan)).map(later) : []),
   ];
 }
 
