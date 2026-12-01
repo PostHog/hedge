@@ -446,7 +446,7 @@ describe("hedge mode", () => {
     const { repository: _, ...outside } = run;
     await modeCommand(["show", "--thread", "side-fix"], outside);
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
-    for (const named of ["", "tools", "own/*", "*", "own/..", "../tools"]) await expect(modeCommand(["show", "--thread", "side-fix", "--repo", named], outside)).rejects.toThrow(`--repo takes owner/name, not ${named}`);
+    for (const named of ["", "tools", "own/*", "*", "own/..", "../tools", "-own/tools", "_own/tools", "own.er/tools"]) await expect(modeCommand(["show", "--thread", "side-fix", "--repo", named], outside)).rejects.toThrow(`--repo takes owner/name, not ${named}`);
   });
 
   test("a repository answer the ledger holds prints its mode when the hub drops after the read-back", async () => {

@@ -21,7 +21,7 @@ export type Reversal = { type: "reverse"; id: string; words: string; thread?: st
 type GrantRow = { type: "mode"; mode: "supervised" | "auto" | "full"; words: string; thread: string; message: string; machine: string; at: string };
 export type ModeGrant = GrantRow & { for: string };
 export type RepoGrant = GrantRow & { repo: string };
-export const isScope = (scope: string) => /^(?:\*|(?!\.+\/)[\w.-]+\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
+export const isScope = (scope: string) => /^(?:\*|[A-Za-z0-9][A-Za-z0-9-]*\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
 export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }
