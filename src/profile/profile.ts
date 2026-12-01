@@ -48,6 +48,8 @@ async function rebasing(dir: string) {
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
+export const answersCommit = "Save Hedge answers";
+
 export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
   refuseLegacyPath(dir);
   const path = profileFile(dir);
@@ -64,7 +66,7 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   const changed = await run(dir, "git", "diff", "--cached", "--quiet", "--", name);
   if (changed.code !== 0 && changed.code !== 1) throw new ProfileError(`${dir}: could not compare ${name}: ${changed.stderr}`);
   if (changed.code === 1) {
-    const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
+    const committed = await run(dir, "git", "commit", "-q", "-m", answersCommit, "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
   if (options.push) await push(dir);
@@ -113,7 +115,7 @@ export function bothChanged(dir: string, other: string) {
 
 export type GitRunner = (args: string[]) => Promise<{ ok: boolean; output: string }>;
 
-const defaultGit = (dir: string): GitRunner => async (args) => {
+export const defaultGit = (dir: string): GitRunner => async (args) => {
   const result = await run(dir, "git", ...args);
   return { ok: result.ok, output: result.ok ? result.stdout : result.stderr || result.stdout };
 };

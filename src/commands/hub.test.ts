@@ -6,6 +6,7 @@ import type { CommandRunner } from "../adapters/run.ts";
 import { filesAdapter } from "../reconciler/apply.ts";
 import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
 import { sshHosts } from "../testing/ssh-hosts.ts";
+import { ledgerHub } from "../../packs/hub/lib/hub-transport.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -234,13 +235,41 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
+  test("a rejected push takes the hub's commit back out of the profile checkout, so the ledger route on this machine keeps the hub it had", async () => {
+    const { home, remote, profile, hedge, hosts, otherMachine, machineFile } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    writeFileSync(join(profile, "notes.txt"), "kept\n");
+    rejectPushes(remote);
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✓ node-2 read the decision ledger and wrote a probe through hub-1.\n✗ ${profile}: could not push answers: remote: protected branch. Fix that, then try again. Took the hub's commit back out of ${profile}, so the profile names no hub yet.` });
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")).hub).toBeUndefined();
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(await spawnGit(home, "--git-dir", remote, "rev-parse", "main"));
+    expect(readFileSync(join(profile, "notes.txt"), "utf8")).toBe("kept\n");
+    expect(machineFile().role).toBe("linux");
+    expect(ledgerHub(home, { HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "old-hub" }) }, "hub-1")).toBe("old-hub");
+  });
+
+  test("a rejected push after the profile checkout moved on leaves the checkout alone and says how to catch up", async () => {
+    const { home, remote, profile, hedge, hosts, otherMachine, machineFile } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    rejectPushes(remote);
+    const hook = join(profile, ".git/hooks/pre-push");
+    writeFileSync(hook, "#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE\necho moved > moved.txt && git add moved.txt && git commit -qm 'Moved on' >/dev/null\n");
+    chmodSync(hook, 0o755);
+    const moved = await hedge(["hub", "here"]);
+    expect([moved.code, moved.output]).toEqual([1, expect.stringContaining(`${profile} moved on while hedge hub here pushed, so the hub's commit stays in it. Run git -C ${profile} pull --rebase.`)]);
+    expect(await spawnGit(profile, "log", "-1", "--format=%s")).toBe("Moved on");
+    expect(machineFile().role).toBe("linux");
+  });
+
   test("after a rejected push, the rerun checks the ledger from a member again, since the remote does not name the hub yet", async () => {
     const { home, remote, profile, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     otherMachine("node-2");
     hosts.up("hub-1", home);
     rejectPushes(remote);
     expect((await hedge(["hub", "here"])).code).toBe(1);
-    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")).hub).toBe("hub-1");
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")).hub).toBeUndefined();
     rmSync(join(remote, "hooks/pre-receive"));
     hosts.down("node-2");
     expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: "✗ node-2 could not read the decision ledger through hub-1: ssh: connect to host node-2 port 22: Connection refused. The profile names no hub yet, and nothing changed." });
@@ -395,8 +424,10 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     writeFileSync(hook, `#!/bin/sh\n[ "$1" = committed ] && grep -q refs/remotes/origin/main || exit 0\nunset GIT_DIR GIT_INDEX_FILE\nmkdir '${gap}' 2>/dev/null || exit 0\ngit clone -q '${remote}' '${gap}/profile' && cd '${gap}/profile' && grep -v '"hub": "hub-1",' hedge.json > kept.json && mv kept.json hedge.json && git commit -qam 'Drop the hub' && git push -q\n`);
     chmodSync(hook, 0o755);
     expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: "✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub, and nothing changed." });
-    expect(existsSync(gap)).toBe(true);
     expect((await pushed()).hub).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"))).toMatchObject({ devboxes: ["node-2", "node-3"], settings: { "hub.alias": "old-hub" } });
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")).hub).toBeUndefined();
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(await spawnGit(home, "--git-dir", remote, "rev-parse", "main"));
     expect(machineFile().role).toBe("linux");
   });
 
