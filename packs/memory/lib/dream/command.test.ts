@@ -354,17 +354,13 @@ test("a failed Claude check whose envelope names only an error subtype keeps tha
 test("a failed Claude check never keeps text it printed outside its envelope, which can hold the model's answer", async () => {
   for (const stdout of ["Credit balance is too low\n", 'starting\n{"type":"result","structured_output":{"verdict":"partial answer from the note']) {
     expect(await failureFrom("claude", { code: 1, stdout, stderr: "Warning: the key helper took 2 s\n" }).then(({ detail }) => detail)).toBe("Warning: the key helper took 2 s");
+    expect(await failureFrom("claude", { code: 1, stdout, stderr: "" }).then(({ detail }) => detail)).toBe("");
   }
 });
 
 test("a failed Claude check whose envelope names only the generic error subtype keeps its stderr", async () => {
   const { detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }), stderr: "[claude-code:unrecognized_model]\n" });
   expect(detail).toBe("[claude-code:unrecognized_model]");
-});
-
-test("a failed Claude check keeps a specific error subtype next to a warning on stderr", async () => {
-  const { detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns" }), stderr: "Warning: the key helper took 2 s\n" });
-  expect(detail).toBe("Warning: the key helper took 2 s\nerror_max_turns");
 });
 
 test("a timed-out or cut-off Claude check keeps no printed text, which can hold the model's answer", async () => {

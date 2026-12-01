@@ -152,7 +152,7 @@ function errorOf(stdout: string) {
 
 function errorText(answer: Answer, envelope: boolean) {
   const reported = envelope ? errorOf(answer.stdout) : undefined;
-  return reported?.message || [answer.stderr ?? "", knownSubtypeOf(reported?.subtype)].map((part) => part.trim()).filter(Boolean).join("\n") || reported?.subtype || "";
+  return reported?.message || answer.stderr?.trim() || reported?.subtype || "";
 }
 
 function knownClaudeError(answer: Answer) {
