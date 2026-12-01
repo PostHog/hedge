@@ -104,23 +104,24 @@ export async function chainOf(thread: string, threads: ReadThreads): Promise<str
 
 const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode" && grantedBy(event.words) === event.mode;
 
-export function grantFor(events: LedgerEvent[], chain: string[], lineageUnknown = false): (ModeGrant & { inherited: boolean }) | undefined {
+const byAnswer = (a: ModeGrant, b: ModeGrant) => Date.parse(a.at) - Date.parse(b.at) || strictness(b.mode) - strictness(a.mode);
+
+export function grantFor(events: LedgerEvent[], chain: string[]): (ModeGrant & { inherited: boolean }) | undefined {
   const grants = events.filter(isGrant);
   for (const [index, thread] of chain.entries()) {
-    const latest = grants.filter((grant) => sameThread(grant.for, thread)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || strictness(b.mode) - strictness(a.mode)).at(-1);
-    if (latest && !blockerOf(grants.slice(0, grants.indexOf(latest)), latest, chain.slice(index), lineageUnknown)) return { ...latest, inherited: index > 0 };
+    const latest = grants.filter((grant) => sameThread(grant.for, thread)).sort(byAnswer).at(-1);
+    if (latest) return { ...latest, inherited: index > 0 };
   }
   return undefined;
 }
 
-const supersedes = (earlier: ModeGrant, grant: ModeGrant) => Date.parse(earlier.at) > Date.parse(grant.at) || (Date.parse(earlier.at) === Date.parse(grant.at) && strictness(earlier.mode) < strictness(grant.mode));
-
-export const blockerOf = (earlier: LedgerEvent[], grant: ModeGrant, chain: string[], lineageUnknown = false) =>
-  earlier.filter(isGrant).find((one) => (lineageUnknown || chain.some((link) => sameThread(one.for, link))) && supersedes(one, grant));
+export const newerGrant = (events: LedgerEvent[], grant: ModeGrant, chain: string[], lineageUnknown: boolean) => lineageUnknown
+  ? events.filter(isGrant).find((one) => Date.parse(one.at) >= Date.parse(grant.at))
+  : [grantFor(events, chain)].find((one) => one !== undefined && byAnswer(one, grant) > 0);
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;
-  const grant = grantFor(events, [thread], true) ?? grantFor(events, await chainOf(thread, threads));
+  const grant = grantFor(events, [thread]) ?? grantFor(events, await chainOf(thread, threads));
   if (!grant) return undefined;
   const said = `${grant.at.slice(0, 10)} in thread ${grant.thread}`;
   return { mode: grant.mode, from: grant.inherited ? `inherited from thread ${grant.for}, granted ${said}` : `granted ${said}` };
