@@ -1348,20 +1348,21 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
 
 const decisionsColumns = ["question", "answer", "who", "where"];
 const noDecisionsLine = "No load-bearing decisions.";
-type Shown = { header?: string[]; paragraph?: string; code: number };
+type Shown = { row?: string[]; paragraph?: string; code: number };
 
 export function showsDecisions(body: string) {
+  if (typeof Bun.markdown?.html !== "function") return undefined;
   let shows = false;
   const shown: Shown = { code: 0 };
-  const endParagraph = () => { shows ||= shown.paragraph?.split("\n")[0].trim() === noDecisionsLine; shown.paragraph = undefined; };
+  const endParagraph = () => { shows ||= shown.paragraph?.split("\n").some((line) => line.trim() === noDecisionsLine) ?? false; shown.paragraph = undefined; };
   new HTMLRewriter()
-    .on("thead tr", { element(row) { shown.header = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.header?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.header = undefined; }); } })
-    .on("th", { element() { shown.header?.push(""); } })
+    .on("table tr", { element(row) { shown.row = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.row?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.row = undefined; }); } })
+    .on("th", { element() { shown.row?.push(""); } })
     .on("p", { element(paragraph) { if (shown.code) return; endParagraph(); shown.paragraph = ""; paragraph.onEndTag(endParagraph); } })
     .on("br", { element() { if (shown.paragraph !== undefined) shown.paragraph += "\n"; } })
     .on("pre, code", { element(code) { if (shown.paragraph !== undefined) shown.paragraph += "\0"; shown.code += 1; code.onEndTag(() => { shown.code -= 1; }); } })
     .onDocument({ text({ text }) {
-      if (shown.header?.length) shown.header[shown.header.length - 1] += text;
+      if (shown.row?.length) shown.row[shown.row.length - 1] += text;
       if (shown.paragraph !== undefined) shown.paragraph += text;
     } })
     .transform(Bun.markdown.html(body));
@@ -1371,7 +1372,9 @@ export function showsDecisions(body: string) {
 
 function decisionsStatus(identity: ProofIdentity, head: PushedHead): Status | undefined {
   if (!("body" in head) || head.body === undefined) return undefined;
-  if (showsDecisions(head.body)) return undefined;
+  const shows = showsDecisions(head.body);
+  if (shows) return undefined;
+  if (shows === undefined) return { problem: "missing", line: `decisions: Bun ${Bun.version} cannot render the PR body as Markdown to find its Decisions table; run bun upgrade to Bun 1.3.8 or newer, then run the gate again` };
   return { problem: "missing", line: `decisions: the PR body has no Decisions table and no "No load-bearing decisions." line; run hedge decision list --pr ${identity.repository}#${identity.pr} and write the table with the pr-description skill, or that line when no decision is on record` };
 }
 

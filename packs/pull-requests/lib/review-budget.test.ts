@@ -275,6 +275,8 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\nNo load-bearing decisions.<br>Involvement: no human decisions.\n",
     "Greets new members.\n\n<p>No load-bearing decisions.\n\nInvolvement: no human decisions.\n",
     "Greets new members.\n\n<p>No load-bearing decisions.\n",
+    "Greets new members.\n\nInvolvement: no human decisions.  \nNo load-bearing decisions.\n",
+    "Greets new members.\n\n<table><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr><tr><td>Which greeting?</td><td>A short one</td><td>🤖 Agent</td><td>none</td></tr></table>\n",
     `Greets new members.\n\n${table}\n| File | Change |\n| --- | --- |\n| greeting.ts | Adds the greeting |\n`,
   ]) {
     pr.pullRequestState({ body });
@@ -307,12 +309,25 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\n<pre><code><p>No load-bearing decisions.</p></code></pre>\n",
     "Greets new members.\n\n| Question\\|Answer\\|Who\\|Where |\n| --- |\n| Which greeting? |\n",
     "Greets new members.\n\n<table><thead><tr><th>Question</th><th>Answer</th></tr><tr><th>Who</th><th>Where</th></tr></thead></table>\n",
+    "Greets new members.\n\n<thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead>\n",
+    "Greets new members.\n\n| Step | Result | By | Link |\n| --- | --- | --- | --- |\n| Question | Answer | Who | Where |\n",
   ]) {
     pr.pullRequestState({ body });
     const held = await pr.hedge("gate");
     expect(held.code).toBe(1);
     expect(held.output).toContain("decisions: the PR body has no Decisions table and no \"No load-bearing decisions.\" line; run hedge decision list --pr example/product#42 and write the table with the pr-description skill");
     expect(JSON.parse((await pr.hedge("gate", "--json")).output).decisions).toContain("decisions: the PR body has no Decisions table");
+  }
+
+  pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
+  const markdown = Bun.markdown;
+  Object.assign(Bun, { markdown: undefined });
+  try {
+    const held = await pr.hedge("gate");
+    expect(held.code).toBe(1);
+    expect(held.output).toContain(`decisions: Bun ${Bun.version} cannot render the PR body as Markdown to find its Decisions table; run bun upgrade to Bun 1.3.8 or newer`);
+  } finally {
+    Object.assign(Bun, { markdown });
   }
 });
 
