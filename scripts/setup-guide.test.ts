@@ -10,7 +10,7 @@ import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
 import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
-import { fakeMachine, hedgeSetup, pushedAnswers, savedAnswers, scripted } from "../src/setup/testing.ts";
+import { fakeMachine, hedgeSetup, pushedAnswers, repoTopics, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
@@ -68,6 +68,25 @@ const hubStep = () => step(9);
 const beforeSteps = (heading: string) => guide().slice(guide().indexOf(heading), guide().indexOf("\n## 1. "));
 const onHubLine = (command: string) => `ssh coder.<hub> 'export PATH="${guidePath}"; ${command}'`;
 const setupArgs = () => guide().match(/; hedge setup (--chat [^']+)'/)![1]!;
+
+const profileLookup = () => words(macStep("Mac 1. Check this Mac")).match(/look for their profile[^`]*`([^`]+)`/)![1]!;
+
+function lookupGh(login: string, orgs: string[], repos: string[], topics: Record<string, string[]> = {}) {
+  const dir = temp.make("gh-");
+  const owner = login.toLowerCase();
+  writeFileSync(join(dir, "repos"), repos.map((repo) => `${repo}\n`).join(""));
+  const owned = repos.filter((repo) => repo.split("/")[0]!.toLowerCase() === owner);
+  writeFileSync(join(dir, "listed"), JSON.stringify(owned.map((nameWithOwner) => ({ nameWithOwner, repositoryTopics: topics[nameWithOwner]?.map((name) => ({ name })) ?? null }))));
+  const bin = fakeTools({ gh: `expr=""; prev=""; for arg in "$@"; do [ "$prev" = --jq ] && expr=$arg; prev=$arg; done
+case "$1 $2 $3" in
+  "api user --jq") echo '{"login":"${login}"}' ;;
+  "api --paginate user/orgs") echo '${JSON.stringify(orgs.map((org) => ({ login: org })))}' ;;
+  "repo view "*) grep -qixF "$3" "${dir}/repos" || exit 1; printf '{"nameWithOwner":"%s"}' "$(grep -ixF "$3" "${dir}/repos")" ;;
+  "repo list ${owner}") cat "${dir}/listed" ;;
+  *) exit 1 ;;
+esac | jq -r "$expr"` });
+  return (shell = "sh") => Bun.spawnSync([shell, "-c", profileLookup()], { env: { HOME: temp.make("home-"), PATH: `${bin}:/usr/bin:/bin` } }).stdout.toString().trim().split("\n").filter(Boolean);
+}
 
 function fakeTools(tools: Record<string, string>) {
   const bin = temp.make("bin-");
@@ -720,17 +739,30 @@ describe("the Mac path of the agent setup guide", () => {
     expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
   });
 
-  test("on a new Mac where Mac 1's lookup finds the person's profile, its hedge setup command without what Mac 1 leaves out starts from that profile and writes no picks over it", async () => {
-    const home = temp.make("home-");
-    const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
-    expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
-    rmSync(join(home, ".config/hedge"), { recursive: true });
-    rmSync(profilePath(home), { recursive: true });
+  test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
     const check = words(macStep("Mac 1. Check this Mac"));
     const leftOut = [...(check.match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
-    const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
-    const second = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
-    expect({ foundLeavesOut: check.includes("Each line it prints is a profile of theirs. Then leave out the same questions and flags as on a Mac where Hedge is set up"), code: second.code, prompts: second.prompts, pushed: await pushedAnswers(home), saved: { packs: savedAnswers(home).packs, plan: savedAnswers(home).plan } }).toMatchObject({ foundLeavesOut: true, code: 0, prompts: [], pushed: { packs: ["pull-requests"], plan: "codex" }, saved: { packs: ["pull-requests"], plan: "codex" } });
+    const picked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const newMac = async (withProfile: boolean) => {
+      const home = temp.make("home-");
+      if (withProfile) {
+        const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+        expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+        rmSync(join(home, ".config/hedge"), { recursive: true });
+        rmSync(profilePath(home), { recursive: true });
+      }
+      const remotes = join(home, "github-remotes");
+      const repos = existsSync(remotes) ? readdirSync(remotes, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name: owner }) => readdirSync(join(remotes, owner)).filter((name) => name.endsWith(".git")).map((name) => `${owner}/${name.slice(0, -4)}`)) : [];
+      const found = lookupGh("Nora", [], repos, Object.fromEntries(repos.map((repo) => [repo, repoTopics(home, repo)])))();
+      const run = await hedgeSetup(home, found.length ? picked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(picked[index - 1]!)) : picked, [], fakeMachine(home), undefined, 0, "darwin");
+      return { found: [...new Set(found)], code: run.code, prompts: run.prompts, pushed: await pushedAnswers(home), saved: { packs: savedAnswers(home).packs, plan: savedAnswers(home).plan } };
+    };
+    const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
+    expect({ foundLeavesOut: check.includes("Each line it prints is a profile of theirs. Then leave out the same questions and flags as on a Mac where Hedge is set up"), found: await newMac(true), none: await newMac(false) }).toMatchObject({
+      foundLeavesOut: true,
+      found: { found: ["nora/nora-hedge"], code: 0, prompts: [], pushed: { packs: ["pull-requests"], plan: "codex" }, saved: { packs: ["pull-requests"], plan: "codex" } },
+      none: { found: [], code: 0, prompts: [], pushed: { packs: everyday, plan: "claude" }, saved: { packs: everyday, plan: "claude" } },
+    });
   });
 
   test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
@@ -739,25 +771,12 @@ describe("the Mac path of the agent setup guide", () => {
   });
 
   test("its profile lookup finds a profile of the person in their own repos and in each org they belong to, and no one else's", async () => {
-    const lookup = words(macStep("Mac 1. Check this Mac")).match(/look for their profile[^`]*`([^`]+)`/)![1]!;
-    const gh = fakeTools({ gh: `expr=""; prev=""; for arg in "$@"; do [ "$prev" = --jq ] && expr=$arg; prev=$arg; done
-case "$1 $2" in
-  "api user") echo '{"login":"Ada"}' ;;
-  "api --paginate") echo '[{"login":"team-org"},{"login":"other-org"}]' ;;
-  "repo view") grep -qixF "$3" "$REPOS" || exit 1; printf '{"nameWithOwner":"%s"}' "$(grep -ixF "$3" "$REPOS")" ;;
-  "repo list") cat "$LISTED" ;;
-esac | jq -r "$expr"` });
-    const found = async (shell: string, repos: string[], topic?: string) => {
-      const dir = temp.make("gh-");
-      writeFileSync(join(dir, "repos"), repos.map((repo) => `${repo}\n`).join(""));
-      writeFileSync(join(dir, "listed"), JSON.stringify(repos.map((nameWithOwner) => ({ nameWithOwner, repositoryTopics: nameWithOwner === topic ? [{ name: "hedge-for-ada" }] : null }))));
-      const child = Bun.spawnSync([shell, "-c", lookup], { env: { HOME: temp.make("home-"), PATH: `${gh}:/usr/bin:/bin`, REPOS: join(dir, "repos"), LISTED: join(dir, "listed") } });
-      return child.stdout.toString().trim().split("\n").filter(Boolean);
-    };
+    const orgs = ["team-org", "other-org"];
+    const found = (shell: string, repos: string[], topics: Record<string, string[]> = {}) => lookupGh("Ada", orgs, repos, topics)(shell);
     const own = ["ada/ada-hedge", "Ada/hedge-profile", "ada/fleet-profile", "Team-Org/ada-hedge", "team-org/hedge-profile-ada", "other-org/fleet-profile-ada"];
     for (const shell of ["sh", ...(Bun.which("zsh") ? ["zsh"] : [])]) {
-      const results = await Promise.all(own.map(async (repo) => (await found(shell, [repo, "team-org/hedge-profile", "someone/ada-hedge"])).length === 1));
-      expect({ own: results, topic: await found(shell, ["ada/my-setup"], "ada/my-setup"), none: await found(shell, ["team-org/hedge-profile", "team-org/bob-hedge", "someone/ada-hedge"]) }).toEqual({ own: own.map(() => true), topic: ["ada/my-setup"], none: [] });
+      const results = own.map((repo) => found(shell, [repo, "team-org/hedge-profile", "someone/ada-hedge"]).length === 1);
+      expect({ own: results, topic: found(shell, ["ada/my-setup"], { "ada/my-setup": ["hedge-for-ada"] }), none: found(shell, ["team-org/hedge-profile", "team-org/bob-hedge", "someone/ada-hedge", "someone/my-setup"], { "someone/my-setup": ["hedge-for-ada"] }) }).toEqual({ own: own.map(() => true), topic: ["ada/my-setup"], none: [] });
     }
   });
 
