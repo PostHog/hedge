@@ -10,7 +10,16 @@ import type { CommandRunner } from "../../../src/adapters/run.ts";
 import { apply } from "../../../src/reconciler/apply.ts";
 
 const temp = tempDirs();
-afterEach(() => temp.cleanup());
+const stalledGroups = new Set<number>();
+afterEach(() => {
+  for (const group of stalledGroups) {
+    try {
+      process.kill(-group, "SIGKILL");
+    } catch {}
+  }
+  stalledGroups.clear();
+  temp.cleanup();
+});
 const onLinux = test.skipIf(process.platform !== "linux");
 const script = join(import.meta.dir, "install-codex.sh");
 const engineRoot = join(import.meta.dir, "../../..");
@@ -106,21 +115,16 @@ async function stopWhenStalled(box: { bin: string; home: string }, stop: "group"
   const gate = join(box.bin, "gate");
   expect(Bun.spawnSync(["mkfifo", gate]).exitCode).toBe(0);
   const child = spawn("/bin/sh", [script], { env: { HOME: box.home, PATH: `${box.bin}:/usr/bin:/bin` }, stdio: ["ignore", "ignore", "pipe"], detached: true });
+  stalledGroups.add(child.pid!);
   const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
   let stopped = false;
-  try {
-    for await (const chunk of child.stderr!) {
-      if (stopped || !/^(downloading|looking up) /m.test(String(chunk))) continue;
-      stopped = true;
-      process.kill(stop === "group" ? -child.pid! : child.pid!, "SIGTERM");
-      if (stop === "installer") writeFileSync(gate, "\n");
-    }
-    return await exited;
-  } finally {
-    try {
-      process.kill(-child.pid!, "SIGKILL");
-    } catch {}
+  for await (const chunk of child.stderr!) {
+    if (stopped || !/^(downloading|looking up) /m.test(String(chunk))) continue;
+    stopped = true;
+    process.kill(stop === "group" ? -child.pid! : child.pid!, "SIGTERM");
+    if (stop === "installer") writeFileSync(gate, "\n");
   }
+  return exited;
 }
 
 async function version(home: string) {
