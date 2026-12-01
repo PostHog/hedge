@@ -124,9 +124,10 @@ async function setRepo(mode: Mode, named: string, words: string, thread: string,
   const newest = newestRepoGrants(events).find((event) => event.repo === scope);
   if (!same && newest && (Date.parse(newest.at) > Date.parse(grant.at) || (Date.parse(newest.at) === Date.parse(grant.at) && stricter(newest.mode, mode) === newest.mode))) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, newer than this one or as new and as strict. Only a newer answer switches it; ${ask}`);
   const recorded = newestRepoGrants(same ? events : await appendHeard(ledger, grant));
-  const now = recorded.find((event) => event.repo === scope)?.mode ?? mode;
+  const winner = recorded.find((event) => event.repo === scope);
+  const now = winner?.mode ?? mode;
   const narrower = recorded.filter((event) => event.repo !== scope && (scope === "*" || (scope.endsWith("/*") && covers(scope, event.repo))));
-  context.print(`${modeLine(now)} for repository ${scope}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded at the same moment decides over the answer for mode ${mode}`}. A thread's own or inherited grant still comes first${narrower.length ? `, and so do the grants for ${narrower.map((event) => `${event.repo} (${event.mode})`).join(", ")}` : ""}.`);
+  context.print(`${modeLine(now)} for repository ${scope}${same ? `, the answer for mode ${mode} already recorded` : winner?.message === grant.message ? "" : `, as a grant recorded while this answer was written decides over the answer for mode ${mode}`}. A thread's own or inherited grant still comes first${narrower.length ? `, and so do the grants for ${narrower.map((event) => `${event.repo} (${event.mode})`).join(", ")}` : ""}.`);
   return 0;
 }
 

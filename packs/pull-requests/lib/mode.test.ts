@@ -358,7 +358,12 @@ describe("hedge mode", () => {
     const newer = { type: "mode", mode: "supervised", repo: "own/tools", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "newer", machine: "box", at: "2026-11-27T09:00:00.000Z" } as LedgerEvent;
     const run = { ...context([card("mode full", "Which mode should repository `own/tools` run in?", "older")], threads, printed), ssh: racingHub(newer), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
     expect(await setRepoIn(run)("full", "older", "own/tools")).toBe(0);
-    expect(printed.at(-1)).toStartWith("Mode: Supervised for repository own/tools, as a grant recorded at the same moment decides over the answer for mode full.");
+    expect(printed.at(-1)).toStartWith("Mode: Supervised for repository own/tools, as a grant recorded while this answer was written decides over the answer for mode full.");
+    const same: string[] = [];
+    const sameMode = { ...newer, mode: "full", words: '2026-11-27 "mode full"' } as LedgerEvent;
+    const again = { ...context([card("mode full", "Which mode should repository `own/tools` run in?", "older")], threads, same), ssh: racingHub(sameMode), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
+    expect(await setRepoIn(again)("full", "older", "own/tools")).toBe(0);
+    expect(same.at(-1)).toStartWith("Mode: Full for repository own/tools, as a grant recorded while this answer was written decides over the answer for mode full.");
   });
 
   test("two times written differently for the same instant are one time, so the wider answer after the stricter one is refused", async () => {
