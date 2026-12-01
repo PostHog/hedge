@@ -1,5 +1,5 @@
 import type { CommandRunner } from "../adapters/run.ts";
-import { HandoffRefused, type LedgerMove, oneMoveAtATime, placeLedger, prepareLedger, resumeHolderWrites, stopHolderWrites, takeBack } from "../hub/ledger-handoff.ts";
+import { confirmHolderStopped, HandoffRefused, type LedgerMove, oneMoveAtATime, placeLedger, prepareLedger, resumeHolderWrites, stopHolderWrites, stoppedForMove, takeBack } from "../hub/ledger-handoff.ts";
 import { onHost } from "../hub/ssh.ts";
 import { hasUnpushedCommits, publishedHub, saveMachine, validHost } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -19,6 +19,10 @@ const updateDeadline = 600_000;
 
 async function updateMembers(context: HubContext, members: string[]) {
   for (const member of members) {
+    if (!validHost(member)) {
+      context.print(`✗ ${member} is not an SSH host name, so it did not run hedge update. Run hedge update there.`);
+      continue;
+    }
     const answer = await context.ssh(onHost(member, ["update"]), { signal: AbortSignal.timeout(updateDeadline) });
     context.print(answer.code === 0 ? `✓ ${member} ran hedge update.` : `✗ ${member} did not run hedge update (exit ${answer.code}). Run hedge update there.`);
   }
@@ -43,10 +47,15 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   }
 }
 
-async function refuseUnpushed({ profileDir, profile }: HubContext) {
+async function refuseUnpushed({ profileDir, profile, ssh }: HubContext) {
   if (!(await hasUnpushedCommits(profileDir))) return;
   const published = await publishedHub(profileDir);
-  if (profile.hub !== undefined && profile.hub !== published) throw new HandoffRefused(`This machine's profile, ${profileDir}, names ${profile.hub} the hub in a commit that its remote lacks, and ${typeof published === "string" ? published : "the hub"} may have taken decisions since. Drop that commit, then run hedge hub here again`);
+  const old = typeof published === "string" && validHost(published) ? published : undefined;
+  if (profile.hub !== undefined && profile.hub !== published) {
+    const unpublished = `This machine's profile, ${profileDir}, names ${profile.hub} the hub in a commit that its remote lacks`;
+    if (old && (await stoppedForMove(ssh, old, profile.hub))) throw new HandoffRefused(`${unpublished}, and ${old} takes no decisions for this move. Push it with git -C ${profileDir} push and run hedge hub here again to finish the move, or drop it and run hedge hub here on ${old} to take the move back`);
+    throw new HandoffRefused(`${unpublished}, and ${old ?? "the hub"} may have taken decisions since. Drop that commit, then run hedge hub here again`);
+  }
   throw new HandoffRefused(`This machine's profile, ${profileDir}, has commits that its remote lacks. Push them with git -C ${profileDir} push, or drop them, then run hedge hub here again`);
 }
 
@@ -56,7 +65,7 @@ async function moveHere(context: HubContext, name: string) {
   const holder = ledgerHolder(context, name);
   if (!holder) {
     const back = await takeBack(context.home);
-    if (back) context.print(`✓ The move to ${back} did not publish, so this machine takes decisions again.`);
+    if (back) context.print(`✓ This machine takes decisions again; it had stopped them for a move to ${back}.`);
   }
   const devboxes = context.profile.devboxes ?? [];
   const probers = holder ? [holder] : devboxes.filter((member) => member !== name && member !== machine.name);
@@ -64,14 +73,16 @@ async function moveHere(context: HubContext, name: string) {
   if (context.profile.hub !== name || machine.name !== name) await prepareLedger(move);
   const resume = async () => { if (holder) await resumeHolderWrites({ ...move, holder }); };
   if (holder) await stopHolderWrites({ ...move, holder });
-  await placeLedger(move).catch(async (error: unknown) => { await resume(); throw error; });
+  const placed = await placeLedger(move).catch(async (error: unknown) => { await resume(); throw error; });
   const members = holder && !devboxes.includes(holder) ? [...devboxes, holder] : devboxes;
   let published = false;
   const saved = async () => {
     published = true;
     await saveMachine(context.home, { ...machine, name });
+    if (await takeBack(context.home)) context.print("✓ This machine takes decisions.");
   };
   try {
+    if (holder && placed !== undefined) await confirmHolderStopped({ ...move, holder }, placed);
     const code = await saveAndApply(context, { hub: name, systems: { ...context.profile.systems, [name]: machine.os }, ...(members.length ? { devboxes: members } : {}) }, `the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"},`, saved);
     await updateMembers(context, members.filter((member) => member !== name && member !== machine.name));
     return code;

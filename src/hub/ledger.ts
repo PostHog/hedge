@@ -15,6 +15,6 @@ export const appendLedger = (file = ledgerFile) =>
   `f=${onTheHost(file)}; ${unlessMoved}; umask 077 && mkdir -p "$(dirname "$f")" && t=$(mktemp "$f.XXXXXX") && { [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf '\\n' >> "$t"; } && cat >> "$t" && cat "$t" >> "$f"; s=$?; rm -f "$t"; exit $s`;
 
 export const stopWrites = (to: string) =>
-  `f=${onTheHost(ledgerFile)}; m="$f.moved"; mkdir -p "$(dirname "$f")" || exit 1; if ! (set -C; printf '%s\\n' '${to}' > "$m") 2>/dev/null; then o=$(cat "$m"); [ "$o" = '${to}' ] || { printf '%s\\n' "$o"; exit ${movedCode}; }; fi; [ -e "$f" ] || (umask 077 && : > "$f") || exit 1; [ -r "$f" ] || chmod 600 "$f" || exit 1; exec 3< "$f" && chmod 000 "$f" && cat <&3`;
+  `f=${onTheHost(ledgerFile)}; m="$f.moved"; mkdir -p "$(dirname "$f")" || exit 1; if ! (set -C; printf '%s\\n' '${to}' > "$m") 2>/dev/null; then o=$(cat "$m"); [ "$o" = '${to}' ] || { printf '%s\\n' "$o"; exit ${movedCode}; }; fi; [ -e "$f" ] || (set -C; umask 077 && : > "$f") 2>/dev/null || [ -e "$f" ] || exit 1; [ -r "$f" ] || chmod 400 "$f" || exit 1; exec 3< "$f" && chmod 000 "$f" && cat <&3`;
 
-export const resumeWrites = (to: string) => `f=${onTheHost(ledgerFile)}; m="$f.moved"; [ "$(cat "$m" 2>/dev/null)" = '${to}' ] || exit 0; chmod 600 "$f" && rm -f "$m"`;
+export const resumeWrites = (to: string) => `f=${onTheHost(ledgerFile)}; m="$f.moved"; o=$(cat "$m" 2>/dev/null) || exit 0; [ "$o" = '${to}' ] || { printf '%s\\n' "$o"; exit ${movedCode}; }; chmod 600 "$f" && rm -f "$m"`;

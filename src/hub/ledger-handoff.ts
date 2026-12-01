@@ -17,7 +17,7 @@ const sshDeadline = 60_000;
 
 const reason = (stderr: string | undefined, code: number) => stderr?.trim().split("\n").at(-1)?.replace(/\.$/, "") || `exit ${code}`;
 
-async function ask(move: LedgerMove, host: string, line: string, failed: string, input?: string) {
+async function ask(move: Pick<LedgerMove, "ssh" | "deadline">, host: string, line: string, failed: string, input?: string) {
   const deadline = move.deadline ?? sshDeadline;
   const signal = AbortSignal.timeout(deadline);
   const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new HandoffRefused(`${failed}: no answer within ${deadline / 1000} s`)), { once: true }));
@@ -71,20 +71,19 @@ async function probeFromAny(move: LedgerMove, file: string, expected: string | u
   if (failures.length) throw new HandoffRefused(failures.join("; "));
 }
 
+const stagedPath = (home: string) => ledgerPath(home, stagedFile);
+
 async function stage(move: LedgerMove, holder: string, ledger: string) {
   if (!ledger.startsWith(await ownLedger(move.home))) throw holdsMore(move.home, holder);
   await mkdir(dirname(ledgerPath(move.home)), { recursive: true, mode: 0o700 });
   await writePrivateFile(ledgerPath(move.home, stagedFile), ledger);
 }
 
-async function stoppedForThisMove(move: LedgerMove, holder: string) {
-  const answer = await move.ssh(sshLine(holder, readLedger()), { signal: AbortSignal.timeout(sshDeadline) });
-  return answer.code === movedCode && answer.stdout.trim() === move.candidate;
-}
-
 async function copyFromHolder(move: LedgerMove, holder: string) {
-  const resumed = await stoppedForThisMove(move, holder);
-  const ledger = await onHost(move, holder, resumed ? stopWrites(move.candidate) : readLedger(), `Could not read the decision ledger on ${holder}`);
+  const failed = `Could not read the decision ledger on ${holder}`;
+  const first = await ask(move, holder, readLedger(), failed);
+  const resumed = first.code === movedCode && first.stdout.trim() === move.candidate;
+  const ledger = resumed || first.code !== 0 ? await onHost(move, holder, resumed ? stopWrites(move.candidate) : readLedger(), failed) : first.stdout;
   await stage(move, holder, ledger);
   move.print(resumed ? `✓ Copied the decision ledger from ${holder}, which already takes no more decisions for this move.` : `✓ Copied the decision ledger from ${holder}.`);
   return ledger;
@@ -110,16 +109,28 @@ export async function stopHolderWrites(move: LedgerMove & { holder: string }) {
   try {
     await stage(move, move.holder, await onHost(move, move.holder, stopWrites(move.candidate), `${move.holder} could not stop taking decisions`));
   } catch (error) {
-    await dropStaged(move.home);
+    await dropStaged(move.home).catch((dropped: Error) => move.print(`✗ Could not remove ${stagedPath(move.home)}: ${dropped.message}`));
     await resumeHolderWrites(move);
     throw error;
   }
   move.print(`✓ ${move.holder} takes no more decisions, and its ledger is here as it was.`);
 }
 
+export async function confirmHolderStopped(move: LedgerMove & { holder: string }, placed: string) {
+  const ledger = await onHost(move, move.holder, stopWrites(move.candidate), `${move.holder} could not confirm that it takes no decisions`);
+  if (ledger !== placed) throw new HandoffRefused(`A decision reached ${move.holder} after it stopped taking decisions. Run hedge hub here again to copy it`);
+}
+
 export async function resumeHolderWrites(move: LedgerMove & { holder: string }) {
-  const answer = await move.ssh(sshLine(move.holder, resumeWrites(move.candidate)), { signal: AbortSignal.timeout(sshDeadline) });
-  move.print(answer.code === 0 ? `${move.holder} takes decisions again.` : `${move.holder} still takes no decisions: ${reason(answer.stderr, answer.code)}. Run hedge hub here on ${move.holder} to take the move back.`);
+  const answer = await ask(move, move.holder, resumeWrites(move.candidate), "no answer").catch((error: Error) => ({ code: 1, stdout: "", stderr: error.message }));
+  if (answer.code === 0) return move.print(`${move.holder} takes decisions.`);
+  if (answer.code === movedCode) return move.print(`${move.holder} takes no decisions while a move to ${answer.stdout.trim()} runs.`);
+  move.print(`${move.holder} still takes no decisions: ${reason(answer.stderr, answer.code)}. Run hedge hub here on ${move.holder} to take the move back.`);
+}
+
+export async function stoppedForMove(ssh: CommandRunner, holder: string, candidate: string) {
+  const answer = await ask({ ssh }, holder, readLedger(), `${holder} did not answer`).catch(() => undefined);
+  return answer?.code === movedCode && answer.stdout.trim() === candidate;
 }
 
 export async function takeBack(home: string) {
@@ -130,7 +141,6 @@ export async function takeBack(home: string) {
   return movedTo.trim();
 }
 
-const stagedPath = (home: string) => ledgerPath(home, stagedFile);
 const dropStaged = (home: string) => rm(stagedPath(home), { force: true });
 
 export async function placeLedger(move: LedgerMove) {
@@ -141,8 +151,9 @@ export async function placeLedger(move: LedgerMove) {
     await dropStaged(move.home);
     throw holdsMore(move.home, move.holder);
   }
+  if (existsSync(movedPath(move.home))) await chmod(stagedPath(move.home), 0);
   await rename(stagedPath(move.home), ledgerPath(move.home));
-  await rm(movedPath(move.home), { force: true });
+  return staged;
 }
 
 async function refuseHeldLock(path: string): Promise<never> {
