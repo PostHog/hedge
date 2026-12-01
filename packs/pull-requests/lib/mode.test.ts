@@ -209,6 +209,22 @@ describe("hedge mode", () => {
     expect(await set(run, "full", "mode full", "lane-2-card", "conductor", "lane-2")).toBe(0);
   });
 
+  test("an answer that would not count once recorded is refused: a parent's newer grant is already in the ledger", async () => {
+    const printed: string[] = [];
+    const run = context([
+      card("mode full", "Which mode should thread lane run in?", "lane-first", "2026-11-27T01:00:00.000Z"),
+      card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T03:00:00.000Z"),
+      card("mode supervised", "Which mode should thread lane run in?", "lane-between", "2026-11-27T02:00:00.000Z"),
+      card("mode full", "Which mode should thread lane run in?", "lane-tie", "2026-11-27T03:00:00.000Z"),
+    ], threads, printed);
+    expect(await set(run, "full", "mode full", "lane-first", "conductor", "lane")).toBe(0);
+    expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
+    await expect(set(run, "supervised", "mode supervised", "lane-between", "conductor", "lane")).rejects.toThrow("Thread conductor has a grant in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one, so this answer would not count for thread lane");
+    await expect(set(run, "full", "mode full", "lane-tie", "conductor", "lane")).rejects.toThrow("so this answer would not count for thread lane");
+    await modeCommand(["show", "--thread", "lane"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: granted");
+  });
+
   test("an older answer never replaces a newer grant, and an answer for one lane never blocks another", async () => {
     const printed: string[] = [];
     const run = context([

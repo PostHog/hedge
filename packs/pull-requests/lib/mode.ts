@@ -107,15 +107,17 @@ const isGrant = (event: LedgerEvent): event is ModeGrant => event.type === "mode
 export function grantFor(events: LedgerEvent[], chain: string[], lineageUnknown = false): (ModeGrant & { inherited: boolean }) | undefined {
   const grants = events.filter(isGrant);
   for (const [index, thread] of chain.entries()) {
-    const above = (earlier: ModeGrant) => lineageUnknown || chain.slice(index).some((one) => sameThread(earlier.for, one));
-    const counted = grants.filter((grant, at) => sameThread(grant.for, thread) && !grants.slice(0, at).some((earlier) => above(earlier) && Date.parse(earlier.at) > Date.parse(grant.at)));
+    const counted = grants.filter((grant, at) => sameThread(grant.for, thread) && !blockerOf(grants.slice(0, at), grant, chain.slice(index), lineageUnknown));
     const latest = counted.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
     if (latest) return { ...latest, inherited: index > 0 };
   }
   return undefined;
 }
 
-export const newestGrant = (events: LedgerEvent[]) => events.filter(isGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+const supersedes = (earlier: ModeGrant, grant: ModeGrant) => Date.parse(earlier.at) > Date.parse(grant.at) || (earlier.at === grant.at && strictness(earlier.mode) < strictness(grant.mode));
+
+export const blockerOf = (earlier: LedgerEvent[], grant: ModeGrant, chain: string[], lineageUnknown = false) =>
+  earlier.filter(isGrant).find((one) => (lineageUnknown || chain.some((link) => sameThread(one.for, link))) && supersedes(one, grant));
 
 export async function grantOf(events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ResolvedMode | undefined> {
   if (!thread) return undefined;
