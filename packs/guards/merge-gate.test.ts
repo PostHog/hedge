@@ -1185,19 +1185,6 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     await expect(modeAt({ "pull-requests.mode": "full" }, [row("auto", "m1", t1)], partial)).rejects.toThrow(`${lineageGone} (T3 does not list thread gone, which started thread conductor)`);
   });
 
-  test("a lane's own grant counts only when no newer grant of its lineage was in the ledger before it, so two answers recorded at once end as in serial order", async () => {
-    const down = async () => { throw new Error("T3 is down"); };
-    const parentFirst = [row("supervised", "m2", t2), row("full", "m1", t1, "lane")];
-    expect(await modeAt({ "pull-requests.mode": "full" }, parentFirst)).toBe("supervised");
-    await expect(modeAt({ "pull-requests.mode": "full" }, parentFirst, down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
-    const laneFirst = [row("full", "m1", t1, "lane"), row("supervised", "m2", t2)];
-    expect(await modeAt({ "pull-requests.mode": "supervised" }, laneFirst)).toBe("full");
-    expect(await modeAt({ "pull-requests.mode": "supervised" }, laneFirst, down)).toBe("full");
-    const unrelatedFirst = [row("supervised", "m3", t2, "other"), row("full", "m1", t1, "lane")];
-    expect(await modeAt({ "pull-requests.mode": "supervised" }, unrelatedFirst)).toBe("full");
-    await expect(modeAt({ "pull-requests.mode": "supervised" }, unrelatedFirst, down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
-  });
-
   test("when T3 fails, the lane's own grant still counts, and without one there is no mode", async () => {
     const down = async () => { throw new Error("T3 is down"); };
     expect(await modeAt({ "pull-requests.mode": "supervised" }, [row("full", "m1", t1, "lane")], down)).toBe("full");

@@ -210,6 +210,22 @@ describe("hedge mode", () => {
     expect(await set(run, "full", "mode full", "lane-2-card", "conductor", "lane-2")).toBe(0);
   });
 
+  test("an answer that would not count once recorded is refused: a parent's newer grant is already in the ledger", async () => {
+    const printed: string[] = [];
+    const run = context([
+      card("mode full", "Which mode should thread lane run in?", "lane-first", "2026-11-27T01:00:00.000Z"),
+      card("mode supervised", "Which mode should thread conductor run in?", "parent", "2026-11-27T03:00:00.000Z"),
+      card("mode supervised", "Which mode should thread lane run in?", "lane-between", "2026-11-27T02:00:00.000Z"),
+      card("mode full", "Which mode should thread lane run in?", "lane-tie", "2026-11-27T03:00:00.000Z"),
+    ], threads, printed);
+    expect(await set(run, "full", "mode full", "lane-first", "conductor", "lane")).toBe(0);
+    expect(await set(run, "supervised", "mode supervised", "parent")).toBe(0);
+    await expect(set(run, "supervised", "mode supervised", "lane-between", "conductor", "lane")).rejects.toThrow("Thread conductor has a grant in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one, so this answer would not count for thread lane");
+    await expect(set(run, "full", "mode full", "lane-tie", "conductor", "lane")).rejects.toThrow("so this answer would not count for thread lane");
+    await modeCommand(["show", "--thread", "lane"], run);
+    expect(printed.at(-1)).toStartWith("Mode: Full\nfrom: granted");
+  });
+
   test("an older answer never replaces a newer grant, and an answer for one lane never blocks another", async () => {
     const printed: string[] = [];
     const run = context([
@@ -301,17 +317,23 @@ describe("hedge mode", () => {
     const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/tools"], run);
     expect(await setRepo("full", "early")).toBe(0);
     expect(await setRepo("supervised", "late")).toBe(0);
-    await expect(setRepo("full", "oldest")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, as new as this one or newer");
+    await expect(setRepo("full", "oldest")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one or as new and as strict");
   });
 
-  test("a second answer for a scope with the same time is refused, so the order of recording never decides", async () => {
-    const run = context([
-      card("mode supervised", "Which mode should repository `own/tools` run in?", "first", "2026-11-27T09:00:00.000Z"),
-      card("mode full", "Which mode should repository `own/tools` run in?", "second", "2026-11-27T09:00:00.000Z"),
-    ], threads, []);
-    expect(await setRepoIn(run)("supervised", "first", "own/tools")).toBe(0);
-    await expect(setRepoIn(run)("full", "second", "own/tools")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, as new as this one or newer");
-    expect(await setRepoIn(run)("supervised", "first", "own/tools")).toBe(0);
+  test("of two answers for a scope at the same time, the stricter one counts in either order of recording", async () => {
+    const answers = [
+      card("mode supervised", "Which mode should repository `own/tools` run in?", "strict", "2026-11-27T09:00:00.000Z"),
+      card("mode full", "Which mode should repository `own/tools` run in?", "wide", "2026-11-27T09:00:00.000Z"),
+    ];
+    const strictFirst = context(answers, threads, []);
+    expect(await setRepoIn(strictFirst)("supervised", "strict", "own/tools")).toBe(0);
+    await expect(setRepoIn(strictFirst)("full", "wide", "own/tools")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one or as new and as strict");
+    expect(await setRepoIn(strictFirst)("supervised", "strict", "own/tools")).toBe(0);
+    const printed: string[] = [];
+    const wideFirst = context(answers, threads, printed);
+    expect(await setRepoIn(wideFirst)("full", "wide", "own/tools")).toBe(0);
+    expect(await setRepoIn(wideFirst)("supervised", "strict", "own/tools")).toBe(0);
+    expect(printed.at(-1)).toStartWith("Mode: Supervised for repository own/tools");
   });
 
   const setRepoIn = (run: ModeContext) => (mode: string, message: string, scope: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", scope], run);

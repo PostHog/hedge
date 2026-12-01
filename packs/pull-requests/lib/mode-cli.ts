@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newestGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoModeQuestion, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, blockerOf, chainOf, covers, grantedBy, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoModeQuestion, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -101,11 +101,10 @@ async function set(parsed: Parsed, context: ModeContext) {
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await ledger.read();
   const same = events.find((event): event is ModeGrant => event.type === "mode" && "for" in event && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
-  const newer = lost ? newestGrant(events) : grantFor(events, chain);
-  const behind = newer && !same ? Date.parse(newer.at) - Date.parse(grant.at) : -1;
-  if (newer && (behind > 0 || (lost && behind === 0))) {
+  const newer = same ? undefined : blockerOf(events, grant, chain, lost);
+  if (newer) {
     if (lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} in mode ${newer.mode}, as new as this answer or newer. Without the lineage hedge cannot tell an ancestor's grant from another, so only an answer newer than every grant switches it; ${ask}`);
-    throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one. Only a newer answer switches it; ${ask}`);
+    throw new Error(`Thread ${newer.for} has a grant in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one, so this answer would not count for thread ${target}. Only a newer answer switches it; ${ask}`);
   }
   if (!same) await appendHeard(ledger, grant);
   const now = same ? threadMode(context.env, await grantOf(events, target, threadsOf(context))).of().mode : mode;
@@ -123,7 +122,7 @@ async function setRepo(mode: Mode, named: string, words: string, thread: string,
   const events = await readModeLedger(context.env, () => ledger.read());
   const same = events.filter(isRepoGrant).some((event) => event.repo.toLowerCase() === scope && event.mode === mode && event.message === grant.message && sameThread(event.thread, grant.thread));
   const newest = newestRepoGrants(events).find((event) => event.repo === scope);
-  if (!same && newest && Date.parse(newest.at) >= Date.parse(grant.at)) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, as new as this one or newer. Only a newer answer switches it; ${ask}`);
+  if (!same && newest && (Date.parse(newest.at) > Date.parse(grant.at) || (newest.at === grant.at && stricter(newest.mode, mode) === newest.mode))) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, newer than this one or as new and as strict. Only a newer answer switches it; ${ask}`);
   const recorded = newestRepoGrants(same ? events : await appendHeard(ledger, grant));
   const now = recorded.find((event) => event.repo === scope)?.mode ?? mode;
   const narrower = recorded.filter((event) => event.repo !== scope && (scope === "*" || (scope.endsWith("/*") && covers(scope, event.repo))));
