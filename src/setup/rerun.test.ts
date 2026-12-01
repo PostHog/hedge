@@ -630,23 +630,6 @@ describe("picks while the profile lists a team source this machine has not loade
     expect(await pushedPacks(home)).toEqual(["pull-requests", "other"]);
   });
 
-  test("keeps the packs of a team source that another machine adds while this machine's first run is stopped", async () => {
-    const home = temp.make("home-");
-    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
-    forgetMachine(home);
-    expect((await hedgeSetup(home, ["--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(130);
-    const elsewhere = temp.make("elsewhere-");
-    await spawnGit(elsewhere, "clone", "-q", githubRepo(home, "nora/nora-hedge"), "profile");
-    const file = join(elsewhere, "profile/hedge.json");
-    const answers = JSON.parse(readFileSync(file, "utf8"));
-    writeFileSync(file, JSON.stringify({ ...answers, sources: [...answers.sources, { name: "posthog", repo: "acme-corp/team-pack", ref: "main" }], packs: [...answers.packs, "posthog"] }, null, 2) + "\n");
-    await spawnGit(join(elsewhere, "profile"), "commit", "-q", "-am", "add a team source on another machine");
-    await spawnGit(join(elsewhere, "profile"), "push", "-q", "origin", "main");
-    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip"], [], fakeMachine(home), teamPack);
-    expect([result.code, result.output]).toEqual([0, expect.stringContaining(frozen("posthog"))]);
-    expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
-  });
-
   test("keeps the profile's packs when a run stops before the save and resumes after this machine has loaded its source", async () => {
     const home = forgetMachine(await withTeamSwitch());
     const stopped = await hedgeSetup(home, ["--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack);

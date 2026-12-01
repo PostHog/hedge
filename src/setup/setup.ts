@@ -127,7 +127,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
-    unloadedSource: (listed) => unloadedSource(listed, catalog),
     async saved(dir) {
       machine.profileDir = dir;
       await remember();
