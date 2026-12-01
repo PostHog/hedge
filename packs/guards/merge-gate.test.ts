@@ -368,7 +368,8 @@ describe("which calls enqueue or merge", () => {
     expect(mcp("mcp__github__add_issue_comment", { owner: "example", repo: "product", issue_number: 7, body: "Thanks" })).toEqual({ targets: [] });
     expect(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product" }).refusal).toContain("without naming the PR");
     expect(mcp("mcp__github__create_pull_request_review", { owner: "example", repo: "product", pullNumber: 7, body: "/trunk merge" }).refusal).toBe(otherEndpointReason);
-    expect(mcp("mcp__plugin_github_github__merge_pull_request", { repository_full_name: "example/product", pr_number: 7 })).toEqual({ targets: [target("example/product", 7)] });
+    expect(mcp("mcp__plugin_github_github__merge_pull_request", { repository_full_name: "example/product", pr_number: 7 }).refusal).toContain("without naming the PR");
+    expect(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 7, repository_full_name: "example/other", pr_number: 8 }).targets).toMatchObject([{ repository: "example/product", pr: 7 }]);
   });
 
   test("T3 Code's PR tools: a merge, an auto-merge, a stack merge and a PR comment that posts /trunk merge target the PR, on either server name", () => {
@@ -1255,7 +1256,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
     for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
-    for (const command of ["gh api -X HEAD -H $H repos/example/product/pulls/9/merge", "gh api -X GET repos/example/product/pulls/9/merge -H \"Accept: $ACCEPT\"", "gh api repos/example/product/pulls/9/merge?x=1 --cache \"$TTL\"", "bash -c \"gh api -X GET repos/example/product/pulls/9/merge -H 'Accept: $ACCEPT'\"", "gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    for (const command of ["gh api -X HEAD repos/example/product/pulls/9/merge -H <(echo x)", "gh api -X HEAD -H $H repos/example/product/pulls/9/merge", "gh api -X GET repos/example/product/pulls/9/merge -H \"Accept: $ACCEPT\"", "gh api repos/example/product/pulls/9/merge?x=1 --cache \"$TTL\"", "bash -c \"gh api -X GET repos/example/product/pulls/9/merge -H 'Accept: $ACCEPT'\"", "gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     expect(await merge({}, "gh api \"search/code?q=pulls/9/merge+repo:example/$PROJECT\"")).toBeUndefined();
     for (const command of [`gh api -H -- --method PUT repos/example/product/pulls/9/merge`, `gh api -H -- --method=PUT -f merge_method=squash repos/example/product/pulls/9/merge`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [
@@ -1408,7 +1409,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t1, { id: "early" }), card(t2, { id: "hold", answer: "Keep it open (Recommended)" })] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2, { commit: older })] })).toContain(held);
     const late = card("2026-11-16T11:00:00Z", { id: "late", answer: "Keep it open" });
-    for (const ledger of [[late, card("not a time", { id: "bad", answer: "Keep it open" }), hold, card(t2)], [card("not a time", { id: "bad", answer: "Keep it open" }), card(t2)]]) expect(await merge({ grants: ownFull, ledger })).toContain("Robin chose \"Keep it open\"");
+    for (const ledger of [[late, card("not a time", { id: "bad", answer: "Keep it open" }), hold, card(t2)], [card("not a time", { id: "bad", answer: "Keep it open" }), card(t2)]]) expect(await merge({ grants: ownFull, ledger })).toContain("Robin's \"Keep it open\" for example/product#9 (bad) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger");
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2, { mark: "🤖" })] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2), { type: "void", id: `c-${t2}`, reason: "pushed", at: t2 }] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, { type: "void", id: "hold", reason: "the person said go", at: t2 }] })).toContain(held);

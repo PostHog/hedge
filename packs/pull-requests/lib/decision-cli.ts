@@ -178,7 +178,7 @@ const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string,
     + "It never passes to another thread, so never hand it on or ask the user to repeat it elsewhere. A new head voids it.";
 };
 
-const holdFor = ([{ repository, pr }]: PrRef[]) => `This is the user's "${keepOpenChoice}" for ${repository}#${pr}: the merge hook refuses every direct agent merge of it until they choose "${mergeCardChoice}" on a newer merge card at its head, in the thread that merges. The Trunk enqueue does not check it, so do not enqueue it either.`;
+const holdFor = ([{ repository, pr }]: PrRef[]) => `This is the user's "${keepOpenChoice}" for ${repository}#${pr}: the merge hook refuses every direct agent merge of it until they choose "${mergeCardChoice}" on a newer merge card at its head, in the thread that merges. The Trunk enqueue does not check it, and a machine on an older Hedge engine does not know it, so merge or enqueue it from neither.`;
 
 function checkMergeCard(scope: Scope, mark: string) {
   if (!mergeCardHead(scope)) {

@@ -303,7 +303,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   }
   const method = values(parseGh(inOrder(args).map((arg) => arg.replace(/^--method(?==|$)/, "-X"))), "-X").at(-1)?.toUpperCase() ?? (fields.length || values(gh, "--input").length ? "POST" : "GET");
   const namesMerge = [gh.action, ...gh.operands].some((word) => /^(?:https?:\/\/[^/]+\/(?:api\/v3\/)?|\/)?repos\/.+\/pulls\/[^/]+\/merge\/?$/i.test(word.replace(/[?#].*$/s, "")));
-  if (namesMerge && found.argExpands.slice(offset).some(Boolean)) return { targets: [], refusal: strictMergeReason };
+  if (namesMerge && found.args.some((_, index) => index >= offset && (found.argExpands[index] || found.argSubstitutions[index]?.length))) return { targets: [], refusal: strictMergeReason };
   if ((method === "GET" || method === "HEAD") && found.name !== "xargs") return { targets: [] };
   const opaque = !unreadByTrunk.test(endpoint) || isRunTime(endpointOf(marked)) || found.name === "xargs";
   const scoped = opaque ? sent : { ...sent, unread: sent.missing, built: false, piped: false };
@@ -332,6 +332,11 @@ function strings(value: unknown): string[] {
 const reads = /(?:^|_|__)(?:get|list|search|read|fetch)(?:_|$)/i;
 const repositoryKeys = ["repository_full_name", "repo_full_name", "full_name", "repository", "nameWithOwner"];
 const numberKeys = ["pull_number", "pullNumber", "pr_number", "prNumber", "issue_number", "issueNumber", "number"];
+
+function serverPr({ owner, repo, pullNumber }: Record<string, unknown>): { repository: string; pr: number } | undefined {
+  const repository = `${owner}/${repo}`;
+  return typeof owner === "string" && typeof repo === "string" && repoSlug.test(repository) && /^\d+$/.test(String(pullNumber ?? "")) ? { repository, pr: Number(pullNumber) } : undefined;
+}
 
 function mcpPr(input: Record<string, unknown>): { repository: string; pr: number } | undefined {
   const full = repositoryKeys.map((key) => input[key]).find((value): value is string => typeof value === "string" && repoSlug.test(value));
@@ -365,7 +370,7 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   const sent = () => t3 ? t3Posts(name, input) : strings(input);
   if (!merges && !(writesComment && sent().some((text) => enqueueLine.test(text)))) return { targets: [] };
   if (!merges && (/review/i.test(name) || input.reviewThreadId != null)) return { targets: [], refusal: otherEndpointReason };
-  const named = t3 ? t3Pr(input) : mcpPr(input);
+  const named = t3 ? t3Pr(input) : name === "merge_pull_request" ? serverPr(input) : mcpPr(input);
   if (!named) return { targets: [], refusal: unnamedReason(merges ? "merges a PR" : "posts `/trunk merge`") };
   if (!merges) return { targets: [{ ...named, via: `${tool} comment` }] };
   const head = t3 || name === "merge_pull_request" ? input.expectedHeadSha : undefined;
@@ -512,6 +517,7 @@ async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: L
   const holds = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since);
   const hold = holds.at(-1);
   if (decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return undefined;
+  if (hold?.since === Infinity) return `Hedge blocked this merge: ${person}'s "${keepOpenChoice}" for ${ref} (${hold.id}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again. ${card}`;
   if (hold) return `Hedge blocked this merge: ${person} chose "${keepOpenChoice}" for ${ref} (${hold.id}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that. ${card}`;
   const grants = await io.grants?.(target.repository, events) ?? { repository: { mode: "supervised", from: profileDefault } };
   if (grants.own === "full") return undefined;
