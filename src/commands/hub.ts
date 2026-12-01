@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { quote } from "../hub/ssh.ts";
 import { profileFile } from "../legacy.ts";
-import { defaultGit, hubAlready, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullAnswers, pullProfile, pushedHub, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
+import { defaultGit, hubHolder, loadMachine, loadProfile, ProfileError, pullAnswers, pullProfile, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
@@ -10,7 +10,6 @@ const usage = "usage: hedge hub here [<ssh name>], or hedge hub status";
 
 type HubContext = ChangeContext & { home: string };
 
-/** Names this machine the first hub in the profile, or shows this machine's name and the hub. */
 export async function hubCommand(args: string[], context: HubContext): Promise<number> {
   const { machine } = context.plan;
   const [action, name = machine.name, ...rest] = args;
@@ -21,15 +20,21 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   }
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
   const dir = context.profileDir;
+  const git = defaultGit(dir);
   try {
+    if (!(await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])).ok) return context.print(`✗ ${dir} has no upstream branch, so hedge hub here cannot tell what its remote holds. Set one with git -C ${quote(dir)} branch --set-upstream-to origin/${(await git(["branch", "--show-current"])).output || "<branch>"}, then run hedge hub here again. Nothing changed.`), 1;
     await pullProfile(dir);
-    const unpushed = Number((await defaultGit(dir)(["rev-list", "--count", "@{upstream}..HEAD"])).output);
-    if (unpushed > 0) return context.print(`✗ ${dir} has ${unpushed === 1 ? "1 commit" : `${unpushed} commits`} that its remote lacks. Push ${unpushed === 1 ? "it" : "them"} with git -C ${quote(dir)} push, or drop ${unpushed === 1 ? "it" : "them"} with git -C ${quote(dir)} reset --keep @{upstream}, then run hedge hub here again. Nothing changed.`), 1;
+    const pulled = `The pull brought ${dir} up to date, and nothing else changed.`;
+    const ahead = await git(["rev-list", "--count", "@{upstream}..HEAD"]);
+    if (!ahead.ok || !/^\d+$/.test(ahead.output)) return context.print(`✗ hedge hub here could not count the commits that the remote of ${dir} lacks. Check git -C ${quote(dir)} status, then run hedge hub here again. ${pulled}`), 1;
+    const unpushed = Number(ahead.output);
+    if (unpushed > 0) return context.print(`✗ ${dir} has ${unpushed === 1 ? "1 commit" : `${unpushed} commits`} that its remote lacks. Push ${unpushed === 1 ? "it" : "them"} with git -C ${quote(dir)} push, or drop ${unpushed === 1 ? "it" : "them"} with git -C ${quote(dir)} reset --keep @{upstream}, then run hedge hub here again. ${pulled}`), 1;
     const profile = await loadProfile(dir);
-    const saved = (await loadMachine(context.home))?.role;
-    const hub = otherHub(profile, name, { name: machine.name, role: saved ?? machine.role });
-    if (hub) return context.print(`✗ ${hubAlready(hub)}`), 1;
-    if ((await pushedHub(dir)) === name && machine.name === name && saved !== "hub") return context.print(`✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. Nothing changed.`), 1;
+    const hub = hubHolder(profile);
+    const thisHub = hub === name && hub === machine.name;
+    const hubRole = (await loadMachine(context.home))?.role === "hub";
+    if (hub && thisHub && !hubRole) return context.print(`✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. ${pulled}`), 1;
+    if (hub && !thisHub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}. ${pulled}`), 1;
     return await placeHere(context, name, profile);
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
@@ -56,7 +61,8 @@ async function pushOrName(dir: string, name: string, committed: boolean) {
   try { await pushProfile(dir); }
   catch (error) {
     if (!(error instanceof ProfileError) || !committed) throw error;
-    const commit = (await defaultGit(dir)(["log", "-1", "--format=%h", "@{upstream}..HEAD", "--", basename(profileFile(dir))])).output;
-    throw new ProfileError(`${error.message} The commit ${commit} naming ${name} the hub is in ${dir} but not on its remote. To publish it later, run git -C ${quote(dir)} pull --rebase && git -C ${quote(dir)} push; to drop it, run git -C ${quote(dir)} reset --keep ${commit}~1 while it is the newest commit. Then run hedge hub here again.`);
+    const commit = await defaultGit(dir)(["log", "-1", "--format=%h", "@{upstream}..HEAD", "--", basename(profileFile(dir))]);
+    if (!commit.ok || !/^[0-9a-f]+$/.test(commit.output)) throw error;
+    throw new ProfileError(`${error.message} The commit ${commit.output} naming ${name} the hub is in ${dir} but not on its remote. To drop it, run git -C ${quote(dir)} reset --keep ${commit.output}~1 while it is the newest commit, then run hedge hub here again.`);
   }
 }

@@ -71,27 +71,11 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   return changed.code === 1;
 }
 
-export async function pushedHub(dir: string) {
-  const prefix = await run(dir, "git", "rev-parse", "--show-prefix");
-  const shown = await run(dir, "git", "show", `@{upstream}:${prefix.raw.replace(/\n$/, "")}${basename(profileFile(dir))}`);
-  try { return shown.ok ? (JSON.parse(shown.stdout) as ProfileFile).hub : undefined; }
-  catch { return undefined; }
-}
-
-type HubMachine = { name?: string; role: MachineRole };
-
 export function hubHolder(profile: Pick<ProfileFile, "hub" | "packs" | "settings">) {
   if (profile.hub) return profile.hub;
   const alias = profile.packs?.includes("hub") ? profile.settings?.["hub.alias"] : undefined;
   return typeof alias === "string" ? alias : undefined;
 }
-
-export function otherHub(profile: Pick<ProfileFile, "hub" | "packs" | "settings">, name: string, machine: HubMachine) {
-  const hub = profile.hub || machine.role !== "hub" ? hubHolder(profile) : undefined;
-  return hub === name || hub === machine.name ? undefined : hub;
-}
-
-export const hubAlready = (hub: string) => `${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}, and nothing changed.`;
 
 const bringUpToDate = (dir: string, committed: boolean) => `Commit or discard the changes in ${dir} that are not committed. Bring it up to date with git -C ${dir} pull --rebase${committed ? ", or drop setup's commit" : ""}, then run the same hedge setup command again.`;
 
@@ -264,7 +248,7 @@ async function readJson(path: string): Promise<Record<string, unknown> | undefin
 async function run(cwd: string, ...command: string[]) {
   const process = Bun.spawn(command, { cwd, env: withoutRepoEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
-  return { ok: code === 0, code, raw: stdout, stdout: stdout.trim(), stderr: stderr.trim() };
+  return { ok: code === 0, code, stdout: stdout.trim(), stderr: stderr.trim() };
 }
 
 const aiPlans = ["claude", "codex", "both"];
