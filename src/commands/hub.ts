@@ -1,5 +1,5 @@
 import type { CommandRunner } from "../adapters/run.ts";
-import { HandoffRefused, type LedgerMove, oneMoveAtATime, placeLedger, prepareLedger } from "../hub/ledger-handoff.ts";
+import { checkStaged, dropStaged, finishPublishedMove, HandoffRefused, type LedgerMove, oneMoveAtATime, placeLedger, prepareLedger, stagedPath } from "../hub/ledger-handoff.ts";
 import { dropUnpushedSave, profileHead, saveMachine, validHost } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
 import { type ChangeContext, saveAndApply } from "./change.ts";
@@ -36,16 +36,26 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
 async function moveHere(context: HubContext, name: string) {
   const { machine } = context.plan;
   const holder = ledgerHolder(context, name);
-  const probers = holder ? [holder] : context.profile.hub === name ? [] : (context.profile.devboxes ?? []).filter((member) => member !== name && member !== machine.name);
+  if (!holder) await finishPublishedMove(context.home);
+  const probers = holder ? [holder] : (context.profile.devboxes ?? []).filter((member) => member !== name && member !== machine.name);
   const move: LedgerMove = { home: context.home, candidate: name, holder, probers, ssh: context.ssh, print: context.print };
-  await prepareLedger(move);
-  await placeLedger(move);
+  if (context.profile.hub !== name || machine.name !== name) await prepareLedger(move);
   const before = await profileHead(context.profileDir);
-  const saved = () => saveMachine(context.home, { ...machine, name });
+  let published = false;
+  const saved = async () => {
+    published = true;
+    await placeLedger(move);
+    await saveMachine(context.home, { ...machine, name });
+  };
   try {
+    await checkStaged(move);
     return await saveAndApply(context, { hub: name, systems: { ...context.profile.systems, [name]: machine.os } }, `the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"},`, saved);
   } catch (error) {
-    await dropUnpushedSave(context.profileDir, before);
+    if (published && error instanceof HandoffRefused) {
+      context.print(`✗ ${error.message}. The profile names ${name} as the hub now, and the copy waits at ${stagedPath(context.home)}.`);
+      return 1;
+    }
+    if (!published) await Promise.all([dropUnpushedSave(context.profileDir, before), dropStaged(context.home)]);
     throw error;
   }
 }

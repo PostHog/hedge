@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 
 const script = `#!/bin/sh
+bad() { printf 'command-line line 0: Bad configuration option: %s\\n' "$1" >&2; exit 255; }
 option=
 set -- "$@" --end
 while [ "$1" != --end ]; do
@@ -10,9 +11,11 @@ while [ "$1" != --end ]; do
   shift
   if [ -n "$option" ]; then
     case "$word" in
-      BatchMode=yes|ForwardAgent=no|ExitOnForwardFailure=yes|ConnectTimeout=[0-9]*|ServerAliveInterval=[0-9]*|ServerAliveCountMax=[0-9]*) option= ;;
-      *) printf 'command-line line 0: Bad configuration option: %s\\n' "$word" >&2; exit 255 ;;
+      BatchMode=yes|ForwardAgent=no|ExitOnForwardFailure=yes) ;;
+      ConnectTimeout=*|ServerAliveInterval=*|ServerAliveCountMax=*) case "\${word#*=}" in ''|*[!0-9]*) bad "$word" ;; esac ;;
+      *) bad "$word" ;;
     esac
+    option=
     continue
   fi
   case "$word" in

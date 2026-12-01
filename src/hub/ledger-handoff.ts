@@ -83,25 +83,45 @@ export async function prepareLedger(move: LedgerMove) {
     if (ledger === undefined) await refuseUnwritable(move.home);
     await probeFromAny(move, ledger === undefined ? ledgerFile : stagedFile, ledger, ledger === undefined ? "the decision ledger" : "the copy");
   } catch (error) {
-    await rm(ledgerPath(move.home, stagedFile), { force: true });
+    await dropStaged(move.home);
     throw error;
   }
 }
 
+export const stagedPath = (home: string) => ledgerPath(home, stagedFile);
+export const dropStaged = (home: string) => rm(stagedPath(home), { force: true });
+
+async function placeStaged(home: string, staged: string, holder: string) {
+  if (!staged.startsWith(await ownLedger(home))) throw holdsMore(home, holder);
+  await rename(stagedPath(home), ledgerPath(home));
+}
+
+const readStaged = (home: string) => readFile(stagedPath(home), "utf8").catch(() => { throw new HandoffRefused("The checked copy of the ledger is gone. Run hedge hub here again"); });
+
+export async function checkStaged(move: LedgerMove) {
+  if (move.holder && !(await readStaged(move.home)).startsWith(await ownLedger(move.home))) throw holdsMore(move.home, move.holder);
+}
+
 export async function placeLedger(move: LedgerMove) {
-  if (!move.holder) return;
-  const staged = await readFile(ledgerPath(move.home, stagedFile), "utf8").catch(() => { throw new HandoffRefused("The checked copy of the ledger is gone. Run hedge hub here again"); });
-  if (!staged.startsWith(await ownLedger(move.home))) throw holdsMore(move.home, move.holder);
-  await rename(ledgerPath(move.home, stagedFile), ledgerPath(move.home));
+  if (move.holder) await placeStaged(move.home, await readStaged(move.home), move.holder);
+}
+
+export async function finishPublishedMove(home: string) {
+  const staged = await readFile(stagedPath(home), "utf8").catch(() => undefined);
+  if (staged !== undefined) await placeStaged(home, staged, "the old hub");
+}
+
+async function refuseHeldLock(path: string): Promise<never> {
+  const holder = Number(await readFile(path, "utf8").catch(() => ""));
+  if (!holder) throw new HandoffRefused("Another hedge hub here started on this machine just now. Wait for it to end");
+  if (running(holder)) throw new HandoffRefused(`Another hedge hub here runs on this machine (process ${holder}). Wait for it to end`);
+  throw new HandoffRefused(`A hedge hub here that stopped (process ${holder}) left ${path}. Remove it, then run hedge hub here again`);
 }
 
 export async function oneMoveAtATime<T>(home: string, move: () => Promise<T>): Promise<T> {
   const path = ledgerPath(home, lockFile);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const holder = Number(await readFile(path, "utf8").catch(() => ""));
-  if (holder && holder !== process.pid && running(holder)) throw new HandoffRefused(`Another hedge hub here runs on this machine (process ${holder}). Wait for it to end`);
-  await rm(path, { force: true });
-  const file = await open(path, "wx", 0o600).catch(() => { throw new HandoffRefused("Another hedge hub here started on this machine just now. Wait for it to end"); });
+  const file = await open(path, "wx", 0o600).catch((error: NodeJS.ErrnoException) => error.code === "EEXIST" ? refuseHeldLock(path) : Promise.reject(error));
   await file.writeFile(String(process.pid));
   await file.close();
   try { return await move(); }

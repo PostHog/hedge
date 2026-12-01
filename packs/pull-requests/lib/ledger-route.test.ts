@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { sshHosts } from "../../../src/testing/ssh-hosts.ts";
@@ -58,11 +58,43 @@ test("without the Hub pack, a member whose own ledger holds decisions refuses to
   const node = machineHome("node-2");
   mkdirSync(join(node, ".local/state/hedge"), { recursive: true });
   writeFileSync(ledgerPath(node), JSON.stringify(gate) + "\n");
-  const own = `this machine's own decision ledger, ${ledgerPath(node)}, holds decisions, and the profile names hub-1 as the hub`;
+  const own = `this machine's own decision ledger, ${ledgerPath(node)}, holds decisions that the ledger on hub-1, the profile's hub, lacks`;
 
   const ledger = hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh);
   await expect(ledger.read()).rejects.toThrow(own);
   await expect(ledger.append(gate)).rejects.toThrow(own);
   expect(existsSync(ledgerPath(hub))).toBe(false);
   expect(await hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hub-1" }) }, hosts.ssh).read()).toEqual([]);
+});
+
+test("without the Hub pack, a member whose own ledger it cannot read refuses to use the hub's ledger", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-1");
+  hosts.up("hub-1", hub);
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-1" }));
+  const node = machineHome("node-2");
+  mkdirSync(join(node, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(node), JSON.stringify(gate) + "\n");
+  chmodSync(ledgerPath(node), 0);
+
+  await expect(hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).append(gate)).rejects.toThrow(`could not read this machine's own decision ledger, ${ledgerPath(node)}`);
+  expect(existsSync(ledgerPath(hub))).toBe(false);
+});
+
+test("without the Hub pack, a member whose own ledger the hub's ledger already holds, such as a former hub, uses the hub's ledger", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-2");
+  hosts.up("hub-2", hub);
+  mkdirSync(join(hub, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(hub), JSON.stringify(gate) + "\n");
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-2" }));
+  const former = machineHome("hub-1");
+  mkdirSync(join(former, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(former), JSON.stringify(gate) + "\n");
+
+  await hubLedger(former, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).append({ ...gate, pr: 43 });
+
+  expect(await hubLedger(former, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).toEqual([gate, { ...gate, pr: 43 }]);
 });

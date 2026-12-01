@@ -115,12 +115,21 @@ export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
   return viaHubPack(env) ? sshLedger(hub, ssh) : unlessOwnDecisions(home, hub, sshLedger(hub, ssh));
 }
 
+async function ownEvents(home: string) {
+  try { return parseEvents(await readFile(ledgerPath(home), "utf8")); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new HubUnreachable(`could not read this machine's own decision ledger, ${ledgerPath(home)} (${(error as NodeJS.ErrnoException).code ?? String(error)}), so the hub's ledger may lack its decisions`);
+  }
+}
+
 function unlessOwnDecisions(home: string, hub: string, ledger: Ledger): Ledger {
-  const refuse = async () => {
-    const own = await readFile(ledgerPath(home), "utf8").catch(() => "");
-    if (own.trim()) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions, and the profile names ${hub} as the hub. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
+  const checked = async () => {
+    const [own, hubs] = await Promise.all([ownEvents(home), ledger.read()]);
+    if (own.some((event, index) => JSON.stringify(event) !== JSON.stringify(hubs[index]))) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions that the ledger on ${hub}, the profile's hub, lacks. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
+    return hubs;
   };
-  return { read: async () => (await refuse(), ledger.read()), append: async (...events) => (await refuse(), ledger.append(...events)) };
+  return { read: checked, append: async (...events) => (await checked(), ledger.append(...events)) };
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME || hostname();

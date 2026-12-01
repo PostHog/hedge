@@ -119,7 +119,7 @@ async function push(dir: string) {
 export const profileHead = async (dir: string) => (await run(dir, "git", "rev-parse", "HEAD")).stdout.trim();
 
 export async function dropUnpushedSave(dir: string, before: string) {
-  if ((await profileHead(dir)) === before) return;
+  if ((await run(dir, "git", "rev-parse", "HEAD~1")).stdout.trim() !== before) return;
   const pushed = await run(dir, "git", "branch", "-r", "--contains", "HEAD");
   if (!pushed.ok || pushed.stdout.trim()) return;
   await run(dir, "git", "reset", "-q", "--keep", "HEAD~1");
