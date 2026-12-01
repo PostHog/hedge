@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { boxHome, engineRoot, fakeMachine, hedgeSetup, machineFile, pushedAnswers, scripted, type Target } from "./testing.ts";
+import { boxHome, engineRoot, fakeMachine, hedgeSetup, machineFile, nodeEngine, nodeLauncher, pushedAnswers, scripted, type Target } from "./testing.ts";
+
+const thisEngine = Bun.spawnSync(["git", "-C", engineRoot, "rev-parse", "HEAD"]).stdout.toString().trim();
 
 isolateGit();
 const temp = tempDirs();
@@ -329,9 +331,8 @@ describe("hedge devbox add and hedge setup share what is done", () => {
     rmSync(boxHome(home, "node-2"), { recursive: true, force: true });
     const io = scripted([]);
 
-    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: fakeMachine(home).machine } })).toBe(0);
-    expect(io.output()).toContain("▶ Install Hedge on node-2");
-    expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(true);
+    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: fakeMachine(home, {}, { node: {} }).machine } })).toBe(0);
+    expect(nodeEngine(home, "node-2")).toEqual({ commit: thisEngine, launcher: nodeLauncher, runs: true });
   });
 
   test("a second add of a finished machine whose install fails lists it as not added yet", async () => {
