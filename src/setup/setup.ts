@@ -13,7 +13,7 @@ import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileF
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, ownerSetting, profileSteps, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -137,7 +137,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
     answer: context.answer,
-    ...(flags.set[ownerSetting] !== undefined ? { givenOwner: flags.set[ownerSetting]!.trim() } : {}),
     async saved(dir) {
       machine.profileDir = dir;
       await remember();
@@ -390,7 +389,7 @@ function printNeeds(terminal: Terminal, steps: Step[], open: string[], settings:
 }
 
 function setFlag(step: Step, settings: PackSetting[]) {
-  const key = step.id.replace(/^setting:/, "").replace(/#.*$/, "");
+  const key = step.id.replace(/^setting:/, "");
   const setting = settings.find((item) => item.key === key);
   const value = setting?.type === "choice" && setting.choices?.length ? setting.choices.map((choice) => String(choice.value)).join("|") : "value";
   return `--set ${key}=<${value}>   ${step.title}${setting && skippable(setting) ? ` Optional: --set ${key}= skips it.` : ""}`;

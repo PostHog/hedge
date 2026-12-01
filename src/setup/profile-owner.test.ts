@@ -60,19 +60,6 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
-  test("an org answer covers only its org: after the team pack moves to another org, a resumed --chat run creates nothing and asks again", async () => {
-    const home = temp.make("home-");
-    const declined = await teamSetup(home, [...starter, "--devbox", "skip"], ["", "", "n"]);
-    expect(declined.code).toBe(130);
-    expect(declined.output).toContain("  ✓ In the acme GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it");
-
-    const moved = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip"], [], fakeMachine(home, {}, { org: true }), teamSource({ profileOrg: "beta" }));
-    expect(moved.code).toBe(2);
-    expect(moved.output).toContain(ownerLine);
-    expect(existsSync(githubRepo(home, "beta/nora-hedge"))).toBe(false);
-    expect(existsSync(githubRepo(home, "acme/nora-hedge"))).toBe(false);
-  });
-
   test("in a terminal it recommends the org, and a name typed after picking the own account wins", async () => {
     const home = temp.make("home-");
     const result = await teamSetup(home, [...starter, "--devbox", "skip"], ["", "2", "my-hedge", ""]);

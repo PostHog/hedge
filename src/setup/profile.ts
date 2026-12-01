@@ -21,7 +21,6 @@ const legacyProfileRepoName = "fleet-profile";
 const legacyMemoryRepoName = "fleet-memory";
 export const profilePath = (home: string) => join(home, ".local", "share", "hedge", "profile");
 export const ownerSetting = "base.profileOwner";
-const ownerOrgSetting = "base.profileOrg";
 
 export type ProfileContext = {
   terminal: Terminal;
@@ -33,7 +32,6 @@ export type ProfileContext = {
   current?: string;
   packs(): PackManifest[];
   answer(fields: Draft): Promise<void>;
-  givenOwner?: string;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
 };
@@ -50,13 +48,12 @@ const owners = (org: string) => [
 ];
 
 function ownerStep(context: ProfileContext, org: string): Step {
-  return { id: `setting:${ownerSetting}#${org.toLowerCase()}`, title: "Where should your profile repo live?", minutes: 0.5, kind: "question", run: () => askOwner(context, org) };
+  return { id: `setting:${ownerSetting}`, title: "Where should your profile repo live?", minutes: 0.5, kind: "question", run: () => askOwner(context, org) };
 }
 
 async function askOwner(context: ProfileContext, org: string): Promise<StepOutcome> {
   const { terminal, machine, home, draft } = context;
-  if (context.givenOwner === "org") await context.answer(answered(draft, { [ownerOrgSetting]: org }));
-  const chosen = consented(draft.settings, org) ? owners(org).find((choice) => choice.value === draft.settings?.[ownerSetting]) : undefined;
+  const chosen = owners(org).find((choice) => choice.value === draft.settings?.[ownerSetting]);
   if (chosen) return terminal.print(`  ✓ ${chosen.label}`);
   const { found } = await locate(machine, home, context.packs(), draft.packs ?? [], context.current);
   if (found) return terminal.print(`  ✓ Your profile repo is ${found}`);
@@ -64,13 +61,8 @@ async function askOwner(context: ProfileContext, org: string): Promise<StepOutco
   terminal.print("? Where should your profile repo live?");
   const choices = owners(org);
   const picked = choices[await chooseFrom(terminal, choices.map((choice) => choice.label), 0, "the org")]!;
-  await context.answer(answered(draft, { [ownerSetting]: picked.value, ...(picked.value === "org" ? { [ownerOrgSetting]: org } : {}) }));
+  await context.answer(answered(draft, { [ownerSetting]: picked.value }));
   terminal.print(`  ✓ ${picked.label}`);
-}
-
-function consented(settings: Draft["settings"], org: string) {
-  const consentedOrg = settings?.[ownerOrgSetting];
-  return settings?.[ownerSetting] === "own" || (settings?.[ownerSetting] === "org" && typeof consentedOrg === "string" && same(consentedOrg, org));
 }
 
 function github(machine: Machine) {
