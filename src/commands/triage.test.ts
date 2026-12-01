@@ -380,7 +380,7 @@ describe("hedge triage", () => {
     const result = await triageOn(home, ["--send"]);
     expect(result.opened).toHaveLength(1);
     expect(result.code).toBe(0);
-  }, 2_000);
+  });
 
   test("scrubs private source names in unpinned-source advisories in both doctor output and transcript while keeping public defaults", async () => {
     const home = temp.make("home-");
@@ -534,6 +534,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       writeRecords(home);
       mkdirSync(join(home, ".config/hedge/machine.json"), { recursive: true });
     }],
+    ["a machine file that holds null", (home) => {
+      writeRecords(home);
+      writeJson(join(home, ".config/hedge/machine.json"), null);
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -650,6 +654,19 @@ describe("hedge triage opens a public issue only when it proves the report names
     let checks = 0;
     const check = async () => {
       if (!checks++) writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "acme-tools", id: "login", check: ["true"], undo: ["true"] }], human: [] });
+      return 0;
+    };
+    const result = await triageOn(home, ["--send"], [], {}, check);
+    expect(result.opened).toEqual([]);
+    expect(result.saved).toHaveLength(1);
+  });
+
+  test("an about-me file that changes while doctor runs keeps the report off the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    let checks = 0;
+    const check = async () => {
+      if (!checks++) writeFileSync(join(home, "profile/about-me.md"), "I changed this while doctor ran.\n");
       return 0;
     };
     const result = await triageOn(home, ["--send"], [], {}, check);

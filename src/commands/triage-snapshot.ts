@@ -39,6 +39,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const linked = () => void (unreadable = true);
   const machineText = await strictly(() => readText(machinePath(home), linked));
   const machine = await strictly(() => loadMachine(home));
+  if (machineText !== undefined && machine === undefined) unreadable = true;
   const profileText = machine?.profileDir ? await strictly(() => readText(profileFile(machine.profileDir!), linked)) : undefined;
   const profile = machine?.profileDir ? await strictly(() => loadProfile(machine.profileDir!)) : undefined;
   const draft = await strictly(() => draftOf(machine));
@@ -65,7 +66,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     noTeams === true &&
     [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const fingerprint = JSON.stringify([machineText, profileText, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
+  const fingerprint = JSON.stringify([machineText, profileText, profile?.aboutMe, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
