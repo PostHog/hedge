@@ -311,8 +311,8 @@ describe("the repository each place resolves the grant for", () => {
     expect((await threePlaces(given, tools))).toEqual({ show: ["full", forRepo(tools.repository)], commands: "full", hook: "full" });
   });
 
-  test("with no repository known, show gives no repository grant", async () => {
-    const at = await machine({ events: [repoGrant("full", product.repository)] });
+  test("with no repository known, show gives no repository grant, not even a full * grant", async () => {
+    const at = await machine({ events: [repoGrant("full", "*"), repoGrant("full", product.repository)] });
     expect(await showReads(at)).toEqual(["full", forRepo(product.repository)]);
     const printed: string[] = [];
     await modeCommand(["show"], { home: at.pr.home, cwd: at.pr.home, env: at.pr.env, print: (text) => printed.push(text), threads: at.threads, threadWords: at.words });
