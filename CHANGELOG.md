@@ -99,7 +99,8 @@
 
 - `hedge setup --team <owner>/<repo>` adds a team's pack source and ticks its
   packs. On Linux, `get.sh -- --team <owner>/<repo>` passes it through. Later
-  runs take the source from the profile. Setup no longer checks the
+  runs on that machine take the source from the profile. A new machine needs
+  the team's command again. Setup no longer checks the
   membership of a GitHub org that the engine names.
 - When the source named by `--team` does not load at its ref or has no
   packs, setup stops with exit 1 and names the source and the reason. This holds also for
@@ -107,8 +108,9 @@
 - `--team` refuses with exit 2 the repo of Hedge or of a default source, a
   source whose owner has the name of a Hedge pack, and a repo that would
   replace a source of the same name in the profile. A repo that the profile
-  holds under another name keeps that name. `hedge triage` hides every
-  source that `--team` named.
+  holds under another name keeps that name. Setup hides every source that
+  `--team` named or a found profile lists in the records that `hedge triage`
+  reads, before it writes them.
 - When setup creates a profile in your own account, it says to run your
   team's setup command instead when you have one.
 - A cached source checkout with your edits loads only for the repo it was

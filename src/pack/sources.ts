@@ -126,7 +126,7 @@ async function keepEdits(ref: SourceRef, dir: string, repo: string, edits: strin
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
   const head = (await git(dir, "rev-parse", "HEAD")).stdout;
   const atPin = isCommitPin(ref.ref) && head.toLowerCase() === ref.ref.toLowerCase();
-  const servedRef = atPin ? undefined : !good || head !== good.commit ? head : good.ref !== ref.ref ? good.ref : undefined;
+  const servedRef = atPin ? undefined : !good || head !== good.commit ? head : branchName(good.ref) !== branchName(ref.ref) ? good.ref : undefined;
   return { ref, dir, packs: loaded.packs, stale: reason, ...(servedRef ? { servedRef } : {}) };
 }
 
@@ -204,9 +204,11 @@ export function sourceCache(home: string) {
 export async function followsBranch(ref: SourceRef, cacheRoot: string) {
   if (isCommitPin(ref.ref)) return false;
   const fetched = await readFile(join(cacheRoot, ref.name, ".git", "FETCH_HEAD"), "utf8").catch(() => "");
-  const branch = ref.ref.replace(/^refs\/heads\//, "");
+  const branch = branchName(ref.ref);
   return fetched.split("\n")[0]?.includes(`\tbranch '${branch}' of `) ?? false;
 }
+
+const branchName = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
 export function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");

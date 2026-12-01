@@ -102,6 +102,16 @@ describe("fetchSource", () => {
     expect(pinned.servedRef).toBeUndefined();
   });
 
+  test("serves an edited checkout fetched for a branch when the source names that branch in full", async () => {
+    const cache = temp.make("cache-");
+    const repo = await packRepo("Team rules.");
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    writePack(join(cache, "team"), "Edited rules.");
+    const edited = await fetchSource({ name: "team", repo, ref: "refs/heads/main" }, cache);
+    if ("error" in edited) throw new Error(edited.error);
+    expect(edited.servedRef).toBeUndefined();
+  });
+
   test("serves an edited checkout when the source names its repo in another form", async () => {
     const cache = temp.make("cache-");
     const repo = await packRepo("Team rules.");

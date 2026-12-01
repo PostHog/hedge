@@ -197,6 +197,21 @@ describe("hedge setup --team", () => {
     }
   });
 
+  test("refuses an owner named like a Hedge pack before it reads the profile, also for a repo the profile holds", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    editSources(home, (source) => (source.name === "acme" ? { ...source, repo: "memory/team-pack" } : source));
+    const held = await run(home, [...quiet, "--team", "memory/team-pack"], teamSource({ "memory/team-pack": [acmePack] }));
+    expect(held.code).toBe(2);
+    expect(held.output).toContain("is the name of a Hedge pack");
+    const profile = join(profilePath(home), "hedge.json");
+    writeFileSync(profile, "not json");
+    const broken = await run(home, [...quiet, "--team", "memory/team-pack"]);
+    expect(broken.code).toBe(2);
+    expect(broken.output).toContain("is the name of a Hedge pack");
+    expect(readFileSync(profile, "utf8")).toBe("not json");
+  });
+
   test("a run that stopped after the GitHub sign-in and goes on with the flag keeps the team's existing profile", async () => {
     const home = temp.make("home-");
     expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg, "--add", "communication"])).code).toBe(0);

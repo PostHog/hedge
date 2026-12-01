@@ -71,6 +71,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     terminal.print(`hedge setup: ${error.message}`);
     return 2;
   }
+  const enginePacks = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest.name);
+  if (flags.team && enginePacks.includes(flags.team.name)) {
+    terminal.print(`hedge setup: --team ${withoutUserinfo(flags.team.repo)}: the source name ${flags.team.name} is the name of a Hedge pack. Ask your team for a source whose owner has another name.`);
+    return 2;
+  }
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
@@ -80,9 +85,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   if (savedUnderOtherName) flags.team = savedUnderOtherName;
   else if (flags.team) {
     const held = teamRefs(progress.draft.sources).find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
-    const enginePacks = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest.name);
-    const refused = held ? otherTeamRepo(held, flags.team) : enginePacks.includes(flags.team.name) ? new SetupStop(`--team ${withoutUserinfo(flags.team.repo)}: the source name ${flags.team.name} is the name of a Hedge pack. Ask your team for a source whose owner has another name.`, 2) : undefined;
-    if (refused) return terminal.print(refused.message), refused.code;
+    if (held) return terminal.print(otherTeamRepo(held, flags.team).message), 2;
   }
   const catalog = await loadCatalog(options.engineRoot, teamsOf(progress.draft, flags.team), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
