@@ -1344,8 +1344,8 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
 }
 
 const withoutUnclosedFence = (body: string) => body.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*$/m, "");
-const shownText = (body: string) => withoutUnclosedFence(unfenced(body.replace(/\r\n?/g, "\n"))).replace(/<!--[\s\S]*?(?:-->|$)/g, "");
-const decisionsTable = /^ {0,3}\|?[ \t]*Question[ \t]*\|[ \t]*Answer[ \t]*\|[ \t]*Who[ \t]*\|[ \t]*Where[ \t]*\|?[ \t]*\n {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){3}\|?[ \t]*$/im;
+const shownText = (body: string) => withoutUnclosedFence(unfenced(body.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "")));
+const decisionsTable = /^ {0,3}(?:\|[ \t]*)?Question[ \t]*\|[ \t]*Answer[ \t]*\|[ \t]*Who[ \t]*\|[ \t]*Where[ \t]*\|?[ \t]*\n {0,3}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){3}\|?[ \t]*$/im;
 const noDecisions = /^ {0,3}No load-bearing decisions\.[ \t]*$/m;
 
 export function showsDecisions(body: string) {
