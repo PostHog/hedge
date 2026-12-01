@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const decisionPhrases = /\b(should I|shall I|do you want|would you like|want me to|which (option|one|would you|do you)|your call|your decision|decision needed|need(s)? your (decision|go|answer|input|approval|ok)|let me know (if|whether|which|how)|reply with|pick (one|an option)|waiting (on|for) your|the decision is (on|in) (the|your|this)|please (send|approve|confirm|decide|pick)|once you (decide|confirm|approve)|for your (go|answer|decision|ok|approval)|please (log|sign) ?in|(log|sign) ?in (here|please)|(enter|use) (the|this) code|tell me (when|once) you)\b/i;
+const decisionPhrases = /\b(should I|shall I|do you want|would you like|want me to|which (option|one|would you|do you)|your call|your decision|decision needed|need(s)? your (decision|go|answer|input|approval|ok)|let me know (if|whether|which|how)|reply with|pick (one|an option)|waiting (on|for) your|the decision is (on|in) (the|your|this)|please (send|approve|confirm|decide|pick)|once you (decide|confirm|approve)|for your (go|answer|decision|ok|approval)|please (log|sign) ?in|(log|sign) ?in (here|please|at https?:)|enter (the|this) code|use (the|this) code:|tell me (when|once) you)\b/i;
 const nothingNeeded = /[^.?!\n]*\b(nothing|no)\b[^.?!\n]*\b(needs? (you|your)|your (decision|input|answer|go))\b[^.?!\n]*[.!]?/gi;
 const tailLength = 700;
 
