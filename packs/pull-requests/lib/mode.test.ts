@@ -334,6 +334,14 @@ describe("hedge mode", () => {
     await expect(setRepo("full", "oldest")).rejects.toThrow("Repository own/tools runs in mode supervised on an answer of 2026-11-27 in thread conductor, newer than this one or as new and as strict");
   });
 
+  test("two times written differently for the same instant are one time, so the wider answer after the stricter one is refused", async () => {
+    const run = context([card("mode full", "Which mode should repository `own/tools` run in?", "wide", "2026-11-27T08:00:00.000Z")], threads, []);
+    const strict = { type: "mode", mode: "supervised", repo: "own/tools", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "strict", machine: "box", at: "2026-11-27T08:00:00Z" };
+    mkdirSync(dirname(ledgerPath(run.home)), { recursive: true });
+    writeFileSync(ledgerPath(run.home), `${JSON.stringify(strict)}\n`);
+    await expect(setRepoIn(run)("full", "wide", "own/tools")).rejects.toThrow("Repository own/tools runs in mode supervised");
+  });
+
   test("of two answers for a scope at the same time, the stricter one counts in either order of recording", async () => {
     const answers = [
       card("mode supervised", "Which mode should repository `own/tools` run in?", "strict", "2026-11-27T09:00:00.000Z"),
