@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
@@ -144,7 +144,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
       expect(unreadable?.hookSpecificOutput.permissionDecision).toBe("deny");
     }
     finally { rmSync(bare, { recursive: true, force: true }); }
-    await expect(mergeWord(head, "Keep it open")).rejects.toThrow('The user chose "Keep it open", not "Merge"');
+    await expect(mergeWord(head, "Later")).rejects.toThrow('The user chose "Later", not "Merge" or "Keep it open"');
     await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow(`does not name the head ${head}`);
     await expect(mergeWord(head.toUpperCase(), "Keep it open")).rejects.toThrow("A merge card answer needs --condition '<full 40-character lowercase head sha>: merge card'");
     expect((await mergeWord("c".repeat(40))).code).toBe(0);
@@ -157,6 +157,34 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--question", "Accept the live-run gap? example/product#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The hook runs in its own tests");
     expect(await mergeOn("example/*")).toBeDefined();
   } finally { rmSync(other, { recursive: true, force: true }); }
+});
+
+test("the person's Keep it open on a merge card is recorded, and holds a direct merge under a full grant until their newer Merge card at the head", async () => {
+  const pr: Checkout = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "mode", mode: "full", for: "mcp:thread-1", words: '2026-10-25 "mode full"', thread: "mcp:thread-1", message: "m-mode", machine: "hub", at: "2026-10-25T08:00:00Z" })}\n`);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const threads = async () => [{ id: "mcp:thread-1", title: "thread-1", projectId: "p", status: "idle" }];
+  const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --squash --match-head-commit ${head}` }, cwd: "/" },
+    { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: "mcp:thread-1" }, github, threads }))?.hookSpecificOutput.permissionDecisionReason;
+  const answer = async (choice: string, minutes: number) => {
+    pr.clock.now = new Date(Date.parse("2026-10-25T12:00:00Z") + minutes * 60_000);
+    pr.choose(choice, `Merge example/product#42 at ${head}?`);
+    return pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
+  };
+  expect(await merge()).toBeUndefined();
+  const kept = await answer("Keep it open (Recommended)", 1);
+  expect(kept.code).toBe(0);
+  expect(kept.output.split("\n").at(-1)).toBe(`This is the user's "Keep it open" for example/product#42: the merge hook refuses every agent merge of it until they choose "Merge" on a newer merge card at its head, in the thread that merges.`);
+  expect(await merge()).toContain('chose "Keep it open" for example/product#42');
+  expect((await answer("Merge", 2)).code).toBe(0);
+  expect(await merge()).toBeUndefined();
 });
 
 test("a Merge answer is the merge word of the thread that asked: it tells that thread to enqueue now, and lifts the hold there and nowhere else", async () => {

@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, gateOverride, sameThread, live, keepOpenChoice, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -27,10 +27,10 @@ export const splitStringReason = "Hedge blocked this command: `env -S` runs a co
 export const shellAliasReason = "Hedge blocked this command: it runs a gh alias that the merge gate cannot read, a shell alias or one with arguments. Write the gh command out.";
 const unreadVia = " (unread body)";
 export const unreadBodyNote = "The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a `/trunk merge` enqueue. If the comment does not post `/trunk merge`, give the body by its literal file path or as literal text, and it posts without this check.";
-export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --match-head-commit <full head sha>`, or the PR URL in place of the number and `--repo`, without `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use that form.";
+export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`, with `--merge` or `--rebase` in place of `--squash` where the repository needs it, or the PR URL in place of the number and `--repo`, without `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked. "
+  + "The REST merge endpoint and a GitHub MCP merge tool need the full head sha as `sha`. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use one of those forms.";
 export const heavyReason = "Hedge blocked this command: `hedge heavy --` runs builds and tests. A merge, a `/trunk merge` enqueue, or `hedge decision void` or `reverse` inside it skips the checks those calls get on their own. Run it on its own.";
 const fullSha = /^[0-9a-f]{40}$/;
-const keepOpenChoice = "Keep it open";
 const directMerge = (head: string | undefined, loose: boolean) => ({ ...head === undefined ? {} : { head }, ...loose || !fullSha.test(head ?? "") ? { refusal: strictMergeReason } : {} });
 const unnamedReason = (what: string) => `Hedge blocked this command: it ${what} without naming the PR, so the merge gate cannot check it. Name the PR by number and repository: ${oneShape}.`;
 
@@ -281,7 +281,8 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const named = namedPr(gh, found, cwd, io);
     if (!named) return { targets: [], refusal: unnamedReason("merges a PR") };
     const byUrl = prUrl.test(gh.operands.find((operand) => !operand.startsWith("-")) ?? "");
-    const loose = !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
+    const method = ["--merge", "-m", "--squash", "-s", "--rebase", "-r"].some((flag) => gh.flags.has(flag));
+    const loose = !method || !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
     return { targets: [{ ...named, via: "gh pr merge", direct: directMerge(values(marked, "--match-head-commit").at(-1), loose) }] };
   }
   if (gh.group !== "api") return { targets: [] };
@@ -303,7 +304,8 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   const posted = (reads: boolean): MergeIntent => ({ targets: [{ repository: comment![1]!, pr: Number(comment![2]), via: `gh api issues/<n>/comments${reads ? "" : unreadVia}` }], ...reads ? {} : { unreadOnly: true as const } });
   if (comment && method === "POST" && sent.piped) return posted(false);
   const merge = endpoint.match(/^repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/merge$/);
-  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: {} }] };
+  const sha = values(marked, "-f", "--raw-field", "-F", "--field").flatMap((field) => field.match(/^sha=(.*)$/s)?.[1] ?? []).at(-1);
+  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, false) }] };
   if (!sendsEnqueue({ ...scoped, piped: false }, raw)) return { targets: [] };
   if (comment && method === "POST") return posted(readsEnqueue(scoped, raw));
   return elsewhere(scoped, raw);
@@ -359,11 +361,14 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   const named = t3 ? t3Pr(input) : mcpPr(input);
   if (!named) return { targets: [], refusal: unnamedReason(merges ? "merges a PR" : "posts `/trunk merge`") };
   if (!merges) return { targets: [{ ...named, via: `${tool} comment` }] };
-  const head = typeof input.expectedHeadSha === "string" ? input.expectedHeadSha : undefined;
-  return { targets: [{ ...named, via: tool, direct: t3 ? directMerge(head, input.auto === true || input.stack === true) : /auto/i.test(name) ? { refusal: strictMergeReason } : {} }] };
+  const head = t3 ? input.expectedHeadSha : input.sha;
+  return { targets: [{ ...named, via: tool, direct: directMerge(typeof head === "string" ? head : undefined, t3 ? input.auto === true || input.stack === true : /auto/i.test(name)) }] };
 }
 
-const runsAround = (found: Command) => [found.name, ...found.args].some((word, index, words) => (word === "decision" && /^(?:void|reverse)$/.test(words[index + 1] ?? "")) || (/[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word)));
+const hedgeArgs = (found: Command) => /^(?:hedge|fleet)$/.test(basename(found.name)) ? found.args
+  : /^(?:bun|node)$/.test(basename(found.name)) ? found.args.slice(found.args.findIndex((arg) => arg.endsWith("cli.ts")) + 1 || found.args.length) : [];
+const changesDecision = (found: Command) => { const [group, action] = hedgeArgs(found); return group === "decision" && /^(?:void|reverse)$/.test(action ?? ""); };
+const runsAround = (found: Command) => changesDecision(found) || (/[$`]/.test(found.name) && [found.name, ...found.args].some((word) => /^(?:merge|void|reverse)$/.test(word)));
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 
@@ -481,20 +486,26 @@ const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Laye
   : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));
 
 const picked = (answer: string, choice: string) => [choice, `${choice} (Recommended)`].map(normalized).includes(chosen(answer));
-const keptOpen = (decision: DecisionState, layer: Layer) => decision.class === "merge" && (decision.reversed?.mark ?? decision.mark) === "👤" && namesLayer(decision, layer) && picked(decision.reversed?.answer ?? decision.answer, keepOpenChoice);
-const holdOn = (decisions: DecisionState[], layer: Layer) => decisions.find((hold) => keptOpen(hold, layer) && !decisions.some((card) => mergeCardAt(card, layer) && Date.parse(card.at) > Date.parse(hold.at)));
+
+function heldSince(decision: DecisionState, layer: Layer): number | undefined {
+  if (decision.class !== "merge" || !namesLayer(decision, layer)) return undefined;
+  if (decision.reversed && picked(decision.answer, keepOpenChoice)) return Date.parse(decision.reversed.at);
+  const first = decision.reversed ?? decision;
+  return first.mark === "👤" && picked(first.answer, keepOpenChoice) ? Date.parse(decision.at) : undefined;
+}
 const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
 const profileDefault = "the profile default";
 
 async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
   const layer = { repository: target.repository, pr: target.pr, head: pull.head };
   const ref = `${target.repository}#${target.pr}`;
-  const card = `Ask ${person} on a merge card that names ${ref} and its full head sha ${pull.head}, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record "${mergeCardChoice}" in this thread with \`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\`.`;
+  const card = `Ask ${person} on a merge card that names ${ref} and its full head sha ${pull.head}, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\`.`;
   if (target.direct?.head !== undefined && target.direct.head !== pull.head) return `Hedge blocked this merge: the merge names the head ${target.direct.head}, but ${ref} is at ${pull.head} on GitHub, the head the merge gate checked. Check that head, then name it.`;
   if (!io.thread) return `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
-  const hold = holdOn(decisions, layer);
-  if (hold) return `Hedge blocked this merge: ${person} chose "${keepOpenChoice}" for ${ref} (${hold.id}). Only their newer "${mergeCardChoice}" on a merge card at its head lifts that. ${card}`;
-  if (decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread))) return undefined;
+  const holds = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since);
+  const hold = holds.at(-1);
+  if (decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return undefined;
+  if (hold) return `Hedge blocked this merge: ${person} chose "${keepOpenChoice}" for ${ref} (${hold.id}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that. ${card}`;
   const grants = await io.grants?.(target.repository, events) ?? { repository: { mode: "supervised", from: profileDefault } };
   if (grants.own === "full") return undefined;
   if (isDream(pull)) return `Hedge blocked this merge: ${ref} is a dream PR, with a dream/ or deep/ branch or a dream or deep-dream label. It merges only on ${person}'s "${mergeCardChoice}" at its head in this thread, or in a thread ${person} granted mode full itself, not by inheritance or a default. ${card}`;

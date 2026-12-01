@@ -64,7 +64,14 @@ const wrappers: Record<string, { valued: string[]; operands?: number; chdir?: st
   builtin: { valued: [] },
 };
 
-const runsAfterDashes: Record<string, string> = { hedge: "heavy", fleet: "heavy", flox: "activate" };
+const runsAfterDashes: Record<string, string> = { flox: "activate" };
+const heavyValued = new Set(["--unit", "--service", "--stop"]);
+
+function afterHeavy(texts: string[], index: number): number {
+  let at = index + 2;
+  while (heavyValued.has(texts[at] ?? "") || texts[at] === "--holders") at += texts[at] === "--holders" ? 1 : 2;
+  return texts[at] === "--" ? at + 1 : at;
+}
 
 const unclosed = (what: string) => new Error(`it has ${what} that does not close`);
 const wordBreak = /[\s;&|()]/;
@@ -484,10 +491,11 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
         index = wrapper.index;
         chdir = wrapper.chdir ?? chdir;
       }
-      else if (runsAfterDashes[basename(text)] === texts[index + 1] && texts.includes("--", index)) {
-        heavy ||= texts[index + 1] === "heavy";
-        index = texts.indexOf("--", index) + 1;
+      else if (/^(?:hedge|fleet)$/.test(basename(text)) && texts[index + 1] === "heavy") {
+        heavy = true;
+        index = afterHeavy(texts, index);
       }
+      else if (runsAfterDashes[basename(text)] === texts[index + 1] && texts.includes("--", index)) index = texts.indexOf("--", index) + 1;
       else break;
     }
     const name = texts[index] === undefined ? "" : basename(texts[index]);
