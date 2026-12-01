@@ -11,4 +11,13 @@ export const shellQuoted = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
 export const gradeOf = (body: string | undefined): Grade =>
   body === undefined ? { tier: "ungraded", oneWay: false } : { tier: tierOf(body), oneWay: isOneWayDoor(riskCalloutOf(body) ?? "") };
 
+export type ReviewAutonomy = Autonomy | "ungraded" | "unread";
+
+export function reviewAutonomy(mode: Mode, bodyAt: () => string | undefined): ReviewAutonomy {
+  if (mode === "supervised") return "ask";
+  const body = bodyAt();
+  if (body === undefined) return "unread";
+  return tierOf(body) === "ungraded" ? "ungraded" : "end";
+}
+
 export const autonomyOf = (mode: Mode, gradeAt: () => Grade): Autonomy => mode !== "supervised" && gradeAt().tier !== "ungraded" ? "end" : "ask";

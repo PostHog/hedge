@@ -19,7 +19,7 @@ export function fixture(prefix: string) {
   return directory;
 }
 
-export const settings = { "pull-requests.receiptHeading": "Testing", "pull-requests.freeReviews": 2, "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
+export const settings = { "pull-requests.receiptHeading": "Testing", "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
 export const lookup = { role: "lookup", work: "Find files", provider: "claude", model: "lookup-model", effort: "medium" };
 export const models = [lookup, { role: "review", work: "Review Claude's code", provider: "codex", model: "review-model", effort: "high" }, { role: "review-codex", work: "Review Codex's code", provider: "claude", model: "review-codex-model", effort: "high" }];
 
@@ -191,7 +191,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const env: Record<string, string | undefined> = {
     ...gitEnv, GIT_ALLOW_PROTOCOL: "file", PATH: `${bin}:${process.env.PATH}`,
     CLAUDE_CODE_SESSION_ID: "session-under-test", CODEX_THREAD_ID: undefined, HEDGE_SETTINGS: JSON.stringify(settings), HEDGE_MODELS: JSON.stringify(models),
-    HEDGE_PROOF_JUDGE: `cat >/dev/null; echo '${verdict()}'`, HEDGE_PROOF_JUDGE_MODEL: "judge-under-test", HEDGE_PROOF_BLOAT_JUDGE: `cat >/dev/null; echo '{"cuttable":0,"hunks":[]}'`, HEDGE_PROOF_BLOAT_JUDGE_MODEL: "bloat-judge-under-test", T3CODE_THREAD_ID: "thread-1", HEDGE_PROOF_RETRY_DELAY_MS: "0",
+    HEDGE_PROOF_JUDGE: `cat >/dev/null; echo '${verdict()}'`, HEDGE_PROOF_JUDGE_MODEL: "judge-under-test", T3CODE_THREAD_ID: "thread-1", HEDGE_PROOF_RETRY_DELAY_MS: "0",
   };
   const git = async (...args: string[]) => {
     const result = await spawnAsync(["git", ...args], { cwd: repository, env });
@@ -213,7 +213,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const words: ThreadWord[] = [];
   const thread = "mcp:thread-1";
   const say = (text: string, answered = "Shall I run one more round?", id = `message-${words.length + 1}`) => words.push({ thread, id, text, answered, at: clock.now.toISOString(), source: "typed" });
-  const choose = (option: string, question = "Run one more review round? example/product#42: the arbiter escalates.") => words.push({ thread, id: `request-${words.length + 1}:0`, text: option, answered: question, at: clock.now.toISOString(), source: "question" });
+  const choose = (option: string, question = "Run one more review round? example/product#42: the review budget is spent.") => words.push({ thread, id: `request-${words.length + 1}:0`, text: option, answered: question, at: clock.now.toISOString(), source: "question" });
   const chooseGap = (kind: string, reason: string, option = "Accept the gap", number = 42) => choose(option, `Accept the ${kind} gap? example/product#${number}: ${reason}`);
   const threadWords = async (name: string) => {
     if (name !== "thread-1" && name !== thread) throw new Error(`No thread ${name}`);
@@ -413,7 +413,7 @@ export function verdict(changes: { proof?: Question; owed?: Question; review?: Q
   });
 }
 
-export function fakeModel(pr: Checkout, role: "REVIEWER" | "JUDGE" | "BLOAT_JUDGE", answer: string) {
+export function fakeModel(pr: Checkout, role: "REVIEWER" | "JUDGE", answer: string) {
   const prompts = join(pr.home, `${role.toLowerCase()}-prompts`);
   mkdirSync(prompts, { recursive: true });
   const reply = join(pr.home, `${role.toLowerCase()}-answer`);
@@ -498,7 +498,7 @@ export type Target = { repository: string; pr: number };
 const person = "the person who runs this machine";
 const short = (sha: string) => sha.slice(0, 12);
 export const layer = ({ repository, pr }: Target, head: string) => `${repository}#${pr} at ${short(head)}`;
-export const heldText = (held: string, supervised = false) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head${supervised ? "" : ", or under a standing order they chose on a question card in this T3 thread"}, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, naming the PR, its full head sha, and each held decision as this message names it, such as \`d-1a2b3c4d for live-run/prod-shape\`, with the options "Merge" and "Keep it open". When they choose "Merge", record the answer with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, then merge again. The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.${supervised ? " A standing order lifts no hold in mode supervised: only a merge card that names the decision does." : ""}`;
+export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, naming the PR, its full head sha, and each held decision as this message names it, such as \`d-1a2b3c4d for live-run/prod-shape\`, with the options "Merge" and "Keep it open". When they choose "Merge", record the answer with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, then merge again. The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
 export const missingText = (missing: string, hub = "") => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${hub} Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 export const missingAt = (target: Target, head: string, hub = "") => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``, hub);
 

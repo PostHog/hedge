@@ -13,7 +13,7 @@ import { anchorHeading } from "./finding-anchors.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import type { ReadBudget, TriageMark } from "./proof-triage.ts";
-import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
+import { endTableNote, gradeOf, shellQuoted, type Autonomy, type ReviewAutonomy } from "./proof-autonomy.ts";
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
 const sha = /^[0-9a-f]{40}$/;
@@ -166,8 +166,8 @@ function finalReadPhase(value: string): FinalReadPhase {
 }
 
 type Spending = "unfinished spends" | "finished only";
-type Spent = { spent: number; pastBudget: number; names: string[]; reservations: string[]; finished: string[]; round?: number; counted?: string[] };
-type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; pastBudget?: true; decision?: DecisionMark };
+type Spent = { spent: number; names: string[]; reservations: string[]; finished: string[] };
+type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase };
 const reservationOf = ({ reservationId, startedAt, commit, scope, phase }: ReservedAs) => JSON.stringify([reservationId, startedAt, commit, scope, phase]);
 
 export async function savedFindings(directory: string) {
@@ -182,128 +182,62 @@ async function reviewsSpent(reviews: string, phase: FinalReadPhase, spending: Sp
     const findings = await savedFindings(join(reviews, name));
     const leadsToFixes = findings === undefined ? spending === "unfinished spends" : unanswered(findings, "").length > 0;
     const inPhase = (round.phase ?? "review") === phase;
-    return { name, reservation: reservationOf(round), finished: findings !== undefined, spends: inPhase && leadsToFixes, pastBudget: inPhase && round.pastBudget === true && round.decision?.mark === "🤖" };
+    return { name, reservation: reservationOf(round), finished: findings !== undefined, spends: inPhase && leadsToFixes };
   }));
   const present = rounds.filter((round) => round !== undefined).sort((a, b) => a.name.localeCompare(b.name));
-  return { spent: present.filter(({ spends }) => spends).length, pastBudget: present.filter(({ pastBudget }) => pastBudget).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
+  return { spent: present.filter(({ spends }) => spends).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
-const budgetState = ({ spent, names, reservations, finished, round, counted }: Spent) => JSON.stringify([spent, names, reservations, finished, round, counted]);
+const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
 
-async function reserveWeighed<T extends Spent>(reviews: string, lockBudget: LockBudget, snapshot: () => Promise<T>, permit: (weighed: T) => Promise<Permitted>, reserveIt: (weighed: T, permitted: Permitted) => Promise<Reserved>) {
-  const before = await lockBudget(reviews, snapshot);
-  const verdict = await permit(before);
+async function reserveWeighed<T>(reviews: string, lockBudget: LockBudget, snapshot: () => Promise<T>, permit: (weighed: T) => Promise<Permitted>, reserveIt: (weighed: T, permitted: Permitted) => Promise<Reserved>) {
+  const weighed = await lockBudget(reviews, snapshot);
+  const permitted = await permit(weighed);
   return lockBudget(reviews, async () => {
-    const after = await snapshot();
-    const started = after.names.filter((name) => !before.names.includes(name));
-    if (started.length) throw new Error(`Review ${started.join(", ")} started while this one weighed the budget. ${weighAgain}`);
-    if (budgetState(after) !== budgetState(before)) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
-    return reserveIt(before, verdict);
+    if (budgetState(await snapshot()) !== budgetState(weighed)) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
+    return reserveIt(weighed, permitted);
   });
 }
 
 const weighAgain = "Run this command again to weigh it anew";
 
-export type ArbiterVerdict = { verdict: "continue" | "escalate" | "unavailable"; reason: string; model: string };
-export type Arbiter = (prompt: string) => Promise<ArbiterVerdict>;
-
-const arbiterInstructions = `You decide if a code review loop may run one more review. Below are the findings of every finished review of one pull request, oldest first, each with the author's responses when there are any. A panel review has one section per lens.
-
-Answer ESCALATE only in one of these cases:
-1. A later finding asks to undo, or contradicts, what an earlier finding asked for. The reviewers disagree, so a human must choose.
-2. The same finding comes back in a later review after it was reported and fixed. The loop does not converge.
-
-hedge ends some findings with an Anchor check. Its "Seen before" lines name findings that quote the same changed line as a finding of an earlier review: weigh them for case 2.
-
-Only open blockers and majors count. The findings below leave out minor and nit findings, which need no response, and every TESTS block, whose items get a test-only fix. None of them needs a new read.
-
-In all other cases answer CONTINUE. New findings, many findings, or findings about new code are not a reason to escalate. A finding whose earlier fix the author's response moved into the module that owns the concept is progress, not a loop.
-
-Your first line must be exactly CONTINUE, or ESCALATE: followed by one sentence that names the findings and their reviews. Write nothing else.`;
-const findingsCap = 16_000;
-const responsesCap = 4000;
-const cut = (text: string, cap: number) => text.length > cap ? text.slice(0, cap) + "\n[truncated]" : text;
-
-async function arbiterPrompt(home: string, identity: ProofIdentity) {
-  const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const sections = await Promise.all((await finishedReviews(home, identity)).map(async ({ name }) => {
-    const findings = ladderFindings(await readFile(join(reviews, name, "findings.md"), "utf8")).trim();
-    const responses = (await readFile(join(reviews, name, "responses.md"), "utf8").catch(() => "")).trim();
-    return `# ${reviewLabel(name)}\n\n${cut(findings, findingsCap)}${responses ? `\n\n# Responses to ${reviewLabel(name)}\n\n${cut(responses, responsesCap)}` : ""}`;
-  }));
-  return [arbiterInstructions, ...sections].join("\n\n");
-}
-
-const namesEscalate = (output: string) => /escalate/i.test(output);
-
-export function parseVerdict(output: string, model: string): ArbiterVerdict {
-  const line = (output.split("\n").find((text) => text.trim()) ?? "").replace(/^[\s*`]+|[\s*`]+$/g, "");
-  if (/^CONTINUE(?::\s*\S.*)?$/.test(line)) return namesEscalate(output) ? { verdict: "unavailable", reason: "the answer says CONTINUE and also ESCALATE", model } : { verdict: "continue", reason: "", model };
-  const escalate = /^ESCALATE:\s*(\S.*)$/.exec(line);
-  if (escalate) return { verdict: "escalate", reason: escalate[1]!.replace(/\.$/, ""), model };
-  return { verdict: "unavailable", reason: `unparseable answer: ${line.slice(0, 200)}`, model };
-}
-
-export type ReviewLimits = { free: number; ceiling: number };
+export type ReviewLimits = { ceiling: number };
 
 const knownIssuesStep = `For each open blocker or major, revert the fix that brought it in, or list it in a "## Known issues" section of the PR body, one "- <blocker|major>: <file:line> <finding>" item each, and answer its finding "<n>. known: <why>". A blocker or major that the last read found in the fixes since the panel is reverted, never listed. An open blocker holds the merge; the user's merge word accepts the rest.`;
-export const atCeiling = `hedge proof asks nothing more. ${knownIssuesStep} Only the user's --override runs another review or final read, such as a read of the fix of an open blocker`;
-
-type Stop = { lead: string; text: string; agentNext: string };
-const stopWith = (lead: string, rest: string, agentNext: string): Stop => ({ lead, text: `${lead} ${rest}`, agentNext });
-const budgetSpent = ({ ceiling }: ReviewLimits) => stopWith(`The review budget of ${ceiling} reviews is spent.`, atCeiling, knownIssuesStep);
+type Stop = { lead: string; next: string };
+const budgetSpent = ({ ceiling }: ReviewLimits): Stop => ({ lead: `The review budget of ${ceiling} reviews is spent.`, next: knownIssuesStep });
 const revertSince = (latest: string) => `Revert each commit of the PR since ${short(latest)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit.`;
-const fixesUnread = ({ ceiling }: ReviewLimits, latest: string) => stopWith(`The review budget of ${ceiling} reviews is spent, and no read checks the production changes since ${short(latest)}.`, `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, only the user's --override reads them. ${atCeiling}`, `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}`);
+const fixesUnread = ({ ceiling }: ReviewLimits, latest: string): Stop => ({ lead: `The review budget of ${ceiling} reviews is spent, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
 
-export const agentExtraReads = 3;
+const decideAlone = (stop: Stop) => `${stop.lead} Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision, and ${endTableNote}. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
+const addTier = (stop: Stop) => `${stop.lead} hedge reads no Tier line in the merge-risk callout of the PR body, so the read is not yours to decide yet. Add the callout with its Tier line, then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
+const unreadBody = (stop: Stop) => `${stop.lead} hedge cannot read the PR body from GitHub, so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR. When no read is worth it: ${stop.next}`;
+const askUser = (identity: ProofIdentity, stop: Stop) => `${stop.lead} Ask the user with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop.lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${stop.next}`;
 
-const readsLeft = (left: number) => left > 0
-  ? `You may run ${left} more read${left === 1 ? "" : "s"} past the budget this way; after them, each read runs only when the review arbiter finds the loop converging.`
-  : `Your ${agentExtraReads} reads past the budget are spent, so this read runs only when the review arbiter finds the loop converging.`;
-const pastBudget = (stop: Stop, left: number) => `${stop.lead} Decide yourself whether one more read is worth it: run this command again with --agent '<your reason>'. ${readsLeft(left)} It lands in the ledger as a 🤖 review decision, and ${endTableNote}. Ask the user nothing about it. When no read is worth it: ${stop.agentNext}`;
-const arbiterReason = (verdict: ArbiterVerdict) => verdict.verdict === "escalate" ? verdict.reason : `it gave no verdict: ${verdict.reason}`;
-const arbiterRefused = (stop: Stop, verdict: ArbiterVerdict) => `${stop.lead} The agent's ${agentExtraReads} reads past the budget are spent too, and the review arbiter lets no other run: ${arbiterReason(verdict)}. Ask the user nothing about another read. ${stop.agentNext}`;
-export const councilQuestion = "Run one more review read?";
-const askCouncil = (identity: ProofIdentity, stop: Stop, verdict: ArbiterVerdict) => `${stop.lead} The agent's ${agentExtraReads} reads past the budget are spent too, and the review arbiter escalates: ${arbiterReason(verdict)}. In mode full the council takes this call, never the user. Ask the council skill "${councilQuestion} ${identity.repository}#${identity.pr} at ${short(identity.commit)}" with the arbiter's reason, the open findings, the changes since the last read, and your recommendation. When the council's consensus is to run it, or your own call after 3 council rounds below 9, run this command again with --agent '<your reason>' --council '<each round's scores and its answer>'. It lands in the ledger as a 🤖 review decision, and ${endTableNote}. Ask the user nothing about it. When the council finds no read worth it: ${stop.agentNext}`;
+type Permitted = { pastBudget?: true };
 
-type Budget = { stop?: Stop; pastBudget: number };
-type Permitted = { arbiter?: ArbiterVerdict; pastBudget?: true };
-
-async function permitReview(home: string, identity: ProofIdentity, due: boolean, budget: Budget, decision: DecisionMark | undefined, { arbiter, autonomy, council, councilDecides }: Permit): Promise<Permitted> {
-  if (decision?.mark === "👤") return budget.stop ? { pastBudget: true } : {};
-  const decides = async () => await autonomy?.() ?? "ask";
-  if (budget.stop) {
-    const left = agentExtraReads - budget.pastBudget;
-    if (await decides() !== "end") throw new Error(budget.stop.text);
-    if (!decision) throw new Error(pastBudget(budget.stop, left));
-    if (left > 0) return { pastBudget: true };
-    const verdict = await arbiter(await arbiterPrompt(home, identity));
-    const escalatesToCouncil = verdict.verdict === "escalate" && await councilDecides?.();
-    if (verdict.verdict === "continue" || (escalatesToCouncil && council)) return { arbiter: verdict, pastBudget: true };
-    throw new Error(escalatesToCouncil ? askCouncil(identity, budget.stop, verdict) : arbiterRefused(budget.stop, verdict));
-  }
-  if (!due) return {};
-  const verdict = await arbiter(await arbiterPrompt(home, identity));
-  if (verdict.verdict !== "continue" && !decision) throw new Error(askUser(identity, verdict.verdict === "escalate" ? `The arbiter escalates: ${verdict.reason}.` : `The arbiter gave no verdict: ${verdict.reason}.`, await decides()));
-  return { arbiter: verdict };
+async function permitReview(identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, autonomy: (() => Promise<ReviewAutonomy>) | undefined): Promise<Permitted> {
+  if (!stop) return {};
+  if (decision?.mark === "👤") return { pastBudget: true };
+  const decides = await autonomy?.();
+  if (decides === "ungraded") throw new Error(addTier(stop));
+  if (decides === "unread") throw new Error(unreadBody(stop));
+  if (decides !== "end") throw new Error(askUser(identity, stop));
+  if (!decision) throw new Error(decideAlone(stop));
+  return { pastBudget: true };
 }
 
 export const roundQuestion = "Run one more review round?";
 export const runOption = "Run one more round";
 export const stopOption = "Stop here";
 
-function askUser(identity: ProofIdentity, stop: string, autonomy: Autonomy) {
-  if (autonomy === "end") return `${stop} Decide the round yourself: run this command again with --agent '<your reason>'. It lands in the ledger as a 🤖 review decision, and ${endTableNote}.`;
-  return `${stop} Ask the user with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${stop}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'.`;
-}
-
 export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<Autonomy>; council?: string; councilDecides?: () => Promise<boolean>; opening?: () => Promise<boolean>; sanity?: () => Promise<void>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; arbiter: Arbiter; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
+export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
 export type Reserved = { round: number | "final"; id: string; directory: string };
-type Permit = { arbiter: Arbiter; limits: ReviewLimits; autonomy?: () => Promise<Autonomy>; council?: string; councilDecides?: () => Promise<boolean> };
+type Permit = { limits: ReviewLimits; autonomy?: () => Promise<ReviewAutonomy> };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
@@ -323,13 +257,13 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
   if (base === undefined) throw new Error("A final read needs --base with the latest reviewed commit");
   if (base === identity.commit) throw new Error("HEAD is already reviewed. Skip the final read.");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const { free, ceiling } = permit.limits;
+  const { ceiling } = permit.limits;
   const snapshot = async () => {
     const dropping = await droppableReads(reviews, identity, dropUnanswered);
     const counted = await finishedReviews(home, identity);
-    return { ...await reviewsSpent(reviews, phase, "unfinished spends", dropping), reviews: counted, counted: counted.map(({ name }) => name), dropping };
+    return { ...await reviewsSpent(reviews, phase, "unfinished spends", dropping), reviews: counted, dropping };
   };
-  const permitRead = async ({ spent, pastBudget, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>) => {
+  const permitRead = async ({ spent, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>) => {
     const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit);
     const latest = finished.at(-1);
     if (!latest) throw new Error("A final read needs a finished earlier review");
@@ -344,22 +278,21 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
       if (unfinished) return "";
       const decidesAtEnd = await permit.autonomy?.() === "end";
       const agentMayRead = spent < ceiling || decidesAtEnd;
-      const arbiterDecides = spent >= ceiling && decidesAtEnd && pastBudget >= agentExtraReads ? `, which runs only when the review arbiter finds the loop converging${await permit.councilDecides?.() ? " or the council decides it" : ""}` : "";
-      return decidesAtEnd ? ` To read it anyway, pass --agent '<your reason>'${arbiterDecides}` : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
+      return decidesAtEnd ? " To read it anyway, pass --agent '<your reason>'" : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
     };
     if (emptyRange?.()) throw new Error(nothingToRead(from ?? base, carried));
     if (!decision && carried) throw new Error(`HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}${await retry()}`);
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
     const stop = spent < ceiling ? undefined : carried ? budgetSpent(permit.limits) : onlyQuietSince(identity, counted, cleanBaseMerge, quietCommit) ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
-    return permitReview(home, identity, spent >= free, { stop, pastBudget }, decision, permit);
+    return permitReview(identity, stop, decision, permit.autonomy);
   };
-  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { arbiter: verdict, pastBudget }) => {
+  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { pastBudget }) => {
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     const taken = new Set([...await reviewNames(reviews), ...(await entries(droppedDirectory(reviews))).filter((entry) => droppedEntry.test(entry)).map(droppedName)]);
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
-    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from, phase, arbiter: verdict, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
+    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from, phase, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
     return { round: "final", id: name, directory: join(reviews, name) };
   });
 }
@@ -375,7 +308,7 @@ const coversReview = (base: string, reviewed: string, cleanBaseMerge: CleanBaseM
 export async function startReview(home: string, identity: ProofIdentity, request: ReviewRequest): Promise<Reserved> {
   const { scope, base, phase, decision, cleanBaseMerge = () => undefined, quietCommit = () => undefined, capturedBy = "author", lock, lockBudget, now } = request;
   const from = request.from ?? base;
-  const permit = { arbiter: request.arbiter, limits: request.limits, autonomy: request.autonomy, council: request.council, councilDecides: request.councilDecides };
+  const permit = { limits: request.limits, autonomy: request.autonomy };
   if (!["full", "fixes", "final"].includes(scope)) throw new Error("Review scope must be full, fixes, or final");
   if (phase !== undefined && scope !== "final") throw new Error("--phase applies only to final reads");
   if (base !== undefined && !sha.test(base)) throw new Error("Review base needs a full commit SHA");
@@ -383,25 +316,24 @@ export async function startReview(home: string, identity: ProofIdentity, request
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
   if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, triage: request.triage, budget: request.budget });
-  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), sanity: request.sanity ?? (async () => {}), reserving: { lock, lockBudget, now, triage: request.triage, budget: request.budget } });
+  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, triage: request.triage, budget: request.budget } });
 }
 
-type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; sanity: () => Promise<void>; reserving: Reserving };
+type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
 
-async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, sanity, reserving: { lockBudget, triage, budget, ...stamping } }: RoundStart): Promise<Reserved> {
-  const { free, ceiling } = permit.limits;
+async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, triage, budget, ...stamping } }: RoundStart): Promise<Reserved> {
+  const { ceiling } = permit.limits;
   const snapshot = async () => ({ ...await reviewsSpent(reviews, "review", "unfinished spends"), round: await nextRound(reviews) });
-  const permitRound = async ({ round, spent, pastBudget }: Awaited<ReturnType<typeof snapshot>>) => {
+  const permitRound = async ({ round, spent }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);
     const opened = round > 1 && scope === "full" && await opening();
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
-    if (round > 1) await sanity();
-    return permitReview(home, identity, spent >= free, { stop: spent >= ceiling ? budgetSpent(permit.limits) : undefined, pastBudget }, decision, permit);
+    return permitReview(identity, spent >= ceiling ? budgetSpent(permit.limits) : undefined, decision, permit.autonomy);
   };
-  return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { arbiter: verdict, pastBudget }) => {
-    await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, arbiter: verdict, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
+  return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
+    await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy, ...triage ? { ...budget, triage } : {} }, decision, stamping);
     return { round, id: String(round), directory: join(reviews, String(round)) };
   });
 }
@@ -552,7 +484,7 @@ export async function unansweredFinalRead(directory: string, head: ProofIdentity
 export async function dropFinalRead(directory: string, head: ProofIdentity, now: Date) {
   const unanswered = await unansweredFinalRead(directory, head);
   if (!unanswered) return false;
-  const { reservationId } = await readJson<ReservedAs>(join(directory, "round.json"), {});
+  const { reservationId } = await readJson<{ reservationId?: string }>(join(directory, "round.json"), {});
   const dropped = join(droppedDirectory(dirname(directory)), `${basename(directory)}-${reservationId ?? crypto.randomUUID()}`);
   await mkdir(dirname(dropped), { recursive: true, mode: 0o700 });
   await writeJson(join(directory, "dropped.json"), { head: head.commit, droppedAt: now.toISOString(), ...unanswered.cause ? { cause: redactSecrets(unanswered.cause) } : {} } satisfies DroppedRead);
@@ -769,15 +701,6 @@ function reviewedLines(findings: string) {
     else if (inside) kept.push({ text: line, note });
   });
   return { kept, tested };
-}
-
-function ladderFindings(findings: string) {
-  let tests = false;
-  return findings.split("\n").filter((line) => {
-    if (testsBlock.test(line)) tests = true;
-    else if (findingsBlock.test(line) || /^(COVERED\b|#)/.test(line)) tests = false;
-    return !tests && !flooredItem(line);
-  }).join("\n");
 }
 
 const continued = /^\s+\S/;

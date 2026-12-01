@@ -536,7 +536,6 @@ test("while the hub is down, a round at an older commit whose decision is not re
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "drops appends");
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo CONTINUE";
   pr.choose("Run one more round");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).rejects.toThrow("Not recorded");
   const stranded = readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8");
@@ -717,112 +716,6 @@ test("a reversal takes only the user's own words in the T3 app, never a GitHub c
   expect((await reverse()).output).toStartWith(`- 👤 **Accept the prod-shape gap?** 2026-10-25 "Reverse that one" (reversed 2026-10-25 from ~~🤖 Accept it`);
   expect((await pr.hedge("gate")).code).toBe(3);
 });
-test("two reversals in one ask class within 28 days brake it until the user lifts it; 29 days apart they do not", async () => {
-  const pr = await checkout();
-  inMode(pr, "auto");
-  pr.pullRequestState({ body: graded("non-critical") });
-  const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");
-  const on = (day: string) => { pr.clock.now = new Date(`${day}T10:00:00Z`); };
-  const reverseOn = (day: string, id: string, words: string) => { on(day); pr.say(words); return pr.decide("reverse", id, "--words", `${day} "${words}"`, "--thread", "thread-1"); };
-  const lift = (day: string, words: string) => pr.decide("lift", "--class", "proof-gap", "--words", `${day} "${words}"`, "--thread", "thread-1");
-  const liftQuestion = "Lift the brake on proof-gap decisions of example/product#42?";
-  const ids: string[] = [];
-  on("2026-09-25");
-  for (let i = 0; i < 3; i++) ids.push(idIn((await agent(pr, "prod-shape")).output));
-  const firstDesign = idIn((await design("Where does the parser go?")).output);
-  const secondDesign = idIn((await design("Where does the printer go?")).output);
-
-  await reverseOn("2026-10-01", ids[0]!, "No");
-  await reverseOn("2026-10-29", ids[1]!, "Not this either");
-  await reverseOn("2026-10-01", firstDesign, "Wrong call");
-  await reverseOn("2026-10-30", secondDesign, "Also wrong");
-  appendFileSync(ledgerFile(pr), ['{"type":"lift","class":"proof-gap","words":"Lift it","thread":"thread-1","message":"m0","at":"z"}', `{"type":"reverse","id":"${ids[2]}","words":"No","thread":"thread-1","message":"m0","at":"2026-10-0"}`].join("\n") + "\n");
-  on("2026-11-01");
-  await expect(agent(pr, "prod-shape")).rejects.toThrow(`The proof-gap class is braked: the user reversed decisions ${ids[0]} and ${ids[1]} within 28 days`);
-  expect((await design("Where does the report go?")).code).toBe(0);
-
-  await expect(pr.decide("lift", "--class", "design", "--words", `2026-11-01 "Lift it"`, "--thread", "thread-1")).rejects.toThrow("The design class is not braked");
-  on("2026-11-05");
-  pr.say("Lift it, decide gaps again");
-  await expect(lift("2026-11-05", "Lift it, decide gaps again")).rejects.toThrow(`"Lift it, decide gaps again" is a message the user typed. Only their answer to your question tool lifts a brake`);
-  pr.choose("Lift it", liftQuestion);
-  const lifted = await lift("2026-11-05", "Lift it");
-  expect(lifted.output).toBe(`Lifted the brake on proof-gap (reversals of ${ids[0]} and ${ids[1]}): the agent decides its asks alone again. (the user, 2026-11-05 "Lift it", thread thread-1)`);
-  const fourth = idIn((await agent(pr, "prod-shape")).output);
-
-  await reverseOn("2026-11-06", ids[2]!, "Wrong again");
-  await reverseOn("2026-11-07", fourth, "And again");
-  await expect(agent(pr, "prod-shape")).rejects.toThrow(`braked: the user reversed decisions ${ids[2]} and ${fourth}`);
-  await expect(lift("2026-11-05", "Lift it")).rejects.toThrow("That message already lifted the proof-gap brake on 2026-11-05. One message lifts one brake");
-  on("2026-11-06");
-  pr.choose("Lift it now", liftQuestion);
-  await expect(lift("2026-11-06", "Lift it now")).rejects.toThrow(`The user wrote that before the brake, which the reversal of ${fourth} set on 2026-11-07. Only an answer after it lifts it`);
-  on("2026-11-08");
-  pr.choose("Lift it once more", liftQuestion);
-  expect((await lift("2026-11-08", "Lift it once more")).code).toBe(0);
-  expect((await agent(pr, "prod-shape")).code).toBe(0);
-});
-
-test("a braked review class refuses review --agent", async () => {
-  const pr = await checkout();
-  inMode(pr, "auto");
-  await pr.commit("feature.txt", "new\n");
-  pr.pullRequestState({ body: graded("non-critical") });
-  const round = () => pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "example/product#42", "--question", "Run another round?", "--answer", "Run it", "--rejected", "Ask the user", "--reason", "The arbiter escalated");
-  for (const words of ["Stop the rounds", "No more rounds"]) {
-    const id = idIn((await round()).output);
-    pr.say(words);
-    await pr.decide("reverse", id, "--words", `2026-10-25 "${words}"`, "--thread", "thread-1");
-  }
-  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "The arbiter escalated")).rejects.toThrow("The review class is braked");
-});
-
-test("the user's override takes a round whose agent decision never reached the ledger before its class was braked", async () => {
-  const pr = await checkout();
-  inMode(pr, "auto");
-  await pr.commit("feature.txt", "new\n");
-  pr.pullRequestState({ body: graded("non-critical") });
-  const hub = hubAt(pr, "drops appends");
-  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "The arbiter escalated")).rejects.toThrow("Not recorded");
-  hub.state.hub = "up";
-  const round = () => pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "example/product#42", "--question", "Run another round?", "--answer", "Run it", "--rejected", "Ask the user", "--reason", "The arbiter escalated");
-  for (const words of ["Stop the rounds", "No more rounds"]) {
-    const id = idIn((await round()).output);
-    pr.say(words);
-    await pr.decide("reverse", id, "--words", `2026-10-25 "${words}"`, "--thread", "thread-1");
-  }
-  await expect(pr.hedge("review-start", "--scope", "full", "--agent", "The arbiter escalated")).rejects.toThrow("braked");
-
-  pr.choose("Run one more round");
-  const started = await pr.hedge("review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`);
-  expect(started.code).toBe(0);
-  const decision = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/round.json"), "utf8")).decision.id;
-  expect((await pr.decide("list", "--pr", "example/product#42", "--live")).output).toContain(`👤 **Run one more review round?`);
-  expect((await pr.decide("list", "--pr", "example/product#42", "--live")).output).toContain(`[${decision}]`);
-});
-
-test("an agent decision that lands while another machine brakes its class counts nowhere, and its lane is told", async () => {
-  const pr = await checkout();
-  inMode(pr, "auto");
-  pr.pullRequestState({ body: graded("non-critical") });
-  await owing(pr, "prod-shape");
-  const first = idIn((await agent(pr, "prod-shape")).output);
-  const second = idIn((await agent(pr, "prod-shape")).output);
-  pr.say("No");
-  await pr.decide("reverse", first, "--words", `2026-10-25 "No"`, "--thread", "thread-1");
-  const reversal = { type: "reverse", id: second, words: `2026-10-25 "Not that either"`, comment: "https://github.com/example/product/pull/42#issuecomment-7", machine: "other-box", at: "2026-10-25T12:00:00.000Z" };
-  pr.whileGithubReadsPull(`printf '%s\\n' '${JSON.stringify(reversal)}' >> "${ledgerFile(pr)}"`);
-
-  await expect(agent(pr, "prod-shape")).rejects.toThrow("The proof-gap class was braked while this decision was recorded, so it counts nowhere");
-  expect((await pr.hedge("gate")).code).toBe(3);
-  expect((await pr.decide("list", "--live")).output).toBe("No decisions.");
-
-  const older = { id: "d-0ld0ld01", at: "2026-10-25T12:30:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the prod-shape gap?", answer: "Accept it", rejected: "Ask the user", reason: "An older Hedge", scope: { prs: ["example/product#42"], kinds: ["prod-shape"] }, effect: "accept", where: { thread: "thread-1", machine: "old-box" } };
-  appendFileSync(ledgerFile(pr), JSON.stringify({ type: "decide", decision: older }) + "\n");
-  expect((await pr.hedge("gate")).code).toBe(3);
-  expect((await pr.decide("list", "--live")).output).toBe("No decisions.");
-});
-
 async function reviewPr(pr: Checkout, n: number) {
   fakeModel(pr, "REVIEWER", clean);
   const target = ["--repo", "example/product", "--pr", String(n)];
@@ -915,11 +808,11 @@ test("the end-of-run report prints its six sections in order: still yours, narro
     "| example/product#43 | none owed (docs only) | none | none | none yet |",
   ]);
   expect(section("### Review and skipped proofs")).toEqual([
-    "| PR | Review rounds | Production lines | Sanity pass | Skipped proofs |",
-    "| --- | --- | --- | --- | --- |",
-    `| example/product#41 | 1 round | 1 → 1 (×1.0) | not run | prod-shape: No production read access (👤 the user ${users}); shadow-diff: No old output to diff (not accepted) |`,
-    "| example/product#42 | 1 round | 1 → 1 (×1.0) | not run | prod-shape: No sandbox (not accepted); cross-version: No older client to run (not accepted) |",
-    "| example/product#43 | 1 round | 1 → 1 (×1.0) | not run | none |",
+    "| PR | Review rounds | Production lines | Skipped proofs |",
+    "| --- | --- | --- | --- |",
+    `| example/product#41 | 1 round | 1 → 1 (×1.0) | prod-shape: No production read access (👤 the user ${users}); shadow-diff: No old output to diff (not accepted) |`,
+    "| example/product#42 | 1 round | 1 → 1 (×1.0) | prod-shape: No sandbox (not accepted); cross-version: No older client to run (not accepted) |",
+    "| example/product#43 | 1 round | 1 → 1 (×1.0) | none |",
   ]);
   expect(section("### Side fixes started")).toEqual([`- Fix the flaky clock test on the side? Yes, in its own thread: t3-thread://side-fix [${side}]`]);
 
@@ -940,42 +833,21 @@ test("a reversal refuses the user's keep-owed: only their acceptance lifts it", 
   expect((await pr.hedge("gate")).code).toBe(3);
 });
 
-test("a reversal and a lift take the time the user wrote their words, not the time the agent records them", async () => {
+test("a reversal takes the time the user wrote their words, not the time the agent records it", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");
-  const on = (day: string) => { pr.clock.now = new Date(`${day}T10:00:00Z`); };
-  on("2026-08-25");
-  const first = idIn((await design("Where does the parser go?")).output);
-  const second = idIn((await design("Where does the printer go?")).output);
-  const third = idIn((await design("Where does the report go?")).output);
-  on("2026-09-01");
+  pr.clock.now = new Date("2026-08-25T10:00:00Z");
+  const id = idIn((await design("Where does the parser go?")).output);
+  pr.clock.now = new Date("2026-09-01T10:00:00Z");
   pr.say("Wrong call");
-  on("2026-10-20");
-  pr.say("Also wrong");
-  on("2026-10-25");
+  pr.clock.now = new Date("2026-10-25T10:00:00Z");
 
-  expect((await pr.decide("reverse", first, "--words", `2026-09-01 "Wrong call"`, "--thread", "thread-1")).output).toContain("(reversed 2026-09-01 from ~~🤖 Keep one module");
-  await pr.decide("reverse", second, "--words", `2026-10-20 "Also wrong"`, "--thread", "thread-1");
-  expect((await design("Where does the index go?")).code).toBe(0);
-
-  on("2026-10-21");
-  pr.say("Wrong as well");
-  on("2026-10-25");
-  expect((await pr.decide("reverse", third, "--words", `2026-10-21 "Wrong as well"`, "--thread", "thread-1")).output).toContain("(reversed 2026-10-21 from");
-  await expect(design("Where does the cache go?")).rejects.toThrow(`The design class is braked: the user reversed decisions ${second} and ${third}`);
-
-  on("2026-10-22");
-  pr.choose("Lift it", "Lift the brake on design decisions of example/product#42?");
-  on("2026-10-26");
-  expect((await pr.decide("lift", "--class", "design", "--words", `2026-10-22 "Lift it"`, "--thread", "thread-1")).code).toBe(0);
-  const lift = readFileSync(ledgerFile(pr), "utf8").trim().split("\n").map((text) => JSON.parse(text) as LedgerEvent).find((event) => event.type === "lift");
-  expect(lift).toMatchObject({ at: "2026-10-22T10:00:00.000Z" });
-  expect((await design("Where does the cache go?")).code).toBe(0);
+  expect((await pr.decide("reverse", id, "--words", `2026-09-01 "Wrong call"`, "--thread", "thread-1")).output).toContain("(reversed 2026-09-01 from ~~🤖 Keep one module");
 });
 
-test("a reversal and a lift fail unless they are in the ledger when Hedge reads it back", async () => {
+test("a reversal fails unless it is in the ledger when Hedge reads it back", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
@@ -991,13 +863,7 @@ test("a reversal and a lift fail unless they are in the ledger when Hedge reads 
   expect((await pr.decide("list", "--live")).output).toContain(ids[1]);
 
   state.hub = "up";
-  await pr.decide("reverse", ids[1]!, "--words", `2026-10-25 "Also wrong"`, "--thread", "thread-1");
-  pr.clock.now = new Date("2026-10-26T10:00:00Z");
-  pr.choose("Lift it", "Lift the brake on design decisions of example/product#42?");
-  state.hub = "drops appends";
-  await expect(pr.decide("lift", "--class", "design", "--words", `2026-10-26 "Lift it"`, "--thread", "thread-1")).rejects.toThrow("Not recorded: the event is not in the decision ledger when Hedge reads it back");
-  state.hub = "up";
-  await expect(design("Where does the cache go?")).rejects.toThrow("The design class is braked");
+  expect((await pr.decide("reverse", ids[1]!, "--words", `2026-10-25 "Also wrong"`, "--thread", "thread-1")).output).toContain("(reversed 2026-10-25 from");
 });
 
 test("report --lane reads the lane's revoke lines and late puts from the hub's secret log, under still yours and in their own section", async () => {
@@ -1022,4 +888,54 @@ test("report --lane reads the lane's revoke lines and late puts from the hub's s
   expect(section("### Late secret puts")).toEqual(["- stripe-test put 2026-10-25 09:00 UTC, why expired.", "- **Miss:** mail-test put 2026-10-25 11:00 UTC, why missed."]);
   expect((await pr.decide("report", "--pr", "example/product#43", "--lane", "example/tickets#403")).output).toContain("### Late secret puts\nNone.");
   expect((await pr.decide("report", "--pr", "example/product#43")).output).not.toContain("### Late secret puts");
+});
+
+test("a review round an agent decided in mode auto while the hub dropped it is not recorded while the thread reads as mode supervised, and is kept for a later read", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
+  await pr.commit("feature.txt", "newer\n");
+  const hub = hubAt(pr, "drops appends");
+  const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
+  await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
+  const round = join(pr.pullRequest, "reviews/final-1");
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
+
+  hub.state.hub = "up";
+  inMode(pr, "supervised");
+  await expect(pr.hedge(...agentRead)).rejects.toThrow(`the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${round} is not recorded`);
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
+  expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toEqual([]);
+  inMode(pr, "auto");
+  expect((await pr.hedge(...agentRead)).code).toBe(0);
+  expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toHaveLength(1);
+});
+
+test("in mode supervised, an agent's round whose decision the hub already holds is taken as recorded, and the round stays while the hub is down", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
+  await pr.commit("feature.txt", "newer\n");
+  const hub = hubAt(pr, "stalls after it lands an append");
+  const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
+  void pr.hedgeAs(await exitedPid(), ...agentRead);
+  await hub.appendStalled;
+
+  inMode(pr, "supervised");
+  hub.state.hub = "down";
+  await expect(pr.hedge(...agentRead)).rejects.toThrow("unreachable");
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
+
+  hub.state.hub = "up";
+  expect((await pr.hedge(...agentRead)).code).toBe(0);
+  hub.state.hub = "down";
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  expect(hubLines(hub.remote)).toHaveLength(1);
 });

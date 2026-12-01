@@ -40,14 +40,19 @@ retire_mac_jobs() {
   uid=$(id -u)
   old_jobs=$({
     for plist in "$HOME"/Library/LaunchAgents/*.plist; do [ -e "$plist" ] && basename "$plist" .plist; done
-    launchctl list 2>/dev/null | sed 's/.*[[:space:]]//'
-  } | grep -E '^(dev[.]fleet|com[.]fleet|dev[.]hedge)[.]' | sort -u)
+    launchctl list 2>/dev/null | cut -f 3-
+  } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
   if [ -n "$preview" ]; then
-    for label in $old_jobs; do say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet or Hedge. Without --dry-run, get.sh stops it and turns it off."; done
+    while IFS= read -r label; do
+      [ -z "$label" ] || say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off."
+    done <<EOF_JOBS
+$old_jobs
+EOF_JOBS
     return
   fi
   not_off=
-  for label in $old_jobs; do
+  while IFS= read -r label <&3; do
+    [ -n "$label" ] || continue
     target="gui/$uid/$label"
     launchctl bootout "$target" >/dev/null 2>&1 || :
     launchctl disable "$target" >/dev/null 2>&1 || :
@@ -55,37 +60,44 @@ retire_mac_jobs() {
     loaded=0
     launchctl print "$target" >/dev/null 2>&1 || loaded=$?
     if [ "$loaded" -ne 113 ]; then
-      say "the launchd job $label of an earlier Fleet or Hedge still runs. Stop it with: launchctl bootout $target"
+      say "the launchd job $label of an earlier Fleet still runs. Stop it with: launchctl bootout $target"
       off=
     fi
     listed=$(launchctl print-disabled "gui/$uid" 2>/dev/null) && listed_ok=yes || listed_ok=
     if [ -z "$listed_ok" ] || ! printf '%s\n' "$listed" | grep -F "\"$label\" =>" | grep -Eq '=> (disabled|true)$'; then
-      say "launchd still has the job $label of an earlier Fleet or Hedge turned on, so it starts again at the next login. Turn it off with: launchctl disable $target"
+      say "launchd still has the job $label of an earlier Fleet turned on, so it starts again at the next login. Turn it off with: launchctl disable $target"
       off=
     fi
     if [ -n "$off" ]; then
-      say "stopped and turned off the launchd job $label of an earlier Fleet or Hedge, and kept its files."
+      say "stopped and turned off the launchd job $label of an earlier Fleet, and kept its files."
     else
       not_off="$not_off${not_off:+, }$label"
     fi
-  done
+  done 3<<EOF_JOBS
+$old_jobs
+EOF_JOBS
   if [ -n "$not_off" ]; then
-    say "these launchd jobs of an earlier Fleet or Hedge are not off yet: $not_off. Run the commands above, then run get.sh again."
+    say "these launchd jobs of an earlier Fleet are not off yet: $not_off. Run the commands above, then run $rerun again."
     exit 1
   fi
 }
 
-if [ "$(uname -s)" = Darwin ]; then
+os=$(uname -s)
+rerun=get.sh
+[ "$os" != Darwin ] || rerun="the same command"
+if [ "$os" = Darwin ] && [ "${HEDGE_MAC_PREVIEW:-}" != 1 ]; then
   for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac, get.sh takes only --dry-run after --, not $arg."; done
   retire_mac_jobs
   say "Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start"
   [ -n "$old_jobs" ] || exit 1
   exit 0
 fi
+[ "$os" != Darwin ] || retire_mac_jobs
 
 engine_slug=PostHog/hedge
 default_engine_dir=$HOME/.local/share/hedge/engine
 bun_version=1.4.4
+gh_mac_version=2.106.0
 
 setting() {
   value=$2
@@ -128,7 +140,7 @@ fleet_link() {
 
 refuse_fleet() {
   first=
-  ! leads_into_fleet "$1" || fail "$(fleet_link "$1") leads into a Fleet path from before the rename. Move that link away, then run get.sh again."
+  ! leads_into_fleet "$1" || fail "$(fleet_link "$1") leads into a Fleet path from before the rename. Move that link away, then run $rerun again."
 }
 
 fleet_checkout() {
@@ -149,12 +161,12 @@ custom_fleet_engine() {
 }
 
 if [ -L "$fleet_engine" ]; then
-  fail "$fleet_engine is a link, and Hedge finds and stops only a Fleet engine that sits in $fleet_engine itself, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete the link $fleet_engine, or move the engine to $fleet_engine in place of the link. Then run get.sh again."
+  fail "$fleet_engine is a link, and Hedge finds and stops only a Fleet engine that sits in $fleet_engine itself, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete the link $fleet_engine, or move the engine to $fleet_engine in place of the link. Then run $rerun again."
 fi
 
 if custom_fleet_engine; then
   folder=$(printf '%s' "$named" | sed "s/'\\\\''/'/g")
-  fail "$fleet_wrapper runs a Fleet engine in ${folder:-a folder that Hedge cannot read from that file}, and Hedge finds and stops only the Fleet engine in $fleet_engine, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete $fleet_wrapper, or move the engine to $fleet_engine and change the path in $fleet_wrapper to match. Then run get.sh again."
+  fail "$fleet_wrapper runs a Fleet engine in ${folder:-a folder that Hedge cannot read from that file}, and Hedge finds and stops only the Fleet engine in $fleet_engine, so Hedge changed nothing. Stop Fleet's services, cron jobs and fleet: tasks in T3 Code by hand and delete $fleet_wrapper, or move the engine to $fleet_engine and change the path in $fleet_wrapper to match. Then run $rerun again."
 fi
 
 setting ENGINE_REPO "https://github.com/$engine_slug.git"
@@ -204,11 +216,39 @@ download() {
 }
 
 sha256() {
-  sha256sum "$1" | cut -c1-64
+  if [ "$os" = Darwin ]; then shasum -a 256 "$1" | cut -c1-64; else sha256sum "$1" | cut -c1-64; fi
 }
 
 unzip_to() {
-  python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$1" "$2"
+  if [ "$os" = Darwin ]; then ditto -x -k "$1" "$2"; else python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$1" "$2"; fi
+}
+
+chip() {
+  if [ "$os" = Darwin ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || :)" = 1 ]; then echo arm64; else uname -m; fi
+}
+
+developer_tools() {
+  dev=$(xcode-select -p 2>/dev/null) && "$dev/usr/bin/git" --version >/dev/null 2>&1 && return 0
+  refused=$(xcode-select --install 2>&1 >/dev/null) || fail "Hedge needs Apple's Command Line Tools with a git that runs, and macOS refused to install them: $refused. Repair them, or choose a working folder with xcode-select --switch, then run the same command again."
+  fail "Hedge needs Apple's Command Line Tools, and they are not installed. get.sh asked macOS to install them: finish the window that opens, then run the same command again. If no window opens, run xcode-select --install."
+}
+
+mac_gh() {
+  if [ -e "$HOME/.local/bin/gh" ] || [ -L "$HOME/.local/bin/gh" ]; then
+    fail "the file at ~/.local/bin/gh is in the way: it is not a gh that runs. Move it aside, then run the same command again."
+  fi
+  case "$(chip)" in
+    arm64) name="gh_${gh_mac_version}_macOS_arm64"; sum=22b2b723dfbc69b6022b1b08604ff51c0db5aa8b6774b4ced1a47b8413a995d6 ;;
+    x86_64) name="gh_${gh_mac_version}_macOS_amd64"; sum=f43a04a5ffe0717e2e39d7591cbc50db24c6c38d09d0ea4998be27cd197758e3 ;;
+    *) fail "no gh build for $(uname -m). Install gh from https://cli.github.com." ;;
+  esac
+  work=$(mktemp -d)
+  fetch "https://github.com/cli/cli/releases/download/v$gh_mac_version/$name.zip" -o "$work/gh.zip" || fail "could not download gh."
+  [ "$(sha256 "$work/gh.zip")" = "$sum" ] || fail "gh checksum mismatch."
+  unzip_to "$work/gh.zip" "$work"
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 "$work/$name/bin/gh" "$HOME/.local/bin/gh"
+  rm -rf "$work"
 }
 
 linux_gh() {
@@ -231,9 +271,11 @@ linux_gh() {
 }
 
 direct_bun() {
-  case "$(uname -m)" in
-    aarch64|arm64) target=linux-aarch64; sum=baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e ;;
-    x86_64|amd64) target=linux-x64; sum=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c ;;
+  case "$os $(chip)" in
+    "Linux aarch64"|"Linux arm64") target=linux-aarch64; sum=baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e ;;
+    "Linux x86_64"|"Linux amd64") target=linux-x64; sum=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c ;;
+    "Darwin arm64") target=darwin-aarch64; sum=c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510 ;;
+    "Darwin x86_64") target=darwin-x64; sum=50a3491f73abc2fe81673171a85762d3bc2cc1680ccecadd983de99adf77977e ;;
     *) fail "no Bun build for $(uname -m). Install Bun from https://bun.sh." ;;
   esac
   work=$(mktemp -d)
@@ -323,6 +365,7 @@ add_login_line() {
 login_path() {
   dirs="\$HOME/.local/bin \$HOME/.bun/bin"
   shell=${SHELL:-}
+  [ -n "$shell" ] || [ "$os" != Darwin ] || shell=zsh
   case "${shell##*/}" in
     zsh) file=.zprofile ;;
     bash) file=.profile; [ ! -f "$HOME/.bash_login" ] || file=.bash_login; [ ! -f "$HOME/.bash_profile" ] || file=.bash_profile ;;
@@ -342,12 +385,20 @@ login_path() {
   say "Open a new terminal to use hedge. ~/$file now puts ~/.local/bin and ~/.bun/bin on your PATH."
 }
 
-[ "$(uname -s)" = Linux ] || fail "Hedge runs on Linux cloud boxes."
-for tool in curl git tar sha256sum python3; do has "$tool" || fail "install $tool first."; done
-has gh || linux_gh
-has bun || direct_bun
-ended tools
-t3_cli
+if [ "$os" = Darwin ]; then
+  for tool in curl shasum ditto; do has "$tool" || fail "install $tool first."; done
+  developer_tools
+  has gh || mac_gh
+  has bun || direct_bun
+  ended tools
+else
+  [ "$os" = Linux ] || fail "Hedge runs on Linux, and on macOS as a preview, not on $os."
+  for tool in curl git tar sha256sum python3; do has "$tool" || fail "install $tool first."; done
+  has gh || linux_gh
+  has bun || direct_bun
+  ended tools
+  t3_cli
+fi
 ended t3
 has git || fail "git is missing."
 fetch_engine
@@ -365,7 +416,7 @@ pending="$HOME/.local/state/hedge/fleet-apply-pending"
 renamed=
 [ "${launcher##*/}" != hedge ] || [ -n "$preview" ] || renamed=1
 if [ -n "$renamed" ]; then
-  sh "$launcher" retire-fleet || fail "Fleet may still run, so Hedge copied and applied nothing. Stop each piece named above by hand, then run get.sh again."
+  sh "$launcher" retire-fleet || fail "Fleet may still run, so Hedge copied and applied nothing. Stop each piece named above by hand, then run $rerun again."
   [ -e "$machine" ] || : >"$pending"
   sh "$launcher" import-fleet || fail "could not copy the setup from before the rename."
   grep -q '"profileDir"' "$machine" 2>/dev/null || rm -f "$pending"

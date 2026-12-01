@@ -87,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
 `get.sh` installs the GitHub CLI, Bun, and the `t3` command when they are
 missing. Then it starts `hedge setup`. Setup asks plain-language questions.
 Where it shows a default, press ↵ to take it. On a Mac, `get.sh` installs
-nothing: it only stops the jobs of an earlier Fleet or Hedge there.
+nothing: it only stops the jobs of an earlier Fleet there.
 
 `get.sh` puts `~/.local/bin` and `~/.bun/bin` on your `PATH` in your login
 file, which this shell has already read. Before the next steps, put them on
@@ -179,8 +179,9 @@ profile and unlinks it in T3 Code.
 
 In the T3 Code app, open **Settings → Environments**. The hub and the node
 show there through T3 Connect. Then open **Load balancing**, turn it on, and
-set the hub and your Mac to **Manual only**. New threads then start on the
-node.
+set your Mac to **Manual only**. Set the hub to **Manual only** too, unless
+your profile lists it in `devboxes`: a hub that is a member takes new threads
+like a node. New threads then start on the nodes.
 
 ## Change things later
 

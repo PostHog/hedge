@@ -174,5 +174,5 @@ test("hedge credential refuses to run off the hub", async () => {
 test("hedge credential refuses a service that is not in the catalog", async () => {
   const { hub } = linkedHedges(temp);
   await hub("apply");
-  expect(await hub("credential", "issued/issued-spare", "node-2")).toEqual({ code: 1, output: "hedge: the service catalog has no issued/issued-spare: its workflow or plan is off in your profile." });
+  expect(await hub("credential", "issued/issued-spare", "node-2")).toEqual({ code: 1, output: "hedge: the service catalog has no issued/issued-spare: its workflow or plan is off in your profile, or the hub's system does not serve it." });
 });

@@ -31,12 +31,13 @@ import { become, canBecome, type Become } from "./runner/become.ts";
 import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
-import { adoptLegacyEnv, customFleetEngine, fleetNotice, hedgeOnMac, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { getShOn, hedgeOnMac, noProfile } from "./mac-preview.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
 /** env: the environment that tells a Coder workspace apart; tests pass their own. */
-export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean };
+export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean };
 
 const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
@@ -70,6 +71,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      On the hub, print a served service's credential for a node
   hedge triage [--note <text>] [--print | --save <file> | --send]
                      Show a report of this machine's setup, then send it to the Hedge maintainer
+  hedge explain packs [<pack>...] --profile <owner/repo> [--card]
+                     Explain packs and your profile as text, or as a card for the chat
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
@@ -95,6 +98,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
+    if (command === "explain" && rest[0] === "packs") return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print });
     return await runPackCommand(command, rest, options);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
@@ -102,6 +106,8 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     return 1;
   }
 }
+
+const colorTerminal = (options: CliOptions) => Boolean(options.tty) && !options.env?.NO_COLOR && options.env?.TERM !== "dumb";
 
 function inert(argv: string[], options: CliOptions) {
   (options.fail ?? options.print)(fleetNotice(options.platform));
@@ -273,7 +279,7 @@ async function runUpdate(args: string[], options: CliOptions) {
 
 async function updateEngine(options: CliOptions) {
   const machine = await loadMachine(options.home);
-  if (!machine?.profileDir) throw new Error(options.platform === "darwin" ? "no profile on this machine." : "no profile on this machine. Run get.sh, or hedge apply --profile <dir>.");
+  if (!machine?.profileDir) throw new Error(noProfile(options.platform, "hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
   return update({
@@ -290,7 +296,7 @@ async function updateEngine(options: CliOptions) {
 async function runRefresh(args: string[], options: CliOptions) {
   if (args.length) return options.print("Usage: hedge refresh"), 2;
   const machine = await loadMachine(options.home);
-  if (!machine?.profileDir) throw new Error("no profile on this machine. Run get.sh, or hedge apply --profile <dir>.");
+  if (!machine?.profileDir) throw new Error(noProfile(options.platform, "hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
   const profile = await loadProfile(profileDir);
   const applyFiles = async (moved: FetchedSource[]) => {
@@ -487,7 +493,7 @@ async function credential(args: string[], options: CliOptions) {
   if (!pack || !id || !node || extra.length) return options.print("Usage: hedge credential <pack>/<id> <node>"), 2;
   const { plan, sources } = await loadPlan(options, undefined, { fetch: false });
   if (!plan.onHub) throw new Error(`hedge credential runs on the hub${plan.hub ? `, ${plan.hub}` : ""}.`);
-  if (!plan.catalog?.some((entry) => entry.pack === pack && entry.id === id)) throw new Error(`the service catalog has no ${item}: its workflow or plan is off in your profile.`);
+  if (!plan.catalog?.some((entry) => entry.pack === pack && entry.id === id)) throw new Error(`the service catalog has no ${item}: its workflow or plan is off in your profile, or the hub's system does not serve it.`);
   const loaded = loadedPack(sources, pack)!;
   const issue = loaded.code!.credentials[id]!;
   const said = { ...options, print: options.fail ?? (() => {}) };
@@ -525,19 +531,19 @@ function handlerSubcommands(plan: Plan) {
 
 function hedgeProfile(options: CliOptions, dir: string): string {
   const legacy = underLegacyPath(options.home, dir);
-  const selected = legacy ? hedgeCopy(options.home, dir) : dir;
-  refuseLinkedProfile(selected);
+  const selected = legacy ? hedgeCopy(options, dir) : dir;
+  refuseLinkedProfile(selected, options.platform);
   if (legacy) options.print(`Hedge: uses ${selected}, the copy of ${dir}, because ${dir} is in a Fleet path from before the rename.`);
   return selected;
 }
 
-function refuseLinkedProfile(dir: string) {
-  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run get.sh to copy the profile.`);
+function refuseLinkedProfile(dir: string, platform: NodeJS.Platform) {
+  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run ${getShOn(platform)} to copy the profile.`);
 }
 
-function hedgeCopy(home: string, dir: string): string {
+function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
   const copy = renamedPath(home, dir);
-  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. Run get.sh to copy it, or pass --profile with a profile outside the Fleet paths.`);
+  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. Run ${getShOn(platform)} to copy it, or pass --profile with a profile outside the Fleet paths.`);
   return copy;
 }
 
@@ -546,10 +552,10 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   const saved = await loadMachine(options.home);
   const inherited = mode.inherit && !profileFlag ? options.env?.HEDGE_PROFILE_DIR : undefined;
   const given = profileFlag ? resolvePath(profileFlag) : inherited ? resolvePath(inherited) : saved?.profileDir;
-  if (!given) throw new Error("no profile on this machine. Run get.sh, or pass --profile <dir>.");
+  if (!given) throw new Error(noProfile(options.platform, "pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
   const machine: KnownMachine = { ...thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)()), profileDir };
-  if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir);
+  if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
   const loaded = await loadProfile(profileDir);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
   const cache = sourceCache(options.home);
@@ -615,6 +621,6 @@ if (import.meta.main) {
       process.exit(130);
     });
   }
-  const code = await main(Bun.argv.slice(2), { home: Bun.env.HOME ?? homedir(), engineRoot, launchedFrom: resolvePath(Bun.argv[1]!, "../.."), platform: process.platform, env: Bun.env, print: (line) => console.log(line), fail: (line) => console.error(line), ...(canBecome() ? { become } : {}) });
+  const code = await main(Bun.argv.slice(2), { home: Bun.env.HOME ?? homedir(), engineRoot, launchedFrom: resolvePath(Bun.argv[1]!, "../.."), platform: process.platform, env: Bun.env, print: (line) => console.log(line), fail: (line) => console.error(line), tty: Boolean(process.stdout.isTTY), ...(canBecome() ? { become } : {}) });
   process.exit(code);
 }

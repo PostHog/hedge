@@ -7,7 +7,7 @@ import { capture, type Capture, type Env, type Result } from "./coder.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Clock } from "./pool.ts";
 import { onHub, remoteLauncher } from "../../../src/hub/ssh.ts";
-import { profileFile } from "../../../src/legacy.ts";
+import { profileFileOf } from "./hub-transport.ts";
 
 export type BoxSettings = {
   alias: string; coderUrl: string; template: string; diskGigabytes: number; poolSize: number;
@@ -86,15 +86,11 @@ export function requireHub(home: string, command: string): void {
 }
 
 function boxesTurnedOn(env: Env): boolean {
-  const path = env.HEDGE_PROFILE_DIR ? profileFile(env.HEDGE_PROFILE_DIR) : undefined;
-  if (!path || !existsSync(path)) return false;
-  return (JSON.parse(readFileSync(path, "utf8")) as { workflows?: Record<string, boolean> }).workflows?.boxes === true;
+  return (profileFileOf(env) as { workflows?: Record<string, boolean> }).workflows?.boxes === true;
 }
 
 function readProfile(env: Env): { devboxes: string[]; plan?: string; hub?: string } {
-  const path = env.HEDGE_PROFILE_DIR ? profileFile(env.HEDGE_PROFILE_DIR) : undefined;
-  if (!path || !existsSync(path)) return { devboxes: [] };
-  const profile = JSON.parse(readFileSync(path, "utf8")) as { devboxes?: string[]; plan?: string; hub?: string };
+  const profile = profileFileOf(env) as { devboxes?: string[]; plan?: string; hub?: string };
   return { devboxes: profile.devboxes ?? [], ...(profile.plan ? { plan: profile.plan } : {}), ...(typeof profile.hub === "string" ? { hub: profile.hub } : {}) };
 }
 
