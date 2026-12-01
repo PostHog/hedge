@@ -779,7 +779,7 @@ esac | jq -r "$expr"` });
 
   test("lets get.sh install gh on a Mac that lacks it, as get.sh does, and sends no one to install it by hand", () => {
     const install = words(macStep("Mac 3. Install Hedge on this Mac"));
-    expect({ getShInstallsGh: /\bhas gh \|\| mac_gh\b/.test(readFileSync(join(root, "get.sh"), "utf8")), named: /what it adds when missing: [^.]*`gh`/.test(install), byHand: install.includes("cli.github.com") }).toEqual({ getShInstallsGh: true, named: true, byHand: false });
+    expect({ getShInstallsGh: /\bhas gh \|\| mac_gh\b/.test(readFileSync(join(root, "get.sh"), "utf8")), named: /what it adds when missing: [^.]*`gh`/.test(install), byHand: [...install.matchAll(/https?:\/\/[^\s`)]+/g)].some(([url]) => new URL(url).hostname === "cli.github.com") }).toEqual({ getShInstallsGh: true, named: true, byHand: false });
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
