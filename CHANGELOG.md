@@ -17,6 +17,18 @@
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
 
+### The shell guards refuse encoded code
+
+- The `shell-guards` workflow refuses a command that decodes base64, hex, or
+  a similar encoding and runs the result with Python or a shell. Examples are
+  `python -c "exec(base64.b64decode('…'))"`, `manage.py shell -c` with the
+  same code, and `base64 -d | sh`. Security scanners report such a run as an
+  attack. The refusal tells the agent to write the script to a named file and
+  run it by path, or to write a committed test.
+- Decoding that runs nothing still works, such as `base64 -d > image.png`.
+- The shell guards read the command after `flox activate --`, as they read
+  the command after `hedge heavy --`.
+
 ### Antigravity in T3 Code on a Linux machine
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's
