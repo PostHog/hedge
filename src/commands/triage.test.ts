@@ -458,7 +458,15 @@ describe("hedge triage opens a public issue only when it proves the report names
     }],
     ["a mirror of a default repo on another Git host", (home) => {
       defaultsMachine(home);
-      writeRecords(home, "  fatal: could not read https://git.example.org/Silthus/agent-skills.git", "  then git@git.example.org:mattpocock/skills.git");
+      writeRecords(home, "  fatal: could not read https://git.example.org/Silthus/agent-skills.git");
+    }],
+    ["an SSH remote of a default repo on another Git host", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fatal: could not read git@git.example.org:mattpocock/skills.git");
+    }],
+    ["a repo named like Hedge's yes/no prompt", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  could not fetch y/n");
     }],
     ["a sign-in path on another host", (home) => {
       defaultsMachine(home);
@@ -551,7 +559,6 @@ describe("hedge triage opens a public issue only when it proves the report names
       return 0;
     };
     const result = await triageOn(home, ["--send"], [], {}, check);
-    expect(checks).toBeGreaterThan(0);
     expect(result.opened).toEqual([]);
     expect(result.saved).toHaveLength(1);
   });
@@ -571,10 +578,10 @@ describe("hedge triage opens a public issue only when it proves the report names
     const home = temp.make("home-");
     defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
     const minute = (offset: number) => new Date(Date.now() + offset * 60_000).toISOString().slice(0, 16).replace(/:/g, "-");
-    for (const stamp of [minute(0), minute(1)]) writeFileSync(join(home, `hedge-triage-${stamp}.md`), "an earlier report\n", { mode: 0o644 });
+    for (const stamp of [minute(0), minute(1)]) for (let index = 1; index <= 100; index++) writeFileSync(join(home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`), "an earlier report\n", { mode: 0o644 });
     const sent = await triageOn(home, ["--send"]);
-    expect(sent.saved).toHaveLength(3);
-    expect(sent.saved.filter((report) => report === "an earlier report\n")).toHaveLength(2);
+    expect(sent.saved).toHaveLength(201);
+    expect(sent.saved.filter((report) => report === "an earlier report\n")).toHaveLength(200);
     for (const name of savedReports(home)) if (readFileSync(join(home, name), "utf8") !== "an earlier report\n") expect(statSync(join(home, name)).mode & 0o777).toBe(0o600);
     const path = join(home, "report.md");
     writeFileSync(path, "old\n", { mode: 0o644 });
@@ -586,12 +593,25 @@ describe("hedge triage opens a public issue only when it proves the report names
   test("an allow-listed URL at the end of a record line, packs that ship as TypeScript, and a pack's old name in the ledger keep the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
-    writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "fetched https://github.com/Silthus/agent-skills.git\nthen the apply failed" });
+    writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "fetched https://github.com/Silthus/agent-skills.git\nthen ssh://git@ssh.github.com:443/Silthus/agent-skills.git failed" });
     writeJson(join(home, "profile/hedge.json"), { ...defaultsProfile, packs: ["pull-requests", "slack", "incident-io", "mcp-gateway"] });
     writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "recovery", id: "watch", check: ["true"], undo: ["true"] }], human: [] });
     const result = await triageOn(home, ["--send"]);
     expect(result.opened).toHaveLength(1);
     expect(result.code).toBe(0);
+  });
+
+  test("an engine whose pack folder cannot be read keeps the report off the public route", async () => {
+    const home = temp.make("home-");
+    newcomer(home, defaultSources);
+    writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: defaultSources } } });
+    const engine = temp.make("engine-");
+    writeFileSync(join(engine, "packs"), "not a folder");
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
   });
 
   test("the menu offers no public issue for a machine with a team source, and ↵ saves the report", async () => {

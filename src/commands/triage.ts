@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -43,8 +43,8 @@ export async function triageCommand(args: string[], context: TriageContext): Pro
     terminal.print("");
     terminal.print("Hedge removed tokens, keys, email addresses, hostnames and home paths from this report. Read it before you send it.");
     if (flags.print) return 0;
-    if (flags.save) return save(report, resolve(flags.save), context);
-    if (flags.send && !report.teamFree) return terminal.print(refusal), await save(report, defaultFile(context), context), 1;
+    if (flags.save) return save(report, context, resolve(flags.save));
+    if (flags.send && !report.teamFree) return terminal.print(refusal), await save(report, context), 1;
     if (flags.send) return send(report, context);
     terminal.print("");
     terminal.print("Send this report to the Hedge maintainer?");
@@ -55,7 +55,7 @@ export async function triageCommand(args: string[], context: TriageContext): Pro
     for (;;) {
       const choice = await terminal.ask("Press ↵ to save it, or type a number: ");
       if (choice === "1" && report.teamFree) return send(report, context);
-      if (choice === "" || choice === "2") return save(report, defaultFile(context), context);
+      if (choice === "" || choice === "2") return save(report, context);
       if (choice === "3") return terminal.print("Nothing was sent or saved."), 0;
     }
   } catch (error) {
@@ -199,26 +199,32 @@ async function send(report: TriageReport, context: TriageContext) {
   if (answer.code === 0 && url) return context.terminal.print(`✓ Opened ${url}`), 0;
   const why = (answer.stderr ?? answer.stdout).trim().split("\n").at(-1) || `gh exited ${answer.code}`;
   context.terminal.print(`Could not open the issue: ${report.clean(why)}`);
-  const path = defaultFile(context);
-  await write(report, path);
+  const path = await write(report, context);
   context.terminal.print(`Saved the report to ${path}. Open ${issueUrl} and paste it there.`);
   return 1;
 }
 
-async function save(report: TriageReport, path: string, context: TriageContext) {
-  await write(report, path);
+async function save(report: TriageReport, context: TriageContext, chosen?: string) {
+  const path = await write(report, context, chosen);
   context.terminal.print(`✓ Saved the report to ${path}. ${report.teamFree ? `Send it to the Hedge maintainer, or open ${issueUrl} and paste it.` : "It may name private repos, so share it only with people who may see them."}`);
   return 0;
 }
 
-function write(report: TriageReport, path: string) {
-  return writePrivateFile(path, `# ${report.title}\n\n${report.body}\n`);
-}
-
-function defaultFile(context: TriageContext) {
+async function write(report: TriageReport, context: TriageContext, chosen?: string) {
+  const text = `# ${report.title}\n\n${report.body}\n`;
+  if (chosen) return await writePrivateFile(chosen, text), chosen;
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
-  const paths = Array.from({ length: 100 }, (_, index) => join(context.home, `hedge-triage-${stamp}${index ? `-${index + 1}` : ""}.md`));
-  return paths.find((path) => !existsSync(path)) ?? paths.at(-1)!;
+  for (let index = 1; ; index++) {
+    const path = join(context.home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`);
+    const made = await writeFile(path, text, { flag: "wx", mode: 0o600 }).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error;
+        return false;
+      },
+    );
+    if (made) return path;
+  }
 }
 
 type TriageFlags = { note?: string; print: boolean; save?: string; send: boolean };

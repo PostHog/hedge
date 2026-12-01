@@ -14,13 +14,13 @@ type Source = { name: string; repo: string };
 type Draft = { sources: Source[]; packs: string[]; engine?: string };
 
 const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)].map((repo) => repo.toLowerCase()));
-const githubHosts = new Set(["github.com", "www.github.com", "raw.githubusercontent.com"]);
+const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
 const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
 
 const repoShapes: Array<[RegExp, (host: string, slug: string) => boolean]> = [
   [/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/:@]+)(?::[^\s/]*)?\/+([^\s/:@]+)\/([^\s/?#]+)/gi, (host, slug) => onGitHub(host, slug, "login/device")],
-  [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)/g, (host, slug) => onGitHub(host, slug, "")],
-  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug) || slug === "y/n"],
+  [/(?<![\w./-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)/g, (host, slug) => onGitHub(host, slug, "")],
+  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug)],
 ];
 
 export async function readSnapshot(home: string, engineRoot: string, env: Record<string, string | undefined>): Promise<Snapshot> {
@@ -61,7 +61,11 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
 export function namesOnlyPublicRepos(text: string) {
   if (/--team/i.test(text)) return false;
   const trim = (part: string) => part.replace(/[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
-  for (const [shape, allowed] of repoShapes) for (const [, host, owner, repo] of text.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase())) return false;
+  let rest = text.replace(/\((?:Y\/n|y\/N)\)/g, " ");
+  for (const [shape, allowed] of repoShapes) {
+    for (const [, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase())) return false;
+    rest = rest.replace(shape, " ");
+  }
   return true;
 }
 
@@ -96,6 +100,7 @@ function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => 
 const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
 
 async function packNames(engineRoot: string) {
+  readdirSync(join(engineRoot, "packs"));
   return (await loadPacks(engineRoot)).flatMap(({ manifest }) => [manifest.name, ...(manifest.aliases ?? []).map((alias) => alias.name)]);
 }
 
