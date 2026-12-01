@@ -4,9 +4,14 @@
 
 ### A team's pack comes from a team source in your profile, not from your GitHub orgs
 
-- Setup no longer asks GitHub which orgs you are in, and the engine names no
-  team's repository. A team's packs come from a team source in your profile.
-  One command to add that source is planned.
+- Setup no longer checks whether you are in one team's org, and the engine
+  names no team's repository. A team's packs come from a team source in your
+  profile. One command to add that source is planned.
+- On a new machine with no profile in your own account, setup looks for
+  your profile in each GitHub org you belong to, by the name setup gives it
+  there or by your profile topic. When it finds more than one, it stops and
+  names them. When GitHub does not list your orgs, setup says so and looks
+  in your own account only.
 - On a new machine, while your profile lists a team source that is not
   loaded there yet, setup keeps your profile's packs and workflow switches
   as they are. A preset, a change of picks, `--add`, `--remove` and

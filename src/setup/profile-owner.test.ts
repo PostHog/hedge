@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { fakeMachine, githubRepo, hedgeSetup, pushedAnswers, teamMachine } from "./testing.ts";
+import { fakeMachine, githubRepo, hedgeSetup, markRepo, pushedAnswers, teamMachine } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -20,7 +20,7 @@ function teamSource(pack: { profileOrg?: string; settings?: PackSetting[] }): (r
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, args, replies, teamMachine(home, {}, options), teamSource({ profileOrg: "acme" }));
+const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string; publicRepos?: string[]; orgs?: string[] } = {}) => hedgeSetup(home, args, replies, teamMachine(home, {}, options), teamSource({ profileOrg: "acme" }));
 
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
@@ -167,16 +167,17 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect((await pushedAnswers(home)).settings).toEqual({});
   });
 
-  test("with the team pack removed but org chosen, a fresh machine that has not looked up the org profile makes no personal repo and saves nothing", async () => {
+  test("with the team pack removed but org chosen, setup still finds the person's profile in the org on a fresh machine", async () => {
     const home = temp.make("home-");
     expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
 
-    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"]);
-    expect([rerun.code, rerun.output]).toEqual([1, expect.stringContaining("Hedge created no repo and saved no answers")]);
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"], [], { orgs: ["acme"] });
+    expect(rerun.code).toBe(0);
+    expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("posthog");
   });
 });
 
@@ -219,5 +220,81 @@ describe("hedge setup --chat with an optional setting that setup asks", () => {
     const result = await hedgeSetup(home, ["--non-interactive", ...starter, "--devbox", "skip"], [], teamMachine(home), slack());
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Skipped. Set it later with hedge set posthog.slackUserId=<value>.");
+  });
+});
+
+describe("hedge setup on a new machine whose only profile is in a GitHub org", () => {
+  const quiet = ["--non-interactive", "--devbox", "skip"];
+  async function orgOnlyProfile() {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, [...quiet, ...starter, "--set", "base.profileOwner=org"])).code).toBe(0);
+    expect(existsSync(githubRepo(home, "acme/nora-hedge"))).toBe(true);
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+    return home;
+  }
+  const newMachine = (home: string, args: string[], replies: string[], options: Parameters<typeof fakeMachine>[2]) => hedgeSetup(home, args, replies, fakeMachine(home, {}, options), teamSource({ profileOrg: "acme" }));
+  const unchanged = async (home: string, repo = "acme/nora-hedge") => {
+    const answers = await pushedAnswers(home, repo);
+    expect(answers.packs).toEqual(["pull-requests", "posthog"]);
+    expect(answers.sources.map((source: SourceRef) => source.name)).toContain("posthog");
+  };
+
+  test("finds it and makes no personal repo, without a person, in a chat run, and with a person", async () => {
+    for (const [args, replies] of [[quiet, []], [["--chat", "--devbox", "skip"], []], [["--devbox", "skip"], Array(10).fill("")]] as const) {
+      const home = await orgOnlyProfile();
+      const result = await newMachine(home, [...args], [...replies], { orgs: ["acme"] });
+      expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+      await unchanged(home);
+    }
+  });
+
+  test("finds it in the one org of two that has it", async () => {
+    const home = await orgOnlyProfile();
+    const result = await newMachine(home, quiet, [], { orgs: ["other", "acme"] });
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("finds a repo in an org that carries the person's profile topic under another name", async () => {
+    const home = await orgOnlyProfile();
+    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/agents-nora"));
+    markRepo(home, "acme/agents-nora", "hedge-for-nora");
+    const result = await newMachine(home, quiet, [], { orgs: ["acme"] });
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/agents-nora")]);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    await unchanged(home, "acme/agents-nora");
+  });
+
+  test("stops and names each repo when two orgs hold a profile of the person", async () => {
+    const home = await orgOnlyProfile();
+    cpSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "beta/nora-hedge"), { recursive: true });
+    const result = await newMachine(home, quiet, [], { orgs: ["acme", "beta"] });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("acme/nora-hedge");
+    expect(result.output).toContain("beta/nora-hedge");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("uses the profile in the person's own account before any org", async () => {
+    const home = await orgOnlyProfile();
+    cpSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "nora/nora-hedge"), { recursive: true });
+    const own = temp.make("own-");
+    await spawnGit(own, "clone", "-q", githubRepo(home, "nora/nora-hedge"), "profile");
+    const file = join(own, "profile/hedge.json");
+    const { [ "base.profileOwner" ]: _owner, ...settings } = JSON.parse(readFileSync(file, "utf8")).settings;
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), settings }, null, 2) + "\n");
+    await spawnGit(join(own, "profile"), "commit", "-q", "-am", "a profile in the person's own account");
+    await spawnGit(join(own, "profile"), "push", "-q", "origin", "main");
+    const result = await newMachine(home, quiet, [], { orgs: ["acme"] });
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo nora/nora-hedge")]);
+  });
+
+  test("says the org lookup failed and goes on as before when GitHub does not list the orgs", async () => {
+    const home = await orgOnlyProfile();
+    const result = await newMachine(home, quiet, [], { orgsFail: "HTTP 403: Resource not accessible by integration" });
+    expect(result.output.split("\n").filter((line) => line.includes("could not list your GitHub orgs"))).toEqual(["  · Hedge could not list your GitHub orgs (HTTP 403: Resource not accessible by integration), so it looked for your profile in your own account only."]);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(true);
   });
 });
