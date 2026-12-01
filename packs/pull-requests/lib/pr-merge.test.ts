@@ -28,8 +28,8 @@ const merge = (answer: string, extra: Partial<Decision> = {}, at = "2026-12-01T0
 const override: LedgerEvent = merge("Override the gate", { scope: { prs: [ref], kinds: ["gate-override"], condition: `${head}: incident fix` }, where: { thread: "other", machine: "hub" } });
 
 type Request = { method: string; path: string; fields: Record<string, string> };
-type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | Error };
-function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk = false }: GitHub = {}) {
+type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | Error; onRead?: (path: string) => void };
+function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk = false, onRead }: GitHub = {}) {
   const writes: Request[] = [];
   const gh = async (call: string[]) => {
     const request: Request = { method: "GET", path: "", fields: {} };
@@ -48,6 +48,7 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
       else request.path = word;
     }
     if (request.method !== "GET") { writes.push(request); return "{}"; }
+    onRead?.(request.path);
     if (request.path.includes("/rules/branches/")) {
       if (jq !== ".[] | @json") throw new Error(`the fake GitHub does not run the jq ${jq}`);
       return (paginate ? rules : rules.slice(0, 1)).flat().map((rule) => JSON.stringify(rule)).join("\n");
@@ -64,19 +65,20 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
 const putMerge = (method = "merge"): Request => ({ method: "PUT", path: "repos/example/product/pulls/9/merge", fields: { merge_method: method, sha: head } });
 const trunkComment: Request = { method: "POST", path: "repos/example/product/issues/9/comments", fields: { body: "/trunk merge" } };
 
-function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; later?: Pull; thread?: string | null } & GitHub = {}) {
+function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; later?: Pull; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
   const { mode = "full", ledger = [pass] } = options;
   const first = "pull" in options ? options.pull : open;
   let reads = 0;
+  let pushed: Pull | undefined;
   const io: GateIO = {
-    pull: async () => reads++ === 0 ? first : options.later ?? first,
+    pull: async () => reads++ === 0 ? first : pushed ?? options.later ?? first,
     pullFor: async () => undefined,
     isIssue: async () => false,
     ledger: async () => ledger,
     mode: async () => mode,
     ...options.thread === null ? {} : { thread: options.thread ?? "lane" },
   };
-  const remote = github(options);
+  const remote = github({ ...options, onRead: (path) => { if (options.movesWhileReading && path.includes(options.movesWhileReading)) pushed = { ...open, head: moved }; } });
   const run = (given = args, more: Partial<typeof settings> = {}) => prMerge(given, io, ghMerger(remote.gh), { ...settings, ...more });
   return { run, writes: remote.writes };
 }
@@ -122,7 +124,11 @@ describe("hedge pr merge", () => {
     await expect(during.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
     const closed = setup({ later: { ...open, open: false } });
     await expect(closed.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
-    expect([...before.writes, ...during.writes, ...closed.writes]).toEqual([]);
+    const readingRules = setup({ movesWhileReading: "/rules/branches/" });
+    await expect(readingRules.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
+    const readingTrunk = setup({ rules: [[{ type: "update" }]], trunk: true, movesWhileReading: "/contents/.trunk/" });
+    await expect(readingTrunk.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
+    expect([...before.writes, ...during.writes, ...closed.writes, ...readingRules.writes, ...readingTrunk.writes]).toEqual([]);
   });
 
   test("an owed proof refuses: no gate pass at the head, even in mode full", async () => {
@@ -131,7 +137,7 @@ describe("hedge pr merge", () => {
     expect(writes).toEqual([]);
   });
 
-  test("an owner hold refuses in every mode until the user's Merge answered after it", async () => {
+  test("an owner hold refuses in every mode until the user's Merge on a merge card at that head answered after it", async () => {
     const hold = merge("Keep it open", { scope: { prs: [ref] } }, "2026-12-01T08:30:00Z");
     const held = setup({ ledger: [pass, hold] });
     await expect(held.run()).rejects.toThrow('Robin chose "Keep it open" for it');
@@ -140,6 +146,8 @@ describe("hedge pr merge", () => {
     await expect(earlierMergeRecordedLate.run()).rejects.toThrow("Keep it open");
     const otherWords = setup({ ledger: [pass, hold, merge("Ship it", { scope: { prs: [ref] } })] });
     await expect(otherWords.run()).rejects.toThrow("Keep it open");
+    const otherHead = setup({ ledger: [pass, hold, merge("Merge", { scope: { prs: [ref], condition: `${moved}: merge card` } })] });
+    await expect(otherHead.run()).rejects.toThrow("Keep it open");
     const lifted = setup({ ledger: [pass, hold, merge("Merge")] });
     await lifted.run();
     expect(lifted.writes).toEqual([putMerge()]);
@@ -162,7 +170,7 @@ describe("hedge pr merge", () => {
   test("an owner that guards.owners does not list refuses before any GitHub call", async () => {
     const unread = async () => { throw new Error("read"); };
     const io: GateIO = { pull: unread, pullFor: unread, isIssue: unread, ledger: unread };
-    await expect(prMerge(args, io, unread, { ...settings, owners: new Set(["acme"]) })).rejects.toThrow("guards.owners does not list example");
+    await expect(prMerge(args, io, unread, { ...settings, owners: new Set(["acme"]) })).rejects.toThrow("does not name example");
   });
 
   test("a repository that skips the gate merges without a pass", async () => {
@@ -222,6 +230,20 @@ describe("hedge pr merge", () => {
     const both = run(exempt);
     await both.done;
     expect(both.remote.writes).toEqual([putMerge()]);
+  });
+
+  test("the signed owner list that the shell guards trust wins over guards.owners in the settings", async () => {
+    const home = temp.make("merge-home-");
+    const root = temp.make("merge-root-");
+    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+    mkdirSync(join(root, "etc/fleet"), { recursive: true });
+    const listed = JSON.stringify({ "guards.person": "Robin", "guards.owners": "example" });
+    writeFileSync(join(home, ".local/state/hedge/settings.json"), listed);
+    writeFileSync(join(root, "etc/fleet/git-allowlist"), "acme\n");
+    const remote = github();
+    const unread = { pull: async () => { throw new Error("read"); }, pullFor: async () => undefined };
+    await expect(mergeCommand(args, home, { HEDGE_SETTINGS: listed }, remote.gh, { github: unread }, root)).rejects.toThrow("does not name example");
+    expect(remote.writes).toEqual([]);
   });
 });
 

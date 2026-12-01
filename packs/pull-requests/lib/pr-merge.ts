@@ -1,6 +1,7 @@
 import { resolvedSettings } from "../../base/lib/settings.ts";
 import { gateSettings, hookGateIO, type GateSettings, type Where } from "../../guards/hooks/merge-gate.ts";
-import { chose, exemptList, isExempt, mergeCardIn, mergeGateRisk, namesLayer, type GateIO, type Layer, type MergeTarget, type Pull } from "../../guards/lib/merge-gate.ts";
+import { installedOwners } from "../../guards/lib/allowlist.ts";
+import { chose, exemptList, isExempt, mergeCardAt, mergeCardIn, mergeGateRisk, namesLayer, type GateIO, type Layer, type MergeTarget, type Pull } from "../../guards/lib/merge-gate.ts";
 import { fold, isUsers, keepOpenChoice, live, mergeCardChoice, type DecisionState, type Env } from "./decision-ledger.ts";
 import { runGh, type Gh } from "./gh.ts";
 
@@ -15,7 +16,7 @@ export function parseMerge(args: string[]): Layer {
   return { repository: `${named[1]}/${named[2]}`, pr: Number(named[3]), head };
 }
 
-export type Merger = (layer: Layer, pull: Pull) => Promise<string>;
+export type Merger = (layer: Layer, pull: Pull) => Promise<() => Promise<string>>;
 type Settings = Pick<GateSettings, "person" | "exempt" | "owners">;
 
 const refused = ({ repository, pr }: Layer, why: string) => new Error(`Hedge did not merge ${repository}#${pr}: ${why}`);
@@ -23,13 +24,13 @@ const answered = (decision: DecisionState) => Date.parse(decision.at);
 
 function ownerHold(decisions: DecisionState[], layer: Layer) {
   const users = decisions.filter((decision) => live(decision) && decision.class === "merge" && isUsers(decision) && namesLayer(decision, layer));
-  return users.find((hold) => chose(hold, keepOpenChoice) && !users.some((word) => chose(word, mergeCardChoice) && answered(word) > answered(hold)));
+  return users.find((hold) => chose(hold, keepOpenChoice) && !users.some((word) => mergeCardAt(word, layer) && answered(word) > answered(hold)));
 }
 
 export async function prMerge(args: string[], io: GateIO, merge: Merger, { person, exempt, owners }: Settings): Promise<string> {
   const layer = parseMerge(args);
   const owner = layer.repository.split("/")[0]!.toLowerCase();
-  if (owners && !owners.has(owner)) throw refused(layer, `guards.owners does not list ${owner}, so agents may not use its repositories`);
+  if (owners && !owners.has(owner)) throw refused(layer, `the GitHub owner list (the signed list where one is installed, else guards.owners) does not name ${owner}, so agents may not use its repositories`);
   const pull = await io.pull(layer.repository, layer.pr);
   if (!pull?.open) throw refused(layer, "it is not an open pull request on GitHub");
   if (pull.head !== layer.head) throw refused(layer, `its head moved to ${pull.head}. Check that head, then name it with --head`);
@@ -45,9 +46,10 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   const one: MergeTarget = { repository: layer.repository, pr: layer.pr, via: "hedge pr merge" };
   const risk = await mergeGateRisk(isExempt(layer.repository, exempt) ? { targets: [], exempt: [one] } : { targets: [one] }, { ...io, ledger: async () => events }, person);
   if (risk) throw new Error(risk);
+  const write = await merge(layer, pull);
   const now = await io.pull(layer.repository, layer.pr);
   if (!now?.open || now.head !== layer.head || now.base !== pull.base) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
-  return merge(layer, now);
+  return write();
 }
 
 type Rule = { type?: string; parameters?: { allowed_merge_methods?: string[] } };
@@ -73,17 +75,21 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
       throw error;
     });
     if (!trunk) throw new Error(`only a merge queue may update ${pull.base}, and ${repository} has no .trunk/trunk.yaml there, so hedge pr merge knows no queue to enter`);
-    await gh(["api", `repos/${repository}/issues/${pr}/comments`, "-f", "body=/trunk merge"]);
-    return `Posted /trunk merge on ${repository}#${pr} at ${head}: the Trunk merge queue takes it from here`;
+    return async () => {
+      await gh(["api", `repos/${repository}/issues/${pr}/comments`, "-f", "body=/trunk merge"]);
+      return `Posted /trunk merge on ${repository}#${pr} at ${head}: the Trunk merge queue takes it from here`;
+    };
   }
   const method = mergeMethod(rules, JSON.parse(await gh(["api", `repos/${repository}`])) as Repository);
-  await gh(["api", "-X", "PUT", `repos/${repository}/pulls/${pr}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${head}`]);
-  return `Merged ${repository}#${pr} at ${head} with a ${method} merge`;
+  return async () => {
+    await gh(["api", "-X", "PUT", `repos/${repository}/pulls/${pr}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${head}`]);
+    return `Merged ${repository}#${pr} at ${head} with a ${method} merge`;
+  };
 };
 
-export function mergeCommand(args: string[], home: string, env: Env, gh: Gh = runGh, where: Pick<Where, "github" | "threads"> = {}): Promise<string> {
+export function mergeCommand(args: string[], home: string, env: Env, gh: Gh = runGh, where: Pick<Where, "github" | "threads"> = {}, root = "/"): Promise<string> {
   const { repository } = parseMerge(args);
   const settings = gateSettings(home);
   const exempt = isExempt(repository, exemptList(resolvedSettings(env)["guards.merge-gate-exempt"])) ? settings.exempt : [];
-  return prMerge(args, hookGateIO({ home, env, ...where }, settings), ghMerger(gh), { ...settings, exempt });
+  return prMerge(args, hookGateIO({ home, env, ...where }, settings), ghMerger(gh), { ...settings, exempt, owners: installedOwners(root) ?? settings.owners });
 }

@@ -445,7 +445,7 @@ const chosen = (answer: string) => normalized(answer.replace(/^\d{4}-\d{2}-\d{2}
 export const chose = (decision: DecisionState, choice: string) => [choice, `${choice} (Recommended)`].map(normalized).includes(chosen(decision.answer));
 const choseMerge = (decision: DecisionState, head: string) => namesHead(decision.question, head) && chose(decision, mergeCardChoice);
 const askedIn = (decision: DecisionState, thread: string | undefined) => thread === undefined || sameThread(decision.where.thread, thread);
-const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.condition === mergeCardCondition(layer.head) && choseMerge(decision, layer.head);
+export const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.condition === mergeCardCondition(layer.head) && choseMerge(decision, layer.head);
 export const mergeCardIn = (decision: DecisionState, layer: Layer, thread: string) => mergeCardAt(decision, layer) && sameThread(decision.where.thread, thread);
 const mergeWordAt = (decision: DecisionState, layer: Layer, thread: string | undefined) => overrideAt(decision, layer) || (mergeCardAt(decision, layer) && askedIn(decision, thread));
 
