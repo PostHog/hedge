@@ -1359,9 +1359,9 @@ export function showsDecisions(body: string) {
     .on("blockquote", { element(quote) { shown.quote += 1; quote.onEndTag(() => { shown.quote -= 1; }); } })
     .on("table tr", { element(row) { if (shown.quote) return; shown.row = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.row?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.row = undefined; }); } })
     .on("th", { element() { shown.row?.push(""); } })
-    .on("p", { element(paragraph) { if (shown.code) return; endParagraph(); shown.paragraph = ""; paragraph.onEndTag(endParagraph); } })
+    .on("p", { element(paragraph) { if (shown.code || shown.quote) return; endParagraph(); shown.paragraph = ""; paragraph.onEndTag(endParagraph); } })
     .on("br", { element() { if (shown.paragraph !== undefined) shown.paragraph += "\n"; } })
-    .on("pre, code", { element(code) { if (shown.paragraph !== undefined) shown.paragraph += "\0"; shown.code += 1; code.onEndTag(() => { shown.code -= 1; }); } })
+    .on("pre, code, del, s", { element(code) { if (shown.paragraph !== undefined) shown.paragraph += "\0"; shown.code += 1; code.onEndTag(() => { shown.code -= 1; }); } })
     .onDocument({ text({ text }) {
       if (shown.row?.length) shown.row[shown.row.length - 1] += text;
       if (shown.paragraph !== undefined) shown.paragraph += text;

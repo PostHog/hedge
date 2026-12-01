@@ -302,6 +302,8 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\n| Question | Answer | Who | Link |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
     `Greets new members.\n\n\`\`\`html\n<!-- an example\n\`\`\`\n\n<!-- a note -->\n\n\`\`\`md\n${table}\`\`\`\n`,
     "<div data-example='<p>No load-bearing decisions.</p>'>Greets new members.</div>\n",
+    "Greets new members.\n\n> No load-bearing decisions.\n",
+    "Greets new members.\n\n~~No load-bearing decisions.~~\n",
     "<div data-example='<table><thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead></table>'>Greets new members.</div>\n",
     "Greets new members.\n\n`code` No load-bearing decisions.\n",
     "Greets new members.\n\n<pre><code><p>No load-bearing decisions.</p></code></pre>\n",
