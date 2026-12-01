@@ -1439,10 +1439,11 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const responses = await responseStatuses(home, identity, landed || !("body" in before) ? undefined : before.body ?? "");
   const dropped = (await droppedFinalReads(home, identity)).map(({ line, cause }) => `review: ${line}${cause ? "; hedge proof show prints its cause" : ""}`);
   const ciResult = ci();
-  const head = headStatus(identity, before, pushedHead());
+  const after = pushedHead();
+  const head = headStatus(identity, before, after);
   const checks = await ciStatus(weigh, ciResult);
   const knownHold = landed ? undefined : heldStatus(before);
-  const decisionsHold = landed ? undefined : decisionsStatus(identity, before);
+  const decisionsHold = decisionsStatus(identity, before) ?? decisionsStatus(identity, after);
   const botFindings = await botFindingStatus(identity, openBotFindings);
   const held = [{ problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, checks, ...knownHold ? [knownHold] : [], ...decisionsHold ? [decisionsHold] : [], ...botFindings ? [botFindings] : []];
   const weighed = [...kinds, review, checks];

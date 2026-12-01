@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { answeredFindings, reviewedFindings, startReview } from "./proof.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, noDecisions, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
@@ -318,6 +318,19 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     expect(held.output).toContain("decisions: the PR body has no Decisions table and no \"No load-bearing decisions.\" line; run hedge decision list --pr example/product#42 and write the table with the pr-description skill");
     expect(JSON.parse((await pr.hedge("gate", "--json")).output).decisions).toContain("decisions: the PR body has no Decisions table");
   }
+
+  pr.pullRequestState({ body: "Greets new members.\n" });
+  const landed = await pr.hedge("gate", "--landed");
+  expect(landed.code).toBe(1);
+  expect(landed.output).toContain("decisions: the PR body has no Decisions table");
+
+  pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
+  const github = join(dirname(pr.home), "github");
+  writeFileSync(join(github, "edited-body"), JSON.stringify("Greets new members.\n"));
+  pr.whileGithubReadsPull(`echo 'cp "${github}/edited-body" "${github}/body"' > "${github}/while-reading"`);
+  const edited = await pr.hedge("gate");
+  expect(edited.code).toBe(1);
+  expect(edited.output).toContain("decisions: the PR body has no Decisions table");
 
   pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
   const markdown = Bun.markdown;
