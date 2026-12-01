@@ -354,7 +354,7 @@ function profileDraft(profile: Profile): Draft {
 
 function teamsOf(draft: Draft, flag: SourceRef | undefined) {
   const saved = teamRefs(draft.sources);
-  return flag ? [...saved.filter((ref) => ref.name !== flag.name), flag] : saved;
+  return !flag || saved.some(sameSource(flag)) ? saved : [...saved.filter((ref) => ref.name !== flag.name), flag];
 }
 
 const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";

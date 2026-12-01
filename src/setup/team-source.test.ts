@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
@@ -131,6 +131,21 @@ describe("hedge setup --team", () => {
     const asked = await run(without, [...quiet, ...team, "--preset", "starter", "--remove", "acme"]);
     expect(asked.code).toBe(0);
     expect(asked.output).toContain("  ✓ No devbox for now. Add one later with hedge machine add <host>.");
+  });
+
+  test("a rerun with the flag keeps the commit the profile pins its team source to", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const pin = "0123456789abcdef0123456789abcdef01234567";
+    const pinned = { ...teamRef, ref: pin };
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: saved.sources.map((source: SourceRef) => (source.name === "acme" ? pinned : source)) }, null, 2) + "\n");
+    const loads = teamSource();
+    const onlyThePin = async (ref: SourceRef) => (ref.ref === pin ? loads(ref) : unreachable(ref));
+    const rerun = await run(home, [...quiet, ...team, "--add", "communication"], onlyThePin);
+    expect(rerun.code).toBe(0);
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "communication"], sources: expect.arrayContaining([pinned]) });
   });
 
   test("refuses a team source that is no owner/repo, or whose name the engine or a default source takes", async () => {
