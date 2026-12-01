@@ -187,6 +187,36 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   expect(await merge()).toBeUndefined();
 });
 
+test("the person's reversal of a Merge card to Keep it open, recorded with hedge decision reverse, holds a direct merge under a full grant", async () => {
+  const pr: Checkout = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "mode", mode: "full", for: "mcp:thread-1", words: '2026-10-25 "mode full"', thread: "mcp:thread-1", message: "m-mode", machine: "hub", at: "2026-10-25T08:00:00Z" })}\n`);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const threads = async () => [{ id: "mcp:thread-1", title: "thread-1", projectId: "p", status: "idle" }];
+  const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --squash --match-head-commit ${head}` }, cwd: "/" },
+    { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: "mcp:thread-1" }, github, threads }))?.hookSpecificOutput.permissionDecisionReason;
+  const reverseCard = async (minutes: number, said: string, words: string) => {
+    pr.clock.now = new Date(Date.parse("2026-10-25T12:00:00Z") + minutes * 60_000);
+    pr.choose("Merge", `Merge example/product#42 at ${head}?`);
+    const card = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
+    const id = /\[(d-[0-9a-f]+)\]/.exec(card.output)?.[1] ?? "";
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
+    pr.say(said);
+    expect((await pr.decide("reverse", id, "--thread", "mcp:thread-1", "--words", words)).code).toBe(0);
+    return id;
+  };
+  await reverseCard(1, "Do not keep it open", '2026-10-25 "Do not" "keep it open"');
+  expect(await merge()).toBeUndefined();
+  const id = await reverseCard(3, "Keep it open", '"Keep it open" 2026-10-25');
+  expect(await merge()).toContain(`chose "Keep it open" for example/product#42 (${id})`);
+});
+
 test("a Merge answer is the merge word of the thread that asked: it tells that thread to enqueue now, and lifts the hold there and nowhere else", async () => {
   const { pr, head, id } = await agentAcceptedGap();
   expect((await pr.hedge("gate")).code).toBe(0);

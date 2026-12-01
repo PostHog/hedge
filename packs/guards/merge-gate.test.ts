@@ -1250,6 +1250,7 @@ describe("the merge hook is the one authority for agent merges", () => {
   test("a shell merge names the repository, a numeric PR, a merge method and the full head, and may not auto-merge, merge as admin or delete the branch", async () => {
     for (const command of [
       merging(9, "example/product"), `gh pr merge https://github.com/example/product/pull/9 --squash --match-head-commit=${head}`,
+      `gh pr merge 9 --repo example/product --squash=false --squash --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --squash=false --merge --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product --merge --match-head-commit ${head}`, `gh pr merge 9 -R example/product -r --match-head-commit ${head}`,
       `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method PUT repos/example/product/pulls/9/merge -f merge_method=squash --field sha=${head}`,
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
@@ -1263,6 +1264,8 @@ describe("the merge hook is the one authority for agent merges", () => {
       `gh pr merge 9 --squash --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product --squash=false --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product --squash --rebase --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --squash --squash=false --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product -s --squash=false --match-head-commit ${head}`,
       `GH_REPO=example/product gh pr merge 9 --squash --match-head-commit ${head}`,
       "gh pr merge 9 --repo example/product --squash",
       `gh pr merge 9 --repo example/product --squash --match-head-commit ${head.slice(0, 12)}`,
@@ -1399,6 +1402,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Merge it after all"')] })).toBeUndefined();
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('"Keep it open" on 2026-11-16')] })).toContain(reversed);
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('On 2026-11-16 they wrote “Keep it open (Recommended)”')] })).toContain(reversed);
+    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Do not" "keep it open"')] })).toBeUndefined();
   });
 
   test("every direct merge path gets the grant check, exempt repositories included, and the Trunk enqueue keeps its own path", async () => {
@@ -1428,6 +1432,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- gh pr comment 9 --repo example/product --body '/trunk merge'", "hedge heavy -- trunk merge 9",
       "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- hedge decision reverse d-1 --words 'go'",
       "echo d-1 | hedge heavy -- xargs hedge decision void --reason x", "echo d-1 | hedge heavy -- xargs -n 1 hedge decision void --reason x",
+      "echo d-1 | hedge heavy -- xargs --max-args 1 hedge decision void --reason x", "echo d-1 | hedge heavy -- xargs --delimiter , -P 2 fleet decision reverse --words x",
       `echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {} --words '2026-12-01 "Keep it open"'`,
       "hedge heavy -- find ids -type f -exec hedge decision void {} --reason x \\;", "hedge heavy -- find ids -exec env A=1 hedge decision void {} --reason x \\;",
       "echo d-1 | hedge heavy -- xargs timeout 60 hedge decision void --reason x", 'O="--unit job"; hedge heavy $O -- gh api -X PUT repos/example/product/pulls/9/merge',
@@ -1442,7 +1447,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       'hedge heavy -- env -u CLAUDE_CONFIG_DIR HOME="$(mktemp -d)" bun test packs/pull-requests/lib/merge-gate-ledger.test.ts',
       "hedge heavy -- env $(env | grep -o '^HEDGE_[A-Za-z0-9_]*' | sed 's/^/-u /') HOME=$T sh -c 'bun run test > full-merge.txt 2>&1'",
       "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- grep -r 'decision void' packs", "hedge heavy -- echo hedge decision reverse d-1",
-      "hedge heavy -- find . -name 'decision*' -print", "hedge heavy -- xargs -a hedge decision void",
+      "hedge heavy -- find . -name 'decision*' -print", "hedge heavy -- xargs -n 1 echo decision void",
       "hedge heavy bun run test", "hedge heavy --unit job bun run typecheck", "hedge heavy --holders",
     ]) expect(await hook(command)).toBeUndefined();
     expect(await risk(bash(`hedge heavy -- bun run test && ${m}`), at())).toContain(askRobin);
