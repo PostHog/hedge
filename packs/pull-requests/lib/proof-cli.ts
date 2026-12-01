@@ -841,8 +841,8 @@ async function takeOverride(directory: string, options: Map<string, string>, hea
 async function recordRound(directory: string, context: CommandContext) {
   const reservation = await readReservation(directory);
   if (!reservation?.decision || reservation.recorded) return;
+  if (reservation.decision.mark === "🤖" && await ledgerHolds(ledgerOf(context), reservation.decision.id)) return markRecorded(directory);
   if (reservation.decision.mark === "🤖" && (await context.modes(reservation.repository)).mode === "supervised") {
-    if (await ledgerHolds(ledgerOf(context), reservation.decision.id)) return markRecorded(directory);
     throw new Error(`${refText(reservation)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${directory} is not recorded. If the mode is right, remove ${directory} and reserve a new round without --agent. If Hedge could not read the mode, run the same command again`);
   }
   try { await appendOnce(ledgerOf(context), reservation.decision); }

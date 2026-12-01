@@ -914,6 +914,27 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
   expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toHaveLength(1);
 });
 
+test("an agent's round whose decision the hub already holds is taken as recorded while T3 cannot give the thread's lineage", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
+  await pr.commit("feature.txt", "newer\n");
+  const hub = hubAt(pr, "stalls after it lands an append");
+  void pr.hedgeAs(await exitedPid(), "review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read");
+  await hub.appendStalled;
+  hub.state.hub = "up";
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+    expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  } finally { pr.t3.threads = lane; }
+  expect(hubLines(hub.remote)).toHaveLength(1);
+});
+
 test("in mode supervised, an agent's round whose decision the hub already holds is taken as recorded, and the round stays while the hub is down", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
