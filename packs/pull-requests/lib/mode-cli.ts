@@ -58,7 +58,15 @@ const threadsOf = (context: ModeContext) => context.threads ?? t3Threads(context
 function checkoutRepository(context: ModeContext) {
   if (context.repository) return context.repository();
   const origin = runIn(context.cwd, context.env)(["git", "remote", "get-url", "origin"]);
-  return origin.code === 0 ? /^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?(?:www\.)?github\.com\/|(?:[^@/\s]+@)?github\.com:)([^/\s]+\/[^/\s]+?)(?:\.git)?\/?\s*$/i.exec(origin.stdout)?.[1] : undefined;
+  return origin.code === 0 ? githubRepository(origin.stdout.trim()) : undefined;
+}
+
+function githubRepository(origin: string) {
+  const url = URL.canParse(origin) ? new URL(origin) : undefined;
+  const onGitHub = url && ["https:", "http:", "ssh:", "git:"].includes(url.protocol) && ["github.com", "www.github.com"].includes(url.hostname) && url.port === "";
+  const path = /^(?:[^@/:\s]+@)?github\.com:(.*)$/i.exec(origin)?.[1] ?? (onGitHub ? url.pathname.slice(1) : undefined);
+  const name = path?.replace(/\/$/, "").replace(/\.git$/, "");
+  return name !== undefined && isScope(name) && !name.includes("*") ? name : undefined;
 }
 
 async function show(parsed: Parsed, context: ModeContext) {
