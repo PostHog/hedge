@@ -212,6 +212,18 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub", setup: { done: ["devbox"] } });
   });
 
+  test("a machine file that still names a Fleet-path profile places the hub through its Hedge copy and then names the copy", async () => {
+    const { home, remote, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    const legacy = join(home, ".local/share/fleet/profile");
+    const copy = join(home, ".local/share/hedge/profile");
+    await spawnGit(home, "clone", "-q", remote, legacy);
+    await spawnGit(home, "clone", "-q", remote, copy);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machineFile(), profileDir: legacy }));
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub", profileDir: copy });
+  });
+
   test("a failed push names the configured remote and branch, quoted, in the command that shows the commit", async () => {
     const { remote, profile, hedge } = await hedgeMachine({ devboxes: ["node-2"] });
     await spawnGit(profile, "remote", "rename", "origin", "home-remote");

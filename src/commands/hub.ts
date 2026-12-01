@@ -51,8 +51,8 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
   await pullAnswers(dir, answers);
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
-  const committed = await saveAnswers(dir, answers);
   await saveMachineFields(context, { name });
+  const committed = await saveAnswers(dir, answers);
   try { await pushProfile(dir); }
   catch (error) {
     if (!(error instanceof ProfileError) || !committed) throw error;
@@ -67,7 +67,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
 }
 
 async function saveMachineFields(context: HubContext, fields: { name: string; role?: "hub" }) {
-  await saveMachine(context.home, { ...((await loadMachine(context.home)) ?? context.plan.machine), ...fields });
+  await saveMachine(context.home, { ...((await loadMachine(context.home)) ?? context.plan.machine), profileDir: context.profileDir, ...fields });
 }
 
 async function upstreamGuess(git: ReturnType<typeof defaultGit>) {
