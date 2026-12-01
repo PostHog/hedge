@@ -55,6 +55,10 @@ describe("the prose question detector", () => {
     "Let me know whether the timeout of 30 s is fine.",
     "I need your approval to delete the old branch.",
     "Three options:\n1. Retry\n2. Skip\n3. Revert\n\nWhich one?",
+    "The login is waiting. Please sign in with your work account.",
+    "Log in here: https://example.com/login",
+    "Open https://example.com/device and use this code: ABCD-1234.",
+    "Tell me when you have approved it.",
   ])("finds a decision for the person: %s", (message) => {
     expect(asksForDecision(message)).toBe(true);
   });
@@ -62,6 +66,9 @@ describe("the prose question detector", () => {
   test.each([
     "Merged both PRs. Nothing needs your decision.",
     "All checks pass and the PR is ready.",
+    "Added sign in with Google.",
+    "CI could not log in to the registry, so I re-ran it.",
+    "The smoke test can now sign in to staging.",
     "The test asks:\n```\nwhy does it fail?\n```\nIt failed on a missing fixture, which I added.",
     "> Should we keep the flag?\n\nThe reviewer asked that; I kept the flag, as the spec says.",
     "Why did it fail? A missing fixture. I added it, and the suite passes now. Pushed the fix to the branch, and CI is green on the new head. The PR is ready for review and linked to this thread. "
