@@ -125,8 +125,8 @@
   of its owner, in lowercase.
 - When setup creates a profile in your own account, it says to run your
   team's setup command instead when you have one.
-- A team pack makes its own devbox, so setup asks for no SSH devbox while one
-  is picked.
+- A team pack from a source that loads in the run makes its own devbox, so
+  setup asks for no SSH devbox while one is picked.
 
 ### Add any Linux machine
 

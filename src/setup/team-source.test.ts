@@ -224,14 +224,14 @@ describe("hedge setup --team", () => {
     expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "beta", "communication"], sources: expect.arrayContaining([teamRef, { name: "beta", repo: "beta/tools", ref: "main" }]) });
   });
 
-  test("a fresh machine without the flag loads the team source its personal profile holds", async () => {
+  test("a fresh machine without the flag keeps the team source its personal profile holds, and asks for a devbox since that source is not loaded", async () => {
     const home = temp.make("home-");
     expect((await run(home, [...quiet, ...team, "--preset", "starter", "--set", "base.profileOwner=own"])).code).toBe(0);
     expect((await pushedAnswers(home)).sources).toContainEqual(teamRef);
     newMachine(home);
     const fresh = await run(home, [...quiet, "--add", "communication"]);
     expect(fresh.code).toBe(0);
-    expect(fresh.output).not.toContain("No devbox for now");
+    expect(fresh.output).toContain("No devbox for now");
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme", "communication"], sources: expect.arrayContaining([teamRef]) });
   });
 
@@ -278,6 +278,27 @@ describe("hedge setup --team", () => {
     const resumed = await run(home, [...quiet, ...team]);
     expect(resumed.code).toBe(0);
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toEqual(["pull-requests", "acme", "communication"]);
+  });
+
+  test("a profile with a pack that no loaded source has still takes --devbox", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, "--preset", "starter", "--devbox", "skip"])).code).toBe(0);
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    writeFileSync(profile, JSON.stringify({ ...saved, packs: [...saved.packs, "retired-pack"] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-qam", "Keep a retired pack");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
+    newMachine(home);
+    await run(home, [...quiet, "--devbox", "node-1"]);
+    expect(machineFile(home).devboxes).toEqual(["node-1"]);
+  });
+
+  test("a team pack from a source loaded in this run still skips the SSH devbox question", async () => {
+    const home = temp.make("home-");
+    const result = await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg, "--devbox", "node-1"]);
+    expect(result.code).toBe(0);
+    expect(result.output).not.toContain("devbox");
+    expect(machineFile(home).devboxes ?? []).toEqual([]);
   });
 
   test("a profile that picks an engine pack by its old name still gets the SSH devbox question", async () => {

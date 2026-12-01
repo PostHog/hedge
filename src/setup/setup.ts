@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
-import { packAliases, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
@@ -323,8 +322,7 @@ function planFor(context: QuestionContext, machine: KnownMachine) {
 function setupSteps(context: QuestionContext, machine: KnownMachine, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
   const { profile, plan } = planFor(context, machine);
   const box = human.machine;
-  const engine = context.catalog.sources[0]!.packs.map((pack) => pack.manifest);
-  const sshDevbox = packsNamed(packAliases(engine), profile.packs).every((pack) => engine.some((manifest) => manifest.name === pack)) && (machine.role === "mac" || machine.role === "linux");
+  const sshDevbox = !profile.packs.some((pack) => context.catalog.teamPacks.includes(pack)) && (machine.role === "mac" || machine.role === "linux");
   const waitsForSignIns = !human.nonInteractive || human.chat === true;
   const devboxAsked = !sshDevbox || machine.devboxes !== undefined || context.flags.devbox !== undefined;
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
