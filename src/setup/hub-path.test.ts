@@ -22,7 +22,7 @@ test("the setup guide's hub path: the hub sets itself up, names itself the hub, 
 
   expect(await onHub(["setup", "--chat", "--preset", "starter", "--plan", "codex"])).toBe(0);
   expect(await onHub(["hub", "here"])).toBe(0);
-  expect(io.output()).toContain("✓ Saved the hub, coder.hedge-hub, in your profile and pushed it.");
+  expect(io.output()).toContain("✓ Saved the hub, coder.hedge-hub, on Linux, in your profile and pushed it.");
   expect(await onHub(["packs", "--add", "hub", "--workflows", "mcp-gateway=off"])).toBe(0);
   expect(await onHub(["devbox", "add", "coder.hedge-node-1"])).toBe(0);
   expect(box.hubUpdates).toEqual(["coder.hedge-hub"]);

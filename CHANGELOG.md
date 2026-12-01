@@ -14,6 +14,42 @@
 - The shell guards read the command after `flox activate --`, as they read
   the command after `hedge heavy --`.
 
+### Antigravity in T3 Code on a Linux machine
+
+- The new workflow `antigravity` of the Integrations pack turns on T3 Code's
+  `antigravity` provider instance on a Linux machine. It is off by default.
+  It sets no binary path, so T3 Code installs Google's Antigravity runtime,
+  checks it, and keeps it up to date. Hedge downloads nothing.
+- `hedge doctor` shows a To do until T3 Code shows Antigravity turned on,
+  installed and signed in: under Settings → Providers → Antigravity, turn
+  it on, install it, and sign in with a Google account that has
+  Antigravity access. The new command `hedge antigravity status` asks the
+  running T3 Code and prints why the To do shows. After T3 Code restarts,
+  it shows the sign-in as unchecked until you start an Antigravity
+  session, and the To do stays until then.
+- An `antigravity` instance you set up yourself, such as one with a binary
+  path, stays as it is. Remove it in T3 Code's settings, then run
+  `hedge apply`. `hedge apply --adopt .t3/userdata/settings.json` also
+  works, but it hands Hedge every key it manages in that file.
+- Antigravity cannot use the hub's model proxy. It uses the quota of the
+  Google account it signs in with.
+- A Mac is left alone: the T3 Code app offers Antigravity there already.
+
+### The setup guide covers what a Coder setup needs
+
+- Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
+  has `coder` and gets a `200` from Coder's health check over HTTPS.
+  Otherwise it stops. It runs `coder config-ssh` from a copy in
+  `~/.local/bin`, so the SSH config does not point at the workspace
+  agent's copy in `/tmp`.
+- The Hub note shows the provider terms before the Provider recovery
+  question, and says how the proxy's Codex sign-in works.
+- A new Integrations note asks about GitHub's plugin and Context7, and says
+  why Codex needs `codex login` for its plugins, also behind the proxy. The
+  `To do:` line says it too.
+- The MCP gateway note says how a repo gets its own MCP account, and the
+  glossary names T3 Connect.
+
 ### The sanity pass and the bloat judge are gone
 
 - A review round no longer waits for a sanity pass when the production
@@ -54,12 +90,26 @@
   on the shell side of the pipe:
   `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
   It then installs Bun and the engine, puts `hedge` on the login shell's
-  `PATH`, and runs `hedge setup`. It needs `gh` and the T3 Code app's `t3`
-  on the Mac already. Without the switch a Mac gets the stop it got before,
+  `PATH`, and runs `hedge setup`. It needs the T3 Code app's `t3` on the
+  Mac already.
+- Behind the switch, `get.sh` checks Apple's Command Line Tools through
+  `xcode-select -p` and the `git` in that folder. When they are missing, it
+  asks macOS to install them and stops: finish the window, then run the same
+  command again. When macOS refuses, it shows why and says to repair the tools
+  or choose another folder. It stops when `~/.local/bin/gh` is in the way. It
+  installs `gh` 2.106.0 into `~/.local/bin` from the pinned
+  release zip when `gh` is missing, with no Homebrew and no `sudo`. It picks
+  the `gh` and Bun builds for the chip, also in a Rosetta shell on Apple
+  silicon. With `SHELL` empty, the `PATH` line goes into `~/.zprofile`. Without the switch a Mac gets the stop it got before,
   and on Linux the switch changes nothing.
 - `get.sh` on a Mac no longer stops or turns off the current Hedge's
   launchd jobs (`dev.hedge.*`), with or without the switch. It still stops
   and turns off the jobs of Fleet from before the rename.
+- The Mac messages of `get.sh` and `hedge` say what is true. Without the
+  switch, `get.sh` keeps the stop it had. On a Mac, several Fleet migration
+  errors say to run the same command again, and `hedge update`, `hedge apply` and
+  `hedge refresh` with no profile name `hedge setup`. A failed `hedge update`
+  on a Mac says that Hedge there is a preview and points at the hub page.
 - The new CI job `install-smoke-macos` runs `proof/fresh-mac.sh` on GitHub's
   `macos-26` runner for each pull request: a newcomer's one-liner from that
   commit, signed out and then signed in with a sandbox account, a rerun,
@@ -71,8 +121,31 @@
   and `hedge apply` saves it. An old machine file gets it at its next apply.
 - The plan follows the system, not the role. A Mac that the profile names as
   the hub gets a macOS plan, and a Mac that stops being the hub is a Mac
-  again. Before, both got a Linux plan. The list of services the hub serves
-  still takes the hub to run Linux, on the hub as on every node.
+  again. Before, both got a Linux plan.
+- A hub that the profile also lists in `devboxes` gets the items of the hub
+  and the items of a member of its system. It plans nothing that reaches
+  itself: a pack item with `"notOnHub": true` stays off the hub, as the Mac's
+  `hub-tunnel` step does now.
+- A machine that stops being the hub becomes a devbox when the profile lists
+  it or it is a Coder workspace, a Mac on macOS, and a Linux machine
+  otherwise. Before, a listed Linux machine without Coder became a Linux
+  machine.
+- Commands that reach the hub, such as `hedge secret` and the decision
+  ledger, find the hub by the profile's `hub` and this machine's name. An
+  old hub reaches the new hub as soon as the profile names it, before its
+  next apply.
+- `hedge hub here` records the hub's system in the profile's `systems`,
+  beside its name. Every node builds the list of services the hub serves for
+  that system, and the hub for its own. A Mac hub serves no gateway, so its
+  `hedge-hub` client entries drop on every machine. A profile that records
+  no system for its hub still takes Linux. A hub that reuses a name the
+  profile records for another system must run this version of
+  `hedge hub here` before the nodes take the profile: an older engine writes
+  only `hub` and keeps the old record.
+- T3 Code's load balancing on a Mac treats a hub that the profile lists in
+  `devboxes` as a node: it starts at the normal weight, and a weight already
+  set stays. A Mac that is the hub balances too. A hub that is no member
+  starts at Manual only, and a weight a person gave it stays.
 
 ### Page you for an urgent Slack mention
 
