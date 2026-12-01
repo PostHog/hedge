@@ -215,7 +215,7 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   const save = async (value: SettingValue, inferred = false) => {
     const answer = answered(draft, { [setting.key]: value });
     await context.answer(inferred ? { ...answer, inferred: [...(answer.inferred ?? []), setting.key] } : answer);
-    terminal.print(`  ✓ ${label(setting, value)}`);
+    terminal.print(`  ✓ ${acknowledged(setting, value)}`);
   };
   const given = flags.set[setting.key];
   if (given !== undefined && skipped(setting, given)) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
@@ -225,7 +225,7 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   if (flags.nonInteractive) {
     if (saved === undefined && zoned !== undefined && !context.draftMayBeBehind) return save(zoned, true);
     const fallback = saved ?? setting.default;
-    if (fallback !== undefined) return terminal.print(`  ✓ ${label(setting, fallback)}`);
+    if (fallback !== undefined) return terminal.print(`  ✓ ${acknowledged(setting, fallback)}`);
     if (setting.optional && !(flags.chat && skippable(setting))) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
     return "unanswered";
   }
@@ -274,6 +274,10 @@ async function askUntil<T>(terminal: Terminal, prompt: string, read: (text: stri
     const value = read(await terminal.ask(prompt));
     if (value !== undefined) return value;
   }
+}
+
+function acknowledged(setting: PackSetting, value: SettingValue) {
+  return skippable(setting) && !setting.choices?.length ? `Saved ${setting.key}` : label(setting, value);
 }
 
 function label(setting: PackSetting, value: SettingValue) {

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, githubRepo, hedgeSetup, pushedAnswers } from "./testing.ts";
 
@@ -20,7 +20,7 @@ function teamSource(pack: { profileOrg?: string; settings?: PackSetting[] }): (r
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
-const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
+const teamSetup = (home: string, args: string[], replies: string[] = [], options: { createFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource({ profileOrg: "acme" }));
 
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
@@ -71,8 +71,31 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
 
     const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"], [], { createFails: "acme" });
     expect(rerun.code).toBe(1);
-    expect(rerun.output).toContain(`hedge: ${profilePath(home)} is a clone of acme/nora-hedge, not nora/nora-hedge. Move it away or point its origin at nora/nora-hedge, then run hedge setup again.`);
+    expect(rerun.output).toContain("hedge: The acme org did not let you create acme/nora-hedge (you cannot create repos in acme). base.profileOwner=org keeps your profile out of your own account, so Hedge wrote nothing");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("own writes nothing when another machine has made the org profile since", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain("hedge: acme/nora-hedge is not in your own account, where base.profileOwner=own puts your profile. Hedge wrote nothing: move the repo there, or set base.profileOwner=org, then run hedge setup again.");
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toEqual({ "base.profileOwner": "org" });
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("own with a public legacy profile reuses it without saying only you can read it", async () => {
+    const home = temp.make("home-");
+    await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, "nora/hedge-profile"));
+    const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"], [], { publicRepos: ["nora/hedge-profile"] });
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Your profile repo lives in your own GitHub account");
+    expect(result.output).toContain("  ✓ Reusing your repo nora/hedge-profile");
+    expect(result.output).not.toContain("only you can read it");
   });
 
   test("org puts the profile in the org", async () => {
@@ -108,8 +131,9 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.output).toContain("    To keep it in your account and stop this note, run: hedge set base.profileOwner=own");
 
     const chosen = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"]);
-    expect(chosen.code).toBe(0);
-    expect(chosen.output).toContain("  · Your team keeps profiles in the acme org. To move yours there, run:");
+    expect(chosen.code).toBe(1);
+    expect(chosen.output).toContain("hedge: nora/nora-hedge is not in the acme org, where base.profileOwner=org puts your profile. Hedge wrote nothing: move the repo there, or set base.profileOwner=own, then run hedge setup again.");
+    expect((await pushedAnswers(home)).settings).toEqual({});
   });
 
   test("with the team pack removed but org chosen, setup still finds the person's profile in the org on a fresh machine", async () => {
@@ -155,6 +179,8 @@ describe("hedge setup --chat with an optional setting that setup asks", () => {
     const home = temp.make("home-");
     const saved = await run(home, ["--set", "posthog.slackUserId=U123"]);
     expect(saved.code).toBe(0);
+    expect(saved.output).toContain("  ✓ Saved posthog.slackUserId");
+    expect(saved.output).not.toContain("U123");
     expect((await pushedAnswers(home)).settings).toEqual({ "posthog.slackUserId": "U123" });
   });
 

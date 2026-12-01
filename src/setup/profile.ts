@@ -44,8 +44,8 @@ export function profileSteps(context: ProfileContext): Step[] {
 }
 
 const owners = (org: string) => [
-  { value: "org", label: `In the ${org} GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it` },
-  { value: "own", label: "In your own GitHub account: only you can read it, and you can delete or move it" },
+  { value: "org", label: `In the ${org} GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it`, chosen: `Your profile repo lives in the ${org} GitHub org` },
+  { value: "own", label: "In your own GitHub account: only you can read it, and you can delete or move it", chosen: "Your profile repo lives in your own GitHub account" },
 ];
 
 function ownerStep(context: ProfileContext, org: string): Step {
@@ -55,7 +55,7 @@ function ownerStep(context: ProfileContext, org: string): Step {
 async function askOwner(context: ProfileContext, org: string): Promise<StepOutcome> {
   const { terminal, machine, home, draft } = context;
   const chosen = owners(org).find((choice) => choice.value === draft.settings?.[ownerSetting]);
-  if (chosen) return terminal.print(`  ✓ ${chosen.label}`);
+  if (chosen) return terminal.print(`  ✓ ${chosen.chosen}`);
   const { found } = await locate(machine, home, context.packs(), draft.packs ?? [], context.current);
   if (found) return terminal.print(`  ✓ Your profile repo is ${found}`);
   if (context.nonInteractive) return "unanswered";
@@ -63,7 +63,7 @@ async function askOwner(context: ProfileContext, org: string): Promise<StepOutco
   const choices = owners(org);
   const picked = choices[await chooseFrom(terminal, choices.map((choice) => choice.label), 0, "the org")]!;
   await context.answer(answered(draft, { [ownerSetting]: picked.value }));
-  terminal.print(`  ✓ ${picked.label}`);
+  terminal.print(`  ✓ ${picked.chosen}`);
 }
 
 function github(machine: Machine) {
@@ -216,6 +216,7 @@ async function makeProfile(context: ProfileContext) {
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
   const inOrg = owned === "org" ? team : undefined;
+  if (found) refuseOtherOwner(found, owned, login, org);
   const chosen = namedMemory({ ...saved, ...draft.settings });
   const shared = draft.packs?.includes("memory") ? chosen : chosen.kind === "context" && chosen.named !== undefined && draft.packs?.includes("context-library") ? chosen : undefined;
   let memory = shared && (await memoryRepo(machine, shared.named, login, shared.kind));
@@ -233,7 +234,9 @@ async function makeProfile(context: ProfileContext) {
     await refuseOtherClone(machine, dir, profileRepo);
     const made = await create(profileRepo);
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
-      terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
+      const refused = lastLine(made.output).replace(/^GraphQL: /, "");
+      if (owned === "org") throw new Error(`The ${org} org did not let you create ${team} (${refused}). ${ownerSetting}=org keeps your profile out of your own account, so Hedge wrote nothing: ask an ${org} owner to create ${team}, or set ${ownerSetting}=own, then run hedge setup again.`);
+      terminal.print(`  · The ${org} org did not let you create ${team} (${refused}), so Hedge uses your own account.`);
       profileRepo = own;
       await refuseOtherClone(machine, dir, own);
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
@@ -415,6 +418,14 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
     else if (await exists(typed)) terminal.print(`  ${typed} exists already. Type another name, or press ↵ for ${profile}.`);
     else (profile = typed), show();
   }
+}
+
+function refuseOtherOwner(repo: string, owned: unknown, login: string, org: string | undefined) {
+  if (owned !== "own" && owned !== "org") return;
+  const fits = owned === "own" ? same(owner(repo), login) : org ? same(owner(repo), org) : !same(owner(repo), login);
+  if (fits) return;
+  const where = owned === "own" ? "your own account" : org ? `the ${org} org` : "your team's org";
+  throw new Error(`${repo} is not in ${where}, where ${ownerSetting}=${owned} puts your profile. Hedge wrote nothing: move the repo there, or set ${ownerSetting}=${owned === "own" ? "org" : "own"}, then run hedge setup again.`);
 }
 
 async function refuseOtherClone(machine: Machine, dir: string, repo: string) {

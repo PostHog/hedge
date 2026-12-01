@@ -14,6 +14,11 @@
 - Setup creates no profile repo while this machine's profile clone points at
   another repo. It names both repos and asks you to move the clone away or
   point its origin at the new repo.
+- Setup writes nothing when the profile repo it finds is not where
+  `base.profileOwner` puts it, and names both. When the org refuses a repo you
+  chose to keep there, setup stops instead of making one in your account.
+- Setup acknowledges an owner answer without a claim about who can read the
+  repo, and an optional setting such as a Slack member ID by its name only.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
 
