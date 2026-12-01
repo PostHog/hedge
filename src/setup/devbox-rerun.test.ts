@@ -302,16 +302,30 @@ describe("hedge devbox add is safe to run again", () => {
     expect(again.output).not.toContain("Sign in to GitHub on node-2");
   });
 
-  test("hedge setup run after a hedge setup --devbox whose reinstall failed installs Hedge there again and does not exit 0", async () => {
+  test("plain hedge setup on a profile without a hub runs no SSH command to the devbox, and lists it in no profile again after another machine removed it", async () => {
     const home = temp.make("home-");
     const args = ["--preset", "starter", "--plan", "claude"];
     expect((await hedgeSetup(home, [...args, "--devbox", "node-2"], ["", ""])).code).toBe(0);
-    expect((await hedgeSetup(home, [...args, "--devbox", "node-2"], ["", ""], fakeMachine(home, {}, { failRun: true }))).code).not.toBe(0);
+    await anotherMachineAdds(home, "node-3");
+    const box = fakeMachine(home);
 
-    const plain = await hedgeSetup(home, args, ["", ""], fakeMachine(home, {}, { failRun: true }));
+    const plain = await hedgeSetup(home, args, ["", ""], box);
 
-    expect(plain.code).not.toBe(0);
-    expect(plain.output).toContain("▶ Install Hedge on node-2");
+    expect(plain.code).toBe(0);
+    expect([...box.calls, ...box.runs].filter((call) => call.command.some((word) => word.includes("node-2")))).toEqual([]);
+    expect((await pushedAnswers(home)).devboxes).toEqual(["node-3"]);
+  });
+
+  test("hedge setup --devbox run again after a reinstall failed installs Hedge there again", async () => {
+    const home = temp.make("home-");
+    const args = ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"];
+    expect((await hedgeSetup(home, args, ["", ""])).code).toBe(0);
+    expect((await hedgeSetup(home, args, ["", ""], fakeMachine(home, {}, { failRun: true }))).code).not.toBe(0);
+
+    const again = await hedgeSetup(home, args, ["", ""]);
+
+    expect(again.code).toBe(0);
+    expect(again.output).toContain("▶ Install Hedge on node-2");
   });
 
   test("a resumed add refuses a machine that now calls itself by another name, and registers it nowhere", async () => {
@@ -414,7 +428,7 @@ describe("hedge devbox add and hedge setup share what is done", () => {
     expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(true);
   });
 
-  test("a second add of a finished machine whose install fails lists it as not added yet, and leaves the install for the next hedge setup", async () => {
+  test("a second add of a finished machine whose install fails lists it as not added yet, and leaves the install for hedge setup --devbox", async () => {
     const { home, io, add, list } = await withHub();
     expect(await add(fakeMachine(home))).toBe(0);
     expect(await add(fakeMachine(home, {}, { failRun: true }))).toBe(1);
@@ -422,54 +436,54 @@ describe("hedge devbox add and hedge setup share what is done", () => {
     expect(await list(fakeMachine(home))).toBe(0);
     expect(io.output().slice(before)).toContain(unfinished);
 
-    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""]);
 
     expect(again.output).toContain("▶ Install Hedge on node-2");
   });
 
-  test("hedge setup after an add whose hub did not answer has the hub take the machine", async () => {
+  test("hedge setup --devbox after an add whose hub did not answer has the hub take the machine", async () => {
     const { home, add } = await withHub();
     expect(await add(fakeMachine(home, {}, { hubDown: true }))).toBe(0);
 
-    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""]);
 
     expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
   });
 
-  test("hedge setup after an add whose hub did not answer and that stopped at a later sign-in has the hub take the machine and applies the profile again", async () => {
+  test("hedge setup --devbox after an add whose hub did not answer and that stopped at a later sign-in has the hub take the machine and applies the profile again", async () => {
     const { home, add } = await withHub();
     expect(await add(fakeMachine(home, { "box:t3": 99 }, { hubDown: true, exits: { "box:t3": 1 } }))).toBe(1);
 
-    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""]);
 
     expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
     expect(again.output).toContain("▶ Apply your profile on node-2");
   });
 
-  test("hedge setup after an add whose hub took the machine but could not link it links it from the hub", async () => {
+  test("hedge setup --devbox after an add whose hub took the machine but could not link it links it from the hub", async () => {
     const { home, add } = await withHub();
     const hubAnswers = { hubLinkFails: true };
     const box = fakeMachine(home, {}, hubAnswers);
     expect(await add(box)).toBe(0);
     hubAnswers.hubLinkFails = false;
 
-    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box);
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""], box);
 
     expect(again.output).toContain(`✓ The hub, ${hub}, linked node-2 in T3 Code.`);
   });
 
-  test("hedge setup after an add on a profile that named no hub has the hub take the machine and link it once the profile names one", async () => {
+  test("hedge setup --devbox run again after the profile names a hub has the hub take the machine and link it", async () => {
     const home = temp.make("home-");
-    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
-    const io = scripted([]);
-    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: fakeMachine(home).machine } })).toBe(0);
+    const args = ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"];
+    expect((await hedgeSetup(home, args, ["", ""])).code).toBe(0);
     const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
     writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, hub }, null, 2) + "\n");
     await spawnGit(profilePath(home), "commit", "-q", "-am", "Name the hub");
     await spawnGit(profilePath(home), "push", "-q");
 
-    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+    const again = await hedgeSetup(home, args, ["", ""]);
 
+    expect(again.code).toBe(0);
     expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
     expect(again.output).toContain(`✓ The hub, ${hub}, linked node-2 in T3 Code.`);
   });
@@ -492,6 +506,6 @@ test("hedge setup --devbox lists the machine in no profile when its install fail
   const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""], failing);
 
   expect(result.code).toBe(1);
-  expect(result.output).toContain("Hedge did not install on the devbox.");
+  expect(result.output).toContain("Hedge did not install on the devbox. Fix what it says above, then run hedge setup --devbox node-2 again.");
   expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
 });
