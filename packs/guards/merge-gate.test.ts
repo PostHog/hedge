@@ -1278,14 +1278,13 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await t3({})).toBeUndefined();
     for (const input of [{ auto: true }, { stack: true }, { expectedHeadSha: head.slice(0, 7) }]) expect(await t3(input)).toBe(strictMergeReason);
     const github = (name: string, input: Record<string, unknown> = {}) => risk(mcp(name, { owner: "example", repo: "product", pullNumber: 9, ...input }), at({ grants: ownFull }));
-    expect(await github("mcp__github__enable_pull_request_auto_merge", { sha: head })).toBe(strictMergeReason);
-    expect(await github("mcp__plugin_github_github__merge_pull_request")).toBe(strictMergeReason);
-    expect(await github("mcp__plugin_github_github__merge_pull_request", { sha: head.slice(0, 7) })).toBe(strictMergeReason);
-    expect(await github("mcp__plugin_github_github__merge_pull_request", { sha: head })).toBeUndefined();
+    expect(await github("mcp__github__enable_pull_request_auto_merge", { expectedHeadSha: head })).toBe(strictMergeReason);
+    for (const name of ["mcp__plugin_github_github__merge_pull_request", "mcp__github__merge_pull_request"]) {
+      expect(await github(name, { expectedHeadSha: head, merge_method: "squash" })).toBeUndefined();
+      for (const input of [{}, { expectedHeadSha: head.slice(0, 7) }, { sha: head }, { expected_head_sha: head }]) expect(await github(name, input)).toBe(strictMergeReason);
+    }
     const connector = (input: Record<string, unknown>) => risk(mcp("mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, ...input }), at({ grants: ownFull }));
-    expect(await connector({ expected_head_sha: head })).toBeUndefined();
-    expect(await connector({ expected_head_sha: older })).toContain(`the merge names the head ${older}`);
-    expect(await connector({})).toBe(strictMergeReason);
+    for (const input of [{ expected_head_sha: head }, { expectedHeadSha: head }, {}]) expect(await connector(input)).toBe(strictMergeReason);
   });
 
   test("the head a merge names must be the head the gate checked", async () => {
@@ -1293,7 +1292,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull }, merging(9, "example/product", older))).toContain(moved);
     expect(await risk(mcp("mcp__t3-code__pull_request_merge", { repository: "example/product", number: 9, expectedHeadSha: older }), at({ grants: ownFull }))).toContain(moved);
     expect(await merge({ grants: ownFull }, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${older}`)).toContain(moved);
-    expect(await risk(mcp("mcp__plugin_github_github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, sha: older }), at({ grants: ownFull }))).toContain(moved);
+    expect(await risk(mcp("mcp__plugin_github_github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: older }), at({ grants: ownFull }))).toContain(moved);
   });
 
   test("a merge with no thread id is refused, whatever the mode", async () => {
@@ -1406,7 +1405,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       `cd /tmp && ${m}`, `(${m})`, `{ ${m}; }`, `true && ${m}`, `if true; then ${m}; fi`, `for x in 1; do ${m}; done`,
       `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method PUT repos/{owner}/{repo}/pulls/9/merge -f merge_method=squash -f sha=${head}`,
     ]) expect(await merge({}, command)).toContain(askRobin);
-    expect(await risk(mcp("mcp__plugin_github_github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, sha: head }), at())).toContain(askRobin);
+    expect(await risk(mcp("mcp__plugin_github_github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head }), at())).toContain(askRobin);
     expect(await risk(mcp("mcp__t3-code__pull_request_merge", { repository: "example/product", number: 9, expectedHeadSha: head }), at())).toContain(askRobin);
     expect(await merge({}, merging(9, "own/tooling"))).toContain(askRobin);
     expect(await merge({ grants: ownFull }, merging(9, "own/tooling"))).toBeUndefined();
@@ -1424,7 +1423,9 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- gh pr merge 9", "hedge heavy -- gh api -X PUT repos/example/product/pulls/9/merge",
       "hedge heavy -- gh pr comment 9 --repo example/product --body '/trunk merge'", "hedge heavy -- trunk merge 9",
       "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- hedge decision reverse d-1 --words 'go'",
-      "hedge heavy -- xargs hedge decision void", "echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {}", "hedge heavy -- find . -exec hedge decision void {} ;",
+      "echo d-1 | hedge heavy -- xargs hedge decision void --reason x", "echo d-1 | hedge heavy -- xargs -n 1 hedge decision void --reason x",
+      `echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {} --words '2026-12-01 "Keep it open"'`,
+      "hedge heavy -- find ids -type f -exec hedge decision void {} --reason x \\;", "hedge heavy -- find ids -execdir bun /engine/src/cli.ts decision void {} --reason x +",
       "hedge heavy -- bun /engine/src/cli.ts decision void d-1", "hedge heavy -- bash -c 'hedge decision reverse d-1'", "hedge heavy -- hed$'g'e decision void d-1",
       "G=gh; hedge heavy -- $G pr merge 9", "hedge heavy -- $(echo gh) pr merge 9", "H=hedge; hedge heavy -- $H decision void d-1",
       `hedge heavy ${m}`, `fleet heavy ${m}`, `hedge heavy --unit job ${m}`, `hedge heavy --unit job --service web -- ${m}`, `hedge heavy env A=1 ${m}`,
@@ -1434,7 +1435,8 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- bun run test", "hedge heavy -- bun test packs/guards/merge-gate.test.ts", "hedge heavy -- $BUN run typecheck", "hedge decision void d-1 --reason x", "hedge heavy -- hedge decision record --mark 🤖",
       'hedge heavy -- env -u CLAUDE_CONFIG_DIR HOME="$(mktemp -d)" bun test packs/pull-requests/lib/merge-gate-ledger.test.ts',
       "hedge heavy -- env $(env | grep -o '^HEDGE_[A-Za-z0-9_]*' | sed 's/^/-u /') HOME=$T sh -c 'bun run test > full-merge.txt 2>&1'",
-      "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- grep -r 'decision void' packs",
+      "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- grep -r 'decision void' packs", "hedge heavy -- echo hedge decision reverse d-1",
+      "hedge heavy -- find . -name 'decision*' -print", "hedge heavy -- xargs -a hedge decision void",
       "hedge heavy bun run test", "hedge heavy --unit job bun run typecheck", "hedge heavy --holders",
     ]) expect(await hook(command)).toBeUndefined();
     expect(bash(`hedge heavy -- bun run test && ${m}`).refusal).toBeUndefined();
