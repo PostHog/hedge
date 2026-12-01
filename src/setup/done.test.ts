@@ -1,17 +1,38 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import type { PackJob, PackManifest, Plan } from "../pack/types.ts";
-import { doneScreen, firstPrompt, here, repoName, runsByItself, standaloneProblems } from "./done.ts";
-import { fakeMachine, hedgeSetup, onBox } from "./testing.ts";
+import { doneScreen, here, repoName, runsByItself, standaloneProblems } from "./done.ts";
+import { engineRoot, fakeMachine, hedgeSetup, onBox } from "./testing.ts";
+import { loadPacks } from "../pack/manifest.ts";
+import { loadMachine, loadProfile, thisMachine } from "../profile/profile.ts";
+import { resolve } from "../reconciler/resolve.ts";
+import { filesAdapter } from "../reconciler/apply.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
 
 isolateGit();
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
-const summary = { role: "mac" as const, packs: ["Pull requests", "Memory"], devboxes: [], profileRepo: "nora/hedge-profile", runsByItself: ["Nightly updates, every day at 03:17", "Shared memory, every 5 minutes"] };
+type SkillsSource = string | undefined;
+
+const skillsSource = async (dir: string) => {
+  const paths = (await loadPacks(engineRoot)).flatMap((pack) => pack.manifest.skills ?? []).filter((skill) => skill.startsWith("agent-skills:"));
+  for (const path of paths) mkdirSync(join(dir, "skills", path.slice("agent-skills:".length)), { recursive: true }), writeFileSync(join(dir, "skills", path.slice("agent-skills:".length), "SKILL.md"), "# skill\n");
+  return dir;
+};
+
+const applyFiles = (home: string, skills: SkillsSource) => async (profileDir: string) => {
+  const profile = await loadProfile(profileDir);
+  const engine = { ref: { name: "engine", repo: profile.engine.repo, ref: profile.engine.ref }, dir: engineRoot, packs: await loadPacks(engineRoot) };
+  const sources = profile.sources.map((ref) => (ref.name === "agent-skills" && skills ? { ref, dir: skills, packs: [] } : { ref, error: "unreachable" }));
+  const plan = resolve(profile, { ...thisMachine(await loadMachine(home), "linux", {}, "test"), profileDir }, [engine, ...sources]);
+  const result = await filesAdapter.apply(plan, { home, dryRun: false, adopt: [], adoptFrom: [] });
+  if (result.blocked) throw new Error(JSON.stringify(result.findings));
+};
+
+const summary = { role: "mac" as const, packs: ["Pull requests", "Memory"], devboxes: [], profileRepo: "nora/hedge-profile", runsByItself: ["Nightly updates, every day at 03:17", "Shared memory, every 5 minutes"], firstPrompt: "/build a first change" };
 
 describe("the done screen", () => {
   test("sums up this Mac, the profile, and what runs by itself, then gives a first prompt", () => {
@@ -26,9 +47,9 @@ describe("the done screen", () => {
       "                  Shared memory, every 5 minutes",
       "  Report          hedge triage sends a report of this setup to the Hedge maintainer.",
       "",
-      "Paste this into a new thread in T3 Code to start:",
+      "Start a new thread in T3 Code in a project of yours, and paste this:",
       "",
-      `  ${firstPrompt}`,
+      "  /build a first change",
     ]);
   });
 
@@ -47,6 +68,52 @@ describe("the done screen", () => {
   test("lists a service as running all the time", () => {
     const plan = { jobs: [{ id: "slack-trigger", schedule: { every: "always" }, workflow: "slack-thread" }] } as unknown as Plan;
     expect(runsByItself(plan, [{ workflows: [{ id: "slack-thread", name: "Start a thread from Slack" }] } as unknown as PackManifest])).toEqual(["Start a thread from Slack, all the time"]);
+  });
+
+  const plainWork = "Start a new thread in T3 Code in a project of yours, and paste this:\n\n  Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.";
+  const setUp = (home: string, preset: string, plan: string, skills: SkillsSource) => hedgeSetup(home, ["--non-interactive", "--preset", preset, "--plan", plan, "--devbox", "skip"], [], undefined, undefined, 0, "linux", applyFiles(home, skills));
+
+  test("with Orchestration and the build skill installed by apply, gives a /build prompt to start", async () => {
+    const home = temp.make("home-");
+    const result = await setUp(home, "everyday", "claude", await skillsSource(temp.make("skills-")));
+    expect(result.code).toBe(0);
+    expect(readFileSync(join(home, ".claude/skills/build/SKILL.md"), "utf8")).toBe("# skill\n");
+    expect(result.output).toEndWith("Start a new thread in T3 Code in a project of yours, and paste this:\n\n  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.");
+  });
+
+  test("with Orchestration but its skills source unreachable at apply, gives the same work as a plain prompt", async () => {
+    const home = temp.make("home-");
+    const result = await setUp(home, "everyday", "claude", undefined);
+    expect(result.code).toBe(0);
+    expect(existsSync(join(home, ".claude/skills/build"))).toBe(false);
+    expect(result.output).toEndWith(plainWork);
+  });
+
+  test("with a build skill whose SKILL.md is a folder, gives the same work as a plain prompt", async () => {
+    const skills = await skillsSource(temp.make("skills-"));
+    rmSync(join(skills, "skills/orchestration/build/SKILL.md"));
+    mkdirSync(join(skills, "skills/orchestration/build/SKILL.md"));
+    const home = temp.make("home-");
+    const result = await setUp(home, "everyday", "claude", skills);
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith(plainWork);
+  });
+
+  test("on a Codex-only plan, which takes no /build, gives the same work as a plain prompt", async () => {
+    const home = temp.make("home-");
+    const result = await setUp(home, "everyday", "codex", await skillsSource(temp.make("skills-")));
+    expect(result.code).toBe(0);
+    expect(existsSync(join(home, ".agents/skills/build/SKILL.md"))).toBe(true);
+    expect(result.output).toEndWith(plainWork);
+  });
+
+  test("without Orchestration, which brings /build, gives the same work as a plain prompt, also with a build skill installed", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".claude/skills/build"), { recursive: true });
+    writeFileSync(join(home, ".claude/skills/build/SKILL.md"), "# build\n");
+    const result = await setUp(home, "starter", "claude", await skillsSource(temp.make("skills-")));
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith(plainWork);
   });
 
   test("names the profile repo from its clone URL", () => {
