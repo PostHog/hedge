@@ -7,8 +7,47 @@
 - `hedge proof gate` fails a PR whose body has neither a Decisions table
   (`| Question | Answer | Who | Where |`) nor the line
   `No load-bearing decisions.`, as the body renders in GitHub Markdown. A
-  table or line in code or an HTML comment does not count. The failure names `hedge decision list --pr <owner/repo#n>`
-  and the `pr-description` skill, which writes the table.
+  table or line in code, an HTML comment, or a blockquote does not count.
+  The failure names `hedge decision list --pr <owner/repo#n>` and the
+  `pr-description` skill, which writes the table. On a Bun older than
+  1.3.8 the gate holds and says to run `bun upgrade`.
+
+### `hedge hub here` names only a first hub
+
+- `hedge hub here` names only a first hub. While the profile names a hub,
+  or the Hub pack's `hub.alias` names one and the profile names none, it
+  refuses and changes nothing else: moving an existing hub is not supported
+  yet. It runs again only on the machine whose own name the profile names
+  and whose machine file holds the hub role; when the role is missing, it
+  says to run `hedge apply` if this is that machine.
+- It refuses a profile branch without an upstream and names how to set
+  one, and it refuses while a profile file is untracked or not committed.
+  It pulls the profile first, checks the hub on what it pulled, and
+  refuses while the checkout holds commits its remote lacks, naming only
+  how to check and drop them. The hub is saved through the same pull,
+  commit and push as every profile change, and the machine takes the hub
+  role only after that push. When that push fails, it says the remote does
+  not name the hub yet, shows how to see the commit the remote lacks, and
+  says to run `hedge hub here` again.
+- `hedge machine remove` of the hub says that moving an existing hub is not
+  supported yet, instead of pointing at `hedge hub here`.
+
+### A grant for a repository
+
+- `hedge mode set <mode> --repo <scope>` records the user's answer to
+  "Which mode should repository `<scope>` run in?" as a repository grant.
+  The scope is `owner/name`, `owner/*` or `*`, and the command reads it
+  from the question, so an answer never reaches a wider scope.
+- The question also says that Full merges pull requests in every repository
+  of the scope on its own, also where a repository wants the user's
+  approval for each one. A Full grant for a repository is that approval,
+  so `hedge mode set full --repo` refuses an answer to a question without
+  that sentence.
+- A thread without a grant of its own or from a thread that started it
+  takes the most specific repository grant, the newest one of that scope,
+  before the settings. `hedge mode show` names the repository it read.
+- An engine without this change skips a repository grant row. Update
+  every machine before the first repository card.
 
 ### A thread's grant sticks
 
@@ -31,6 +70,40 @@
   tool or a program that writes the file is not checked.
 - Without a thread's lineage, `hedge mode set` records an answer in that
   thread only when it is newer than every grant in the ledger.
+
+### Batch the fixes, then gate a candidate
+
+- The setting `pull-requests.gateOnCandidate`, off by default, turns on the
+  batch-then-gate trial. After a review round, the author fixes every finding,
+  pushes once, and marks that head with `hedge proof candidate`.
+- With the setting on, `hedge proof gate` and its judge run only on a
+  candidate. Every other head is refused with a line that names the command,
+  the first gate of a pull request too. `hedge proof gate --landed` is
+  outside the trial and never refused.
+- Each mark is one file,
+  `~/.local/state/hedge/candidates/<owner>/<repo>/<pr>/<commit>`, that holds
+  the time of the mark. It is written to a temporary name and renamed into
+  place, so there is no shared ledger to race on. The gate admits a head when
+  its file exists. The path uses the repository name in lower case, so every
+  spelling of one pull request shares a mark, and it sits outside the proof
+  directory, so the gate's proof fingerprint never reads it.
+- To check the trial, count the heads that a gate checked after the first
+  review and recorded a result for, from the decision ledger that every gate
+  already shares, `~/.local/state/hedge/decisions.jsonl` on the hub, or on the
+  machine without one: the rows with `type` `gate`, read by `repository`,
+  `pr`, `commit`, `passed`, `at`, and `landed`, joined with the review rounds;
+  `at` is the time the gate checked the head, and a gate that waits with
+  `--wait` checks it when it sees CI pending and again when the wait ends.
+  Every gate row now says `landed`: `true` for a `--landed` gate. Count only
+  the rows with `landed` `false`, and each `commit` once, since a gate that
+  waits with `--wait` can share two rows for one head. Compare `repository` in
+  lower case on both sides of the join. Start from every PR reviewed in the
+  sample, so a PR with no counted head counts as zero. A refused gate writes
+  no row there, so refusals are not counted. Older builds write no `landed`,
+  so start both samples only once every machine that gates runs a build that
+  writes it.
+- The PR workflow guide waits for the final CI, asks the approval bot, and
+  marks a pull request ready only on a candidate while the setting is on.
 
 ### Add any Linux machine
 
