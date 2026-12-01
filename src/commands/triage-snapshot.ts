@@ -54,7 +54,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     Array.isArray(teams) && teams.length === 0 &&
-    [log.replace(/\? \((?:Y\/n|y\/N)\) (?:y|yes|n|no)?$/gim, "?"), failure?.text ?? "", timings?.text ?? "", (ledger?.human ?? []).map((step) => step.undo).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
+    [log.replace(/\? \((?:Y\/n|y\/N)\) (?:y|yes|n|no)?$/gim, "?"), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };

@@ -504,6 +504,10 @@ describe("hedge triage opens a public issue only when it proves the report names
     ["a profile engine pin on a team branch", (home) => {
       defaultsMachine(home, { ...defaultsProfile, engine: { ...defaultsProfile.engine, ref: "acme/team-pack" } });
     }],
+    ["an apply ledger whose step id names a team repo under an engine pack's name", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "slack", id: "acme/team-pack", probe: ["true"], undo: "Delete the app" }] });
+    }],
     ["a secrets path that is a file, not a folder", (home) => {
       defaultsMachine(home);
       mkdirSync(join(home, ".config/hedge"), { recursive: true });
@@ -666,6 +670,17 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.code).toBe(2);
     expect(result.output).toEndWith(`hedge triage: ${pipe} is not a regular file`);
     expect(lstatSync(pipe).isFIFO()).toBe(true);
+  });
+
+  test("--save refuses a read-only file and leaves it alone", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const path = join(home, "report.md");
+    writeFileSync(path, "kept\n", { mode: 0o444 });
+    const result = await triageOn(home, ["--save", path]);
+    expect(result.code).toBe(2);
+    expect(result.output).toEndWith(`hedge triage: ${path} is read-only`);
+    expect(readFileSync(path, "utf8")).toBe("kept\n");
   });
 
   test("a report never takes over an earlier one, and --save replaces a readable file with an owner-only one", async () => {
