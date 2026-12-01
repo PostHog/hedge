@@ -9,7 +9,7 @@ import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.t
 import { answered, packsKeptLine, packsStep, picksFrom, unloadedSource, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
-import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
+import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
@@ -174,7 +174,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       await remember();
     },
   });
-  const hubTook = new Map<string, boolean>();
+  const unsettled = new Set<string>();
   const devbox: Devbox = {
     question,
     pushed: (step) => ({
@@ -186,7 +186,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
     }),
     steps: (host, plan) => {
-      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, took: hubTook });
+      const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
       return [hub.register, ...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
     },
   };
@@ -213,7 +213,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       },
       done: progress.done,
       async save(done) {
-        progress.done = done.filter((id) => !notTakenByHub(id, hubTook));
+        progress.done = done.filter((id) => !unsettled.has(id));
         await remember();
       },
     });
@@ -265,7 +265,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
   const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, asDevbox(machine)).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
   return [
-    bootstrapStep(context.terminal, box.has),
+    bootstrapStep(context.terminal, box.has, options.platform),
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
@@ -317,15 +317,22 @@ function teamRefs(draft: Draft) {
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
-function bootstrapStep(terminal: Terminal, has: Machine["has"]): Step {
+const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";
+
+const installWithGetSh = (missing: string[]) => `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install ${missing.length === 1 ? "it" : "them"} with get.sh, then run hedge setup again.`;
+
+function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupOptions["platform"]): Step {
   return {
     id: "bootstrap",
     title: "Install the basics",
     minutes: 4,
     kind: "auto",
     async run() {
-      const missing = ["git", "gh", "bun", "t3"].filter((tool) => !has(tool));
-      if (missing.length) throw new Error(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install them with get.sh, then run hedge setup again.`);
+      const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
+      const appMissing = platform === "darwin" && !has("t3");
+      if (platform !== "darwin" && !has("t3")) missing.push("t3");
+      const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appMissing ? [t3FromTheApp] : [])];
+      if (problems.length) throw new Error(problems.join(" "));
       terminal.print("  ✓ Git, gh, Bun and T3 Code are installed");
     },
   };

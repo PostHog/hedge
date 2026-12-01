@@ -66,6 +66,7 @@ export type DevboxContext = {
   rerun?: string;
   engineRoot?: string;
   leftForYou?(steps: LeftStep[]): void;
+  register?: Step;
 };
 
 /** The profile's clone URL as stored, and the engine ref the profile pins. */
@@ -124,6 +125,7 @@ export function devboxSteps(host: string, context: DevboxContext): Step[] {
     auto(host, "install", `Install Hedge on ${host}`, 4, context.terminal, () => install(box, host, context)),
     ...(isCoderName(host) && context.machine.has("coder") ? [auto(host, "coder", `Sign in to Coder on ${host}`, 1, context.terminal, () => coderOnBox(host, box, context))] : []),
     humanStep(on(githubSignIn(box, async () => {})), human),
+    ...(context.register ? [context.register] : []),
     auto(host, "profile", `Apply your profile on ${host}`, 3, context.terminal, () => applyProfile(box, host, context)),
     ...(context.plan === "codex" ? [] : [claudeOnBox(host, box, context)]),
     ...(context.plan === "claude" ? [] : [humanStep(on(chatgpt), human)]),
@@ -519,12 +521,14 @@ async function linkBothWays(host: string, box: Machine, context: DevboxContext) 
 export type HubContext = { terminal: Terminal; machine: Machine; self?: string };
 
 const registerId = (host: string) => `devbox:${host}:register`;
+export const startedId = (host: string) => `devbox:${host}:started`;
+export const linkId = (host: string) => `devbox:${host}:link`;
+export const isStepOf = (host: string, id: string) => id.startsWith(`devbox:${host}:`);
+export const stepHost = (id: string) => /^devbox:(.+):[^:]+$/.exec(id)?.[1];
 const hubLinkId = (host: string) => `devbox:${host}:hub-link`;
 const waitsOnHub = (host: string) => [registerId(host), `devbox:${host}:profile`, hubLinkId(host)];
 
-export const notTakenByHub = (id: string, took: Map<string, boolean>) => [...took].some(([host, taken]) => !taken && waitsOnHub(host).includes(id));
-
-export function hubSteps(host: string, context: HubContext & { profileDir: string | undefined; took: Map<string, boolean> }): { register: Step; link: Step } {
+export function hubSteps(host: string, context: HubContext & { profileDir: string | undefined; unsettled: Set<string> }): { register: Step; link: Step } {
   const hubOf = async () => {
     const hub = context.profileDir ? (await loadProfile(context.profileDir)).hub : undefined;
     return hub && hub !== host ? hub : undefined;
@@ -535,9 +539,11 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     minutes: 1,
     kind: "auto",
     async run() {
+      context.terminal.print(`▶ ${register.title}`);
       await nameBox(overSsh(context.machine, host), host);
       const listedHub = await listInProfile(context.profileDir, host);
-      if (listedHub && listedHub !== host) context.took.set(host, await tellHub(context, listedHub, host));
+      if (listedHub && listedHub !== host && !(await tellHub(context, listedHub, host))) for (const id of waitsOnHub(host)) context.unsettled.add(id);
+      context.terminal.print(`  ✓ ${register.title}: done`);
     },
   };
   const link: Step = {
@@ -547,7 +553,7 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     kind: "auto",
     async run() {
       const hub = await hubOf();
-      if (hub) await linkFromHub(context, hub, host, context.took.get(host) ?? true);
+      if (hub) await linkFromHub(context, hub, host, !context.unsettled.has(registerId(host)));
     },
   };
   return { register, link };

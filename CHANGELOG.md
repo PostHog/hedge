@@ -14,6 +14,11 @@
 - `hedge setup --source=…` and any other unknown `--name=value` option is
   refused by its name only, and the setup log writes no value of `--source`.
 
+### An add redoes every step on the machine
+
+- `hedge devbox add` now redoes every step on the machine on each run, and
+  registers the machine only after its checks pass.
+
 ### Setup explains a secret Git name and email
 
 - Step 5 of `SETUP.md` tells the person why the template parameter script
@@ -134,6 +139,16 @@
   `macos-26` runner for each pull request: a newcomer's one-liner from that
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
+
+### On a Mac, the T3 Code app updates itself
+
+- On a Mac, Hedge no longer sets the T3 Code app's update channel. The app
+  keeps the channel it has: a Mac that Hedge set to nightly stays on
+  nightly until you change it in the app.
+- The nightly update job skips `t3 update` on a Mac. On Linux it still
+  updates T3 Code every night.
+- `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
+  is nothing to adopt.
 
 ### A machine knows its system
 
