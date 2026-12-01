@@ -513,13 +513,24 @@ describe("hedge mode", () => {
   });
 
   test("show reads the repository from the checkout's GitHub origin, with or without a trailing slash", async () => {
-    for (const origin of ["https://github.com/own/strict/", "git@github.com:own/strict.git"]) {
+    for (const origin of ["https://github.com/own/strict/", "git@github.com:own/strict.git", "ssh://git@github.com/own/strict.git", "https://token@github.com/own/strict"]) {
       const printed: string[] = [];
       const { repository: _, ...run } = context([], threads, printed);
       Bun.spawnSync(["git", "init", "-q", run.cwd]);
       Bun.spawnSync(["git", "-C", run.cwd, "remote", "add", "origin", origin]);
       await modeCommand(["show", "--thread", "side-fix"], run);
       expect(printed.at(-1)).toStartWith("Mode: Supervised\nfrom: the default of own/strict");
+    }
+  });
+
+  test("show reads no repository from an origin on another host, even one whose name or path holds github.com", async () => {
+    for (const origin of ["https://notgithub.com/own/strict", "https://git.example.net/github.com/own/strict.git", "git@github.com.example.net:own/strict.git"]) {
+      const printed: string[] = [];
+      const { repository: _, ...run } = context([], threads, printed);
+      Bun.spawnSync(["git", "init", "-q", run.cwd]);
+      Bun.spawnSync(["git", "-C", run.cwd, "remote", "add", "origin", origin]);
+      await modeCommand(["show", "--thread", "side-fix"], run);
+      expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
     }
   });
 

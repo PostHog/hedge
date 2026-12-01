@@ -58,7 +58,7 @@ const threadsOf = (context: ModeContext) => context.threads ?? t3Threads(context
 function checkoutRepository(context: ModeContext) {
   if (context.repository) return context.repository();
   const origin = runIn(context.cwd, context.env)(["git", "remote", "get-url", "origin"]);
-  return origin.code === 0 ? /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?\s*$/.exec(origin.stdout)?.[1] : undefined;
+  return origin.code === 0 ? /^(?:(?:https?|ssh|git):\/\/)?(?:[^@/\s]+@)?github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?\s*$/.exec(origin.stdout)?.[1] : undefined;
 }
 
 async function show(parsed: Parsed, context: ModeContext) {
