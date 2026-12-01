@@ -6,7 +6,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { changeOnFirstCommit, engineRoot, fakeMachine, hedgeSetup, githubRepo, machineFile, pushedAnswers, savedAnswers, scripted } from "./testing.ts";
+import { changeOnFirstCommit, engineRoot, fakeMachine, hedgeSetup, githubRepo, machineFile, pushedAnswers, savedAnswers, scripted, teamMachine } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -420,15 +420,17 @@ describe("a second hedge setup", () => {
   });
 });
 
-async function withTeamSwitch() {
-  const home = temp.make("home-");
+async function teamPack(ref: SourceRef): Promise<FetchedSource> {
   const team = temp.make("team-");
   mkdirSync(join(team, "packs/posthog"), { recursive: true });
   writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules.", workflows: [{ id: "team-reviews", name: "Team reviews", default: true, sentence: "Agents ask the team for reviews." }] }));
-  const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
-  expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
-  expect((await hedgeSetup(home, ["--non-interactive", "--source", "posthog=acme-corp/team-pack@main"], [], fakeMachine(home), fetched)).code).toBe(0);
-  expect((await hedgeSetup(home, ["--non-interactive", "--workflows", "team-reviews=off"], [], fakeMachine(home), fetched)).code).toBe(0);
+  return { ref, dir: team, packs: await loadPacks(team) };
+}
+
+async function withTeamSwitch() {
+  const home = temp.make("home-");
+  expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"], [], teamMachine(home), teamPack)).code).toBe(0);
+  expect((await hedgeSetup(home, ["--non-interactive", "--workflows", "team-reviews=off"], [], fakeMachine(home), teamPack)).code).toBe(0);
   expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog"], workflows: { "team-reviews": false } });
   return home;
 }
@@ -511,5 +513,26 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     const home = forgetMachine(await withTeamSwitch());
     expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication", "--devbox", "skip"])).code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
+  });
+  test("a team source added by hand to the profile's hedge.json, with its pack, comes in on the next hedge setup", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    const file = join(profilePath(home), "hedge.json");
+    const answers = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...answers, sources: [...answers.sources, { name: "posthog", repo: "acme-corp/team-pack", ref: "main" }], packs: [...answers.packs, "posthog"] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-q", "-am", "add the team source");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "main");
+    const fetched: string[] = [];
+    const result = await hedgeSetup(home, ["--non-interactive"], [], fakeMachine(home), async (ref) => (fetched.push(ref.name), teamPack(ref)));
+    expect([result.code, fetched]).toEqual([0, ["posthog"]]);
+    expect(result.output).toContain("  This machine    Quality gates, Posthog. hedge doctor passes.");
+  });
+
+  test("on a new machine, fetches the team source the reused profile lists, and installs its pack", async () => {
+    const home = forgetMachine(await withTeamSwitch());
+    const fetched: string[] = [];
+    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip"], [], fakeMachine(home), async (ref) => (fetched.push(ref.name), teamPack(ref)));
+    expect([result.code, fetched]).toEqual([0, ["posthog"]]);
+    expect(result.output).toContain("  This machine    Quality gates, Posthog. hedge doctor passes.");
   });
 });

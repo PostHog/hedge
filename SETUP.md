@@ -541,16 +541,15 @@ Every command in this step runs on the hub over SSH. Wait until
    picked.
 
    When the prompt the person pasted names a pack source for their team, run
-   this command first, without the source. Once it ends with code `0`, run
-   the same SSH command again with `hedge setup --chat --source
-   <name>=<owner/repo>@<ref>`, the source as it stands, in place of the
-   setup command.
-
-   The source counts only on a machine that already holds the profile.
-   Without it, setup stops at once with code `2`, says to run `hedge setup`
-   first, and changes nothing. Pass one source per run, with no `--set` or
-   `--workflows`; give those in a later run. A source that cannot be fetched
-   stops setup before it saves or pushes anything.
+   this command first, without the source. Once it ends with code `0`, add
+   the source to the profile on the hub: in
+   `~/.local/share/hedge/profile/hedge.json`, add
+   `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` to the
+   `sources` list and `"<pack>"` to the `packs` list, the source and pack as
+   the prompt names them. In that folder, run
+   `git commit -am "Add the <name> pack source" && git push`. Then run the
+   setup command again: it fetches the source and sets up its pack. When the
+   profile already lists the source, skip this.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
@@ -734,9 +733,9 @@ and cleans a node's disk before it fills. The node is where threads do the
 work. Each node keeps working when the hub is down.
 
 Read the setup note of each team pack on the hub first. A team pack comes
-from `--source` in the second setup run of step 7, or from a profile that
-already lists its source, and only the first prints a line. The first command lists
-each pack and marks it, and the second lists every note the hub keeps:
+from a source that the profile lists, such as one that step 7 added. The
+first command lists each pack and marks it, and the second lists every note
+the hub keeps:
 
 ```sh
 ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs'

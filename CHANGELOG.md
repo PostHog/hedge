@@ -2,26 +2,22 @@
 
 ## Unreleased
 
-### A team's pack comes from `--source`, not from your GitHub orgs
+### A team's pack comes from a source your profile lists, not from your GitHub orgs
 
-- `hedge setup --source <name>=<owner/repo>@<ref>` adds a team's pack
-  source to the profile this machine holds. Setup fetches it after the
-  GitHub sign-in, ticks its packs, and saves the source in the profile.
-  Another ref replaces a source of the same name. Pass one source per run,
-  with no `--set` or `--workflows`; give those in a later run.
-- A team's start prompt is two commands: `hedge setup`, then
-  `hedge setup --source <name>=<owner/repo>@<ref>`. On a machine with no
-  profile, the second stops at once with code 2 and says to run
-  `hedge setup` first. It installs nothing, signs in to nothing, fetches no
-  source, and changes nothing on the machine or on GitHub.
-- A source that cannot be fetched stops setup before it saves or pushes
-  anything.
-- `hedge setup --source=…` is refused as an unknown option, and the error
-  and the setup log name only the option, never the repository.
 - Setup no longer asks GitHub which orgs you are in, and the engine names no
-  team's repository. On a new machine, setup fetches the team sources that
-  your profile lists. A profile that lives only in a team's org is not found
-  on a new machine: clone it to `~/.local/share/hedge/profile` first.
+  team's repository. A team's pack comes only from a pack source that your
+  profile lists.
+- To add one, put the source in `sources` and its pack in `packs` of
+  `hedge.json` in your profile, push, and run `hedge setup` again:
+  `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` and
+  `"<pack>"`.
+- On a new machine, setup fetches the team sources that your profile lists.
+  A profile that lives only in a team's org is not found there: clone it to
+  `~/.local/share/hedge/profile` first.
+- A `--set` or `--workflows` for a team pack counts once setup has fetched
+  the pack's source, from the second run on.
+- `hedge setup --source=…` and any other unknown `--name=value` option is
+  refused by its name only, and the setup log writes no value of `--source`.
 
 ### Antigravity in T3 Code on a Linux machine
 

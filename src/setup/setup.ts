@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
-import { cachedSource, fetchSource, withoutUserinfo } from "../pack/sources.ts";
+import { cachedSource, fetchSource } from "../pack/sources.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -65,11 +65,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       else catalog.add(fetched);
     }
   };
+  if (progress.done.includes("github")) await loadTeams();
   try {
     flags = parseSetupFlags(args);
-    if (flags.sources.length && !machine.profileDir) throw new FlagError("Make your profile first with `hedge setup`, then run this command again.");
-    if (progress.done.includes("github")) await loadTeams();
-    if (flags.sources.length) progress.done = progress.done.filter((id) => id !== "github");
     const saved = progress.draft;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
@@ -77,7 +75,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
       ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
     ];
-    if (reopened.length || flags.sources.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
+    if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
     if (Object.keys(fromFlags).length) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
@@ -106,22 +104,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     await loadTeams();
     if (!machine.profileDir) await startFromExisting();
     await loadTeams();
-    for (const ref of flags.sources) {
-      const source = await fetchTeam(ref);
-      const failure = "error" in source ? source.error : source.stale;
-      if ("error" in source || failure !== undefined) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source: ${String(failure).replace(new RegExp(ref.repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), `<${ref.name} source>`)}. Check that this GitHub account can read the repository of --source ${ref.name}, then run hedge setup again, or leave out --source ${ref.name}.`));
-      const old = catalog.sources.find((known) => known.ref.name === source.ref.name);
-      if (old) {
-        catalog.sources.splice(catalog.sources.indexOf(old), 1);
-        catalog.packs.splice(0, catalog.packs.length, ...catalog.packs.filter((pack) => !old.packs.includes(pack)));
-        catalog.teamPacks.splice(0, catalog.teamPacks.length, ...catalog.teamPacks.filter((name) => !old.packs.some((pack) => pack.manifest.name === name)));
-      }
-      catalog.add(source);
-      const ticked = source.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
-      const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
-      await context.answer({ sources: [...(progress.draft.sources ?? defaultSources).filter((ref) => ref.name !== source.ref.name), source.ref], ...picked });
-      terminal.print(`  ✓ The ${source.ref.name} source brings the ${packList(source.packs.map((pack) => pack.manifest.name), catalog)} pack, so it is ticked`);
-    }
   };
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
