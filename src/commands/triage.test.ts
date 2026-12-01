@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { loadPacks } from "../pack/manifest.ts";
+import type { FetchedSource, SourceRef } from "../pack/types.ts";
+import { profilePath } from "../setup/profile.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
 isolateGit();
@@ -412,6 +415,34 @@ describe("hedge setup and triage", () => {
     expect(failed.code).toBe(1);
     const report = await triage(home, ["--print"], []);
     expect(report.output.toLowerCase()).not.toContain("acme/secret-pack");
+  });
+
+  test("hides the team sources of a profile that setup found and then left, when the flag's source stopped it", async () => {
+    const home = temp.make("home-");
+    const packDir = temp.make("team-");
+    mkdirSync(join(packDir, "packs/acme"), { recursive: true });
+    writeFileSync(join(packDir, "packs/acme/pack.json"), JSON.stringify({ schema: 1, name: "acme", summary: "Team rules.", profileOrg: "acme" }));
+    const pin = "0123456789abcdef0123456789abcdef01234567";
+    const serve = async (ref: SourceRef): Promise<FetchedSource> => {
+      if (ref.repo !== "acme/team-pack") return { ref, error: `could not fetch ${ref.ref} from ${ref.repo}` };
+      const packs = await loadPacks(packDir);
+      return ref.ref === pin ? { ref, dir: packDir, packs, servedRef: "main" } : { ref, dir: packDir, packs };
+    };
+    const args = ["--non-interactive", "--plan", "claude", "--team", "acme/team-pack"];
+    expect((await hedgeSetup(home, [...args, "--preset", "starter", "--set", "base.profileOwner=org"], [], fakeMachine(home), serve)).code).toBe(0);
+    const file = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const sources = saved.sources.map((source: SourceRef) => (source.name === "acme" ? { ...source, ref: pin } : source));
+    writeFileSync(file, JSON.stringify({ ...saved, sources: [{ name: "beta", repo: "acme/beta-secret", ref: "main" }, ...sources] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-qam", "Add a source and pin the team source");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+    const stopped = await hedgeSetup(home, args, [], fakeMachine(home), serve);
+    expect(stopped.code).toBe(1);
+    expect(stopped.output).toContain("acme/beta-secret");
+    const report = await triage(home, ["--print"], []);
+    expect(report.output).not.toContain("acme/beta-secret");
   });
 
   test("makes records that an earlier run left readable to others private", async () => {

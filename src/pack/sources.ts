@@ -164,7 +164,8 @@ function goodPath(dir: string) {
 
 async function lastGood(dir: string): Promise<Good | undefined> {
   try {
-    return JSON.parse(await readFile(goodPath(dir), "utf8")) as Good;
+    const good = JSON.parse(await readFile(goodPath(dir), "utf8")) as Partial<Good> | null;
+    return typeof good?.repo === "string" && typeof good.ref === "string" && typeof good.commit === "string" ? (good as Good) : undefined;
   } catch {
     return undefined;
   }

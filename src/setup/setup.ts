@@ -37,6 +37,8 @@ export type SetupOptions = {
   clock?: { now(): number };
   /** False when this run named a --team value that it could not record, so it keeps no timings that could show it. */
   timings?: boolean;
+  /** Called with the team sources of a profile that setup finds, before it prints anything about them. */
+  foundTeams?: (repos: string[]) => void;
 };
 
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
@@ -181,6 +183,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return false;
+    options.foundTeams?.(teamRefs(existing.sources).map((ref) => ref.repo));
     const savedUnderItsName = flags.team && savedEntry(existing.sources, flags.team);
     if (savedUnderItsName) flags.team = savedUnderItsName;
     const held = flags.team && existing.sources.find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));

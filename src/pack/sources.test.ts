@@ -76,6 +76,16 @@ describe("fetchSource", () => {
     expect("error" in edited ? edited.error : edited.servedRef).toBe(head);
   });
 
+  test("an edited checkout whose fetch record lacks the repo loads as a checkout without a record", async () => {
+    const cache = temp.make("cache-");
+    const repo = await packRepo("Team rules.");
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    writeFileSync(join(cache, "team", ".git", "hedge-source.json"), "{}");
+    writePack(join(cache, "team"), "Edited rules.");
+    const edited = await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    expect("error" in edited ? edited.error : edited.packs[0]?.manifest.summary).toBe("Edited rules.");
+  });
+
   test("serves an edited checkout when the source names its repo in another form", async () => {
     const cache = temp.make("cache-");
     const repo = await packRepo("Team rules.");
