@@ -60,7 +60,7 @@ const keepsOwnSsh = (home: string) => {
   mkdirSync(join(boxHome(home, node), ".ssh"), { recursive: true });
   writeFileSync(join(boxHome(home, node), ".ssh/config"), ownSshConfig);
 };
-const notReached = (address: string) => `${node} does not reach Coder at ${address} over HTTPS, so Hedge makes no Coder token for it and sends none. Sign ${node} in to Coder yourself: install the Coder CLI there from your Coder deployment, run coder login there with an HTTPS address it reaches, and paste a token from ${address}/cli-auth. Then run hedge devbox add ${node} again.`;
+const notReached = (address: string) => `${node} does not reach Coder at ${address} over HTTPS, so Hedge makes no Coder token for it and sends none. Sign ${node} in to Coder yourself: install the Coder CLI there from your Coder deployment, run coder login there with an HTTPS address it reaches, and paste a token from ${address}/cli-auth. Then run hedge machine add ${node} again.`;
 
 describe("hedge devbox add signs the workspace in to Coder", () => {
   test("at this machine's Coder address with its own coder login, which keeps the token out of every argv and writes it where only its owner can read it", async () => {

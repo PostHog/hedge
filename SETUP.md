@@ -123,7 +123,7 @@ repeat one. Skip a topic that does not fit their picks:
   last screen of setup lists the other jobs under "Runs by itself".
 
 Say whether the step runs once or again later. The install and each sign-in
-run again on every `hedge devbox add` of a box, and a sign-in that still
+run again on every `hedge machine add` of a box, and a sign-in that still
 holds passes at once. `hedge update` runs again every night by itself.
 
 ## 1. Check this machine and Coder
@@ -153,8 +153,10 @@ CODER_SESSION_TOKEN="$(cat <file>)" coder login <coder address>
 Without a secret prompt, run `coder login <coder address>` in a Terminal
 window, where it asks for the token itself. Coder is done when `coder whoami`
 passes. When they have no Coder deployment, stop: this setup needs Coder
-today. Plain Linux boxes over SSH are not supported yet. "Set it up by hand"
-in the README installs Hedge on one Linux box.
+for the hub today. "Set it up by hand" in the README installs Hedge on one
+Linux box. A plain Linux machine that the hub reaches over SSH can join as
+a node later, with `hedge machine add` (see "A plain Linux machine" in
+step 9).
 
 **An earlier setup.** Run `coder list`, and ask whether one of the running
 workspaces is the hub of an earlier Hedge or Fleet setup. Their boxes can
@@ -358,7 +360,7 @@ says what to do with a template parameter that holds one.
    Its `https://github.com/` address fails with `Write access to repository
    not granted`, because the box has no GitHub sign-in yet.
 
-   A node's dotfiles install fails until `hedge devbox add` in step 9 has
+   A node's dotfiles install fails until `hedge machine add` in step 9 has
    signed it in to GitHub and turned on lingering. Until then, each
    `ssh coder.<node>` prints `A startup script exited with an error` and the
    start log. That is expected: say so once, and go on.
@@ -736,7 +738,7 @@ is nothing to go back from. To go back on a machine that `get.sh` moved:
 
 ## 9. Add the hub packs and the nodes
 
-Run each item on the hub over SSH. `hedge devbox add` takes minutes; use each
+Run each item on the hub over SSH. `hedge machine add` takes minutes; use each
 wait (see "While something runs").
 
 When cloud boxes were new to them, explain the hub first: it is the one box that
@@ -792,14 +794,16 @@ creates no node ends at step 8 (see step 1).
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add hub --workflows mcp-gateway=off'
    ```
 
-3. **Each node.** Run `hedge devbox add` on the hub, for each node, one after
-   the other. It installs Hedge on the node, signs it in to Coder, GitHub,
+3. **Each node.** Run `hedge machine add` on the hub, for each node, one after
+   the other. `hedge devbox add`, `hedge devbox remove`, and
+   `hedge devbox address` are the same commands, and the only names on an
+   engine from before `hedge machine`. It installs Hedge on the node, signs it in to Coder, GitHub,
    Claude, and ChatGPT, applies their profile, turns on T3 Connect there, and
    links T3 Code on the hub and the node. Its Claude sign-in draws its own
    terminal screen, so run it in a Terminal window:
 
    ```sh
-   ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge devbox add coder.<node>'
+   ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine add coder.<node>'
    ```
 
    Before it opens, explain its sign-ins from the table in step 7, and the T3
@@ -810,8 +814,9 @@ creates no node ends at step 8 (see step 1).
    node applies, so the hub's tunnels, disk watch, and credentials include
    it. It prints two lines that start with `✓ The hub` when both worked.
    When it says the hub did not answer, run `hedge update` on the hub. When
-   it says the hub has not linked the node yet, run
-   `hedge peers link coder.<node>` on the hub.
+   it says the hub has not linked the node yet, run the command it prints.
+   It names the node by the host the add was given, such as `coder.<node>`
+   or a plain machine's SSH host.
 
    When the node applied the profile and `hedge doctor` there finds
    nothing but steps for the person, such as the Git allowlist, earlyoom
@@ -821,7 +826,7 @@ creates no node ends at step 8 (see step 1).
    `hedge apply` on the node, so the jobs, steps and settings that wait on
    those steps get installed. When the apply fails, or `hedge doctor`
    finds anything else, it stops at the profile step. Fix what it says,
-   then run `hedge devbox add` again.
+   then run `hedge machine add` again.
 
    It signs the node in to Coder only at the hub's own Coder address, the
    one the hub's Coder CLI uses. It sends a new token over SSH to the
@@ -829,7 +834,7 @@ creates no node ends at step 8 (see step 1).
    node does not reach that address over HTTPS, it makes no token and
    sends none, and it stops with the sign-in the person does on the node:
    install the Coder CLI there, and run `coder login` with an HTTPS address
-   the node reaches. Then run `hedge devbox add` again.
+   the node reaches. Then run `hedge machine add` again.
    When the node is already signed in to Coder another way, at another
    address as another user, through `CODER_URL` or `CODER_SESSION_TOKEN`,
    or with a `url` or `session` path that is not a plain file, it leaves
@@ -852,16 +857,58 @@ To add a node later, when the load grows, create it as in step 5 with the
 next node name and a 500 GB disk, then run item 3 above for it, and its
 `hedge doctor`.
 
+**A plain Linux machine.** A Linux machine outside Coder, such as a server
+or a machine at home, can be a node too. Give it an SSH host in the hub's
+`~/.ssh/config` that logs in as the person's own user.
+
+Hedge on the machine reaches the hub over SSH under the hub's host in the
+profile, `coder.<hub>`. It uses that host for the hub's served ports, such
+as the MCP gateway, for credentials the hub serves, and for commands that
+run on the hub. The add does not set that host up on a plain machine. Give
+the machine an SSH host named `coder.<hub>` in its own `~/.ssh/config` that
+reaches the hub in batch mode, for example with `coder login` and
+`coder config-ssh` there. The add checks that route only when the profile
+pulls a credential from the hub: when the machine cannot reach the hub
+then, applying the profile there reports that it could not pull a
+credential from the hub, and says to run `ssh coder.<hub> true` on the
+machine to see why. Otherwise nothing checks the route before the machine
+uses the hub.
+
+Then run item 3 with that host:
+
+```sh
+ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine add <ssh host>'
+```
+
+It checks the machine over SSH before it installs anything, and again right
+before it registers the machine. When the first check fails, it stops,
+changes nothing, and says what to fix. When the later check fails, it
+registers nothing. It checks:
+
+- The SSH host logs in as the person's own user, not as root.
+- The machine runs Linux on x86_64 or arm64.
+- It has `curl`, `git`, `tar`, `sha256sum`, and `python3`.
+- It runs systemd, and systemd's user manager for that user answers over
+  SSH. When lingering is off, it says to run
+  `sudo loginctl enable-linger <user>` on the machine.
+- Its `~/.local/share/hedge/profile` holds no other Hedge profile. The
+  check does not look for a profile in another folder.
+
+It does not sign the machine in to Coder, because its host does not start
+with `coder.`. The other steps are the same as for a Coder node. When a
+step stops, run the same command again: it starts again from the start.
+`hedge machine remove <ssh host>` takes the machine out again.
+
 **Clean up what you replace.** When a new hub or node replaces an old
 workspace, clean up only after item 4 passes on the new one, and ask before
-you remove anything. A workspace from step 5 that `hedge devbox add` never
+you remove anything. A workspace from step 5 that `hedge machine add` never
 touched is not a devbox yet. It needs only the `coder delete`, after the
 person says yes, and it can go at once.
 
 1. Take the old box out of their profile, on the hub:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge devbox remove coder.<old name>'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine remove coder.<old name>'
    ```
 
    It takes the old host out of their profile and unlinks it in T3 Code on
@@ -877,12 +924,18 @@ person says yes, and it can go at once.
 T3 Code on the Mac and the phone reaches the hub and the nodes through T3
 Connect. Ask the person to open T3 Code's **Settings → Environments** and
 check that the hub and each node are listed. When one is missing, pair it
-through its T3 Connect address, as `hedge devbox add` links the boxes. Print
+through its T3 Connect address, as `hedge machine add` links the boxes. Print
 the address on that box:
 
 ```sh
-ssh coder.<name> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge devbox address'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine address'
 ```
+
+`<ssh host>` is the box's SSH host on the Mac: `coder.<name>` for a Coder
+workspace. For a plain Linux machine, give the Mac the same SSH host as the
+hub has for it in step 9. Pairing a machine that the Mac reaches only through
+a jump host is not supported yet. On an engine from before `hedge machine`,
+run `hedge devbox address` instead.
 
 It asks the T3 Code server that runs on that box, so it finds the address
 also when `t3 connect status` does not print it. When it says that T3
@@ -893,7 +946,7 @@ not report its address yet, and pair it later. Make a pairing token
 only once you have the address:
 
 ```sh
-ssh coder.<name> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; t3 pair --ttl 10m --label t3-app'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; t3 pair --ttl 10m --label t3-app'
 ```
 
 Give the person the address and the token after `Token:`. Never give the
