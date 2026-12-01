@@ -1,6 +1,6 @@
 import type { CommandRunner } from "../adapters/run.ts";
 import { checkLedger, HandoffRefused, oneMoveAtATime } from "../hub/ledger-handoff.ts";
-import { hubAlready, otherHub, ProfileError, type ProfileTip, profileTip, publishHub, saveMachine, validHost } from "../profile/profile.ts";
+import { hubAlready, otherHub, ProfileError, refuseNewHolder, type ProfileTip, profileTip, publishHub, saveMachine, validHost } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
 
@@ -20,6 +20,7 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
   try {
     const start = await profileTip(context.profileDir);
+    refuseNewHolder(context.profileDir, context.profile, start);
     const hub = otherHub(start.profile, name, machine);
     if (hub) return context.print(`✗ ${hubAlready(hub)}`), 1;
     return await oneMoveAtATime(context.home, () => placeHere(context, name, start)).catch((error) => refused(context, error, start.profile.hub));

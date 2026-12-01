@@ -101,10 +101,19 @@ export async function profileTip(dir: string): Promise<ProfileTip> {
   return { branch, tip, profile: checkedSchema(withPicksOn(JSON.parse(await step("read the profile", {}, "show", `${tip}:${basename(path)}`))), path) };
 }
 
-export function otherHub(profile: Record<string, unknown>, name: string, machine: HubMachine) {
+function hubHolder(profile: Record<string, unknown>) {
+  if (typeof profile.hub === "string") return profile.hub;
   const alias = (profile.packs as unknown[] | undefined)?.includes("hub") ? (profile.settings as Record<string, unknown> | undefined)?.["hub.alias"] : undefined;
-  const hub = typeof profile.hub === "string" ? profile.hub : machine.role === "hub" || typeof alias !== "string" ? undefined : alias;
+  return typeof alias === "string" ? alias : undefined;
+}
+
+export function otherHub(profile: Record<string, unknown>, name: string, machine: HubMachine) {
+  const hub = typeof profile.hub === "string" || machine.role !== "hub" ? hubHolder(profile) : undefined;
   return hub === name || hub === machine.name ? undefined : hub;
+}
+
+export function refuseNewHolder(dir: string, loaded: Record<string, unknown>, start: ProfileTip) {
+  if (hubHolder(loaded) !== hubHolder(start.profile)) throw changedMeanwhile(dir);
 }
 
 export const hubAlready = (hub: string) => `${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}, and nothing changed.`;

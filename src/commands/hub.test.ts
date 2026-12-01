@@ -359,9 +359,9 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     expect((await pushed()).hub).toBeUndefined();
   });
 
-  const loadedBefore = (machine: Awaited<ReturnType<typeof hedgeMachine>>, profileFields: Record<string, unknown>, settings: Record<string, unknown>) => {
+  const loadedBefore = (machine: Awaited<ReturnType<typeof hedgeMachine>>, profileFields: Record<string, unknown>, settings: Record<string, unknown>, role = "linux") => {
     const lines: string[] = [];
-    const context = { profileDir: machine.profile, profile: profileFields, plan: { machine: { name: "hub-1", role: "linux", os: "linux", profileDir: machine.profile }, settings }, print: (line: string) => lines.push(line), apply: async () => 0, home: machine.home, ssh: machine.hosts.runner };
+    const context = { profileDir: machine.profile, profile: profileFields, plan: { machine: { name: "hub-1", role, os: "linux", profileDir: machine.profile }, settings }, print: (line: string) => lines.push(line), apply: async () => 0, home: machine.home, ssh: machine.hosts.runner };
     return { lines, context: context as unknown as Parameters<typeof hubCommand>[1] };
   };
 
@@ -373,9 +373,22 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     await machine.changeRemote({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } });
     await spawnGit(machine.profile, "pull", "-q", "--ff-only");
     expect(await hubCommand(["here"], loaded.context)).toBe(1);
-    expect(loaded.lines).toEqual(["✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub, and nothing changed."]);
+    expect(loaded.lines).toEqual([`✗ ${machine.profile} changed while hedge hub here ran. Run hedge hub here again.`]);
     expect((await machine.pushed()).hub).toBeUndefined();
     expect(machine.machineFile().role).toBe("linux");
+  });
+
+  test("a pull between loading the profile and reading its tip that drops the profile's hub and leaves the Hub pack's hub.alias on another machine refuses and pushes nothing", async () => {
+    const owned = { hub: "hub-1", devboxes: ["node-2"], packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } };
+    const machine = await hedgeMachine(owned, { name: "hub-1", role: "hub" });
+    machine.otherMachine("node-2");
+    machine.hosts.up("hub-1", machine.home);
+    const loaded = loadedBefore(machine, owned, { "hub.alias": "hub-1" }, "hub");
+    await machine.changeRemote({ hub: undefined });
+    await spawnGit(machine.profile, "pull", "-q", "--ff-only");
+    expect(await hubCommand(["here"], loaded.context)).toBe(1);
+    expect(loaded.lines).toEqual([`✗ ${machine.profile} changed while hedge hub here ran. Run hedge hub here again.`]);
+    expect((await machine.pushed()).hub).toBeUndefined();
   });
 
   test("a pull between loading the profile and reading its tip that adds a member checks the ledger from that member", async () => {
