@@ -138,6 +138,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     draft: progress.draft,
     defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
+    newProfile: flags.newProfile,
     packs: () => catalog.packs.map((pack) => pack.manifest),
     async saved(dir) {
       machine.profileDir = dir;
