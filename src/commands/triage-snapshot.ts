@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { loadMachine, loadProfile } from "../profile/profile.ts";
@@ -6,8 +6,7 @@ import { readLedger } from "../reconciler/ledger.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
-/** What hedge triage read from this machine, each input once, and whether that proves a report of it names no private pack source. */
-export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; teamFree: boolean };
+export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; teamFree: boolean; fingerprint: string };
 
 type Source = { name: string; repo: string };
 
@@ -17,7 +16,6 @@ const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => sourc
 
 const repoShapes = [/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]+\/+([^\s/:@]+)\/([^\s/?#]+)/gi, /(?<![\w.-])[\w.-]+@[\w.-]+:\/*([^\s/:@]+)\/([^\s/?#]+)/g, /(?<![\w.~/@\\%-])([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g];
 
-/** Reads the inputs of a triage report. Any input that exists but does not read or parse leaves the snapshot unproven. */
 export async function readSnapshot(home: string, engineRoot: string, env: Record<string, string | undefined>): Promise<Snapshot> {
   let unreadable = false;
   const strictly = async <T>(read: () => T | Promise<T>): Promise<T | undefined> => {
@@ -35,7 +33,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const timings = await strictly(() => readRecord(timingsPath(home), asTimings));
   const log = (await strictly(() => readText(transcriptPath(home)))) ?? "";
   const ledger = await strictly(() => readLedger(home));
-  const enginePacks = await strictly(() => readdirSync(join(engineRoot, "packs")));
+  const enginePacks = await strictly(() => packNames(engineRoot));
   const sources = [...(profile?.sources ?? []), ...(draft?.sources ?? [])];
   const packs = [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.pack).concat(profile?.packs ?? [], draft?.packs ?? []);
   const engines = [profile?.engine.repo, draft?.engine].filter((repo) => repo !== undefined);
@@ -47,10 +45,11 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     engines.every((repo) => repo === engineRepo) &&
     [log, failure?.text ?? "", timings?.text ?? ""].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree };
+  const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, given, unreadable]);
+  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
-function namesOnlyPublicRepos(text: string) {
+export function namesOnlyPublicRepos(text: string) {
   if (/--team/i.test(text)) return false;
   const trim = (part: string) => part.replace(/[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
   return repoShapes.every((shape) => [...text.matchAll(shape)].every(([, owner, repo]) => publicRepos.has(`${owner}/${trim(repo!)}`.toLowerCase())));
@@ -70,7 +69,17 @@ function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => 
   if (text === undefined) return undefined;
   const parsed: unknown = JSON.parse(text);
   if (!isRecord(parsed)) throw new Error(`${path} is not a record`);
-  return { value: shape(parsed), text: JSON.stringify(parsed) };
+  return { value: shape(parsed), text: textsIn(parsed).join("\n") };
+}
+
+const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
+
+function packNames(engineRoot: string) {
+  const root = join(engineRoot, "packs");
+  const manifests = readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, "pack.json")))
+    .map((entry) => JSON.parse(readFileSync(join(root, entry.name, "pack.json"), "utf8")) as { name: string; aliases?: Array<{ name: string }> });
+  return manifests.flatMap((manifest) => [manifest.name, ...(manifest.aliases ?? []).map((alias) => alias.name)]);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -82,7 +91,8 @@ function asFailure(file: Record<string, unknown>): SetupFailure {
 }
 
 function asTimings(file: Record<string, unknown>): SetupTimings {
-  if (!Array.isArray(file.steps) || !file.steps.every((step) => isRecord(step) && isText(step.id))) throw new Error("not setup timings");
+  const optional = (step: Record<string, unknown>) => ["title", "start", "end", "outcome", "error"].every((key) => step[key] === undefined || isText(step[key])) && (step.blocked === undefined || typeof step.blocked === "boolean");
+  if (!Array.isArray(file.steps) || !file.steps.every((step) => isRecord(step) && isText(step.id) && optional(step))) throw new Error("not setup timings");
   return { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps: file.steps as TimedStep[] };
 }
 

@@ -9,7 +9,7 @@ import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
 import { duration, usableSeconds, type SetupFailure, type SetupTimings } from "./triage-record.ts";
 import { redact, type KnownName } from "./triage-redact.ts";
-import { readSnapshot, type Snapshot } from "./triage-snapshot.ts";
+import { namesOnlyPublicRepos, readSnapshot, type Snapshot } from "./triage-snapshot.ts";
 
 export type TriageContext = {
   home: string;
@@ -66,7 +66,7 @@ export async function triageCommand(args: string[], context: TriageContext): Pro
 
 const refusal = "Hedge cannot prove this report holds no private names, so it saves it to a file.";
 
-/** Everything a maintainer needs to fix a setup problem, with secrets and names removed, built from one snapshot of this machine. */
+/** Everything a maintainer needs to fix a setup problem, with secrets and names removed. */
 export async function triageReport(context: TriageContext, snapshot: Snapshot, note?: string): Promise<TriageReport> {
   const { machine, profile, failure, timings } = snapshot;
   const [versions, doctor, gitName, origin] = await Promise.all([
@@ -92,7 +92,8 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
   const cut = transcript.cut + lines.length - kept;
   const tail = [`## Setup transcript${cut ? ` (newest ${shown.length} lines)` : ""}`, "", shown.length ? fence(shown) : lines.length ? "The setup transcript is too long to include." : "No setup transcript on this machine."].join("\n");
   const title = shortenTo(clean(`hedge triage: ${note?.trim() || (failure ? `setup failed: ${failure.error}` : "setup report")}`).split("\n")[0]!, 120);
-  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree };
+  const unchanged = (await readSnapshot(context.home, context.engineRoot, context.env)).fingerprint === snapshot.fingerprint;
+  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && namesOnlyPublicRepos(note ?? "") };
 }
 
 function setupLines(machine: MachineFile | undefined, failure: SetupFailure | undefined, timings: SetupTimings | undefined) {
@@ -209,7 +210,7 @@ function save(report: TriageReport, path: string, context: TriageContext) {
 }
 
 function write(report: TriageReport, path: string) {
-  writeFileSync(path, `# ${report.title}\n\n${report.body}\n`);
+  writeFileSync(path, `# ${report.title}\n\n${report.body}\n`, { mode: 0o600 });
 }
 
 function defaultFile(context: TriageContext) {
