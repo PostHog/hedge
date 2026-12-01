@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
 
@@ -25,7 +25,7 @@ const acmePack = {
   settings: [{ key: "acme.handle", question: "What is your team handle?", type: "string", ask: "setup", optional: true }],
   workflows: [{ id: "acme-reviews", name: "Team reviews", default: true, sentence: "Agents ask the team for reviews." }],
 };
-const betaPack = { schema: 1, name: "beta", summary: "Other team rules." };
+const betaPack = { schema: 1, name: "beta", summary: "Other team rules.", workflows: [{ id: "beta-reviews", name: "Beta reviews", default: true, sentence: "Agents ask beta for reviews." }] };
 
 type Served = Record<string, Array<{ name: string }>>;
 
@@ -41,7 +41,7 @@ function teamSource(repos: Served = { [teamRef.repo]: [acmePack] }): (ref: Sourc
     dirs.set(repo.toLowerCase(), dir);
   }
   return async (ref) => {
-    const dir = dirs.get(ref.repo.toLowerCase());
+    const dir = dirs.get(ref.repo.toLowerCase().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, ""));
     return dir ? { ref, dir, packs: await loadPacks(dir) } : { ref, error: `${ref.repo} not found` };
   };
 }
@@ -49,6 +49,12 @@ function teamSource(repos: Served = { [teamRef.repo]: [acmePack] }): (ref: Sourc
 const unreachable = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "repository not found" });
 
 const run = (home: string, args: string[], fetch = teamSource(), replies: string[] = []) => hedgeSetup(home, args, replies, fakeMachine(home), fetch);
+
+function editSources(home: string, change: (source: SourceRef) => SourceRef) {
+  const profile = join(profilePath(home), "hedge.json");
+  const saved = JSON.parse(readFileSync(profile, "utf8"));
+  writeFileSync(profile, JSON.stringify({ ...saved, sources: saved.sources.map(change) }, null, 2) + "\n");
+}
 
 function newMachine(home: string) {
   rmSync(join(home, ".config/hedge"), { recursive: true });
@@ -261,10 +267,13 @@ describe("hedge setup --team", () => {
 
   test("a team source without packs stops with exit 1", async () => {
     const home = temp.make("home-");
-    const empty = await run(home, [...quiet, ...team, "--preset", "starter"], teamSource({ [teamRef.repo]: [] }));
-    expect(empty.code).toBe(1);
-    expect(empty.output).toContain("the team source acme/team-pack from --team could not be loaded (it has no packs)");
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    const fetchEmpty = teamSource({ [teamRef.repo]: [] });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const empty = await run(home, [...quiet, ...team, "--preset", "starter"], fetchEmpty);
+      expect(empty.code).toBe(1);
+      expect(empty.output).toContain("the team source acme/team-pack from --team could not be loaded (it has no packs)");
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    }
   });
 
   test("a setting from --set is saved on a rerun with the flag of a source the profile holds", async () => {
@@ -283,13 +292,11 @@ describe("hedge setup --team", () => {
     expect(refused.output).toContain("hedge setup: no pack named acme");
   });
 
-  test("the flag for a repo the profile holds under another name takes the saved entry, and a fresh machine stops instead of adding it twice", async () => {
+  test("the flag for a repo the profile holds under another name takes the saved entry, also on a fresh machine", async () => {
     const home = temp.make("home-");
     expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
     const renamed = { ...teamRef, name: "tools" };
-    const profile = join(profilePath(home), "hedge.json");
-    const saved = JSON.parse(readFileSync(profile, "utf8"));
-    writeFileSync(profile, JSON.stringify({ ...saved, sources: saved.sources.map((source: SourceRef) => (source.name === "acme" ? renamed : source)) }, null, 2) + "\n");
+    editSources(home, (source) => (source.name === "acme" ? renamed : source));
     const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
     expect(rerun.code).toBe(0);
     const pushed = await pushedAnswers(home, "acme/nora-hedge");
@@ -297,10 +304,49 @@ describe("hedge setup --team", () => {
     expect(pushed.sources.filter((source: SourceRef) => source.repo === teamRef.repo)).toEqual([renamed]);
 
     newMachine(home);
-    const fresh = await run(home, [...quiet, ...team]);
-    expect(fresh.code).toBe(1);
-    expect(fresh.output).toContain("your profile takes acme/team-pack as the source tools, so setup did not add it again as acme");
-    expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual(teamRef);
-    expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(pushed);
+    const fresh = await run(home, [...quiet, ...team, "--add", "memory"]);
+    expect(fresh.code).toBe(0);
+    const again = await pushedAnswers(home, "acme/nora-hedge");
+    expect(again.packs).toEqual(["pull-requests", "acme", "communication", "memory"]);
+    expect(again.sources.filter((source: SourceRef) => source.repo === teamRef.repo)).toEqual([renamed]);
+  });
+
+  test("the flag takes a saved source whose repo is a GitHub URL of the same repo", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const url = { ...teamRef, repo: "https://github.com/acme/team-pack.git" };
+    editSources(home, (source) => (source.name === "acme" ? url : source));
+    const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
+    expect(rerun.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([url]);
+  });
+
+  test("a fresh machine loads the found profile's pinned team source, and stops when that pin does not load", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const pin = "0123456789abcdef0123456789abcdef01234567";
+    editSources(home, (source) => (source.name === "acme" ? { ...source, ref: pin } : source));
+    await spawnGit(profilePath(home), "commit", "-qam", "Pin the team source");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
+    const before = await pushedAnswers(home, "acme/nora-hedge");
+    expect(before.sources).toContainEqual({ ...teamRef, ref: pin });
+    newMachine(home);
+    const loads = teamSource();
+    const onlyMain = async (ref: SourceRef) => (ref.ref === "main" ? loads(ref) : unreachable(ref));
+    const stopped = await run(home, [...quiet, ...team, "--add", "communication"], onlyMain);
+    expect(stopped.code).toBe(1);
+    expect(stopped.output).toContain("the team source acme/team-pack from --team could not be loaded (repository not found)");
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
+  });
+
+  test("on a fresh machine, workflow flags may name a pack of another team source that the found profile holds", async () => {
+    const home = temp.make("home-");
+    const both = teamSource({ [teamRef.repo]: [acmePack], "beta/tools": [betaPack] });
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg], both)).code).toBe(0);
+    expect((await run(home, [...quiet, "--team", "beta/tools"], both)).code).toBe(0);
+    newMachine(home);
+    const fresh = await run(home, [...quiet, ...team, "--workflows", "beta-reviews=off"], both);
+    expect(fresh.code).toBe(0);
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "beta"], workflows: { "beta-reviews": false } });
   });
 });

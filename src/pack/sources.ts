@@ -203,7 +203,7 @@ export async function followsBranch(ref: SourceRef, cacheRoot: string) {
   return fetched.split("\n")[0]?.includes(`\tbranch '${branch}' of `) ?? false;
 }
 
-function repoKey(value: string): string {
+export function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const github =
     trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??

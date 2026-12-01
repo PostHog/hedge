@@ -93,18 +93,18 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const fromFlag = (ref: SourceRef) => flags.team !== undefined && sameSource(ref)(flags.team);
   const joinTeams = async () => {
     for (const ref of catalog.teams) {
-      let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref));
+      let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref) && loaded.ref.ref === ref.ref);
       if (!source) {
         const fetched = await fetchTeam(ref);
         if ("error" in fetched && fromFlag(ref)) throw teamSourceFailed(ref, fetched.error);
-        if (!("error" in fetched) && fromFlag(ref) && !fetched.packs.length) throw teamSourceFailed(ref, "it has no packs");
         if ("error" in fetched) {
           terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
           continue;
         }
-        catalog.add(fetched);
         source = fetched;
       }
+      if (fromFlag(ref) && !source.packs.length) throw teamSourceFailed(ref, "it has no packs");
+      if (!catalog.sources.includes(source)) catalog.add(source);
       const sources = progress.draft.sources ?? defaultSources;
       if (sources.some(sameSource(ref))) continue;
       const ticked = source.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
@@ -162,6 +162,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       if (!machine.profileDir && (await startFromExisting())) {
         catalog.teams = teamsOf(progress.draft, flags.team);
         await joinTeams();
+        if (hasPicks(flags)) await answer(picksFrom(flags, catalog, progress.draft));
       }
     } catch (error) {
       if (error instanceof SetupStop) {
@@ -177,14 +178,14 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return false;
+    const savedUnderItsName = flags.team && existing.sources.find(sameRepo(flags.team));
+    if (savedUnderItsName) flags.team = savedUnderItsName;
     const held = flags.team && existing.sources.find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
     if (held) throw otherTeamRepo(held, flags.team!, 1);
-    const renamed = flags.team && existing.sources.find((ref) => sameRepo(ref)(flags.team!) && ref.name !== flags.team!.name);
-    if (renamed) throw new SetupStop(`your profile takes ${renamed.repo} as the source ${renamed.name}, so setup did not add it again as ${flags.team!.name}. Change that source's name to ${flags.team!.name} in your profile's hedge.json, then run hedge setup again. Setup changed nothing in your profile.`, 1);
     const joined = flags.team && !existing.sources.some(sameSource(flags.team)) ? (catalog.sources.find((source) => fromFlag(source.ref))?.packs ?? []).map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name)) : [];
     const saved = { ...profileDraft(existing), packs: [...new Set([...existing.packs, ...joined])] };
-    const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
-    await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
+    const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name || sameRepo(kept)(ref)))];
+    await context.answer({ ...saved, plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
     return true;
   };
   const profile = () => profileSteps({
@@ -442,6 +443,13 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
     teams: team,
     teamsKnown: false,
     add(source) {
+      for (const replaced of catalog.sources.filter((loaded) => loaded !== engine && (loaded.ref.name === source.ref.name || sameRepo(loaded.ref)(source.ref)))) {
+        catalog.sources.splice(catalog.sources.indexOf(replaced), 1);
+        for (const pack of replaced.packs) {
+          catalog.packs.splice(catalog.packs.indexOf(pack), 1);
+          catalog.teamPacks.splice(catalog.teamPacks.indexOf(pack.manifest.name), 1);
+        }
+      }
       catalog.sources.push(source);
       catalog.packs.push(...source.packs);
       catalog.teamPacks.push(...source.packs.map((pack) => pack.manifest.name));

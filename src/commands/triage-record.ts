@@ -102,20 +102,14 @@ export function duration(seconds: number) {
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
-/** Every team source that a recorded hedge setup run named with --team, saved or not. */
-export function recordedTeamSources(home: string): string[] {
-  const path = transcriptPath(home);
-  if (!existsSync(path)) return [];
-  const named = readFileSync(path, "utf8").matchAll(/^=== hedge setup .*?--team[ =](\S+)/gm);
-  return [...new Set([...named].map((match) => match[1]!))];
-}
-
 /** The newest lines of the setup transcript. */
-export function transcriptTail(home: string, lines: number): { lines: string[]; cut: number } {
+export function transcriptTail(home: string, lines: number): { lines: string[]; cut: number; teams: string[] } {
   const path = transcriptPath(home);
-  if (!existsSync(path)) return { lines: [], cut: 0 };
+  if (!existsSync(path)) return { lines: [], cut: 0, teams: [] };
   const all = readFileSync(path, "utf8").replace(/\n$/, "").split("\n");
-  return { lines: all.slice(-lines), cut: Math.max(0, all.length - lines) };
+  const runs = all.filter((line) => line.startsWith("=== hedge setup "));
+  const teams = [...new Set(runs.flatMap((line) => [...line.matchAll(/--team[ =](\S+)/g)].map((match) => match[1]!)))];
+  return { lines: all.slice(-lines), cut: Math.max(0, all.length - lines), teams };
 }
 
 function readJson(path: string): unknown {
