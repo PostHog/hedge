@@ -43,10 +43,13 @@ command an agent merges with. It merges the PR, or posts `/trunk merge` where
 only a merge queue may update the base branch. It refuses when the head
 moved, when the person chose "Keep it open" for the PR, when the thread runs
 in no mode full and the person chose no "Merge" on a merge card for that head
-in that thread, or when the merge gate refuses the head. It refuses every
-other argument. To let agents run it without the auto-mode review, add
-`Bash(hedge pr merge *)` to Claude's `permissions.allow`. Codex runs it
-without asking. The `merge-gate` hook refuses the command unless it runs alone
+in that thread, or when the merge gate refuses the head, so outside the
+repositories in `guards.merge-gate-exempt` it needs a `hedge proof gate` pass
+at the head. A gate override lets a head past the gate, but it does not let
+the thread merge. It refuses a repository whose owner `guards.owners` does
+not list, and every other argument. To let agents run it without the
+auto-mode review, add `Bash(hedge pr merge *)` to Claude's
+`permissions.allow`. Codex runs it without asking. The `merge-gate` hook refuses the command unless it runs alone
 and spelled out, with no wrapper, variable or shell around it.
 
 When the person adds Claude allow rules that let agents request reviewers or

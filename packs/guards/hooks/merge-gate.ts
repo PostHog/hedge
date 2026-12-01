@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import { fullHeldAtAuto, type ReadThreads } from "../../pull-requests/lib/mode.ts";
+import { ownerList } from "../lib/gh.ts";
 import { beforeDeadline, exemptList, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
@@ -11,16 +12,21 @@ export type Where = { home: string; env: Env; gate?: GateIO; github?: Pick<GateI
 const fallbackPerson = "the person who runs this machine";
 const deny = (reason: string): Denial => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
-type GateSettings = { person: string; exempt: string[]; text: string; applied: boolean };
+export type GateSettings = { person: string; exempt: string[]; owners: Set<string> | null; text: string; applied: boolean };
 
-function gateSettings(home: string): GateSettings {
+export function gateSettings(home: string): GateSettings {
   const file = join(home, ".local/state/hedge/settings.json");
-  if (!existsSync(file)) return { person: fallbackPerson, exempt: [], text: "{}", applied: false };
+  if (!existsSync(file)) return { person: fallbackPerson, exempt: [], owners: null, text: "{}", applied: false };
   const text = readFileSync(file, "utf8");
   const settings = JSON.parse(text) as Record<string, unknown>;
   if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error(`${file} is not a JSON object`);
   const person = settings["guards.person"];
-  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), text, applied: true };
+  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), owners: ownerList(settings["guards.owners"]), text, applied: true };
+}
+
+export function hookGateIO(where: Where, settings: GateSettings): GateIO {
+  const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
+  return where.gate ?? { ...realGateIO(where.home, env, settings.applied ? settings.text : fullHeldAtAuto(env.HEDGE_SETTINGS), settings.applied ? where.env.HEDGE_SETTINGS : undefined, where.threads), ...where.github };
 }
 
 function shellCommand(input: Record<string, unknown> = {}) {
@@ -39,9 +45,7 @@ export async function mergeGate(call: ToolCall, where: Where): Promise<Denial | 
   if (!intent.refusal && !intent.targets.length && !intent.exempt?.length) return undefined;
   const explained = (reason: string) => deny(unreadBody(intent) ? `${unreadBodyNote} ${reason}` : reason);
   if (!settings) return explained(`Hedge blocked this merge: the merge gate could not read its settings (${problem}), so it cannot tell which repositories skip the gate. Fix that file.`);
-  const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
-  const io = where.gate ?? { ...realGateIO(where.home, env, settings.applied ? settings.text : fullHeldAtAuto(env.HEDGE_SETTINGS), settings.applied ? where.env.HEDGE_SETTINGS : undefined, where.threads), ...where.github };
-  const refusal = await beforeDeadline(() => mergeGateRisk(intent, io, settings.person), where.deadline);
+  const refusal = await beforeDeadline(() => mergeGateRisk(intent, hookGateIO(where, settings), settings.person), where.deadline);
   return refusal ? explained(refusal) : undefined;
 }
 
