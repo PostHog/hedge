@@ -52,6 +52,29 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(rerun.output).not.toContain("To move yours there");
   });
 
+  test("own creates no repo while this machine's clone is of an org profile that GitHub no longer finds", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    rmSync(githubRepo(home, "acme/nora-hedge"), { recursive: true, force: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain(`hedge: ${profilePath(home)} is a clone of acme/nora-hedge, not nora/nora-hedge. Move it away or point its origin at nora/nora-hedge, then run hedge setup again.`);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("a failed org creation creates no repo in the account while this machine's clone is of the org profile", async () => {
+    const home = temp.make("home-");
+    expect((await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"])).code).toBe(0);
+    rmSync(githubRepo(home, "acme/nora-hedge"), { recursive: true, force: true });
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+
+    const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"], [], { createFails: "acme" });
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain(`hedge: ${profilePath(home)} is a clone of acme/nora-hedge, not nora/nora-hedge. Move it away or point its origin at nora/nora-hedge, then run hedge setup again.`);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
   test("org puts the profile in the org", async () => {
     const home = temp.make("home-");
     const result = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"]);

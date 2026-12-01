@@ -229,10 +229,12 @@ async function makeProfile(context: ProfileContext) {
   const typed = await confirm(context, proposed, others, inOrg && !found ? org : undefined, exists, sharesAtConfirm, shareOrg);
   let profileRepo = found ?? inOrg ?? typed ?? own;
   if (!found) {
+    await refuseOtherClone(machine, dir, profileRepo);
     const made = await create(profileRepo);
     if (made.code !== 0 && same(profileRepo, team) && !(await exists(profileRepo))) {
       terminal.print(`  · The ${org} org did not let you create ${team} (${lastLine(made.output).replace(/^GraphQL: /, "")}), so Hedge uses your own account.`);
       profileRepo = own;
+      await refuseOtherClone(machine, dir, own);
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
     } else if (made.code !== 0 && !same(profileRepo, team)) throw new Error(`gh repo create failed: ${lastLine(made.output)}`);
     if (same(profileRepo, team)) await requirePrivate(machine, profileRepo);
@@ -413,11 +415,16 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   }
 }
 
+async function refuseOtherClone(machine: Machine, dir: string, repo: string) {
+  if (!existsSync(join(dir, ".git"))) return;
+  const urls = (await machine.exec(["git", "-C", dir, "config", "--get-regexp", "^remote\\.origin\\.(push)?url$"])).output.trim().split("\n").map((line) => line.split(" ").slice(1).join(" "));
+  const other = urls.find((url) => githubRepoOf(url)?.toLowerCase() !== repo.toLowerCase());
+  if (other !== undefined) throw new Error(`${dir} is a clone of ${other ? (githubRepoOf(other) ?? "another remote") : "nothing"}, not ${repo}. Move it away or point its origin at ${repo}, then run hedge setup again.`);
+}
+
 async function checkout(machine: Machine, home: string, dir: string, repo: string) {
   if (existsSync(join(dir, ".git"))) {
-    const urls = (await machine.exec(["git", "-C", dir, "config", "--get-regexp", "^remote\\.origin\\.(push)?url$"])).output.trim().split("\n").map((line) => line.split(" ").slice(1).join(" "));
-    const other = urls.find((url) => githubRepoOf(url)?.toLowerCase() !== repo.toLowerCase());
-    if (other !== undefined) throw new Error(`${dir} is a clone of ${other ? (githubRepoOf(other) ?? "another remote") : "nothing"}, not ${repo}. Move it away, then run hedge setup again.`);
+    await refuseOtherClone(machine, dir, repo);
     if (await takeOrigin(machine, home, dir)) throw new Error(`${bothChanged(dir, repo)} Move ${dir} away, then run hedge setup again: it clones ${repo} and saves your answers on top.`);
     return;
   }

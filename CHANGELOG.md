@@ -11,6 +11,9 @@
   answered. A name you type for a profile in your account now wins.
 - The note on how to move a personal profile to the org prints until you set
   `base.profileOwner=own`, and it says so.
+- Setup creates no profile repo while this machine's profile clone points at
+  another repo. It names both repos and asks you to move the clone away or
+  point its origin at the new repo.
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
 
