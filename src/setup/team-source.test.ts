@@ -343,7 +343,7 @@ describe("hedge setup --team", () => {
   });
 
   test("the flag takes a saved source whose repo is a GitHub URL of the same repo", async () => {
-    for (const repo of ["https://github.com/acme/team-pack.git", "ssh://git@ssh.github.com:443/acme/team-pack.git", "ssh://git@github.com:22/acme/team-pack.git", "https://github.com:443/acme/team-pack.git"]) {
+    for (const repo of ["https://github.com/acme/team-pack.git", "ssh://git@ssh.github.com:443/acme/team-pack.git", "ssh://git@github.com:22/acme/team-pack.git", "https://github.com:443/acme/team-pack.git", "github.com:acme/team-pack.git"]) {
       const home = temp.make("home-");
       expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
       const url = { ...teamRef, repo };
@@ -366,6 +366,25 @@ describe("hedge setup --team", () => {
     expect(stopped.output).not.toContain(secret);
     newMachine(home);
     expect((await run(home, [...quiet, ...team])).code).toBe(0);
+    const logs = join(home, ".local/state/hedge/logs");
+    for (const name of readdirSync(logs)) expect(readFileSync(join(logs, name), "utf8")).not.toContain(secret);
+  });
+
+  test("on a fresh machine, refuses a name the found profile holds for another repo without showing the credentials of the flag's saved URL", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const secret = ["pretend", "pass", "x"].join("-");
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    const sources = saved.sources.map((source: SourceRef) => (source.name === "acme" ? { ...source, repo: `https://nora:${secret}@github.com/acme/team-pack.git` } : source));
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: [...sources, { ...teamRef, repo: "acme/other-pack" }] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-qam", "Hold the name twice");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
+    newMachine(home);
+    const fresh = await run(home, [...quiet, ...team]);
+    expect(fresh.code).toBe(2);
+    expect(fresh.output).toContain("from another repo");
+    expect(fresh.output).not.toContain(secret);
     const logs = join(home, ".local/state/hedge/logs");
     for (const name of readdirSync(logs)) expect(readFileSync(join(logs, name), "utf8")).not.toContain(secret);
   });
@@ -507,5 +526,16 @@ describe("hedge setup --team", () => {
     const rerun = await run(home, [...quiet, ...team, "--add", "communication"], (ref) => (ref.ref === "legacy" ? unreachable(ref) : loads(ref)));
     expect(rerun.code).toBe(0);
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("communication");
+  });
+  test("a saved entry of the flag's source at another ref does not replace the flag's ref in the catalog", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: [...saved.sources, { ...teamRef, ref: "legacy" }] }, null, 2) + "\n");
+    const byRef = { main: teamSource(), legacy: teamSource({ [teamRef.repo]: [betaPack] }) };
+    const rerun = await run(home, [...quiet, ...team, "--workflows", "acme-reviews=off"], (ref) => (ref.ref === "legacy" ? byRef.legacy : byRef.main)(ref));
+    expect(rerun.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).workflows).toMatchObject({ "acme-reviews": false });
   });
 });

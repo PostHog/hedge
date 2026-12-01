@@ -57,7 +57,7 @@ class SetupStop extends Error {
 
 const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${withoutUserinfo(ref.repo)} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${withoutUserinfo(ref.repo)}, then run it again.`, 1);
 
-const otherTeamRepo = (held: SourceRef, flag: SourceRef) => new SetupStop(`your profile takes the source ${held.name} from another repo, so setup did not switch it to ${flag.repo} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup changed nothing in your profile.`, 2);
+const otherTeamRepo = (held: SourceRef, flag: SourceRef) => new SetupStop(`your profile takes the source ${held.name} from another repo, so setup did not switch it to ${withoutUserinfo(flag.repo)} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup changed nothing in your profile.`, 2);
 
 export async function setup(args: string[], options: SetupOptions): Promise<number> {
   const clock = options.clock ?? Date;
@@ -81,7 +81,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   else if (flags.team) {
     const held = teamRefs(progress.draft.sources).find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
     const enginePacks = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest.name);
-    const refused = held ? otherTeamRepo(held, flags.team) : enginePacks.includes(flags.team.name) ? new SetupStop(`--team ${flags.team.repo}: the source name ${flags.team.name} is the name of a Hedge pack. Ask your team for a source whose owner has another name.`, 2) : undefined;
+    const refused = held ? otherTeamRepo(held, flags.team) : enginePacks.includes(flags.team.name) ? new SetupStop(`--team ${withoutUserinfo(flags.team.repo)}: the source name ${flags.team.name} is the name of a Hedge pack. Ask your team for a source whose owner has another name.`, 2) : undefined;
     if (refused) return terminal.print(refused.message), refused.code;
   }
   const catalog = await loadCatalog(options.engineRoot, teamsOf(progress.draft, flags.team), options.home);
@@ -453,7 +453,7 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
     teams: team,
     teamsKnown: false,
     add(source) {
-      for (const replaced of catalog.sources.filter((loaded) => loaded !== engine && (loaded.ref.name === source.ref.name || (sameRepo(loaded.ref)(source.ref) && !catalog.teams.some(sameSource(loaded.ref)))))) {
+      for (const replaced of catalog.sources.filter((loaded) => loaded !== engine && !catalog.teams.some((ref) => sameSource(ref)(loaded.ref) && ref.ref === loaded.ref.ref) && (loaded.ref.name === source.ref.name || sameRepo(loaded.ref)(source.ref)))) {
         catalog.sources.splice(catalog.sources.indexOf(replaced), 1);
         for (const pack of replaced.packs) {
           catalog.packs.splice(catalog.packs.indexOf(pack), 1);

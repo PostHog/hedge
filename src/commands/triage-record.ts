@@ -1,6 +1,6 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { repoKey } from "../pack/sources.ts";
+import { repoKey, withoutUserinfo } from "../pack/sources.ts";
 import type { Terminal } from "../setup/terminal.ts";
 import { hideNames, type KnownName } from "./triage-redact.ts";
 
@@ -44,7 +44,7 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
   });
   const teams: KnownName[] = [];
   const addTeams = (values: string[]) => teams.push(...teamNames(values));
-  const scrub = (text: string) => hideNames(text, teams);
+  const scrub = (text: string) => hideNames(withoutUserinfo(text), teams);
   addTeams(args.flatMap((arg, index) => (arg === "--team" && index + 1 < args.length ? [args[index + 1]!] : arg.startsWith("--team=") ? [arg.slice("--team=".length)] : [])));
   const write = (line: string) => void (ready && quietly(() => appendFileSync(path, `${scrub(line)}\n`, { mode: 0o600 })));
   write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, " ")).join(" ")}` : ""} at ${now.toISOString()}`);
