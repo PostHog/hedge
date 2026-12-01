@@ -124,12 +124,22 @@ async function ownEvents(home: string) {
 }
 
 function unlessOwnDecisions(home: string, hub: string, ledger: Ledger): Ledger {
-  const checked = async () => {
-    const [own, hubs] = await Promise.all([ownEvents(home), ledger.read()]);
-    if (own.some((event, index) => JSON.stringify(event) !== JSON.stringify(hubs[index]))) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions that the ledger on ${hub}, the profile's hub, lacks. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
-    return hubs;
+  const refuseMissing = (own: LedgerEvent[], hubs: LedgerEvent[]) => {
+    const held = new Set(hubs.map((event) => JSON.stringify(event)));
+    if (own.some((event) => !held.has(JSON.stringify(event)))) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions that the ledger on ${hub}, the profile's hub, lacks. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
   };
-  return { read: checked, append: async (...events) => (await checked(), ledger.append(...events)) };
+  return {
+    read: async () => {
+      const [own, hubs] = await Promise.all([ownEvents(home), ledger.read()]);
+      refuseMissing(own, hubs);
+      return hubs;
+    },
+    append: async (...events) => {
+      const own = await ownEvents(home);
+      if (own.length) refuseMissing(own, await ledger.read());
+      await ledger.append(...events);
+    },
+  };
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME || hostname();

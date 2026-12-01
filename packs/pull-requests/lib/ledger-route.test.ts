@@ -98,3 +98,30 @@ test("without the Hub pack, a member whose own ledger the hub's ledger already h
 
   expect(await hubLedger(former, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).toEqual([gate, { ...gate, pr: 43 }]);
 });
+
+test("without the Hub pack, a member whose own decisions the hub holds after others uses the hub's ledger", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-1");
+  hosts.up("hub-1", hub);
+  const other = { ...gate, pr: 41 };
+  mkdirSync(join(hub, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(hub), JSON.stringify(other) + "\n" + JSON.stringify(gate) + "\n");
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-1" }));
+  const node = machineHome("node-2");
+  mkdirSync(join(node, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(node), JSON.stringify(gate) + "\n");
+
+  expect(await hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).toEqual([other, gate]);
+});
+
+test("without the Hub pack, a member without a ledger of its own appends without reading the hub's ledger first", async () => {
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-1" }));
+  const lines: string[] = [];
+  const ssh = async (_host: string, line: string) => (lines.push(line), { code: 0, stdout: "", stderr: "" });
+
+  await hubLedger(machineHome("node-2"), { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, ssh).append(gate);
+
+  expect(lines.map((line) => line.includes("cat >>"))).toEqual([true]);
+});
