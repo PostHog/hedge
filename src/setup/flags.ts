@@ -13,7 +13,6 @@ export type SetupFlags = {
   nonInteractive: boolean;
   /** Run by an agent in a chat: ask nothing, as --non-interactive, but wait for each sign-in that the browser finishes. */
   chat: boolean;
-  /** Stop when setup finds a profile of the person, so a first run never changes one. */
   newProfile: boolean;
 };
 

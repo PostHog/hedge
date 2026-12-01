@@ -510,6 +510,12 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests"], plan: "claude" });
   });
 
+  test("with --new-profile, stops on a found profile before it asks for the settings of the picked packs", async () => {
+    const home = await newMachineWithProfile();
+    const result = await hedgeSetup(home, ["--chat", "--devbox", "skip", "--preset", "everything", "--plan", "codex", "--new-profile"]);
+    expect({ code: result.code, stop: result.output.includes("nora/nora-hedge is your Hedge profile already") }).toEqual({ code: 1, stop: true });
+  });
+
   test("with --new-profile, makes the profile on a machine that finds none", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--chat", "--devbox", "skip", "--preset", "starter", "--plan", "codex", "--new-profile"])).code).toBe(0);
