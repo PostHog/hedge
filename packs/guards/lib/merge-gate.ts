@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, isStandingOrderEntry, prRef, standingOrderEnd, standingOrderRuns, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, gateOverride, sameThread, live, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, lastGateResult, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantOf, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -398,7 +398,6 @@ export type GateIO = {
   ledger: () => Promise<LedgerEvent[]>;
   mode?: (repository: string, events: LedgerEvent[]) => Promise<Mode>;
   thread?: string;
-  now?: () => number;
 };
 
 type Layer = { repository: string; pr: number; head: string };
@@ -465,26 +464,6 @@ const cardNames = (decisions: DecisionState[], id: string, question: string) => 
 const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
   : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));
 
-const isOrder = isStandingOrderEntry;
-const inThread = (decision: DecisionState, thread: string | undefined) => thread !== undefined && sameThread(decision.where.thread, thread);
-const runs = standingOrderRuns;
-const orderCovers = (decision: DecisionState, thread: string | undefined, now: number) => isOrder(decision) && runs(decision, now) && inThread(decision, thread);
-const orderName = (order: DecisionState) => `${order.id} of ${order.at.slice(0, 10)}`;
-
-const supervisedOrderNote = " A standing order lifts no hold in mode supervised: only a merge card that names the decision does.";
-
-function uncoveredWhy(decisions: DecisionState[], thread: string | undefined, now: number) {
-  const orders = decisions.filter(isOrder);
-  const here = orders.filter((order) => inThread(order, thread));
-  const order = (here.length ? here : orders.filter((one) => runs(one, now))).at(-1);
-  if (!order) return "";
-  if (order.reversed) return ` The standing order ${orderName(order)} was withdrawn on ${order.reversed.at.slice(0, 10)}.`;
-  if (order.voided) return ` The standing order ${orderName(order)} ended on ${order.voided.at.slice(0, 10)}: ${order.voided.reason}.`;
-  if (!here.length) return ` The standing order ${orderName(order)} covers only merges from T3 thread ${order.where.thread}, and this merge runs ${thread === undefined ? "outside a T3 thread" : `in thread ${thread}`}.`;
-  return Number.isNaN(standingOrderEnd(order.scope.condition)) ? ` The standing order ${orderName(order)} names no end date Hedge can read (${order.scope.condition}).`
-    : ` The standing order ${orderName(order)} ran ${order.scope.condition ?? "until its milestone"} and has ended.`;
-}
-
 const heldLayer = (decisions: DecisionState[], layer: Layer, gaps: string[]) => gaps.length ? [`${layer.repository}#${layer.pr} at ${layer.head.slice(0, 12)} (🤖 ${gaps.map((id) => heldName(decisions, id)).join(", ")})`] : [];
 
 
@@ -492,12 +471,8 @@ const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --rep
 const overrideHint = (person: string) => `For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record the answer `
   + `with \`hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 
-const heldReason = (held: string[], person: string, supervised: boolean) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head${supervised ? "" : ", or under a standing order they chose on a question card in this T3 thread"}, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
+const heldReason = (held: string[], person: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
   + `Show it on a merge card: ask ${person} with the question tool, naming the PR, its full head sha, and each held decision as this message names it, such as \`d-1a2b3c4d for live-run/prod-shape\`, with the options "${mergeCardChoice}" and "Keep it open". When they choose "${mergeCardChoice}", record the answer with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, then merge again. The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
-
-const decidedBy = (events: LedgerEvent[], repositories: string[]) => JSON.stringify(events.filter((event) => event.type === "gate" || event.type === "mode"
-  || (event.type === "decide" && agentGap(event.decision) && repositories.some((repository) => inRepository(event.decision, repository)))));
-const changedReason = "Hedge blocked this merge: the gate results, a thread's mode, or a gap an agent accepted changed while the merge gate read the ledger, so the gate pass and the standing order it checked may no longer hold. Merge again.";
 
 const unreadReason = (repositories: string[]) => `Hedge blocked this merge: the decision ledger could not be read, so the merge gate cannot tell whether an agent accepted a proof gap in ${repositories.join(", ")} itself, and such a gap holds a merge until the person's word. Try again when the hub answers.`;
 
@@ -509,17 +484,10 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
   let hubError: string | undefined;
   const missing: string[] = [];
   const held: string[] = [];
-  const supervisedLayers: { results: GateResult[]; layer: Layer }[] = [];
-  let missingSupervised = false;
-  const now = () => io.now?.() ?? Date.now();
-  const order = () => decisions.find((decision) => orderCovers(decision, io.thread, now()));
-  const modeOf = async (repository: string): Promise<Mode> => io.mode ? io.mode(repository, events!) : "supervised";
-  const hold = async (results: GateResult[], layer: Layer) => {
-    const mode = await modeOf(layer.repository);
-    if (mode === "supervised") supervisedLayers.push({ results, layer });
+  const modeOf = async (repository: string): Promise<Mode> => io.mode ? io.mode(repository, events ?? []) : "supervised";
+  const hold = (results: GateResult[], layer: Layer, mode: Mode) => {
     if (mode !== "full") held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
   };
-  const heldSupervised = () => supervisedLayers.some(({ results, layer }) => heldGaps(results, decisions, layer, io.thread).length > 0);
   const readLedger = async () => {
     if (events !== undefined || hubError !== undefined) return;
     try { events = await io.ledger(); decisions = fold(events); } catch (error) { hubError = (error as Error).message; }
@@ -534,9 +502,8 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
         await readLedger();
         if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((one) => one.repository))]);
         const results = await resultsAt(layer);
-        const supervised = await modeOf(layer.repository) === "supervised";
-        if (overrideIn(decisions, layer) || latestPassed(results, !supervised)) { await hold(results, layer); continue; }
-        missingSupervised ||= supervised;
+        const mode = await modeOf(layer.repository);
+        if (overrideIn(decisions, layer) || latestPassed(results, mode !== "supervised")) { hold(results, layer, mode); continue; }
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
         missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
       }
@@ -545,27 +512,14 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
       await readLedger();
       if (hubError !== undefined) return unreadReason([...new Set((intent.exempt ?? []).map((one) => one.repository))]);
       if (!decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
-      for (const layer of await layersOf(target, io)) await hold(await resultsAt(layer), layer);
+      for (const layer of await layersOf(target, io)) hold(await resultsAt(layer), layer, await modeOf(layer.repository));
     }
   } catch (error) {
     if (error instanceof NoMode) return `Hedge blocked this merge: ${error.message}.`;
     return `Hedge blocked this merge: the merge gate could not check it (${(error as Error).message}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
   }
-  const standing = held.length && !heldSupervised() ? order() : undefined;
-  if (!missing.length && standing) {
-    let fresh: LedgerEvent[];
-    const repositories = [...new Set([...intent.targets, ...intent.exempt ?? []].map((target) => target.repository))];
-    try { fresh = await io.ledger(); } catch { return unreadReason(repositories); }
-    if (decidedBy(fresh, repositories) !== decidedBy(events ?? [], repositories)) return changedReason;
-    decisions = fold(fresh);
-    if (heldSupervised()) return changedReason;
-    if (order()) return undefined;
-  }
-  const supervised = heldSupervised();
-  if (!missing.length) return held.length ? heldReason(held, person, supervised) + (supervised ? supervisedOrderNote : uncoveredWhy(decisions, io.thread, now())) : undefined;
-  const covering = missingSupervised || heldSupervised() ? undefined : order();
-  const ordered = covering ? ` ${person}'s standing order ${orderName(covering)} is their merge word for gaps an agent accepted, never for a missing gate pass.` : "";
-  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again.${ordered} `
+  if (!missing.length) return held.length ? heldReason(held, person) : undefined;
+  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. `
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
 }
 
@@ -619,6 +573,5 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
       return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, granted, { session: processSettings }).of(repository).mode;
     },
     thread,
-    now: () => Date.now(),
   };
 }

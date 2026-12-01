@@ -9,7 +9,8 @@ import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.t
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
-import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, profileForBox, type DevboxContext } from "./devbox.ts";
+import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
+import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileStep, saveSettings, takeFetched } from "./profile.ts";
@@ -176,6 +177,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     flag: flags.devbox,
     nonInteractive: flags.nonInteractive,
     async answer(host) {
+      if (host) await preflight(overSsh(box, host), host, { rerun: host === flags.devbox ? `hedge setup --devbox ${host}` : "hedge setup", profileUrl: (await profileForBox(box, machine.profileDir)).url });
       machine.devboxes = host ? [host] : [];
       await remember();
     },

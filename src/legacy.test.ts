@@ -131,16 +131,13 @@ describe("an engine in a Fleet path from before the rename", () => {
     expect(bothTrees(machine.home)).toEqual(before);
   });
 
-  test("on a Mac, the notice points at the setup page and at the get.sh run that stops Fleet there, since get.sh installs nothing on a Mac", async () => {
+  test("on a Mac, the notice points at the hub's setup page and at the get.sh run that stops Fleet's jobs there, and says nothing of Hedge's own jobs", async () => {
     const machine = linuxMachine();
     await beforeTheRename(machine);
     const lines: string[] = [];
     const code = await main(["prune", "--auto"], { home: machine.home, engineRoot: oldRoot(machine.home), platform: "darwin", env: {}, print: (line) => lines.push(line), run: async () => 0 });
     expect(code).toBe(0);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toStartWith("Fleet is now Hedge. Hedge now runs on cloud boxes, not on a Mac.");
-    expect(lines[0]).toContain("Set up your hub at https://posthog.github.io/hedge/#start.");
-    expect(lines[0]).toEndWith("To stop the jobs of an earlier Fleet or Hedge on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh");
+    expect(lines).toEqual(["Fleet is now Hedge. Hedge's main path is a cloud hub: https://posthog.github.io/hedge/#start. To stop the jobs of an earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh"]);
   });
 
   test("the launcher is inert when the path it was run by, or the path it resolves to, is a Fleet path", () => {
@@ -549,6 +546,30 @@ describe("a profile in a Fleet path from before the rename", () => {
     expect(results.map((result) => result.code)).toEqual([1, 1]);
     for (const [result, given] of results.map((result, index) => [result, [old, join(home, "my-profile")][index]!] as const)) expect(result.output).toContain(`${given} is in a Fleet path from before the rename, so Hedge does not use it. Run get.sh to copy it, or pass --profile with a profile outside the Fleet paths.`);
     expect(existsSync(machineFile(home))).toBe(false);
+  });
+
+  test("on a Mac, apply --profile with a Fleet-path profile that has no copy names get.sh with the preview switch", async () => {
+    const home = temp.make("home-");
+    const old = oldProfile(home);
+
+    const result = await hedge(["apply", "--profile", old], home, undefined, {}, "darwin");
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(`${old} is in a Fleet path from before the rename, so Hedge does not use it. Run get.sh with HEDGE_MAC_PREVIEW=1 to copy it, or pass --profile with a profile outside the Fleet paths.`);
+  });
+
+  test("apply --profile refuses a profile file that links into a Fleet path, and names get.sh on Linux and get.sh with the preview switch on a Mac", async () => {
+    const home = temp.make("home-");
+    const old = oldProfile(home);
+    const dir = temp.make("profile-");
+    symlinkSync(join(old, "hedge.json"), join(dir, "hedge.json"));
+    const said = (platform: NodeJS.Platform) => `${join(dir, "hedge.json")} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run ${platform === "darwin" ? "get.sh with HEDGE_MAC_PREVIEW=1" : "get.sh"} to copy the profile.`;
+
+    for (const platform of ["linux", "darwin"] as const) {
+      const result = await hedge(["apply", "--profile", dir], home, undefined, {}, platform);
+      expect(result.code).toBe(1);
+      expect(result.output).toContain(said(platform));
+    }
   });
 
   test("apply --profile refuses a Hedge copy that is a link back into the Fleet path", async () => {

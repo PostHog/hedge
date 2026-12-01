@@ -78,13 +78,13 @@ describe("hedge devbox add with a hub", () => {
   test("hedge devbox add names the box by the SSH name the profile lists, keeps the rest of a role file there, and stops when the box already has another name", async () => {
     const { home, io, add } = await withHub();
     expect(await add("coder.hedge-node-1", fakeMachine(home))).toBe(0);
-    expect(boxMachineFile(home, "coder.hedge-node-1")).toEqual({ schema: 1, role: "devbox", name: "coder.hedge-node-1" });
+    expect(boxMachineFile(home, "coder.hedge-node-1")).toEqual({ schema: 1, role: "devbox", name: "coder.hedge-node-1", os: "linux" });
 
     const unnamed = join(boxHome(home, "node-2"), ".config/hedge");
     mkdirSync(unnamed, { recursive: true });
     writeFileSync(join(unnamed, "machine.json"), JSON.stringify({ schema: 1, role: "linux", coder: true }));
     expect(await add("node-2", fakeMachine(home))).toBe(0);
-    expect(boxMachineFile(home, "node-2")).toEqual({ schema: 1, role: "linux", coder: true, name: "node-2" });
+    expect(boxMachineFile(home, "node-2")).toEqual({ schema: 1, role: "linux", coder: true, name: "node-2", os: "linux" });
 
     const named = join(boxHome(home, "node-3"), ".config/hedge");
     mkdirSync(named, { recursive: true });
@@ -104,7 +104,7 @@ describe("hedge devbox add with a hub", () => {
     writeFileSync(join(folder, "machine.json"), JSON.stringify({ schema: 1, role: "linux" }));
     const box = fakeMachine(home, { "box:t3": 1 });
     expect(await add("node-4", box)).toBe(0);
-    expect(boxMachineFile(home, "node-4")).toEqual({ schema: 1, role: "linux", name: "node-4" });
+    expect(boxMachineFile(home, "node-4")).toEqual({ schema: 1, role: "linux", name: "node-4", os: "linux" });
     expect(machineFile(home).setup.done).toContain("devbox:node-4:link");
   });
 

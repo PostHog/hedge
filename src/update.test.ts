@@ -110,8 +110,9 @@ async function updateOnMac(engineRoot: string, profile?: object | string) {
 }
 
 function expectMacNoticeOnce(output: string) {
-  expect(output.split("Set up your hub at https://posthog.github.io/hedge/#start.").length).toBe(2);
-  expect(output.split("To stop the jobs of an earlier Fleet or Hedge on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh").length).toBe(2);
+  expect(output.split("\n").filter((line) => line === "Hedge on a Mac is a preview, and its main path is a cloud hub: https://posthog.github.io/hedge/#start.")).toHaveLength(1);
+  expect(output).not.toContain("cloud boxes");
+  expect(output).not.toContain("HEDGE_MAC_PREVIEW=1 sh");
 }
 
 async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = []) {
@@ -513,7 +514,7 @@ describe("hedge update", () => {
     expect(result.output).toContain("could not fetch the engine");
   });
 
-  test("on a Mac, an update whose engine fetch fails points once at the setup page and at the get.sh run that stops the old jobs", async () => {
+  test("on a Mac, an update whose engine fetch fails says once that Hedge on a Mac is a preview and points at the hub's setup page, with no reinstall command", async () => {
     const engineDir = await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0");
     await spawnGit(engineDir, "remote", "set-url", "origin", join(temp.make(), "gone"));
     const result = await updateOnMac(engineDir, { schema: 1, engine: { repo: "gone", ref: "v0.1.0", channel: "release" }, sources: [], packs: [], plan: "both", settings: {}, workflows: {} });
@@ -522,27 +523,26 @@ describe("hedge update", () => {
     expectMacNoticeOnce(result.output);
   });
 
-  test("on a Mac, an update with no profile points once at the setup page and at the get.sh run that stops the old jobs, not at a get.sh install", async () => {
+  test("on a Mac, an update with no profile names hedge setup, not get.sh without the preview switch, and says once that Hedge on a Mac is a preview", async () => {
     const result = await updateOnMac(await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0"));
     expect(result.code).toBe(1);
-    expect(result.output).toContain("hedge: no profile on this machine.");
+    expect(result.output).toContain("hedge: no profile on this machine. Run hedge setup, or hedge apply --profile <dir>.\n");
     expect(result.output).not.toContain("Run get.sh");
     expectMacNoticeOnce(result.output);
   });
 
-  test("on a Mac, an update whose profile cannot be read points once at the setup page and at the get.sh run that stops the old jobs", async () => {
+  test("on a Mac, an update whose profile cannot be read says once that Hedge on a Mac is a preview, with no reinstall command", async () => {
     const result = await updateOnMac(await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0"), "not json");
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: ");
     expectMacNoticeOnce(result.output);
   });
 
-  test("on a Mac, an engine that is not on a release stays and the update does not point at a get.sh install", async () => {
+  test("on a Mac, an engine that is not on a release stays and the update names get.sh with the preview switch", async () => {
     const remote = await engineRemote(["v0.1.0"]);
     const result = await run(await engineCheckout(remote, "main"), { repo: remote, ref: "v0.1.0", channel: "release" }, undefined, "darwin");
     expect(result.code).toBe(0);
-    expect(result.output).toContain("is not a release, so hedge update does not move it back. Set engine.channel to track to follow main.");
-    expect(result.output).not.toContain("get.sh");
+    expect(result.output).toContain("is not a release, so hedge update does not move it back. Set engine.channel to track to follow main, or run get.sh --ref v0.1.0 with HEDGE_MAC_PREVIEW=1.");
   });
 
   test("refuses an engine checkout with local changes", async () => {
@@ -585,7 +585,7 @@ describe("hedge update", () => {
   test("never moves an engine that is not on a release back to one", async () => {
     const remote = await engineRemote(["v0.1.0"]);
     const result = await run(await engineCheckout(remote, "main"), { repo: remote, ref: "v0.1.0", channel: "release" });
-    expect(result).toMatchObject({ code: 0, applied: 1, output: expect.stringContaining("is not a release, so hedge update does not move it back") });
+    expect(result).toMatchObject({ code: 0, applied: 1, output: expect.stringContaining("is not a release, so hedge update does not move it back. Set engine.channel to track to follow main, or run get.sh --ref v0.1.0.") });
     expect(result.version).toBe("main");
   });
 
@@ -791,7 +791,7 @@ cat "$(dirname "$0")/VERSION" > "$HOME/applied"
     expect(result.output).toContain(`could not install the engine's packages in ${engineDir}, so the update was rolled back. The engine stays at ${before.slice(0, 7)}.\n`);
   });
 
-  test("on a Mac, an update that cannot repair the engine points at the setup page and at the get.sh run that stops Hedge there, not at a get.sh install", async () => {
+  test("an update that cannot repair the engine names get.sh on Linux, and get.sh with the preview switch on a Mac", async () => {
     const remote = await engineRemote(["v0.1.0"]);
     writeFileSync(join(remote, "package.json"), JSON.stringify({ name: "engine", dependencies: { missing: "file:./missing" } }));
     await spawnGit(remote, "commit", "-q", "-am", "v0.1.1");
@@ -802,9 +802,12 @@ cat "$(dirname "$0")/VERSION" > "$HOME/applied"
     await spawnGit(remote, "tag", "v0.2.0");
     const onMac = await updateOnMac(engineDir, { schema: 1, engine: { repo: remote, ref: "v0.1.1", channel: "release" }, sources: [], packs: [], plan: "both", settings: {}, workflows: {} });
     expect(onMac.code).toBe(1);
-    expect(onMac.output).not.toContain("run get.sh again to repair it");
-    expect(onMac.output).toContain(`so the update was rolled back. The engine stays at ${(await spawnGit(engineDir, "rev-parse", "HEAD")).slice(0, 7)}. Its packages did not install either.\n`);
+    const stays = (await spawnGit(engineDir, "rev-parse", "HEAD")).slice(0, 7);
+    expect(onMac.output).toContain(`so the update was rolled back. The engine stays at ${stays}. Its packages did not install either, so run get.sh again with HEDGE_MAC_PREVIEW=1 to repair it.\n`);
     expectMacNoticeOnce(onMac.output);
+    const onLinux = await run(engineDir, { repo: remote, ref: "v0.1.1", channel: "release" });
+    expect(onLinux.code).toBe(1);
+    expect(onLinux.output).toContain(`so the update was rolled back. The engine stays at ${stays}. Its packages did not install either, so run get.sh again to repair it.\n`);
   });
 
   test("puts back the old engine's packages when the new engine's install fails halfway, and hedge update does not apply", async () => {

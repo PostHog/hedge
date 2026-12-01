@@ -127,15 +127,8 @@
       "ask": "never"
     },
     {
-      "key": "pull-requests.freeReviews",
-      "question": "How many reviews, panel rounds and final reads together, may run before the review arbiter decides whether another one is worth it?",
-      "type": "number",
-      "default": 2,
-      "ask": "never"
-    },
-    {
       "key": "pull-requests.reviewCeiling",
-      "question": "After how many reviews, the panel, the fixes read, and the last read, does review stop for good?",
+      "question": "After how many reviews, the panel, the fixes read, and the last read, does each further read need the agent's own reason in mode auto or full, or your word in mode supervised?",
       "type": "number",
       "default": 3,
       "ask": "never"
@@ -257,7 +250,6 @@
       "settings": [
         "pull-requests.mode",
         "pull-requests.repoModes",
-        "pull-requests.freeReviews",
         "pull-requests.reviewCeiling",
         "pull-requests.reviewTimeoutMinutes",
         "pull-requests.panelSlots",
@@ -390,7 +382,6 @@
       "list",
       "void",
       "reverse",
-      "lift",
       "report"
     ]
   },

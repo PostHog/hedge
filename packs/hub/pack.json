@@ -161,7 +161,7 @@
         "hub.alias",
         "hub.coderUrl"
       ],
-      "sentence": "Each night, the hub checks its Coder session and gives each devbox a fresh Coder token when the devbox's token expires within a week, so the devboxes keep reaching Coder while Boxes is off.",
+      "sentence": "Each night, the hub checks its Coder session and gives each Coder devbox a fresh Coder token when the devbox's token expires within a week, so the devboxes keep reaching Coder while Boxes is off.",
       "risk": "The hub mints Coder tokens with your Coder session and writes each one to a devbox over SSH, where only you can read it. It removes the older tokens it made for that devbox."
     },
     {
@@ -498,6 +498,7 @@
       "roles": [
         "mac"
       ],
+      "notOnHub": true,
       "workflow": "linked-hub"
     }
   ],
@@ -610,6 +611,7 @@
       "roles": [
         "mac"
       ],
+      "notOnHub": true,
       "workflow": "linked-hub"
     },
     {
@@ -786,6 +788,7 @@
       "install",
       "doctor",
       "accounts",
+      "usage",
       "catalog",
       "connect",
       "disconnect",

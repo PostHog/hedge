@@ -92,15 +92,27 @@ _Avoid_: Coding box, agent box
 A devbox that stays on, where T3 threads do the work. The hub links the nodes and watches their disks.
 _Avoid_: Worker box
 
+**Member**:
+A machine whose name the profile lists in `devboxes`. The hub can be a member too: it then gets the items of the hub and of a member of its system, except the items a pack marks `"notOnHub": true`.
+_Avoid_: Listed box
+
 **Hub**:
 The one cloud box that the profile's `hub` names, with `hedge hub here`. Setup starts on it. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge devbox add`, and manages them.
 _Avoid_: Controller, master box
+
+**T3 Connect**:
+T3 Code's own link from the T3 Code app on the Mac or the phone to the T3 Code server on a cloud box. The person pairs the app with each box once. Hedge turns T3 Connect on for each box and links the boxes' T3 Code to each other, but the pairing stays T3 Code's. Hedge sets up what agents get on each machine: the packs, the profile, and the jobs.
+_Avoid_: Hedge Connect, the Hedge link
 
 ## Threads
 
 **Question card**:
 A question a thread asks the person with the question tool: `AskUserQuestion` in Claude, `request_user_input` in Codex. T3 shows it as a card, and the thread's turn waits until the person answers. On Claude and Codex, which steer without interrupting, a message that steers the turn leaves the card open, and the agent reads it once the person answers. A message in mode `restart`, or a `/goal` command that T3 runs at once, stops the turn and cancels the card. A message in mode `queue` starts a new turn after this one ends.
 _Avoid_: Prompt, popup, dialog
+
+**Explainer**:
+A short lesson that Hedge shows while a long step runs, such as "Packs and your profile". One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form.
+_Avoid_: Tooltip, tutorial, info box
 
 ## Decisions
 
@@ -132,10 +144,6 @@ _Avoid_: Expiry, revoke
 The user's own words in a T3 thread, a message they typed in the T3 app or their answer to a question tool, that replace a decision's answer. A GitHub comment never counts, since agents post on GitHub as the user. A reversed decision prints as 👤 with the replaced answer struck through, and counts no more. A reversal takes the time the user wrote their words, and those words must be newer than the decision. One answer reverses one decision. A gap the user keeps owed and a voided decision take no reversal.
 _Avoid_: Undo, override
 
-**Brake**:
-Two reversals of the agent's decisions in one ask class within 28 days. The brake holds from the later reversal. While it holds, an agent decides nothing alone in that class. Only the user's answer to a question that names the brake and the class lifts it, and only when it comes after the brake. An answer that starts with "Lift" lifts it. A "Yes" lifts it only when the question starts with "Lift the brake on <class>". One answer lifts one brake or records one decision, never both.
-_Avoid_: Lock, freeze
-
 **Proof summary**:
 The proof state of a pull request at HEAD that the gate builds: each owed kind, the review, the head, CI, the open bot findings, the tier, the judge's verdict, and the lapsed and voided decisions. The gate prints its lines from it, and `hedge proof gate --json` prints it. Each `hedge proof gate` saves its summary for its commit, with the pull request's head, base and base SHA on GitHub, the tier, `--landed`, and a fingerprint of the pull request's proof files, the standing rules and the ledger decisions that cover it. The end-of-run report uses a saved summary for its judge's verdict only while all of these still match.
 _Avoid_: Proof status, gate result
@@ -145,7 +153,7 @@ The Markdown that `hedge decision report` prints when a lane ends: what is still
 _Avoid_: Summary, wrap-up
 
 **End table**:
-One row per pull request: its review rounds and final reads, its production lines at the first reviewed commit and at HEAD with the growth between them, its latest sanity pass, and each skipped proof with its reason and who accepted it. The proof receipt in the pull request and the end-of-run report print the same table. The gate measures the lines at HEAD, so the table holds a pull request only once a gate ran at its HEAD.
+One row per pull request: its review rounds and final reads, its production lines at the first reviewed commit and at HEAD with the growth between them, and each skipped proof with its reason and who accepted it. The proof receipt in the pull request and the end-of-run report print the same table. The gate measures the lines at HEAD, so the table holds a pull request only once a gate ran at its HEAD.
 _Avoid_: Summary table, scorecard
 
 **Production lines**:
@@ -155,14 +163,6 @@ _Avoid_: Diff size, LOC
 **Stop rule**:
 A review round runs after another review only when the latest finished review, a round or a final read, found a bug in production code that the pull request introduced. Such a finding states its severity as blocker or major, and its location field names a production file or no file. It is not a TESTS item, none of its fields starts with `[base]`, and it is not answered rejected or known. Without one, `hedge proof review` refuses the round and prints the question that asks the user, and only the user's `--override` runs it. The first panel of a pull request still runs, since the gate needs it. Fixes since the last round get a final read.
 _Avoid_: Round limit, cutoff
-
-**Sanity pass**:
-A check that a pull request needs when its production lines at HEAD are more than 1.5 times the lines at its first reviewed commit. Before the next round, the agent cuts the pull request back to base behaviour or justifies the growth, and records the verdict with `hedge proof sanity --verdict cut|justified --reason '<why>'`. The latest pass covers the production lines it saw, so a head that grows again needs a new pass. A round the user's `--override` runs waits for the pass too. The reason must not hold figures. A first review that saw no production lines needs none. Before it asks for the pass, the bloat judge scores the growth.
-_Avoid_: Bloat check
-
-**Bloat judge**:
-A fresh model with no part in the review loop. When a pull request needs a sanity pass, it reads the Problem section, the diff at the first review round and the diff at HEAD, and returns the cuttable share: the share of HEAD's production lines that the problem does not need, with the hunks it would cut. The sanity pass cuts those hunks or justifies each. The end table shows the growth ratio and the cuttable share in the Sanity pass cell.
-_Avoid_: Bloat score, bloat reviewer
 
 ## Secrets
 

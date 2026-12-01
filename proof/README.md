@@ -99,3 +99,84 @@ Code and Codex installs, cron, systemd, and T3 Code's service. The sandbox
 `gh` stands in for one GitHub account, and a Git `insteadOf` rule in the
 users' environment sends `https://github.com/hedge-proof/` to its bare repos.
 Other GitHub URLs, such as the skill sources, stay real.
+
+# Fresh-Mac proof
+
+`fresh-mac.sh` proves that a newcomer on a Mac gets a working Hedge from the
+one-liner, behind the preview switch `HEDGE_MAC_PREVIEW=1`. The CI job
+`install-smoke-macos` runs it on GitHub's `macos-26` runner for each pull
+request. Run it on a throwaway Mac with a GUI login, as the logged-in user
+and without sudo:
+
+```sh
+HEDGE_PROOF_ENGINE=/path/to/hedge sh proof/fresh-mac.sh
+```
+
+A second macOS user has no GUI session, so its LaunchAgents cannot load.
+The proof runs as the logged-in user instead, with a new, empty `HOME` in
+its work folder and `HEDGE_ACCOUNT_HOME` set to the same folder, so Hedge
+manages that home as the account's own.
+
+## What it does
+
+1. It checks that launchd has the user's GUI domain (`launchctl print
+   gui/<uid>`) and runs no `dev.hedge.*` job yet, and prints the macOS
+   version, the chip, the developer tools, and where each tool is on the
+   runner's `PATH` and on the proof's `PATH`. It also prints what `get.sh`
+   reads to pick the builds for the chip: `uname -m`, `sysctl -n` for
+   `sysctl.proc_translated`, `hw.optional.arm64` and a name that does not
+   exist, and the `git` in the folder that `xcode-select -p` names.
+2. It serves `get.sh` and the engine from `HEDGE_PROOF_ENGINE` at
+   `HEDGE_PROOF_COMMIT` (the repo's `HEAD` by default). CI passes the pull
+   request's head commit.
+3. Each run starts from a controlled `PATH`: the home's `~/.proof/bin`, then
+   `/usr/bin:/bin:/usr/sbin:/sbin`. This `PATH` holds no `gh`, so `get.sh`
+   installs `gh` from its pinned release into `~/.local/bin`. `~/.proof/bin`
+   holds only a stand-in `t3`, because setup checks for `t3` before the
+   GitHub sign-in.
+4. The newcomer runs
+   `curl -fsSL <get.sh> | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday --plan both`.
+   Setup stops at the GitHub sign-in with its instruction. The installed
+   engine must be at the tested commit. `~/.local/bin/gh` must be the pinned
+   `gh`, and `~/.bun/bin/bun` the pinned Bun.
+5. The newcomer signs in: the sandbox `gh` (`sandbox-gh.sh`) goes into
+   `~/.proof/bin`, and the `gh` that `get.sh` installed moves to
+   `~/.proof/real`, as in the Linux proof. The one-liner runs again. Setup creates
+   the profile repo, applies it, and stops at the Claude sign-in.
+6. It checks that each LaunchAgent Hedge wrote is loaded in `gui/<uid>`,
+   that a fresh `/bin/zsh -lc` without the installer's `PATH` runs
+   `~/.local/bin/hedge`, and that launchd runs one Hedge job on
+   `launchctl kickstart` and the job writes its log, the marker. The exit
+   code and the "no profile on this machine" line must come from one run,
+   the run that started after the read before the kickstart. So that read
+   must succeed and show a run count and the state `not running`; the
+   check waits for that state. The proof empties the marker before the
+   kickstart and fails when it cannot. A failed read after the kickstart is
+   tried again, and the read that ends the wait must succeed, show the state
+   `not running`, and show a larger run count. The run passes with exit 0,
+   or with exit 1 when the count grew by exactly one and the marker holds
+   the "no profile on this machine" line. A signal or any other exit fails.
+   `proof/launchd-run.sh` holds this check, and
+   `src/proof-launchd-run.test.ts` tests it with a stubbed `launchctl`.
+   Then it runs that job's launcher with the proof's home, which must exit
+   0.
+7. It runs the one-liner a third time. It must exit 2 with only sign-ins
+   open and leave the managed files and LaunchAgents as they were. Then it
+   checks the LaunchAgents and the marker again. Last, it runs the one-liner
+   without the switch. It must exit 1 with the cloud-boxes stop and change
+   no file, LaunchAgent, or launchd switch of Hedge.
+8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
+   home of its own with `fresh_home`, which first boots out the jobs the
+   homes before it loaded. They hold no check yet.
+9. On exit it prints a failure report when a check failed, boots out each
+   launchd job it loaded, and removes its work folder. When launchd still
+   runs a Hedge job, it keeps the folder and exits non-zero.
+
+## What is real
+
+Everything but GitHub and T3 Code: get.sh's downloads, the Claude Code and
+Codex installs, launchd, and the login shell. The `gh` that `get.sh`
+installed stays signed out up to the sign-in stop. A launchd job runs with the runner
+user's real `HOME`, not the proof's home, so the marker shows that launchd
+started Hedge's job, not what the job did. The launcher run with the
+proof's home shows what the job does.
