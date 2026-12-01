@@ -140,9 +140,11 @@ const isRunner = (name: string) => shells.has(name) || interpreter.test(name) ||
 
 function wrappedPrograms(command: Command): string[] {
   if (isRunner(command.name) || dataTools.has(command.name) || command.name === "") return [];
-  const dispatched = command.args.flatMap((arg, index) => isRunner(basename(arg)) ? [index] : []).slice(0, dispatchTries).map((index) => command.rawArgs.slice(index).join(" "));
-  if (dispatched.length > 0) return dispatched;
-  return command.args.some((arg) => dataTools.has(basename(arg))) ? [] : command.args.filter((arg) => /\s/.test(arg));
+  const runners = command.args.flatMap((arg, index) => isRunner(basename(arg)) ? [index] : []).slice(0, dispatchTries);
+  const dispatched = runners.map((index) => command.rawArgs.slice(index).join(" "));
+  const spaced = command.args.slice(0, runners[0]).filter((arg) => /\s/.test(arg));
+  if (dispatched.length > 0) return [...spaced, ...dispatched];
+  return command.args.some((arg) => dataTools.has(basename(arg))) ? [] : spaced;
 }
 
 function stdinReader(pipeline: Command[]): Command | undefined {
