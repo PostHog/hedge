@@ -1,35 +1,35 @@
 import { existsSync } from "node:fs";
 import { readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { MachineFile } from "../pack/types.ts";
+import type { MachineFile, Os } from "../pack/types.ts";
 import { loadProfile, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { boxEnvironmentId, validEnvironmentId } from "./devbox.ts";
 import type { Terminal } from "./terminal.ts";
 
-export type BalanceContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile };
+export type BalanceContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: { os: Os } };
 
 type Weights = Record<string, number>;
 
 const normal = 50;
 const manualOnly = 0;
-const manualSteps = "In T3 Code, open Settings → Environments → Load balancing, turn it on, and set this Mac and the hub to Manual only.";
+const manualSteps = "In T3 Code, open Settings → Environments → Load balancing, turn it on, and set this Mac to Manual only. Set the hub to Manual only too, unless your profile lists it as a devbox.";
 
-/** T3 Code on the Mac starts new threads on the nodes: the hub, and the Mac itself until someone sets it, go to Manual only. A weight already set stays, so a node someone drains keeps draining. Hedge changes nothing unless it knows the ids of the Mac and the hub, so neither takes threads by T3's default. */
+/** T3 Code on the Mac starts new threads on the members of the profile: the hub when it is no member, and the Mac itself until someone sets it, go to Manual only. A weight already set stays, so a node someone drains keeps draining. Hedge changes nothing unless it knows the ids of the Mac and the hub, so neither takes threads by T3's default. */
 export async function balanceThreads(context: BalanceContext) {
   const { terminal, machineFile } = context;
-  if (machineFile.role !== "mac" || !machineFile.profileDir) return;
+  if (context.plan.os !== "darwin" || !machineFile.profileDir) return;
   const { hub, devboxes = [] } = await loadProfile(machineFile.profileDir);
-  const nodes = devboxes.filter((host) => host !== hub);
+  const nodes = devboxes.filter((host) => host !== machineFile.name);
   if (!nodes.length) return terminal.print("· New threads stay on this Mac until a node runs. Add one with hedge machine add <ssh host>.");
   const userdata = join(context.home, ".t3", "userdata");
   const path = settingsPath(context.home);
   if (!existsSync(userdata)) return terminal.print(`· T3 Code has not run on this Mac yet. Once it has, ${manualSteps}`);
-  const ids = await environmentIds(context, [...new Set([...devboxes, ...(hub ? [hub] : [])])]);
+  const ids = await environmentIds(context, [...new Set([...devboxes, ...(hub ? [hub] : [])])].filter((host) => host !== machineFile.name));
   const here = validEnvironmentId(await readFile(join(userdata, "environment-id"), "utf8").catch(() => ""));
   if (!here) return terminal.print(`· Hedge cannot read T3 Code's id on this Mac, so it left load balancing alone. ${manualSteps}`);
-  const hubId = hub && ids.get(hub);
-  if (hub && !hubId) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
+  const hubId = hub === undefined || hub === machineFile.name ? undefined : ids.get(hub);
+  if (hub !== undefined && hub !== machineFile.name && !hubId) return terminal.print(`· Hedge cannot reach T3 Code on the hub, ${hub}, so it left load balancing alone. ${manualSteps}`);
   const document = await readDocument(path);
   if (!document) return terminal.print(`· Hedge cannot read ${path}, so it left it alone. ${manualSteps}`);
   const weights: Weights = { ...document.weights };
@@ -38,7 +38,7 @@ export async function balanceThreads(context: BalanceContext) {
     const id = ids.get(host);
     if (id) weights[id] ??= normal;
   }
-  if (hubId) weights[hubId] = manualOnly;
+  if (hubId && !devboxes.includes(hub!)) weights[hubId] ??= manualOnly;
   await writeDocument(path, document.with({ loadBalancingEnabled: true, loadBalancingWeights: weights }));
   const share = (id: string | undefined) => (id === undefined ? normal : (weights[id] ?? normal)) > 0;
   const taking = [...nodes.filter((host) => share(ids.get(host))), ...(share(here) ? ["this Mac"] : [])];

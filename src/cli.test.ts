@@ -322,6 +322,15 @@ describe("hedge apply", () => {
   test("refuses without a profile", async () => {
     expect(await hedge(["apply"], temp.make("home-"))).toMatchObject({ code: 1, output: expect.stringContaining("no profile on this machine") });
   });
+
+  test("without a profile, apply and refresh name get.sh on Linux, and hedge setup on a Mac, where get.sh without the preview switch only stops", async () => {
+    const said = async (args: string[], platform: NodeJS.Platform) => (await hedge(args, temp.make("home-"), undefined, {}, platform)).output;
+    expect(await said(["apply"], "linux")).toBe("hedge: no profile on this machine. Run get.sh, or pass --profile <dir>.");
+    expect(await said(["refresh"], "linux")).toBe("hedge: no profile on this machine. Run get.sh, or hedge apply --profile <dir>.");
+    expect(await said(["update"], "linux")).toBe("hedge: no profile on this machine. Run get.sh, or hedge apply --profile <dir>.");
+    expect(await said(["apply"], "darwin")).toBe("hedge: no profile on this machine. Run hedge setup, or pass --profile <dir>.");
+    expect(await said(["refresh"], "darwin")).toBe("hedge: no profile on this machine. Run hedge setup, or hedge apply --profile <dir>.");
+  });
 });
 
 describe("hedge doctor", () => {
