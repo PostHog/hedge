@@ -208,6 +208,23 @@
       "ask": "never"
     },
     {
+      "key": "base.profileOwner",
+      "question": "Where should your profile repo live?",
+      "type": "choice",
+      "choices": [
+        {
+          "value": "org",
+          "label": "In your team's GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it"
+        },
+        {
+          "value": "own",
+          "label": "In your own GitHub account"
+        }
+      ],
+      "optional": true,
+      "ask": "never"
+    },
+    {
       "key": "identity.signer",
       "question": "Which key signs your Git commits? Hedge picks coder in a Coder workspace and ssh everywhere else.",
       "type": "choice",
