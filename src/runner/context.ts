@@ -41,7 +41,7 @@ export async function packContext({ home, plan, pack, code, workflows, print, cl
     use: async (service) => {
       const id = code.serviceId(service);
       const entry = plan.catalog?.find((item) => item.pack === pack && item.id === id);
-      if (!entry) throw new Error(`the service catalog has no ${pack}/${id}: its workflow or plan is off in your profile.`);
+      if (!entry) throw new Error(`the service catalog has no ${pack}/${id}: its workflow or plan is off in your profile, or the hub's system does not serve it.`);
       const credential = await secrets.read(credentialName(id));
       if (!credential) throw new Error(`${pack}/${id} has no credential on this machine yet. Run hedge apply on the hub.`);
       return { url: `http://127.0.0.1:${entry.port}`, credential };

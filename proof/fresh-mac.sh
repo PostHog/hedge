@@ -314,9 +314,44 @@ check_t3_app() {
   fi
 }
 
+claude_stand_in() {
+  cat >"$1/.proof/bin/claude" <<'EOF'
+#!/bin/sh
+case "$*" in
+  --version) echo "2.1.0 (Claude Code)" ;;
+  "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}' ;;
+  "-p ok") echo ok ;;
+  *) echo "hedge-proof stand-in claude: $* is not part of the proof" >&2; exit 1 ;;
+esac
+EOF
+  chmod 755 "$1/.proof/bin/claude"
+  note "installed a stand-in claude at ~/.proof/bin/claude: signed in, and it answers a request"
+}
+
 check_first_run() {
   fresh_home first-run
-  note "reserved for the first run of a new person"
+  sign_in "$home"
+  claude_stand_in "$home"
+  accounts="$github/remotes"
+  mv "$accounts/hedge-proof" "$accounts/hedge-proof.main"
+  mkdir "$accounts/hedge-proof"
+  note "the sandbox account has no profile repo yet, and no codex is on the PATH"
+  first_run="curl -fsSL file://$work/get.sh | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday"
+  note "\$ $first_run"
+  code=$(logged "$work/first-run" in_home "$home" sh -c "$first_run")
+  note "exit $code"
+  plan=$(git --git-dir="$accounts/hedge-proof/hedge-proof-hedge.git" show main:hedge.json 2>/dev/null | sed -n 's/^ *"plan": "\([a-z]*\)",\{0,1\}$/\1/p' || true)
+  mv "$accounts/hedge-proof" "$accounts/hedge-proof.first-run"
+  mv "$accounts/hedge-proof.main" "$accounts/hedge-proof"
+  if [ "$code" = 0 ]; then pass "first run" "setup without --plan ran to its done screen"; else fail "first run" "expected setup without --plan to end with exit 0, got exit $code: $(open_needs "$work/first-run" | tr '\n' '|')"; fi
+  chatgpt="no ChatGPT sign-in"
+  ! grep -q 'Sign in to ChatGPT' "$work/first-run" || chatgpt="a ChatGPT sign-in"
+  if [ "$plan" = claude ] && [ "$chatgpt" = "no ChatGPT sign-in" ]; then pass "plan default" "without codex, the pushed profile says plan claude, and setup asked no ChatGPT sign-in"; else fail "plan default" "expected plan claude and no ChatGPT sign-in, got plan ${plan:-none} and $chatgpt"; fi
+  prompt="a /build prompt"
+  grep -q -F -x '  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.' "$work/first-run" || prompt="no /build prompt"
+  skill="the build skill"
+  { [ -f "$home/.claude/skills/build/SKILL.md" ] && [ -r "$home/.claude/skills/build/SKILL.md" ]; } || skill="no readable ~/.claude/skills/build/SKILL.md"
+  if [ "$prompt" = "a /build prompt" ] && [ "$skill" = "the build skill" ]; then pass "first prompt" "the done screen gives the /build prompt, and Claude Code has the build skill"; else fail "first prompt" "expected a /build prompt and the build skill, got $prompt and $skill"; fi
 }
 
 say "Hedge fresh-Mac proof"

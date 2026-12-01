@@ -203,20 +203,23 @@ export function coderSshName(env: Record<string, string | undefined>): string | 
 export function thisMachine(saved: MachineFile | undefined, platform: NodeJS.Platform, env: Record<string, string | undefined>, host = hostname()): KnownMachine {
   const os: Os = platform === "darwin" ? "darwin" : "linux";
   const coder = saved?.coder ?? (os === "linux" && inCoderWorkspace(env) ? true : undefined);
-  const role = saved?.role === "hub" ? "hub" : kindOf(os, coder, saved?.role);
+  const role = saved?.role === "hub" ? "hub" : kindOf(os, coder, saved?.role === "devbox");
   const name = saved?.name ?? (coder ? coderSshName(env) : undefined) ?? (validHost(host) ? host : undefined);
   return { ...saved, schema: 1, role, os, ...(coder ? { coder } : {}), ...(name ? { name } : {}) };
 }
 
-function kindOf(os: Os, coder: true | undefined, saved: MachineRole | undefined): MachineRole {
+export function kindOf(os: Os, coder: true | undefined, member: boolean): Exclude<MachineRole, "hub"> {
   if (os === "darwin") return "mac";
-  return coder || saved === "devbox" ? "devbox" : "linux";
+  return coder || member ? "devbox" : "linux";
 }
 
-export function placedMachine(machine: KnownMachine, hub: string | undefined): KnownMachine {
-  if (hub === undefined) return machine;
-  if (machine.name === hub) return { ...machine, role: "hub" };
-  return machine.role === "hub" ? { ...machine, role: kindOf(machine.os, machine.coder, machine.role) } : machine;
+export const isMember = (profile: Pick<Profile, "devboxes">, machine: MachineFile) => machine.name !== undefined && Boolean(profile.devboxes?.includes(machine.name));
+
+export const isTheHub = (profile: Pick<Profile, "hub">, machine: { role?: unknown; name?: unknown }) => (profile.hub === undefined ? machine.role === "hub" : machine.name === profile.hub);
+
+export function placedMachine(machine: KnownMachine, profile: Pick<Profile, "hub" | "devboxes">): KnownMachine {
+  if (isTheHub(profile, machine)) return { ...machine, role: "hub" };
+  return machine.role === "hub" ? { ...machine, role: kindOf(machine.os, machine.coder, isMember(profile, machine)) } : machine;
 }
 
 export const asDevbox = (machine: KnownMachine): KnownMachine => ({ ...machine, role: "devbox", os: "linux" });
@@ -265,6 +268,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   if (!isRecord(file.workflows) || !Object.values(file.workflows).every((value) => typeof value === "boolean")) fail("workflows must map ids to true or false");
   if (file.migrations !== undefined && !(Array.isArray(file.migrations) && file.migrations.every((item) => typeof item === "string"))) fail("migrations must list names");
   if (file.hub !== undefined && !(typeof file.hub === "string" && validHost(file.hub))) fail("hub must be the SSH name of a machine");
+  if (file.systems !== undefined && !(isRecord(file.systems) && Object.entries(file.systems).every(([name, os]) => validHost(name) && (os === "darwin" || os === "linux")))) fail("systems must map SSH names to darwin or linux");
   if (file.overrides !== undefined && !isRecord(file.overrides)) fail("overrides must be an object");
   const config = isRecord(file.overrides) ? file.overrides.config : undefined;
   if (config !== undefined && !Array.isArray(config)) fail("overrides.config must list config entries");

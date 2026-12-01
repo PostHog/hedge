@@ -50,14 +50,14 @@ describe("hedge setup questions", () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { offPath: ["t3"] }), undefined, 0, "darwin");
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Git, gh, Bun and T3 Code are installed");
   });
 
   test("on a Mac without any t3, stops at the first step and says to open the T3 Code app once", async () => {
     const home = temp.make("home-");
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { offPath: ["t3"] }), undefined, 0, "darwin");
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("Sign in to GitHub");
     expect(result.output).toContain("T3 Code's t3 command is missing. Open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.");
@@ -68,7 +68,7 @@ describe("hedge setup questions", () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
     writeFileSync(join(home, ".t3/bin/t3"), "not a launcher\n", { mode: 0o644 });
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { offPath: ["t3"] }), undefined, 0, "darwin");
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).not.toBe(0);
     expect(result.output).toContain(`${join(home, ".t3/bin/t3")} is there but does not run. Move it away, open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.`);
   });
@@ -77,7 +77,7 @@ describe("hedge setup questions", () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
     symlinkSync(join(home, "Applications/T3 Code.app/Contents/Resources/t3"), join(home, ".t3/bin/t3"));
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { offPath: ["t3"] }), undefined, 0, "darwin");
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).not.toBe(0);
     expect(result.output).toContain(`${join(home, ".t3/bin/t3")} is there but does not run. Move it away, open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.`);
   });
@@ -86,7 +86,7 @@ describe("hedge setup questions", () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { offPath: ["t3", "gh"] }));
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3", "gh"] }));
     expect(result.code).not.toBe(0);
     expect(result.output).toContain("gh, t3 are missing. Install them with get.sh, then run hedge setup again.");
   });
