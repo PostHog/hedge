@@ -136,7 +136,8 @@ function envelopeIn(stdout: string): Envelope | undefined {
 }
 
 const failedSubtype = (envelope: Envelope) => typeof envelope.subtype === "string" && envelope.subtype.startsWith("error") ? envelope.subtype : "";
-const genericSubtype = "error_during_execution";
+const knownSubtypes = ["error_max_turns", "error_max_structured_output_retries", "error_max_budget_usd"];
+const knownSubtypeOf = (subtype = "") => knownSubtypes.includes(subtype) ? subtype : "";
 
 function errorOf(stdout: string) {
   const envelope = envelopeIn(stdout);
@@ -149,9 +150,7 @@ function errorOf(stdout: string) {
 
 function errorText(answer: Answer, envelope: boolean) {
   const reported = envelope ? errorOf(answer.stdout) : undefined;
-  const printed = envelope && !answer.timedOut && !envelopeIn(answer.stdout) && !answer.stdout.trimStart().startsWith("{") ? answer.stdout : "";
-  const specific = reported?.subtype === genericSubtype ? "" : reported?.subtype ?? "";
-  return reported?.message || [answer.stderr ?? "", printed, specific].map((part) => part.trim()).filter(Boolean).join("\n") || reported?.subtype || "";
+  return reported?.message || [answer.stderr ?? "", knownSubtypeOf(reported?.subtype)].map((part) => part.trim()).filter(Boolean).join("\n") || reported?.subtype || "";
 }
 
 const knownErrors: Array<[RegExp, string]> = [
@@ -172,11 +171,9 @@ const statusCause = (status: number) => status ? statusCauses[status] ?? `API er
 
 function knownClaudeError(answer: Answer) {
   const reported = errorOf(answer.stdout);
-  const subtype = /^error_[a-z_]+$/.test(reported?.subtype ?? "") ? reported!.subtype : "";
-  if (subtype && subtype !== genericSubtype) return subtype;
-  const text = errorText(answer, true);
+  const message = reported?.message ?? "";
   const stderr = answer.stderr ?? "";
-  return patternIn(text) || statusCause(reported?.status || statusIn(text)) || patternIn(stderr) || statusCause(statusIn(stderr)) || subtype;
+  return knownSubtypeOf(reported?.subtype) || patternIn(message) || statusCause(reported?.status || statusIn(message)) || patternIn(stderr) || statusCause(statusIn(stderr));
 }
 
 function failure(reason: FailureReason, answer: Answer, envelope: boolean) {

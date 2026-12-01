@@ -351,17 +351,15 @@ test("a failed Claude check whose envelope names only an error subtype keeps tha
   expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns" }), stderr: "" })).detail).toBe("error_max_turns");
 });
 
-test("a failed Claude check that printed plain text keeps its redacted tail", async () => {
-  const printed = `${"loading\n".repeat(80)}token ghp_${"e5".repeat(18)}\nCredit balance is too low\n`;
-  const claude = (await failureFrom("claude", { code: 1, stdout: printed, stderr: "" })).detail;
-  expect(claude).toEndWith("Credit balance is too low");
-  expect(claude).not.toContain("ghp_");
-  expect(claude.length).toBeLessThanOrEqual(400);
+test("a failed Claude check never keeps text it printed outside its envelope, which can hold the model's answer", async () => {
+  for (const stdout of ["Credit balance is too low\n", 'starting\n{"type":"result","structured_output":{"verdict":"partial answer from the note']) {
+    expect(await failureFrom("claude", { code: 1, stdout, stderr: "Warning: the key helper took 2 s\n" }).then(({ detail }) => detail)).toBe("Warning: the key helper took 2 s");
+  }
 });
 
 test("a failed Claude check whose envelope names only the generic error subtype keeps its stderr", async () => {
-  const { detail, known } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }), stderr: "[claude-code:unrecognized_model]\n" });
-  expect([detail, known]).toEqual(["[claude-code:unrecognized_model]", "unknown model"]);
+  const { detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }), stderr: "[claude-code:unrecognized_model]\n" });
+  expect(detail).toBe("[claude-code:unrecognized_model]");
 });
 
 test("a failed Claude check keeps a specific error subtype next to a warning on stderr", async () => {
@@ -374,11 +372,6 @@ test("a timed-out or cut-off Claude check keeps no printed text, which can hold 
   expect([timedOut.reason, timedOut.detail]).toEqual(["timed out", ""]);
   const cut = await failureFrom("claude", { code: 1, stdout: '{"type":"result","structured_output":{"verdict":"partial answer from the note', stderr: "" });
   expect([cut.reason, cut.detail]).toEqual(["exit 1", ""]);
-});
-
-test("a failed Claude check keeps both a warning on stderr and the error it printed as plain text", async () => {
-  const { detail } = await failureFrom("claude", { code: 1, stdout: "Credit balance is too low\n", stderr: "Warning: the key helper took 2 s\n" });
-  expect(detail).toBe("Warning: the key helper took 2 s\nCredit balance is too low");
 });
 
 test("a Claude error envelope that exits 0 with an empty result keeps its stderr", async () => {
@@ -449,7 +442,10 @@ test("findings.md and the run name a fixed cause for a failed Claude analyst, ne
     ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 401, result: `Your apiKeyHelper script is failing ${secret}` }), stderr: "" }],
     ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Your apiKeyHelper script is failing · This usually means you need to re-authenticate with your provider ${secret}` }), stderr: "" }],
     ["exit 1 (overloaded)", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
-    ["exit 1 (out of credit)", { code: 1, stdout: `${secret}\nCredit balance is too low\n`, stderr: "" }],
+    ["exit 1 (out of credit)", { code: 1, stdout: envelope({ is_error: true, result: `Credit balance is too low ${secret}` }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: `${secret}\nCredit balance is too low\n`, stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "error_private_fixture_marker" }), stderr: "" }],
+    ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503 }), stderr: "key helper: Invalid API key, used the fallback\n" }],
     ["exit 1 (rate limited)", { code: 1, stdout: "", stderr: `${secret} API Error: 429 rate_limit_error\n` }],
     ["exit 1 (API error 500)", { code: 1, stdout: envelope({ is_error: true, result: `API Error: 500 ${secret}` }), stderr: "" }],
     ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns" }), stderr: "" }],
