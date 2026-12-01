@@ -455,7 +455,7 @@ test("findings.md and the run name a failed Claude analyst's cause only from the
     const { io: dream, said } = io(home, { onPeer: async () => ok(), analyst: () => modelAnalyst(lookup(provider), home, {}, async () => answer) });
     expect([reason, await dreamCommand(["run"], dream)]).toEqual([reason, 1]);
     expect([reason, readFileSync(join(run, "findings.md"), "utf8")]).toEqual([reason, expect.stringContaining(`Analysts failed on:\n- a.json: ${reason}\n- b.json: ${reason}`)]);
-    expect([reason, said.at(-1)]).toEqual([reason, expect.stringMatching(new RegExp(`every analyst failed, the first on [ab]\\.json: ${reason.replace(/[()]/g, "\\$&")}\\. Findings`))]);
+    expect([reason, ["a.json", "b.json"].some((file) => said.at(-1)?.includes(`every analyst failed, the first on ${file}: ${reason}. Findings`))]).toEqual([reason, true]);
     const leaked = [...filesIn(join(home, ".local/state/hedge/dream")).filter((path) => readFileSync(path, "utf8").includes("AnalystError")), ...said.filter((text) => text.includes("AnalystError"))];
     expect([reason, leaked]).toEqual([reason, []]);
   }
