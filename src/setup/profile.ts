@@ -28,7 +28,9 @@ export type OrgLookup = { result?: Promise<OrgProfiles> };
 
 const orgsAdvice = `Hedge made and pushed nothing. Run hedge setup again, or run hedge setup --set ${ownerSetting}=own to make a new profile in your own GitHub account.`;
 
-export class OrgsUnlisted extends Error {
+export class OrgStop extends Error {}
+
+export class OrgsUnlisted extends OrgStop {
   readonly line: string;
   readonly advice = orgsAdvice;
   constructor(reason: string) {
@@ -201,7 +203,7 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   if (!found && owned !== "own") {
     const inOrgs = await (orgs.result ??= orgProfiles(machine, exists, login));
     if ("failed" in inOrgs) throw new OrgsUnlisted(inOrgs.failed);
-    if (inOrgs.found.length) throw new Error(`Hedge found your profile in a GitHub org: ${inOrgs.found.join(", ")}. Hedge made and pushed nothing. To use ${inOrgs.found.length > 1 ? "one" : "it"}, clone it to ${dir} and run hedge setup again. To make a new profile in your own GitHub account instead, run hedge setup --set ${ownerSetting}=own.`);
+    if (inOrgs.found.length) throw new OrgStop(`Hedge found your profile in a GitHub org: ${inOrgs.found.join(", ")}. Hedge made and pushed nothing. To use ${inOrgs.found.length > 1 ? "one" : "it"}, clone it to ${dir} and run hedge setup again. To make a new profile in your own GitHub account instead, run hedge setup --set ${ownerSetting}=own.`);
   }
   return { gh, login, exists, name, org, team, dir, found, personal };
 }
@@ -227,7 +229,9 @@ function orgLogins(output: string): { logins: string[] } | { failed: string } {
   for (const page of pages) {
     const [headers = "", ...body] = page.replace(/^\r?\n/, "").split(/\r?\n\r?\n/);
     if (/^x-github-sso:.*partial-results/im.test(headers)) return { failed: "GitHub left out the orgs that need SAML single sign-on for your gh token" };
-    logins.push(...(JSON.parse(body.join("\n\n")) as Array<{ login: string }>).map((org) => org.login));
+    const listed: unknown = JSON.parse(body.join("\n\n"));
+    if (!Array.isArray(listed) || !listed.every((org) => typeof org?.login === "string" && org.login)) return { failed: "GitHub listed an org without a login" };
+    logins.push(...listed.map((org) => org.login as string));
   }
   return { logins };
 }

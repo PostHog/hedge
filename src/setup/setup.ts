@@ -13,7 +13,7 @@ import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type Dev
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, ownerSetting, OrgsUnlisted, profileSteps, saveSettings, takeFetched, type OrgLookup } from "./profile.ts";
+import { existingProfile, fetchOrigin, ownerSetting, OrgStop, OrgsUnlisted, profileSteps, saveSettings, takeFetched, type OrgLookup } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -115,7 +115,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, orgs, progress.draft.settings?.[ownerSetting]).catch(async (error) => {
       if (!(error instanceof OrgsUnlisted) || flags.nonInteractive) throw error;
       terminal.print(`  · ${error.line}`);
-      if (!(await yesNo(terminal, "? Make a new profile in your own GitHub account?", false))) throw new Error(error.advice);
+      if (!(await yesNo(terminal, "? Make a new profile in your own GitHub account?", false))) throw new OrgStop(error.advice);
       await context.answer(answered(progress.draft, { [ownerSetting]: "own" }));
       return undefined;
     });
@@ -249,6 +249,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       terminal.print(`hedge setup: ${error.message}`);
       return 2;
     }
+    if (error instanceof OrgStop && !machine.profileDir) await saveMachine(options.home, { ...machine, setup: { done: [] } });
     if (!(error instanceof Stopped)) throw error;
     const next = steps().find((step) => !progress.done.includes(step.id));
     terminal.print("");

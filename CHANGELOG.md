@@ -10,7 +10,8 @@
 - On a new machine with no profile in your own account, setup looks in
   each GitHub org you belong to for a repo with one of the usual profile
   names. It never takes one on its own: when it finds one, it stops, names
-  it, and makes nothing. Clone it to the profile folder once and run setup
+  it, and makes nothing. It also forgets that run's answers, so the next run
+  starts at sign-in. Clone it to the profile folder once and run setup
   again, or pass `--set base.profileOwner=own` to make a new profile in your
   own account. Setup looks once per run. When GitHub does not list your
   orgs, or leaves out orgs that need SAML single sign-on, setup stops the

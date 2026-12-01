@@ -177,10 +177,12 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     const stopped = await teamSetup(home, args, [], { orgs: ["acme"] });
     expect([stopped.code, stopped.output]).toEqual([1, expect.stringContaining("Hedge found your profile in a GitHub org: acme/nora-hedge. Hedge made and pushed nothing.")]);
     await cloneProfile(home, "acme/nora-hedge");
-    const rerun = await teamSetup(home, args, [], { orgs: ["acme"] });
-    expect(rerun.code).toBe(0);
-    expect(rerun.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
+    const rerun = await teamSetup(home, ["--chat", "--devbox", "skip"], [], { orgs: ["acme"] });
+    expect([rerun.code, rerun.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
+    const removed = await teamSetup(home, args, [], { orgs: ["acme"] });
+    expect(removed.code).toBe(0);
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("posthog");
   });
 });
@@ -265,15 +267,27 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
     }
   });
 
-  test("stops at the save of a resumed run that sees the org profile only then", async () => {
-    const home = await orgOnlyProfile();
-    const before = await head(home, "acme/nora-hedge");
-    const first = await newMachine(home, ["--devbox", "skip"], [], { orgs: [] });
-    expect([first.code, JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).setup.done]).toEqual([130, expect.arrayContaining(["github"])]);
-    const resumed = await newMachine(home, [...quiet, ...starter], [], { orgs: ["acme"] });
-    expect([resumed.code, resumed.output]).toEqual([1, expect.stringContaining(stopped(home, "acme/nora-hedge"))]);
-    expect(await head(home, "acme/nora-hedge")).toBe(before);
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  test("stops at the save of a resumed run that sees the org profile only then, and a rerun after the clone uses it unchanged", async () => {
+    const cases: Array<[Parameters<typeof fakeMachine>[2], (home: string, repo: string) => string]> = [
+      [{ orgs: ["acme"] }, stopped],
+      [{ orgs: ["acme"], orgsFail: "HTTP 502: Bad Gateway" }, () => "Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway)"],
+    ];
+    for (const [atSave, said] of cases) {
+      const home = await orgOnlyProfile();
+      const before = await pushedAnswers(home, "acme/nora-hedge");
+      const first = await newMachine(home, ["--devbox", "skip"], [], { orgs: [] });
+      expect([first.code, first.output]).toEqual([130, expect.stringContaining("Stopped. Run hedge setup again to pick up at")]);
+      const resumed = await newMachine(home, [...quiet, ...starter], [], atSave);
+      expect([resumed.code, resumed.output]).toEqual([1, expect.stringContaining("Welcome back.")]);
+      expect(resumed.output).toContain(said(home, "acme/nora-hedge"));
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+      await cloneProfile(home, "acme/nora-hedge");
+      const again = await newMachine(home, quiet, [], { orgs: ["acme"] });
+      expect([again.code, again.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
+      const after = await pushedAnswers(home, "acme/nora-hedge");
+      expect([after.packs, after.workflows]).toEqual([before.packs, before.workflows]);
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    }
   });
 
   test("stops at an org repo with one of the older profile names", async () => {
@@ -363,6 +377,7 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
       [page(["other"]) + page([], "X-Github-Sso: partial-results; organizations=1\r\n"), "GitHub left out the orgs that need SAML single sign-on for your gh token"],
       ['[{"login":"acme"}]\n', "gh printed no HTTP response"],
       ["HTTP/2.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html>\n", "Hedge could not look for your profile in your GitHub orgs ("],
+      ...['[{}]', '[{"login":5}]', '[{"login":""}]', "[null]", '{"message":"Not Found"}'].map((body) => [`HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${body}\n`, "Hedge could not look for your profile in your GitHub orgs ("] as const),
     ] as const;
     for (const [orgsOutput, said] of cases) {
       const home = await orgOnlyProfile();
