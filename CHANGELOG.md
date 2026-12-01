@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The proof gate needs the Decisions table
+
+- `hedge proof gate` fails a PR whose body has neither a Decisions table
+  (`| Question | Answer | Who | Where |`) nor the line
+  `No load-bearing decisions.`, as the body renders in GitHub Markdown. A
+  table or line in code, an HTML comment, or a blockquote does not count.
+  The failure names `hedge decision list --pr <owner/repo#n>` and the
+  `pr-description` skill, which writes the table. On a Bun older than
+  1.3.8 the gate holds and says to run `bun upgrade`.
+
 ### `hedge hub here` names only a first hub
 
 - `hedge hub here` names only a first hub. While the profile names a hub,
