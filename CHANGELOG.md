@@ -110,25 +110,22 @@
 - `hedge setup --team <owner>/<repo>` adds a team's pack source and ticks its
   packs. On Linux, `get.sh -- --team <owner>/<repo>` passes it through. Later
   runs on that machine take the source from the profile. A new machine needs
-  the team's command again. Setup no longer checks the
-  membership of a GitHub org that the engine names.
-- When the source named by `--team` does not load at its ref or has no
-  packs, setup stops with exit 1 and names the source and the reason. This holds also for
-  a source the profile already has. It saves and pushes nothing for it.
-- `--team` refuses with exit 2 the repo of Hedge or of a default source, a
-  source whose owner has the name of a Hedge pack, and a repo that would
-  replace a source of the same name in the profile. A repo that the profile
-  holds under another name keeps that name. Setup hides every source that
-  `--team` named or a found profile lists in the records that `hedge triage`
-  reads, before it writes them.
+  the team's command again. Setup no longer checks the membership of a GitHub
+  org that the engine names.
+- Setup fetches the source that `--team` names from GitHub, at the ref the
+  profile pins or else at `main`, and never takes it from the cache. When the
+  fetch fails, falls back to a cached copy, or finds no packs, setup stops
+  with exit 1, names the source, and saves and pushes nothing for it. It also
+  stops when the profile already takes a source of that name from another
+  repo.
+- `--team` refuses with exit 2 a value that is no `<owner>/<repo>`, the repo
+  of Hedge or of a default source, and an owner that has the name of Hedge
+  itself, of a default source, or of a Hedge pack. The source takes the name
+  of its owner, in lowercase.
 - When setup creates a profile in your own account, it says to run your
   team's setup command instead when you have one.
-- A cached source checkout with your edits loads only for the repo it was
-  fetched from. When a source's repo changes, Hedge names the checkout and
-  loads nothing from it until you commit or undo the edits.
-- The team pack that has its source's name makes its own devbox, so setup
-  asks for no SSH devbox while it is picked. The source takes the name of
-  its owner, in lowercase.
+- A team pack makes its own devbox, so setup asks for no SSH devbox while one
+  is picked.
 
 ### Add any Linux machine
 

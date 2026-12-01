@@ -1,8 +1,6 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { repoKey, withoutUserinfo } from "../pack/sources.ts";
 import type { Terminal } from "../setup/terminal.ts";
-import { hideNames, type KnownName } from "./triage-redact.ts";
 
 export const stateDir = (home: string) => join(home, ".local", "state", "hedge");
 const logsDir = (home: string) => join(stateDir(home), "logs");
@@ -20,8 +18,6 @@ export type SetupTimings = { started?: string; usable?: string; steps: TimedStep
 
 export type Recorder = {
   terminal: Terminal;
-  teams(values: string[]): void;
-  scrub(text: string): string;
   print(line: string): void;
   /** Saves the failure of this run, with the step the transcript last showed. */
   failed(error: string, now?: Date): void;
@@ -42,12 +38,8 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
     if (existsSync(path)) chmodSync(path, 0o600);
     return true;
   });
-  const teams: KnownName[] = [];
-  const addTeams = (values: string[]) => teams.push(...teamNames(values));
-  const scrub = (text: string) => hideNames(withoutUserinfo(text), teams);
-  addTeams(args.flatMap((arg, index) => (arg === "--team" && index + 1 < args.length ? [args[index + 1]!] : arg.startsWith("--team=") ? [arg.slice("--team=".length)] : [])));
-  const write = (line: string) => void (ready && quietly(() => appendFileSync(path, `${scrub(line)}\n`, { mode: 0o600 })));
-  write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, " ")).join(" ")}` : ""} at ${now.toISOString()}`);
+  const write = (line: string) => void (ready && quietly(() => appendFileSync(path, `${line}\n`, { mode: 0o600 })));
+  write(`=== hedge setup${args.length ? ` ${args.join(" ")}` : ""} at ${now.toISOString()}`);
   let header: string | undefined;
   let step: string | undefined;
   const print = (line: string) => {
@@ -57,8 +49,6 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
   };
   return {
     print,
-    teams: addTeams,
-    scrub,
     terminal: {
       ...terminal,
       print(line) {
@@ -74,7 +64,7 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
     failed(error, at = new Date()) {
       write(`✗ ${error}`);
       const where = header ? `${header}${step ? `: ${step}` : ""}` : undefined;
-      const failure: SetupFailure = { at: at.toISOString(), ...(where ? { step: scrub(where) } : {}), error: scrub(error) };
+      const failure: SetupFailure = { at: at.toISOString(), ...(where ? { step: where } : {}), error };
       if (ready) quietly(() => writeFileSync(failurePath(home), `${JSON.stringify(failure, null, 2)}\n`, { mode: 0o600 }));
     },
   };
@@ -118,16 +108,6 @@ export function transcriptTail(home: string, lines: number): { lines: string[]; 
   if (!existsSync(path)) return { lines: [], cut: 0 };
   const all = readFileSync(path, "utf8").replace(/\n$/, "").split("\n");
   return { lines: all.slice(-lines), cut: Math.max(0, all.length - lines) };
-}
-
-function teamNames(values: string[]): KnownName[] {
-  const words = values.flatMap((value) => value.split(/\s+/)).filter((word) => word && !word.startsWith("-"));
-  return [...new Set(words.flatMap((word) => [word, ...githubSlug(word)]))].map((text) => ({ text, as: "<team source>" }));
-}
-
-function githubSlug(value: string) {
-  const key = repoKey(value);
-  return key.startsWith("github:") ? [key.slice("github:".length)] : [];
 }
 
 function readJson(path: string): unknown {

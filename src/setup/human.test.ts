@@ -188,7 +188,7 @@ describe("hedge setup sign-ins", () => {
     expect(box.calls.find((call) => call.command.join(" ") === "claude -p ok")?.timeoutMs).toBe(claudeProbeTimeoutMs);
   });
 
-  test("GitHub sets up Git's credentials before a team pack is fetched, and checks the active account", async () => {
+  test("GitHub sets up Git's credentials before a team pack is fetched", async () => {
     const home = temp.make("home-");
     const box = fakeMachine(home);
     const fetch = teamSource();
@@ -197,7 +197,6 @@ describe("hedge setup sign-ins", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Your team's source posthog/team-pack is loaded, so the Posthog pack is ticked");
     expect(savedAnswers(home).packs).toContain("posthog");
-    expect(box.calls.map((call) => call.command.join(" "))).toContain("gh auth status --active --hostname github.com");
   });
 
   test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack before it is found", async () => {

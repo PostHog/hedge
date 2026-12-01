@@ -3,7 +3,6 @@ import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
-import { repoKey } from "../pack/sources.ts";
 import { loadMachine, loadProfile } from "../profile/profile.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { FlagError } from "../setup/flags.ts";
@@ -75,7 +74,6 @@ export async function triageReport(context: TriageContext, note?: string): Promi
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
   ]);
-  const transcript = transcriptTail(context.home, transcriptLines);
   const known = knownNames(context.hostname, machine, profile, gitName, origin);
   const clean = (text: string) => redact(text, context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
@@ -83,6 +81,7 @@ export async function triageReport(context: TriageContext, note?: string): Promi
   const checked = clean(doctor.map(scrubUnpinnedAdvisory).join("\n")).split("\n");
   const head = ["## What happened", "", described, "", "## Setup", "", facts, "", "## hedge doctor", "", fence(checked), "", ""].join("\n");
   const ending = "\n\nMade by `hedge triage`.";
+  const transcript = transcriptTail(context.home, transcriptLines);
   const lines = transcript.lines.length ? clean(transcript.lines.map(scrubUnpinnedAdvisory).join("\n")).split("\n") : [];
   const room = bodyLimit - head.length - ending.length - 200;
   let kept = lines.length;
@@ -176,11 +175,7 @@ function knownNames(hostname: string, machine: MachineFile | undefined, profile:
   const devboxes = [...new Set([...(machine?.devboxes ?? []), ...(profile?.devboxes ?? [])])].filter((host) => host !== profile?.hub);
   devboxes.forEach((host, index) => names.push({ text: host, as: `<devbox ${index + 1}>` }));
   const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)]);
-  for (const source of [...(machine?.setup?.draft?.sources ?? []), ...(profile?.sources ?? [])]) {
-    if (publicRepos.has(source.repo)) continue;
-    const key = repoKey(source.repo);
-    names.push({ text: source.repo, as: `<${source.name} source>` }, ...(key.startsWith("github:") ? [{ text: key.slice("github:".length), as: `<${source.name} source>` }] : []));
-  }
+  for (const source of [...(machine?.setup?.draft?.sources ?? []), ...(profile?.sources ?? [])]) if (!publicRepos.has(source.repo)) names.push({ text: source.repo, as: `<${source.name} source>` });
   if (gitName) names.push({ text: gitName, as: "<name>" });
   return names;
 }

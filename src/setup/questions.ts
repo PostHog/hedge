@@ -3,7 +3,6 @@ import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Pr
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
-import { sameSource } from "./defaults.ts";
 import type { Terminal } from "./terminal.ts";
 
 export type Draft = Partial<Pick<ProfileFile, "packs" | "plan" | "settings" | "workflows" | "sources">> & {
@@ -19,7 +18,7 @@ export type Catalog = {
   /** The engine source first, then each team source. */
   sources: AvailableSource[];
   packs: LoadedPack[];
-  /** Packs from team sources: setup offers them only to the team's members, and ticks them by default. */
+  /** Packs from team sources, which setup ticks by default. */
   teamPacks: string[];
   teams: SourceRef[];
   /** True once GitHub sign-in has let setup fetch the team sources. */
@@ -34,7 +33,7 @@ function pendingTeams(catalog: TeamState) {
   return catalog.teamsKnown ? [] : unloadedTeams(catalog);
 }
 
-const unloadedTeams = (catalog: TeamState) => catalog.teams.filter((ref) => !catalog.sources.some((loaded) => sameSource(ref)(loaded.ref))).map((ref) => ref.name);
+const unloadedTeams = (catalog: TeamState) => catalog.teams.filter((ref) => !catalog.sources.some((loaded) => loaded.ref.name === ref.name)).map((ref) => ref.name);
 
 const laterWorkflow = (catalog: TeamState) => pendingTeams(catalog).length > 0;
 const laterSetting = (catalog: TeamState, key: string) => pendingTeams(catalog).some((name) => key.startsWith(`${name}.`));
@@ -118,11 +117,10 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   if (!preset) throw new FlagError(`--preset ${presetId}: choose ${catalog.presets.map((item) => item.id).join(", ")}`);
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
-  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...(catalog.teamsKnown ? unloadedTeams(catalog) : catalog.teams.map((ref) => ref.name))]);
-  const removable = new Set([...names, ...catalog.teams.map((ref) => ref.name)]);
-  for (const [name, known] of [...flags.add.map((name) => [name, names] as const), ...flags.remove.map((name) => [name, removable] as const)]) {
+  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...catalog.teams.map((ref) => ref.name)]);
+  for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
-    if (!known.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
+    if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
   const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add, flags.remove);
   const [unmet] = unmetNeeds(packs, catalog);

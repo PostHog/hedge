@@ -120,15 +120,6 @@ describe("usable before the rest", () => {
     expect(again.output).toContain("  Ready after ");
   });
 
-  test("signs in to a pack before the devbox question, since that sign-in can add the SSH hosts the question offers", async () => {
-    const home = temp.make("home-");
-    const box = fakeMachine(home, { coder: 1 }, { startedAt: start });
-    const result = await hedgeSetup(home, ["--team", "acme/team-pack", "--plan", "claude"], ["", "", "", "", ""], box, teamSource("hosts"));
-    const signIn = result.output.indexOf("Sign in to Coder");
-    expect(signIn).toBeGreaterThan(-1);
-    expect(signIn).toBeLessThan(result.output.indexOf("No devbox for now"));
-  });
-
   test("with one plan, installs everything in one apply", async () => {
     const home = temp.make("home-");
     const result = await hedgeSetup(home, ["--chat", "--preset", "starter", "--plan", "codex", "--devbox", "skip"], [], fakeMachine(home, {}, { startedAt: start }));

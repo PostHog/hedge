@@ -1,13 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { loadPacks } from "../pack/manifest.ts";
-import type { FetchedSource, SourceRef } from "../pack/types.ts";
-import { profilePath } from "../setup/profile.ts";
-import { redact } from "./triage-redact.ts";
+import { isolateGit, tempDirs } from "../testing/git.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
 isolateGit();
@@ -216,15 +212,6 @@ describe("hedge triage", () => {
     for (const name of ["silver-fox", "private-packs", "loop-ledger", "acme/"]) expect(`${issue.command[6]}\n${issue.input}`).not.toContain(name);
   });
 
-  test("hides a saved GitHub source by its owner/repo also when the profile saves it as a URL", async () => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".config/hedge"), { recursive: true });
-    const done = ["bootstrap", "github", "acme/private-packs-check", "Acme/Private-Packs:start"];
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "mac", name: "ssh-silver-fox", setup: { done, draft: { sources: [{ name: "acme", repo: "https://www.github.com/acme/private-packs.git", ref: "main" }] } } }));
-    const result = await triage(home, ["--print"], []);
-    expect(result.output.toLowerCase()).not.toContain("private-packs");
-  });
-
   test("a long title is cut after redaction, so no part of a secret reaches the issue", async () => {
     const home = temp.make("home-");
     const { email } = failedMachine(home);
@@ -358,37 +345,6 @@ describe("hedge triage", () => {
   });
 });
 
-async function leftProfile(betaRepo: string, unreachable: (ref: SourceRef) => FetchedSource, pinError?: string) {
-  const home = temp.make("home-");
-  const packDir = temp.make("team-");
-  mkdirSync(join(packDir, "packs/acme"), { recursive: true });
-  writeFileSync(join(packDir, "packs/acme/pack.json"), JSON.stringify({ schema: 1, name: "acme", summary: "Team rules.", profileOrg: "acme" }));
-  const pin = "0123456789abcdef0123456789abcdef01234567";
-  const serve = async (ref: SourceRef): Promise<FetchedSource> => {
-    if (ref.repo !== "acme/team-pack") return unreachable(ref);
-    if (ref.ref === pin && pinError) return { ref, error: pinError };
-    const packs = await loadPacks(packDir);
-    return ref.ref === pin ? { ref, dir: packDir, packs, servedRef: "main" } : { ref, dir: packDir, packs };
-  };
-  const args = ["--non-interactive", "--plan", "claude", "--team", "acme/team-pack"];
-  expect((await hedgeSetup(home, [...args, "--preset", "starter", "--set", "base.profileOwner=org"], [], fakeMachine(home), serve)).code).toBe(0);
-  const file = join(profilePath(home), "hedge.json");
-  const saved = JSON.parse(readFileSync(file, "utf8"));
-  const sources = saved.sources.map((source: SourceRef) => (source.name === "acme" ? { ...source, ref: pin } : source));
-  writeFileSync(file, JSON.stringify({ ...saved, sources: [{ name: "beta", repo: betaRepo, ref: "main" }, ...sources] }, null, 2) + "\n");
-  await spawnGit(profilePath(home), "commit", "-qam", "Add a source and pin the team source");
-  await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
-  rmSync(join(home, ".config/hedge"), { recursive: true });
-  rmSync(profilePath(home), { recursive: true });
-  const stopped = await hedgeSetup(home, args, [], fakeMachine(home), serve);
-  expect(stopped.code).toBe(1);
-  expect(stopped.output.toLowerCase()).toContain(betaRepo.toLowerCase().replace(/^.*github\.com(:443)?\//, "").replace(/\.git$/, ""));
-  const logs = join(home, ".local/state/hedge/logs");
-  const records = readdirSync(logs).map((name) => readFileSync(join(logs, name), "utf8").toLowerCase()).join("\n");
-  expect(records).not.toContain("beta-secret");
-  return (await triage(home, ["--print"], [])).output;
-}
-
 describe("hedge setup and triage", () => {
   test("a failed step records the transcript and the step, and its message names hedge triage", async () => {
     const home = temp.make("home-");
@@ -411,50 +367,6 @@ describe("hedge setup and triage", () => {
     const after = await triage(home, ["--print"], []);
     expect(after.output).toContain("- No failed setup run is recorded.");
     expect(after.output).toContain("Welcome back. 8 of 9 done, picking up at Check everything.");
-  });
-
-  test("hides the team source that --team named, also when setup stopped before it saved the source", async () => {
-    const home = temp.make("home-");
-    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
-    const failed = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "acme/first-pack", "--set", "acme.handle=two\nlines --team", "--team", "Acme/secret-pack"], [], fakeMachine(home), unreachable);
-    expect(failed.code).toBe(1);
-    const report = await triage(home, ["--print"], []);
-    expect(report.output).toContain("--team <team source>");
-    expect(report.output.toLowerCase()).not.toContain("acme/secret-pack");
-    expect(report.output).not.toContain("acme/first-pack");
-  });
-
-  test("hides a --team value with spaces or a line break before it, which setup refuses", async () => {
-    for (const value of ["  acme/hidden-pack", "\nacme/hidden-pack"]) {
-      const home = temp.make("home-");
-      const refused = await hedgeSetup(home, ["--non-interactive", "--team", value], [], fakeMachine(home));
-      expect(refused.code).toBe(2);
-      const report = await triage(home, ["--print"], []);
-      expect(report.output).not.toContain("acme/hidden-pack");
-    }
-  });
-
-  test("writes no setup record that shows a team source of a profile that setup found and then left", async () => {
-    const report = await leftProfile("acme/beta-secret", (ref) => ({ ref, error: `could not fetch ${ref.ref} from ${ref.repo}` }), "the pinned commit needs acme/beta-secret");
-    expect(report).not.toContain("acme/beta-secret");
-  });
-
-  test("hides a name that a URL cannot spell", () => {
-    const odd = "acme/beta-\uD800secret";
-    expect(redact(`from ${odd} on`, "/nowhere", [{ text: odd, as: "<team source>" }])).toBe("from <team source> on");
-  });
-
-  test("hides a found team source that Git names in another URL form than the profile", async () => {
-    const report = await leftProfile("https://git@github.com:443/Acme/beta-secret.git", (ref) => ({ ref, error: `repository ${ref.repo.replace(/^.*github\.com(:443)?\//, "").replace(/\.git$/, "")} not found` }));
-    expect(report.toLowerCase()).not.toContain("acme/beta-secret");
-  });
-
-  test("hides a short --team value in any case", async () => {
-    const home = temp.make("home-");
-    const shouting = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: `${ref.repo.toUpperCase()} not found` });
-    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "Q/z"], [], fakeMachine(home), shouting)).code).toBe(1);
-    const report = await triage(home, ["--print"], []);
-    expect(report.output).not.toContain("Q/Z");
   });
 
   test("makes records that an earlier run left readable to others private", async () => {

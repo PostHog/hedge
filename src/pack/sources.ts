@@ -71,8 +71,8 @@ async function cachedPin(dir: string, repo: string, ref: string, good: Good | un
 async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Promise<FetchedSource> {
   const repo = repoUrl(ref.repo);
   const edits = await localEdits(dir);
+  if (edits.length) return keepEdits(ref, dir, edits, loadLimitMs);
   const good = await lastGood(dir);
-  if (edits.length) return keepEdits(ref, dir, repo, edits, good, loadLimitMs);
   const hit = await cachedPin(dir, repo, ref.ref, good);
   if (hit) {
     const head = (await git(dir, "rev-parse", "--verify", "--quiet", "HEAD")).stdout.toLowerCase();
@@ -119,15 +119,11 @@ function editsReason(ref: SourceRef, dir: string, edits: string[]) {
   return `kept your edits to ${edits.join(", ")} in ${dir}. Commit or undo them there, and Hedge updates ${ref.name} again`;
 }
 
-async function keepEdits(ref: SourceRef, dir: string, repo: string, edits: string[], good: Good | undefined, loadLimitMs: number): Promise<FetchedSource> {
+async function keepEdits(ref: SourceRef, dir: string, edits: string[], loadLimitMs: number): Promise<FetchedSource> {
   const reason = editsReason(ref, dir, edits);
-  if (good && repoKey(good.repo) !== repoKey(repo)) return { ref, error: `${reason}; that checkout is of another repo, not ${ref.repo}` };
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
-  const head = (await git(dir, "rev-parse", "HEAD")).stdout;
-  const atPin = isCommitPin(ref.ref) && head.toLowerCase() === ref.ref.toLowerCase();
-  const servedRef = atPin ? undefined : !good || head !== good.commit ? head : good.ref !== ref.ref ? good.ref : undefined;
-  return { ref, dir, packs: loaded.packs, stale: reason, ...(servedRef ? { servedRef } : {}) };
+  return { ref, dir, packs: loaded.packs, stale: reason };
 }
 
 export function repoUrl(repo: string) {
@@ -140,7 +136,7 @@ async function fallBack(ref: SourceRef, dir: string, repo: string, good: Good | 
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: reason };
   await saveGood(dir, { repo: good.repo, ref: good.ref, commit: good.commit, ...(good.ref === ref.ref ? {} : { asked: ref.ref }) });
-  return good.ref === ref.ref ? { ref, dir, packs: loaded.packs, stale: reason } : { ref, dir, packs: loaded.packs, stale: `${reason}; using ${good.ref} instead`, servedRef: good.ref };
+  return { ref, dir, packs: loaded.packs, stale: good.ref === ref.ref ? reason : `${reason}; using ${good.ref} instead` };
 }
 
 const loadedModules = createRequire(import.meta.url).cache;
@@ -165,8 +161,7 @@ function goodPath(dir: string) {
 
 async function lastGood(dir: string): Promise<Good | undefined> {
   try {
-    const good = JSON.parse(await readFile(goodPath(dir), "utf8")) as Partial<Good> | null;
-    return typeof good?.repo === "string" && typeof good.ref === "string" && typeof good.commit === "string" ? (good as Good) : undefined;
+    return JSON.parse(await readFile(goodPath(dir), "utf8")) as Good;
   } catch {
     return undefined;
   }
@@ -208,12 +203,12 @@ export async function followsBranch(ref: SourceRef, cacheRoot: string) {
   return fetched.split("\n")[0]?.includes(`\tbranch '${branch}' of `) ?? false;
 }
 
-export function repoKey(value: string): string {
+function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const github =
-    trimmed.match(/^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?(?:ssh\.|www\.)?github\.com(?::\d+)?\/|(?:[^@/\s:]+@)?github\.com:)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
-    (/^[\w.-]+\/[\w.-]+$/.test(value.trim()) ? trimmed.replace(/\.git$/i, "") : undefined);
-  return github ? `github:${github.toLowerCase()}` : `git:${trimmed.replace(/\.git$/, "")}`;
+    trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
+    (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
+  return github ? `github:${github.toLowerCase()}` : trimmed.replace(/\.git$/, "");
 }
 
 export async function unpinnedSources(sources: SourceRef[], profileDir: string): Promise<Finding[]> {
@@ -299,7 +294,7 @@ export async function cachedSource(ref: SourceRef, cacheRoot: string, clock: Clo
     const head = (await git(dir, "rev-parse", "HEAD")).stdout;
     const asked = good?.ref === ref.ref || good?.asked === ref.ref;
     if (good?.repo !== repoUrl(ref.repo) || !asked || good.commit !== head) return { ref, error: `the cached checkout is not ${ref.ref}; run hedge apply` };
-    return { ref, dir, packs: await loadPacks(dir), ...(good.ref === ref.ref ? {} : { servedRef: good.ref }) };
+    return { ref, dir, packs: await loadPacks(dir) };
   } finally {
     lock.release();
   }

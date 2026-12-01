@@ -1,4 +1,3 @@
-import { repoKey } from "../pack/sources.ts";
 import type { AiPlan, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 
@@ -14,10 +13,6 @@ export const defaultSources: SourceRef[] = [
 ];
 
 export const teamRefs = (sources: SourceRef[] = []) => sources.filter((source) => !defaultSources.some((item) => item.name === source.name));
-
-export const sameRepo = (left: SourceRef) => (right: SourceRef) => repoKey(left.repo) === repoKey(right.repo);
-
-export const sameSource = (left: SourceRef) => (right: SourceRef) => left.name === right.name && sameRepo(left)(right);
 
 const retiredDefaultRefs: Record<string, string[]> = {
   "agent-skills": [
