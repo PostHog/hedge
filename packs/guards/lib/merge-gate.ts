@@ -288,7 +288,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     };
     const methods = [["--merge", "-m"], ["--squash", "-s"], ["--rebase", "-r"]].map(method);
     const loose = methods.includes(undefined) || methods.filter(Boolean).length !== 1 || !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
-    return { targets: [{ ...named, via: "gh pr merge", direct: directMerge(values(marked, "--match-head-commit").at(-1), loose) }] };
+    return { targets: [{ ...named, via: "gh pr merge", direct: directMerge(values(marked, "--match-head-commit").at(-1), loose || found.name === "xargs") }] };
   }
   if (gh.group !== "api") return { targets: [] };
   const fields = values(gh, "-f", "--raw-field", "-F", "--field");
@@ -310,7 +310,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   if (comment && method === "POST" && sent.piped) return posted(false);
   const merge = endpoint.match(/^repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/merge$/);
   const sha = values(marked, "-f", "--raw-field").flatMap((field) => field.match(/^sha=(.*)$/s)?.[1] ?? []).at(-1);
-  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, values(gh, "--input").length > 0) }] };
+  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, values(gh, "--input").length > 0 || found.name === "xargs") }] };
   if (!sendsEnqueue({ ...scoped, piped: false }, raw)) return { targets: [] };
   if (comment && method === "POST") return posted(readsEnqueue(scoped, raw));
   return elsewhere(scoped, raw);
@@ -489,12 +489,14 @@ const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Laye
 
 const picked = (answer: string, choice: string) => [choice, `${choice} (Recommended)`].map(normalized).includes(chosen(answer));
 
+const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.parse(at);
+
 function heldSince(decision: DecisionState, layer: Layer): number | undefined {
   if (decision.class !== "merge" || !namesLayer(decision, layer)) return undefined;
   const quoted = [...decision.answer.matchAll(/["“]([^"”]*)["”]/g)].map((match) => match[1]!).join(" ");
-  if (decision.reversed && picked(quoted || decision.answer, keepOpenChoice)) return Date.parse(decision.reversed.at);
+  if (decision.reversed && picked(quoted || decision.answer, keepOpenChoice)) return heldAt(decision.reversed.at);
   const first = decision.reversed ?? decision;
-  return first.mark === "👤" && picked(first.answer, keepOpenChoice) ? Date.parse(decision.at) : undefined;
+  return first.mark === "👤" && picked(first.answer, keepOpenChoice) ? heldAt(decision.at) : undefined;
 }
 const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
 const profileDefault = "the profile default";

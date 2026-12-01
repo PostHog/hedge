@@ -1271,6 +1271,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       `gh pr merge 9 --repo example/product --squash --rebase --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product --squash --squash=false --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product -s --squash=false --match-head-commit ${head}`,
+      `echo --auto | xargs gh pr merge 9 --repo example/product --squash --match-head-commit ${head}`, `echo --input=body.json | xargs gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`,
       `gh pr merge 9 --repo example/product --squash=$ON --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --merge="$(echo false)" --match-head-commit ${head}`,
       `GH_REPO=example/product gh pr merge 9 --squash --match-head-commit ${head}`,
       "gh pr merge 9 --repo example/product --squash",
@@ -1406,6 +1407,8 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ ledger: [hold, card(t2)] })).toBeUndefined();
     expect(await merge({ grants: ownFull, ledger: [card(t1, { id: "early" }), card(t2, { id: "hold", answer: "Keep it open (Recommended)" })] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2, { commit: older })] })).toContain(held);
+    const late = card("2026-11-16T11:00:00Z", { id: "late", answer: "Keep it open" });
+    for (const ledger of [[late, card("not a time", { id: "bad", answer: "Keep it open" }), hold, card(t2)], [card("not a time", { id: "bad", answer: "Keep it open" }), card(t2)]]) expect(await merge({ grants: ownFull, ledger })).toContain("Robin chose \"Keep it open\"");
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2, { mark: "🤖" })] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2), { type: "void", id: `c-${t2}`, reason: "pushed", at: t2 }] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, { type: "void", id: "hold", reason: "the person said go", at: t2 }] })).toContain(held);
