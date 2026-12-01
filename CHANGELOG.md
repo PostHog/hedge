@@ -17,7 +17,9 @@
 - `--team` refuses with exit 2 a value that is no `<owner>/<repo>`, Hedge's
   own repo or default sources, and a source name that the teams file, the
   setup answers or the profile hold for another repo, also a profile that
-  setup finds after the GitHub sign-in. A refused command writes no entry.
+  setup finds after the GitHub sign-in. A refused command writes no entry,
+  and a join that setup refuses after the sign-in leaves the answers as
+  they were.
 - A `--team` on a machine past the GitHub sign-in runs the sign-in step, the
   profile, apply and the check again, and the packs step when the command
   picks packs or workflows, so the profile gets the team.

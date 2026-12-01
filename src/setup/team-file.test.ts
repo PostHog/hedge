@@ -77,9 +77,8 @@ describe("hedge setup --team", () => {
     const waiting = await run(home, [...quiet, ...team], teamSource(), { polls: { github: 1 } });
     expect(waiting.code).toBe(2);
     expect(waiting.output).toContain("  Sign in to GitHub: do it once in a terminal, then run hedge setup again");
-    expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual(teamRef);
 
-    const signedIn = await run(home, [...quiet, ...team]);
+    const signedIn = await run(home, quiet);
     expect(signedIn.code).toBe(0);
     expect(signedIn.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
     expect(signedIn.output).not.toContain(personalLine);
@@ -178,7 +177,36 @@ describe("hedge setup --team", () => {
     expect(clash.code).toBe(1);
     expect(clash.output).toContain("--team acme/team-pack: its pack memory has the name of a pack Hedge already has");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-    expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual(teamRef);
+    const retried = await run(home, [...quiet, "--preset", "starter", "--devbox", "skip"]);
+    expect(retried.code).toBe(0);
+    expect((await pushedAnswers(home)).sources).not.toContainEqual(teamRef);
+  });
+
+  test("a team pack named like a pack of a team source already in the teams file stops with exit 1 and saves nothing for it", async () => {
+    const home = temp.make("home-");
+    const beta = { org: "beta", source: { name: "beta", repo: "beta/packs", ref: "main" } };
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(teamsPath(home), JSON.stringify([beta]));
+    const served = teamSource({ [teamRef.repo]: [acmePack], [beta.source.repo]: [{ ...acmePack, profileOrg: "beta" }] });
+    const clash = await run(home, [...quiet, ...team, "--preset", "starter", "--devbox", "skip"], served);
+    expect(clash.code).toBe(1);
+    expect(clash.output).toContain("--team acme/team-pack: its pack acme has the name of a pack Hedge already has");
+    expect(teamsFile(home)).toEqual([beta]);
+    const retried = await run(home, [...quiet, "--preset", "starter", ...inOrg], served);
+    expect(retried.code).toBe(0);
+    expect(await pushedAnswers(home, "beta/nora-hedge")).toMatchObject({ sources: expect.arrayContaining([beta.source]) });
+    expect((await pushedAnswers(home, "beta/nora-hedge")).sources).not.toContainEqual(teamRef);
+  });
+
+  test("a fresh join that setup refuses with exit 2 after the sign-in leaves no team behind", async () => {
+    const home = temp.make("home-");
+    const refused = await run(home, [...quiet, ...team, "--preset", "starter", "--workflows", "typo=off"]);
+    expect(refused.code).toBe(2);
+    expect(refused.output).toContain("typo");
+    expect(teamsFile(home)).toEqual([]);
+    const retried = await run(home, [...quiet, "--preset", "starter", "--devbox", "skip"]);
+    expect(retried.code).toBe(0);
+    expect((await pushedAnswers(home)).sources).not.toContainEqual(teamRef);
   });
 
   test("a command that setup refuses with exit 2 leaves no team behind, and an empty --team is refused", async () => {
@@ -228,9 +256,9 @@ describe("hedge setup --team", () => {
     expect(found.code).toBe(2);
     expect(found.output).toContain("hedge setup: --team acme/other-pack: the source name acme is taken by acme/team-pack");
     expect(teamsFile(home)).toEqual([]);
-    expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual({ ...teamRef, repo: "acme/other-pack" });
     expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
     expect((await run(home, [...quiet, ...team])).code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([teamRef]);
 
     const same = await run(home, [...quiet, ...team]);
     expect(same.code).toBe(0);
