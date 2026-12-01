@@ -535,7 +535,8 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         }
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        if (!(error instanceof RoundBusy)) await shareGateResult(head, false, gatedAt, context);
+        const failure = error instanceof RoundBusy ? undefined : await shareGateResult(head, false, gatedAt, context);
+        if (failure?.failed) throw new Error(`${message}. ${failure.line}`);
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);

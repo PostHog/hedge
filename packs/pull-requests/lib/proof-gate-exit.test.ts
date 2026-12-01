@@ -286,6 +286,20 @@ test("a pass whose ledger row the merge hook could not read, such as with a blan
   expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): the gate passed, but the decision ledger may not have taken the pass (the decision ledger cannot read this gate row, such as when the machine name is blank)");
 });
 
+test("a gate run that throws after a pass names the ledger error when the ledger does not take its failure", async () => {
+  const { pr } = await reviewed();
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const ledger = join(pr.home, ".local/state/hedge/decisions.jsonl");
+  renameSync(ledger, `${ledger}.kept`);
+  mkdirSync(ledger);
+  rmSync(join(pr.home, ".agents/guides/coding-standards.md"));
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): ~/.agents/guides/coding-standards.md is missing or empty; it holds the coding standards to review against. merge gate: the decision ledger may not have taken the failure (");
+  expect(lastLine(gate.output)).toEndWith("); a merge may still count an earlier pass at this head");
+});
+
 test("a pass that the ledger refuses to take exits 1, since the merge gate counts only passes in the ledger, and prints no merge card", async () => {
   const { pr } = await reviewed();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
