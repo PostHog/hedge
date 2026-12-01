@@ -323,7 +323,11 @@ describe("the background work guard", () => {
     const blocked = await background([...started("bgate1"), claudeSays("Done.")], [running("bgate1")]);
     expect(blocked?.reason).toContain('t3_background_wait with taskIds ["bgate1"]');
     expect(blocked?.reason).toContain("ask Robin");
-    expect(blocked?.reason).toContain("If your last message asks Robin to act");
+  });
+
+  test("tells a turn that ends on a plain device-code ask to end again with the complete ask", async () => {
+    const blocked = await background([...started("blogin1"), claudeSays("Open https://example.com/device and enter code ABCD-1234.")], [running("blogin1")]);
+    expect(blocked?.reason).toContain("asks Robin to act, such as a sign-in or a code, and the task waits on them, end the turn again with the complete ask, word for word");
   });
 
   test("names only the task nothing waits on", async () => {
