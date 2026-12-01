@@ -133,7 +133,8 @@ manages that home as the account's own.
    `/usr/bin:/bin:/usr/sbin:/sbin`. This `PATH` holds no `gh`, so `get.sh`
    installs `gh` from its pinned release into `~/.local/bin`. `~/.proof/bin`
    holds only a stand-in `t3`, because setup checks for `t3` before the
-   GitHub sign-in. `check_t3_app` removes that stand-in.
+   GitHub sign-in. The stand-in writes each call to
+   `~/.proof/t3-calls`. `check_t3_app` removes that stand-in.
 4. The newcomer runs
    `curl -fsSL <get.sh> | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday --plan both`.
    Setup stops at the GitHub sign-in with its instruction. The installed
@@ -165,7 +166,23 @@ manages that home as the account's own.
    checks the LaunchAgents and the marker again. Last, it runs the one-liner
    without the switch. It must exit 1 with the cloud-boxes stop and change
    no file, LaunchAgent, or launchd switch of Hedge.
-8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
+8. It calls `check_update_track` in the same home. It adds a stand-in for
+   the app's launcher at `~/.t3/bin/t3`, which also writes each call to
+   `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's
+   command. The command must say that the T3 Code app updates itself and
+   call neither `t3`. Setup and its reruns must have written no
+   `desktop-settings.json`. Then it makes the home look like a Mac from
+   before Hedge left the app's update track alone: Hedge's record owns both
+   track fields, `updateChannel` still holds the `nightly` that Hedge wrote,
+   and `updateChannelConfiguredByUser` no longer matches. `hedge apply` must
+   exit 0 and leave `desktop-settings.json` as it was, so it neither removes
+   the value it once wrote nor writes back the one it no longer matches. `hedge apply --adopt` of
+   that file must exit 1 with "nothing to adopt" and leave the file as it
+   was. Last, `hedge packs --workflows t3-tuned=off` must exit 0 and remove
+   `defaultThreadEnvMode` from a `settings.json` that still reads as a JSON
+   object, which shows that Hedge still owns `settings.json` after the apply
+   over the old record.
+9. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
    homes before it loaded. `check_t3_app` takes the stand-in `t3` off
    `PATH`, links the `gh` that `get.sh` installed, signed out, and runs the
@@ -178,9 +195,9 @@ manages that home as the account's own.
    `--plan`. Setup must reach its done screen with exit 0, push a profile
    with plan `claude`, ask no ChatGPT sign-in, give the `/build` prompt, and
    install the build skill at `~/.claude/skills/build/SKILL.md`.
-9. On exit it prints a failure report when a check failed, boots out each
-   launchd job it loaded, and removes its work folder. When launchd still
-   runs a Hedge job, it keeps the folder and exits non-zero.
+10. On exit it prints a failure report when a check failed, boots out each
+    launchd job it loaded, and removes its work folder. When launchd still
+    runs a Hedge job, it keeps the folder and exits non-zero.
 
 ## What is real
 
