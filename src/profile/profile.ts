@@ -116,6 +116,15 @@ async function push(dir: string) {
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 
+export const profileHead = async (dir: string) => (await run(dir, "git", "rev-parse", "HEAD")).stdout.trim();
+
+export async function dropUnpushedSave(dir: string, before: string) {
+  if ((await profileHead(dir)) === before) return;
+  const pushed = await run(dir, "git", "branch", "-r", "--contains", "HEAD");
+  if (!pushed.ok || pushed.stdout.trim()) return;
+  await run(dir, "git", "reset", "-q", "--keep", "HEAD~1");
+}
+
 export function pushFailed(dir: string, stderr: string) {
   const reason = gitReason(stderr);
   const recovery = pushedBehind(stderr) ? ` ${bothChanged(dir, "its remote")} Run git -C ${dir} pull --rebase, then try again.` : reason ? " Fix that, then try again." : "";

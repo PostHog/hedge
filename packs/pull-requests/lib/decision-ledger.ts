@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { appendLedger, ledgerPath, readLedger } from "../../../src/hub/ledger.ts";
-import { HubUnreachable, ledgerHub, runSsh, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
+import { HubUnreachable, ledgerHub, runSsh, viaHubPack, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
 export type AskClass = (typeof askClasses)[number];
@@ -111,7 +111,16 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
 
 export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
   const hub = ledgerHub(home, env);
-  return hub ? sshLedger(hub, ssh) : localLedger(home);
+  if (!hub) return localLedger(home);
+  return viaHubPack(env) ? sshLedger(hub, ssh) : unlessOwnDecisions(home, hub, sshLedger(hub, ssh));
+}
+
+function unlessOwnDecisions(home: string, hub: string, ledger: Ledger): Ledger {
+  const refuse = async () => {
+    const own = await readFile(ledgerPath(home), "utf8").catch(() => "");
+    if (own.trim()) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions, and the profile names ${hub} as the hub. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
+  };
+  return { read: async () => (await refuse(), ledger.read()), append: async (...events) => (await refuse(), ledger.append(...events)) };
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME || hostname();

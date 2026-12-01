@@ -1,6 +1,6 @@
 import type { CommandRunner } from "../adapters/run.ts";
-import { HandoffRefused, placeLedger, prepareLedger } from "../hub/ledger-handoff.ts";
-import { saveMachine, validHost } from "../profile/profile.ts";
+import { HandoffRefused, type LedgerMove, oneMoveAtATime, placeLedger, prepareLedger } from "../hub/ledger-handoff.ts";
+import { dropUnpushedSave, profileHead, saveMachine, validHost } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
 import { type ChangeContext, saveAndApply } from "./change.ts";
 
@@ -10,7 +10,7 @@ type HubContext = ChangeContext & { home: string; ssh: CommandRunner };
 
 function ledgerHolder({ profile, plan }: HubContext, name: string) {
   const alias = plan.settings["hub.alias"];
-  const holder = profile.hub ?? (plan.machine.role === "hub" ? plan.machine.name : typeof alias === "string" ? alias : undefined);
+  const holder = profile.hub ?? (plan.machine.role === "hub" || typeof alias !== "string" ? undefined : alias);
   return holder === name || holder === plan.machine.name ? undefined : holder;
 }
 
@@ -24,16 +24,28 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     return 0;
   }
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
-  const holder = ledgerHolder(context, name);
-  const prober = holder ?? context.profile.devboxes?.find((member) => member !== name && member !== machine.name);
   try {
-    await prepareLedger({ home: context.home, candidate: name, holder, prober, ssh: context.ssh, print: context.print });
+    return await oneMoveAtATime(context.home, () => moveHere(context, name));
   } catch (error) {
     if (!(error instanceof HandoffRefused)) throw error;
     context.print(`✗ ${error.message}. ${context.profile.hub ? `The hub stays ${context.profile.hub}` : "The profile names no hub yet"}, and nothing changed.`);
     return 1;
   }
-  await placeLedger(context.home);
+}
+
+async function moveHere(context: HubContext, name: string) {
+  const { machine } = context.plan;
+  const holder = ledgerHolder(context, name);
+  const probers = holder ? [holder] : context.profile.hub === name ? [] : (context.profile.devboxes ?? []).filter((member) => member !== name && member !== machine.name);
+  const move: LedgerMove = { home: context.home, candidate: name, holder, probers, ssh: context.ssh, print: context.print };
+  await prepareLedger(move);
+  await placeLedger(move);
+  const before = await profileHead(context.profileDir);
   const saved = () => saveMachine(context.home, { ...machine, name });
-  return saveAndApply(context, { hub: name, systems: { ...context.profile.systems, [name]: machine.os } }, `the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"},`, saved);
+  try {
+    return await saveAndApply(context, { hub: name, systems: { ...context.profile.systems, [name]: machine.os } }, `the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"},`, saved);
+  } catch (error) {
+    await dropUnpushedSave(context.profileDir, before);
+    throw error;
+  }
 }

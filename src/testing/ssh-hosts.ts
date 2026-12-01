@@ -3,9 +3,29 @@ import { join } from "node:path";
 import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 
 const script = `#!/bin/sh
-host=
-line=
-for word in "$@"; do host=$line; line=$word; done
+option=
+set -- "$@" --end
+while [ "$1" != --end ]; do
+  word=$1
+  shift
+  if [ -n "$option" ]; then
+    case "$word" in
+      BatchMode=yes|ForwardAgent=no|ExitOnForwardFailure=yes|ConnectTimeout=[0-9]*|ServerAliveInterval=[0-9]*|ServerAliveCountMax=[0-9]*) option= ;;
+      *) printf 'command-line line 0: Bad configuration option: %s\\n' "$word" >&2; exit 255 ;;
+    esac
+    continue
+  fi
+  case "$word" in
+    -o) option=1 ;;
+    -T|-N) ;;
+    -*) printf 'ssh: unknown option -- %s\\n' "$word" >&2; exit 255 ;;
+    *) set -- "$@" "$word" ;;
+  esac
+done
+shift
+[ $# -eq 2 ] || { echo "usage: ssh [options] destination command" >&2; exit 255; }
+host=$1
+line=$2
 home="$HEDGE_TEST_SSH_HOSTS/$host"
 if [ ! -d "$home/" ]; then printf 'ssh: connect to host %s port 22: Connection refused\\n' "$host" >&2; exit 255; fi
 cd "$home/" && HOME="$home" exec sh -c "$line"
