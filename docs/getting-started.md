@@ -134,14 +134,16 @@ Add the source to `sources` and its pack to `packs`:
 "packs": [..., "<pack>"]
 ```
 
-Commit and push the change, then run `hedge apply`. It fetches the source
-and installs the pack. Then run `hedge setup` again, without `--preset`,
-`--add` or `--remove`, for the pack's questions and sign-ins.
+Commit and push the change, then run `hedge setup --chat`, without
+`--preset`, `--add` or `--remove`. It fetches the source. When the pack
+needs a setting, it ends with a `--set <key>=<value>` line: run it again
+with that flag and your answer. Then run `hedge apply`.
 
-On a new machine, run `hedge setup` twice. The first run finds your profile,
-and the second fetches the team sources it lists. When your profile lives
-in a team's org, setup on a new machine does not find it. Clone it first,
-then run `hedge setup`:
+On a new machine whose profile lists a team source, run `hedge setup`
+without `--preset` and `--add`, so it keeps your packs. Then run it once
+more: the first run can leave the team pack off, and the second turns it
+on and asks what it needs. When your profile lives in a team's org, setup
+on a new machine does not find it. Clone it first, then run `hedge setup`:
 `git clone https://github.com/<org>/<login>-hedge ~/.local/share/hedge/profile`.
 
 If you stop, or a step fails, run the same line again. Every step skips what is
