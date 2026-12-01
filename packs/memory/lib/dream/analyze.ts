@@ -147,7 +147,7 @@ function errorOf(stdout: string) {
   const subtype = failedSubtype(fields);
   if (envelope.is_error !== true && !subtype) return undefined;
   const result = typeof envelope.result === "string" ? envelope.result.trim() : "";
-  const errors = Array.isArray(fields.errors) ? fields.errors.filter((item): item is string => typeof item === "string").join("\n").trim() : "";
+  const errors = Array.isArray(fields.errors) ? fields.errors.filter((item): item is string => typeof item === "string").map(redactCredentials).join("\n").trim() : "";
   const status = Number.isInteger(fields.api_error_status) && (fields.api_error_status as number) >= 100 && (fields.api_error_status as number) <= 599 ? fields.api_error_status as number : 0;
   const type = apiErrorTypes.find((known) => known === fields.api_error_type) ?? "";
   return { message: result || errors, subtype, status, type };
