@@ -52,17 +52,22 @@ async function placeHere(context: HubContext, name: string, profile: Profile, up
   await pullAnswers(dir, answers);
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
   const committed = await saveAnswers(dir, answers);
+  await saveMachineFields(context, { name });
   try { await pushProfile(dir); }
   catch (error) {
     if (!(error instanceof ProfileError) || !committed) throw error;
     throw new ProfileError(`${error.message} The push failed, so the remote does not name ${name} the hub yet, and ${dir} holds a commit that its remote lacks. See it with git -C ${quote(dir)} log ${quote(`${upstream}..HEAD`)}, then run hedge hub here again to retry.`);
   }
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
-  await saveMachine(context.home, { ...machine, name, role: "hub" });
+  await saveMachineFields(context, { name, role: "hub" });
   const code = await context.apply();
   if (code !== 0) return context.print("The change is saved. Fix what it says above, then run hedge apply."), code;
   context.print("This machine has it now. Your other machines pick it up at their next hedge update.");
   return 0;
+}
+
+async function saveMachineFields(context: HubContext, fields: { name: string; role?: "hub" }) {
+  await saveMachine(context.home, { ...((await loadMachine(context.home)) ?? context.plan.machine), ...fields });
 }
 
 async function upstreamGuess(git: ReturnType<typeof defaultGit>) {

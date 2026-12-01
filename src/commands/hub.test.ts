@@ -174,7 +174,7 @@ describe("hedge hub here places a first hub", () => {
     expect(placed.output).not.toMatch(/reset|git -C \S+ push/);
     expect(JSON.parse(await spawnGit(profile, "show", "HEAD:hedge.json")).hub).toBe("hub-1");
     expect((await spawnGit(home, "--git-dir", remote, "rev-list", "main")).split("\n")).not.toContain(await spawnGit(profile, "rev-parse", "HEAD"));
-    expect(machineFile()).toEqual(saved);
+    expect(machineFile()).toEqual({ ...saved, name: "hub-1" });
     expect((await pushed()).hub).toBeUndefined();
 
     expect((await hedge(["hub", "here"])).output).toBe(`✗ ${profile} has 1 commit that its remote lacks. Check it with git -C ${profile} log @{upstream}..HEAD; to drop it, run git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.`);
@@ -183,6 +183,33 @@ describe("hedge hub here places a first hub", () => {
     expect((await hedge(["hub", "here"])).code).toBe(0);
     expect((await pushed()).hub).toBe("hub-1");
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a run with an explicit SSH name that stops right after its push recovers through hedge apply, which saves the hub role", async () => {
+    const { home, remote, hedge, machineFile, pushed } = await hedgeMachine({}, { name: "old-name" });
+    const machinePath = join(home, ".config/hedge/machine.json");
+    const atStop = join(home, "machine-at-stop.json");
+    writeFileSync(join(remote, "hooks/post-receive"), `#!/bin/sh\ncp '${machinePath}' '${atStop}'\n`);
+    chmodSync(join(remote, "hooks/post-receive"), 0o755);
+    expect((await hedge(["hub", "here", "new-name"])).code).toBe(0);
+    expect((await pushed()).hub).toBe("new-name");
+    expect(JSON.parse(readFileSync(atStop, "utf8"))).toMatchObject({ name: "new-name", role: "linux" });
+
+    writeFileSync(machinePath, readFileSync(atStop));
+    rmSync(join(remote, "hooks/post-receive"));
+    expect((await hedge(["apply"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "new-name", role: "hub" });
+  });
+
+  test("a change to the machine file while the push runs survives the saved hub role", async () => {
+    const { home, remote, hedge, machineFile } = await hedgeMachine({ devboxes: ["node-2"] });
+    const machinePath = join(home, ".config/hedge/machine.json");
+    const progressed = join(home, "machine-with-progress.json");
+    writeFileSync(progressed, JSON.stringify({ ...machineFile(), setup: { done: ["devbox"] } }));
+    writeFileSync(join(remote, "hooks/pre-receive"), `#!/bin/sh\ncp '${progressed}' '${machinePath}'\n`);
+    chmodSync(join(remote, "hooks/pre-receive"), 0o755);
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub", setup: { done: ["devbox"] } });
   });
 
   test("a failed push names the configured remote and branch, quoted, in the command that shows the commit", async () => {
