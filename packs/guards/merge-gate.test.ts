@@ -1255,8 +1255,11 @@ describe("the merge hook is the one authority for agent merges", () => {
       `gh pr merge 9 --repo example/product --merge --match-head-commit ${head}`, `gh pr merge 9 -R example/product -r --match-head-commit ${head}`,
       `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method PUT repos/example/product/pulls/9/merge -f merge_method=squash --raw-field sha=${head}`,
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
-    for (const method of ["GET", "HEAD"]) expect(bash(`gh api -X ${method} repos/example/product/pulls/9/merge`)).toEqual({ targets: [] });
-    for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
+    for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
+    for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
+    for (const command of ["cat body.md | gh api -X GET --method POST repos/example/product/issues/9/comments --input -", "cat body.md | gh api --method PATCH -X POST repos/example/product/issues/9/comments --input -"]) {
+      expect(bash(command)).toEqual({ targets: [{ repository: "example/product", pr: 9, via: "gh api issues/<n>/comments (unread body)" }], unreadOnly: true });
+    }
     for (const command of [
       `gh pr merge 9 --repo example/product --match-head-commit ${head}`,
       "gh api -X PUT repos/example/product/pulls/9/merge",
@@ -1270,6 +1273,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       `gh pr merge 9 --repo example/product --squash --rebase --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product --squash --squash=false --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product -s --squash=false --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --squash=$ON --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --merge="$(echo false)" --match-head-commit ${head}`,
       `GH_REPO=example/product gh pr merge 9 --squash --match-head-commit ${head}`,
       "gh pr merge 9 --repo example/product --squash",
       `gh pr merge 9 --repo example/product --squash --match-head-commit ${head.slice(0, 12)}`,
@@ -1353,6 +1357,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     const own = { events: [grant("lane")], author: "someone" };
     for (const command of [`gh pr merge 9 --repo example/product --match-head-commit ${head}`, `${merging(9, "example/product")} --admin`, `gh api -X PUT repos/example/product/pulls/9/merge`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
     expect(await hook({ ...own, command: `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}` })).toBeUndefined();
+    for (const command of ["gh api -X GET repos/example/product/pulls/9/merge", "gh api --method HEAD repos/example/product/pulls/9/merge", "gh api -X PUT --method GET repos/example/product/pulls/9/merge"]) expect(await hook({ command })).toBeUndefined();
     const t3 = { repository: "example/product", number: 9, expectedHeadSha: head };
     expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", t3] })).toBeUndefined();
     expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, stack: true }] })).toBe(strictMergeReason);

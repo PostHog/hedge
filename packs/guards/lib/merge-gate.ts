@@ -282,8 +282,9 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     if (!named) return { targets: [], refusal: unnamedReason("merges a PR") };
     const byUrl = prUrl.test(gh.operands.find((operand) => !operand.startsWith("-")) ?? "");
     const method = (names: string[]) => {
-      const given = names.filter((name) => gh.flags.has(name));
-      return given.length > 1 ? undefined : given.length === 1 && !/^(?:false|f|0)$/i.test(gh.flags.get(given[0]!)!.at(-1)!);
+      const given = names.filter((name) => marked.flags.has(name));
+      const last = given.length === 1 ? marked.flags.get(given[0]!)!.at(-1)! : "";
+      return given.length > 1 || isRunTime(last) ? undefined : given.length === 1 && !/^(?:false|f|0)$/i.test(last);
     };
     const methods = [["--merge", "-m"], ["--squash", "-s"], ["--rebase", "-r"]].map(method);
     const loose = methods.includes(undefined) || methods.filter(Boolean).length !== 1 || !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
@@ -300,8 +301,8 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const [owner, repo] = (repositoryOf(gh, found, cwd, io) ?? "/").split("/");
     endpoint = endpoint.replace(/\{owner\}|:owner/, owner ?? "").replace(/\{repo\}|:repo/, repo ?? "");
   }
-  const methods = new Set(values(gh, "-X", "--method").map((given) => given.toUpperCase()));
-  const method = methods.size > 1 ? "PUT" : [...methods][0] ?? (fields.length || values(gh, "--input").length ? "POST" : "GET");
+  const asShort = (arg: string, index: number, all: string[]) => all.slice(0, index).includes("--") ? arg : arg.replace(/^--method(?==|$)/, "-X");
+  const method = values(parseGh(inOrder(args).map(asShort)), "-X").at(-1)?.toUpperCase() ?? (fields.length || values(gh, "--input").length ? "POST" : "GET");
   if ((method === "GET" || method === "HEAD") && found.name !== "xargs") return { targets: [] };
   const opaque = !unreadByTrunk.test(endpoint) || isRunTime(endpointOf(marked)) || found.name === "xargs";
   const scoped = opaque ? sent : { ...sent, unread: sent.missing, built: false, piped: false };
