@@ -123,10 +123,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
-    const found = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
-    if (!found) return;
-    if (flags.newProfile) throw new Error(`${found.repo} is your Hedge profile already, and --new-profile makes only a new one, so setup stops here and changes nothing. To set this machine up from that profile, run hedge setup again without --new-profile.`);
-    const existing = found.profile;
+    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
+    if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
@@ -140,6 +138,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     draft: progress.draft,
     defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
+    newProfile: flags.newProfile,
     packs: () => catalog.packs.map((pack) => pack.manifest),
     async saved(dir) {
       machine.profileDir = dir;

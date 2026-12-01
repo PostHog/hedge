@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { loadPacks } from "../pack/manifest.ts";
@@ -488,6 +488,26 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     const before = await pushedAnswers(home);
     const result = await hedgeSetup(home, ["--chat", "--devbox", "skip", "--preset", "everyday", "--plan", "codex", "--new-profile"]);
     expect({ code: result.code, named: result.output.includes("nora/nora-hedge"), pushed: await pushedAnswers(home) }).toEqual({ code: 1, named: true, pushed: before });
+  });
+
+  test("with --new-profile, stops a resumed run when another machine made the profile meanwhile, before it changes the profile", async () => {
+    const home = temp.make("home-");
+    const args = ["--chat", "--devbox", "skip", "--preset", "everything", "--plan", "codex", "--new-profile"];
+    expect((await hedgeSetup(home, args)).code).toBe(2);
+    const elsewhere = temp.make("home-");
+    expect((await hedgeSetup(elsewhere, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
+    cpSync(githubRepo(elsewhere, "nora/nora-hedge"), githubRepo(home, "nora/nora-hedge"), { recursive: true });
+    const before = await pushedAnswers(home);
+    const resumed = await hedgeSetup(home, [...args, "--set", "slack.userId=U012ABCDEF"]);
+    expect({ code: resumed.code, named: resumed.output.includes("nora/nora-hedge is your Hedge profile already"), pushed: await pushedAnswers(home) }).toEqual({ code: 1, named: true, pushed: before });
+  });
+
+  test("with --new-profile, a machine that made its profile and stopped at a later sign-in finishes on the next run", async () => {
+    const home = temp.make("home-");
+    const args = ["--chat", "--devbox", "skip", "--preset", "starter", "--plan", "claude", "--new-profile"];
+    expect((await hedgeSetup(home, args, [], fakeMachine(home, { claude: 1 }), undefined, 1)).code).toBe(2);
+    expect((await hedgeSetup(home, args)).code).toBe(0);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests"], plan: "claude" });
   });
 
   test("with --new-profile, makes the profile on a machine that finds none", async () => {

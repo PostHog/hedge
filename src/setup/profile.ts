@@ -30,6 +30,8 @@ export type ProfileContext = {
   draft: Draft;
   defaultPlan: AiPlan;
   current?: string;
+  /** Stop when the person has a profile that this machine does not use yet, so a first run never changes one. */
+  newProfile?: boolean;
   packs(): PackManifest[];
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
@@ -171,14 +173,15 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<{ repo: string; profile: Profile } | undefined> {
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
   const { found, dir } = await lookUp(machine, home, packs, picked);
-  return found && existsSync(profileFile(dir)) ? { repo: found, profile: await loadProfile(dir) } : undefined;
+  return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
   const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  if (context.newProfile && found && !context.current) throw new Error(`${found} is your Hedge profile already, and --new-profile makes only a new one, so setup stops here and changes nothing. To set this machine up from that profile, run hedge setup again without --new-profile.`);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const chosen = namedMemory({ ...saved, ...draft.settings });
