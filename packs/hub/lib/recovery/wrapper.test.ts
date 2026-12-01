@@ -200,10 +200,10 @@ describe("how the wrapper starts Claude for T3", () => {
 
   test("turns the Convex plugin off outside a Convex project and keeps T3's other settings", async () => {
     const plain = await launch(["-p", "go", "--settings", '{"fastMode":false,"enabledPlugins":{"other@x":true}}'], { T3CODE_THREAD_ID: userThread });
-    expect(plain.settings).toEqual({ fastMode: false, enabledPlugins: { "other@x": true, "convex@claude-plugins-official": false } });
+    expect(plain.settings).toEqual({ fastMode: false, enabledPlugins: { "other@x": true, "convex@convex": false } });
     const inline = await launch(["-p", "go", '--settings={"fastMode":true}'], agentThread);
-    expect(inline.argv).toContain('--settings={"fastMode":true,"enabledPlugins":{"convex@claude-plugins-official":false}}');
-    expect((await launch(["-p", "go"], agentThread)).settings).toEqual({ enabledPlugins: { "convex@claude-plugins-official": false } });
+    expect(inline.argv).toContain('--settings={"fastMode":true,"enabledPlugins":{"convex@convex":false}}');
+    expect((await launch(["-p", "go"], agentThread)).settings).toEqual({ enabledPlugins: { "convex@convex": false } });
     const convex = await launch(["-p", "go", "--settings", '{"fastMode":false}'], agentThread, (cwd) => mkdirSync(join(cwd, "convex")));
     expect(convex.settings).toEqual({ fastMode: false });
     expect((await launch(["-p", "go", "--settings", "/path/to/settings.json"], agentThread)).argv).toContain("/path/to/settings.json");

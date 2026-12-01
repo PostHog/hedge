@@ -16,16 +16,37 @@ afterEach(() => temp.cleanup());
 let engine: AvailableSource;
 beforeAll(async () => (engine = await engineSource()));
 
+const claudeMarketplaces: Record<string, string[]> = {
+  "anthropics/claude-plugins-official": ["github@claude-plugins-official", "context7@claude-plugins-official"],
+  "openai/codex-plugin-cc": ["codex@openai-codex"],
+  "get-convex/convex-backend-skill": ["convex@convex"],
+};
+
+const marketplaceOf = (id: string) => id.slice(id.indexOf("@") + 1);
+
 function providers() {
   const installed = { claude: [] as string[], codex: [] as string[] };
   const marketplaces: string[] = [];
   const changes: string[][] = [];
-  const run: CommandRunner = async (command) => {
+  const catalog = () => marketplaces.flatMap((source) => claudeMarketplaces[source] ?? []);
+  const delisted = (id: string) => !catalog().includes(id) && catalog().some((listed) => marketplaceOf(listed) === marketplaceOf(id));
+  const dropDelisted = (home: string) => {
+    const path = join(home, ".claude/settings.json");
+    if (!existsSync(path)) return;
+    const settings = JSON.parse(readFileSync(path, "utf8")) as { enabledPlugins?: Record<string, boolean> };
+    const enabled = Object.entries(settings.enabledPlugins ?? {});
+    if (!enabled.some(([id]) => delisted(id))) return;
+    settings.enabledPlugins = Object.fromEntries(enabled.filter(([id]) => !delisted(id)));
+    writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+  };
+  const run: CommandRunner = async (command, { home } = {}) => {
     const [cli, , verb, ...rest] = command as ["claude" | "codex", string, string, ...string[]];
+    if (cli === "claude" && home) dropDelisted(home);
     if (verb === "list" && cli === "claude") return { code: 0, stdout: JSON.stringify(installed.claude.map((id) => ({ id, scope: "user", version: "1", enabled: true }))) };
     if (verb === "list") return { code: 0, stdout: JSON.stringify({ installed: installed.codex.map((pluginId) => ({ pluginId, version: "1.0.0", installed: true, enabled: true })), available: [] }) };
     if (verb === "marketplace" && rest[0] === "list") return { code: 0, stdout: "[]" };
     if (verb === "marketplace" && rest[0] === "add") marketplaces.push(rest[1]!);
+    if (verb === "install" && !catalog().includes(rest[0]!)) return { code: 1, stdout: "", stderr: `✘ Plugin "${rest[0]}" not found in any configured marketplace` };
     if (verb === "install" || verb === "add") {
       changes.push(command);
       installed[cli].push(rest[0]!);
@@ -70,7 +91,7 @@ async function applyPack(plan: AiPlan, workflows: Record<string, boolean> = {}) 
   await apply(resolved, { home, adapters: [cli.adapter], run: async () => 1 });
   const codex = (existsSync(join(home, ".codex/config.toml")) ? parse(readFileSync(join(home, ".codex/config.toml"), "utf8")) : {}) as { mcp_servers?: Record<string, unknown>; plugins?: Record<string, unknown> };
   const doctor = await check(resolved, { home, adapters: [cli.adapter], run: async () => 1 });
-  return { cli, codex, signIns: signInsOf(doctor.findings) };
+  return { cli, codex, signIns: signInsOf(doctor.findings), engine: doctor.findings.filter((finding) => finding.pack === "engine").map((finding) => finding.say) };
 }
 
 async function doctor(plan: AiPlan, workflows: Record<string, boolean>, machine: Machine) {
@@ -103,12 +124,14 @@ describe("the Integrations pack", () => {
     expect(signIns).toEqual(["context7-claude", "context7-codex", "github-token"]);
   });
 
-  test("installs Convex only once the profile turns it on, and lists its sign-in then", async () => {
-    const { cli, signIns } = await applyPack("both", { convex: true });
+  test("installs Convex only once the profile turns it on, Claude's plugin from Convex's own marketplace, and lists its sign-in then", async () => {
+    const { cli, signIns, engine } = await applyPack("both", { convex: true });
 
-    expect(cli.installed.claude).toContain("convex@claude-plugins-official");
+    expect(cli.installed.claude).toContain("convex@convex");
+    expect(cli.marketplaces).toContain("get-convex/convex-backend-skill");
     expect(cli.installed.codex).toContain("convex@openai-curated-remote");
     expect(signIns).toContain("convex-login");
+    expect(engine).toEqual([]);
   });
 
   test("with one AI plan, gives the other provider nothing and leaves out the Codex bridge", async () => {
