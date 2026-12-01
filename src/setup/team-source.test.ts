@@ -32,30 +32,32 @@ function forgetMachine(home: string) {
 }
 
 describe("hedge setup --source on a machine with no profile", () => {
-  test("stops before any fetch, and writes nothing on the machine or on GitHub", async () => {
+  test("stops before the install step, the GitHub sign-in or any fetch, and writes nothing on the machine or on GitHub", async () => {
     const home = temp.make("home-");
     const fetched: SourceRef[] = [];
-    const result = await hedgeSetup(home, [...quiet, ...passed], [], fakeMachine(home), teamSource(fetched));
-    expect([result.code, result.output.trim().split("\n").at(-1)]).toEqual([2, makeItFirst]);
-    expect(fetched).toEqual([]);
+    const box = fakeMachine(home, { github: 1 });
+    const result = await hedgeSetup(home, [...quiet, ...passed], [], box, teamSource(fetched));
+    expect([result.code, result.output.trim()]).toEqual([2, makeItFirst]);
+    expect([box.calls, box.starts, box.runs, fetched]).toEqual([[], [], [], []]);
     expect([existsSync(join(home, ".config/hedge/machine.json")), existsSync(sourceCache(home)), existsSync(join(home, "github-remotes"))]).toEqual([false, false, false]);
   });
 
-  test("signs in to GitHub first when it has to, since the lookup needs the account, then stops with nothing else written", async () => {
+  test("on a new machine stops too while the profile is only in the account; a plain hedge setup takes it, and then the source goes in", async () => {
     const home = temp.make("home-");
-    const fetched: SourceRef[] = [];
-    const result = await hedgeSetup(home, ["--plan", "claude", ...passed], [], fakeMachine(home, { github: 1 }), teamSource(fetched));
-    expect([result.code, result.output.trim().split("\n").at(-1)]).toEqual([2, makeItFirst]);
-    expect(result.output).toContain("Sign in to GitHub");
-    expect(fetched).toEqual([]);
-    expect([existsSync(join(home, ".config/hedge/machine.json")), existsSync(sourceCache(home)), existsSync(join(home, "github-remotes"))]).toEqual([false, false, false]);
+    expect((await hedgeSetup(home, quiet)).code).toBe(0);
+    forgetMachine(home);
+    expect((await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource())).output.trim()).toBe(makeItFirst);
+    const plain = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip"]);
+    expect([plain.code, plain.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo nora/nora-hedge")]);
+    expect((await hedgeSetup(home, ["--non-interactive", ...passed], [], fakeMachine(home), teamSource())).code).toBe(0);
+    expect((await pushedAnswers(home)).sources).toContainEqual(teamRef);
   });
 
   test("keeps a machine's earlier progress as it was", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--plan", "claude"], [], fakeMachine(home))).code).toBe(130);
     const before = readFileSync(join(home, ".config/hedge/machine.json"), "utf8");
-    expect((await hedgeSetup(home, [...quiet, "--set", "pull-requests.reviewCeiling=5", ...passed], [], fakeMachine(home), teamSource())).code).toBe(2);
+    expect((await hedgeSetup(home, [...quiet, ...passed], [], fakeMachine(home), teamSource())).code).toBe(2);
     expect(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).toBe(before);
   });
 });
@@ -73,16 +75,6 @@ describe("hedge setup --source with a profile", () => {
     expect([saved.sources.filter((ref: SourceRef) => ref.name === "acme"), saved.packs.includes("acme")]).toEqual([[teamRef], true]);
   });
 
-  test("on a new machine, adds the source to the profile it finds in the account", async () => {
-    const home = temp.make("home-");
-    expect((await hedgeSetup(home, quiet)).code).toBe(0);
-    forgetMachine(home);
-    const result = await hedgeSetup(home, ["--non-interactive", "--devbox", "skip", ...passed], [], fakeMachine(home), teamSource());
-    expect(result.code).toBe(0);
-    expect(result.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
-    expect((await pushedAnswers(home)).sources).toContainEqual(teamRef);
-  });
-
   test("another ref replaces the source of that name, and its pack is listed once", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, quiet)).code).toBe(0);
@@ -95,12 +87,15 @@ describe("hedge setup --source with a profile", () => {
     expect([saved.sources.filter((ref: SourceRef) => ref.name === "acme"), saved.packs.filter((name: string) => name === "acme")]).toEqual([[{ ...teamRef, ref: "v2" }], ["acme"]]);
   });
 
-  test("takes --set for the pack the source brings in the same run", async () => {
+  test("a later run without --source takes --set and --workflows for the pack the source brought", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, quiet)).code).toBe(0);
     const region = { key: "acme.region", question: "Which region?", type: "choice", default: "us", ask: "setup", choices: [{ value: "us", label: "US" }, { value: "eu", label: "EU" }] };
-    const result = await hedgeSetup(home, ["--non-interactive", "--set", "acme.region=eu", ...passed], [], fakeMachine(home), teamSource([], { name: "acme", settings: [region] }));
+    const fetch = teamSource([], { name: "acme", settings: [region], workflows: [{ id: "acme-reviews", name: "Reviews", sentence: "Pull requests get a team review.", default: true }] });
+    expect((await hedgeSetup(home, ["--non-interactive", ...passed], [], fakeMachine(home), fetch)).code).toBe(0);
+    const result = await hedgeSetup(home, ["--non-interactive", "--set", "acme.region=eu", "--workflows", "acme-reviews=off"], [], fakeMachine(home), fetch);
     expect(result.code).toBe(0);
+    expect((await pushedAnswers(home)).workflows?.["acme-reviews"]).toBe(false);
     expect((await pushedAnswers(home)).settings?.["acme.region"]).toBe("eu");
   });
 
@@ -185,9 +180,14 @@ describe("hedge setup --source parse", () => {
     expect([result.code, result.output.trim()]).toEqual([2, "hedge setup: unknown option --source"]);
   });
 
-  test("refuses a name given twice and a missing value", async () => {
+  test("takes one --source per run, with no --set or --workflows, and refuses a missing value", async () => {
     const home = temp.make("home-");
-    expect((await hedgeSetup(home, [...passed, "--source", "acme=acme-corp/other@main"])).output.trim()).toBe("hedge setup: --source acme: given twice");
+    const oneAtATime = "hedge setup: --source: pass one source per run";
+    const alone = "hedge setup: --source takes no --set or --workflows. Add the source first, then run hedge setup with them.";
+    expect((await hedgeSetup(home, [...passed, "--source", "acme=acme-corp/other@main"])).output.trim()).toBe(oneAtATime);
+    expect((await hedgeSetup(home, [...passed, "--source", "beta=acme-corp/other@main"])).output.trim()).toBe(oneAtATime);
+    expect((await hedgeSetup(home, [...passed, "--set", "acme.region=eu"])).output.trim()).toBe(alone);
+    expect((await hedgeSetup(home, ["--workflows", "acme-reviews=off", ...passed])).output.trim()).toBe(alone);
     expect((await hedgeSetup(home, ["--source", "--plan", "claude"])).output.trim()).toBe("hedge setup: --source needs a value");
   });
 });

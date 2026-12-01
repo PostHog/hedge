@@ -40,7 +40,10 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       const [key, raw] = splitPair(value(), "--set takes pack.key=value");
       if (!/^[a-z0-9-]+\.[A-Za-z0-9.-]+$/.test(key)) throw new FlagError(`--set ${key}: name a setting as pack.key`);
       flags.set[key] = raw;
-    } else if (arg === "--source") flags.sources.push(parseSource(value(), flags.sources));
+    } else if (arg === "--source") {
+      if (flags.sources.length) throw new FlagError("--source: pass one source per run");
+      flags.sources.push(parseSource(value()));
+    }
     else if (arg === "--plan") {
       const plan = value();
       if (!plans.includes(plan as AiPlan)) throw new FlagError(`--plan takes claude, codex, or both`);
@@ -54,6 +57,7 @@ export function parseSetupFlags(args: string[]): SetupFlags {
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;
     else throw new FlagError(`unknown option ${arg.split("=")[0]}`);
   }
+  if (flags.sources.length && (Object.keys(flags.set).length || Object.keys(flags.workflows).length)) throw new FlagError("--source takes no --set or --workflows. Add the source first, then run hedge setup with them.");
   if (quiet && flags.chat) throw new FlagError("use --chat or --non-interactive, not both: --non-interactive never waits for a sign-in, and --chat does");
   return flags;
 }
@@ -76,7 +80,7 @@ const ownSourceNames = ["engine", ...defaultSources.map((source) => source.name)
 const githubRepo = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?$)[\w.-]+$/;
 const gitRef = /^\w[\w./-]*$/;
 
-function parseSource(text: string, earlier: SourceRef[]): SourceRef {
+function parseSource(text: string): SourceRef {
   const usage = "--source takes name=owner/repo@ref";
   const [name, target] = splitPair(text, usage);
   const at = target.lastIndexOf("@");
@@ -86,7 +90,6 @@ function parseSource(text: string, earlier: SourceRef[]): SourceRef {
   if (!githubRepo.test(repo)) throw new FlagError(`--source ${name}: name the GitHub repo as owner/repo`);
   if (!gitRef.test(ref)) throw new FlagError(`--source ${name}: name a branch, tag, or commit that does not start with - or .`);
   if (ownSourceNames.includes(name)) throw new FlagError(`--source ${name}: Hedge keeps this name for its own source. Name the source another way.`);
-  if (earlier.some((source) => source.name === name)) throw new FlagError(`--source ${name}: given twice`);
   return { name, repo, ref };
 }
 

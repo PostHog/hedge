@@ -546,10 +546,11 @@ Every command in this step runs on the hub over SSH. Wait until
    <name>=<owner/repo>@<ref>`, the source as it stands, in place of the
    setup command.
 
-   The source counts only on a machine with a profile. Without one, setup
-   stops after the GitHub sign-in with code `2`, says to run `hedge setup`
-   first, and saves nothing. A source that cannot be fetched after the GitHub sign-in stops
-   setup before it saves or pushes anything.
+   The source counts only on a machine that already holds the profile.
+   Without it, setup stops at once with code `2`, says to run `hedge setup`
+   first, and changes nothing. Pass one source per run, with no `--set` or
+   `--workflows`; give those in a later run. A source that cannot be fetched
+   stops setup before it saves or pushes anything.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:

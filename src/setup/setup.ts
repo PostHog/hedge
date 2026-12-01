@@ -6,7 +6,7 @@ import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, th
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -55,10 +55,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
-  let profileUnknown = false;
-  const remember = async () => {
-    if (!profileUnknown) await saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
-  };
+  const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const loadTeams = async () => {
     for (const ref of teamRefs(progress.draft)) {
@@ -68,17 +65,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       else catalog.add(fetched);
     }
   };
-  if (progress.done.includes("github")) {
-    catalog.teamsKnown = true;
-    await loadTeams();
-  }
   try {
     flags = parseSetupFlags(args);
-    if (flags.sources.length) {
-      profileUnknown = !machine.profileDir;
-      catalog.teamsKnown = false;
-      progress.done = progress.done.filter((id) => id !== "github");
-    }
+    if (flags.sources.length && !machine.profileDir) throw new FlagError("Make your profile first with `hedge setup`, then run this command again.");
+    if (progress.done.includes("github")) await loadTeams();
+    if (flags.sources.length) progress.done = progress.done.filter((id) => id !== "github");
     const saved = progress.draft;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
@@ -88,7 +79,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     ];
     if (reopened.length || flags.sources.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
-    if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog)) {
+    if (Object.keys(fromFlags).length) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
       await remember();
     }
@@ -112,19 +103,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
-    if (!flags.sources.length) await loadTeams();
-    const found = machine.profileDir || (await startFromExisting());
-    if (!found && flags.sources.length) throw new FlagError("Make your profile first with `hedge setup`, then run this command again.");
-    profileUnknown = false;
     await loadTeams();
-    const fetched: AvailableSource[] = [];
+    if (!machine.profileDir) await startFromExisting();
+    await loadTeams();
     for (const ref of flags.sources) {
       const source = await fetchTeam(ref);
       const failure = "error" in source ? source.error : source.stale;
       if ("error" in source || failure !== undefined) throw new Error(withoutUserinfo(`could not fetch the ${ref.name} source: ${String(failure).replace(new RegExp(ref.repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), `<${ref.name} source>`)}. Check that this GitHub account can read the repository of --source ${ref.name}, then run hedge setup again, or leave out --source ${ref.name}.`));
-      fetched.push(source);
-    }
-    for (const source of fetched) {
       const old = catalog.sources.find((known) => known.ref.name === source.ref.name);
       if (old) {
         catalog.sources.splice(catalog.sources.indexOf(old), 1);
@@ -137,19 +122,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       await context.answer({ sources: [...(progress.draft.sources ?? defaultSources).filter((ref) => ref.name !== source.ref.name), source.ref], ...picked });
       terminal.print(`  ✓ The ${source.ref.name} source brings the ${packList(source.packs.map((pack) => pack.manifest.name), catalog)} pack, so it is ticked`);
     }
-    catalog.teamsKnown = true;
-    const picks = picksFrom(flags, catalog, progress.draft);
-    if (flags.sources.length) await context.answer(picks);
-    const fromFlags = settingsFrom(flags, catalog);
-    if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
-    if (!existing) return false;
+    if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
-    return true;
   };
   const profile = profileStep({
     terminal,
@@ -388,7 +367,6 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
     sources: [engine],
     packs: [...engine.packs],
     teamPacks: [],
-    teamsKnown: false,
     add(source) {
       catalog.sources.push(source);
       catalog.packs.push(...source.packs);

@@ -5,23 +5,23 @@
 ### A team's pack comes from `--source`, not from your GitHub orgs
 
 - `hedge setup --source <name>=<owner/repo>@<ref>` adds a team's pack
-  source to the profile you have. Setup fetches it after the GitHub
-  sign-in, ticks its packs, takes `--set` and `--workflows` for them, and
-  saves the source in the profile. Another ref replaces a source of the
-  same name.
+  source to the profile this machine holds. Setup fetches it after the
+  GitHub sign-in, ticks its packs, and saves the source in the profile.
+  Another ref replaces a source of the same name. Pass one source per run,
+  with no `--set` or `--workflows`; give those in a later run.
 - A team's start prompt is two commands: `hedge setup`, then
   `hedge setup --source <name>=<owner/repo>@<ref>`. On a machine with no
   profile, the second stops at once with code 2 and says to run
-  `hedge setup` first. It saves no setup progress, fetches no source, and
-  changes nothing on GitHub. To look for a profile it needs GitHub, so on a
-  new machine it installs Git and gh and signs in to GitHub first.
+  `hedge setup` first. It installs nothing, signs in to nothing, fetches no
+  source, and changes nothing on the machine or on GitHub.
 - A source that cannot be fetched stops setup before it saves or pushes
   anything.
 - `hedge setup --source=…` is refused as an unknown option, and the error
   and the setup log name only the option, never the repository.
 - Setup no longer asks GitHub which orgs you are in, and the engine names no
   team's repository. On a new machine, setup fetches the team sources that
-  your profile lists.
+  your profile lists. A profile that lives only in a team's org is not found
+  on a new machine: clone it to `~/.local/share/hedge/profile` first.
 
 ### Antigravity in T3 Code on a Linux machine
 

@@ -20,26 +20,8 @@ export type Catalog = {
   packs: LoadedPack[];
   /** Packs from team sources: setup offers them only to the team's members, and ticks them by default. */
   teamPacks: string[];
-  /** True once GitHub sign-in has shown which team sources this person may use. */
-  teamsKnown: boolean;
   add(source: AvailableSource): void;
 };
-
-/** Sources passed with --source that setup fetches after the GitHub sign-in: their packs may name more workflows and settings. */
-function pendingTeams(flags: Pick<SetupFlags, "sources">, catalog: Pick<Catalog, "sources" | "teamsKnown">) {
-  return catalog.teamsKnown ? [] : flags.sources.map((source) => source.name).filter((name) => !catalog.sources.some((loaded) => loaded.ref.name === name));
-}
-
-const laterWorkflow = (flags: Pick<SetupFlags, "sources">, catalog: Pick<Catalog, "sources" | "teamsKnown">) => pendingTeams(flags, catalog).length > 0;
-const laterSetting = (flags: Pick<SetupFlags, "sources">, catalog: Pick<Catalog, "sources" | "teamsKnown">, key: string) => pendingTeams(flags, catalog).some((name) => key.startsWith(`${name}.`));
-
-/** True when some flag names a workflow or setting that only a team pack, still to be fetched, can have. */
-export function waitsForTeams(flags: SetupFlags, catalog: Catalog) {
-  const manifests = catalog.packs.map((pack) => pack.manifest);
-  const known = workflowDefaults(manifests);
-  const keys = new Set(manifests.flatMap((manifest) => (manifest.settings ?? []).map((setting) => setting.key)));
-  return Object.keys(flags.workflows).some((id) => !Object.hasOwn(known, id) && laterWorkflow(flags, catalog)) || Object.keys(flags.set).some((key) => !keys.has(key) && laterSetting(flags, catalog, key));
-}
 
 export type QuestionContext = {
   terminal: Terminal;
@@ -111,7 +93,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   if (!preset) throw new FlagError(`--preset ${presetId}: choose ${catalog.presets.map((item) => item.id).join(", ")}`);
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
-  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...pendingTeams(flags, catalog)]);
+  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys()]);
   for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
@@ -121,7 +103,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const manifests = catalog.packs.map((pack) => pack.manifest);
   const known = workflowDefaults(manifests);
-  for (const id of Object.keys(flags.workflows)) if (!Object.hasOwn(known, id) && !laterWorkflow(flags, catalog)) throw new FlagError(`--workflows: no workflow named ${id}`);
+  for (const id of Object.keys(flags.workflows)) if (!Object.hasOwn(known, id)) throw new FlagError(`--workflows: no workflow named ${id}`);
   return { packs, workflows: keptWorkflows(saved.workflows ?? {}, { ...presetWorkflows(kept ? undefined : preset, saved), ...flags.workflows }, manifests) };
 }
 
@@ -137,13 +119,11 @@ export function unmetNeeds(listed: string[], catalog: Pick<Catalog, "packs">) {
     .filter((item) => item.needs.length);
 }
 
-export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs"> & Partial<Pick<Catalog, "sources" | "teamsKnown">>): Record<string, SettingValue> {
+export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs">): Record<string, SettingValue> {
   const settings = catalog.packs.flatMap((pack) => pack.manifest.settings ?? []);
-  const later = (key: string) => laterSetting(flags, { sources: catalog.sources ?? [], teamsKnown: catalog.teamsKnown ?? true }, key);
   return Object.fromEntries(
     Object.entries(flags.set).flatMap(([key, raw]) => {
       const setting = settings.find((item) => item.key === key);
-      if (!setting && later(key)) return [];
       if (!setting) throw new FlagError(`--set ${key}: no pack has this setting`);
       return [[key, parseSettingValue(setting, raw)]];
     }),

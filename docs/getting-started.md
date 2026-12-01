@@ -116,11 +116,14 @@ such as `hedge-profile`, `hedge-profile-<login>` or `fleet-profile`, and
 keeps it with its name. When the Memory pack is on and you have no separate
 memory repo yet, setup points `context.repo` at that same profile repo, so
 memory (`memory/`), dreams (`dreams/`), and the context library live there too.
-A team's pack comes in a second run, once you have a profile:
-`hedge setup --source <name>=<owner/repo>@<ref>`. Without a profile, that
-run stops after the GitHub sign-in and asks you to run `hedge setup` first. When the team
-pack names a profile org, setup keeps your personal profile and prints the
-two commands that move it to the org. Then it applies your
+A team's pack comes in a second run, once this machine holds your profile:
+`hedge setup --source <name>=<owner/repo>@<ref>`, one source per run.
+Without the profile, that run stops at once and asks you to run
+`hedge setup` first. When the team pack names a profile org, setup keeps
+your personal profile and prints the two commands that move it to the org.
+When your profile already lives in a team's org, setup on a new machine
+does not find it. Clone it first, then run `hedge setup`:
+`git clone https://github.com/<org>/<login>-hedge ~/.local/share/hedge/profile`. Then it applies your
 packs to the hub and checks the result with `hedge doctor`. It ends with a
 screen that lists your packs and what runs by itself.
 
