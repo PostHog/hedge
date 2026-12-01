@@ -247,6 +247,7 @@ test("on end, the user's override takes over an agent read past the budget that 
   const configured = JSON.parse(pr.env.HEDGE_SETTINGS!);
   const hub = hubAt(pr, "drops appends");
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...configured, ...JSON.parse(pr.env.HEDGE_SETTINGS!) });
+  inMode(pr, "auto");
   await expect(pr.hedge(...read, "--agent", "The last fix changed the greeting.")).rejects.toThrow("Not recorded");
   hub.state.hub = "up";
   pr.choose("Run one more round");

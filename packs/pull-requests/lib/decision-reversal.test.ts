@@ -111,6 +111,7 @@ test("when two machines reverse two decisions with one answer at once, the one t
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   hubAt(pr);
+  inMode(pr, "auto");
   on(pr, "2026-10-20");
   const first = idIn((await decideAlone(pr, "design", "First design call?")).output);
   const second = idIn((await decideAlone(pr, "design", "Second design call?")).output);
@@ -133,6 +134,7 @@ test("a reversal of a decision that another machine voids while it is heard coun
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   hubAt(pr);
+  inMode(pr, "auto");
   on(pr, "2026-10-20");
   const first = idIn((await decideAlone(pr, "design", "First design call?")).output);
   const second = idIn((await decideAlone(pr, "design", "Second design call?")).output);
@@ -154,6 +156,7 @@ test("when the hub drops a reversal's void for older readers, running the same r
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   hubAt(pr);
+  inMode(pr, "auto");
   on(pr, "2026-10-20");
   const id = idIn((await decideAlone(pr, "design", "First design call?")).output);
   on(pr, "2026-10-21");

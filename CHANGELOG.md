@@ -11,7 +11,8 @@
   that a profile still holds counts for nothing.
 - `hedge mode show`, the proof and decision commands, and the merge hook read
   the same grants, so `hedge set`, `hedge settings-snapshot` or a settings
-  file that `HEDGE_SETTINGS` names can no longer raise a mode.
+  file that `HEDGE_SETTINGS` names can no longer set a mode. Such a file
+  still chooses which decision ledger they read, through `hub.alias`.
 - Record the repository grants you want with
   `hedge mode set <mode> --repo <scope>` before this engine reaches your
   machines. Without one, a thread without a grant runs in mode supervised.

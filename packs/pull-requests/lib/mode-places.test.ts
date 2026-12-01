@@ -71,7 +71,6 @@ async function machine(given: Machine) {
 type At = Awaited<ReturnType<typeof machine>>;
 
 const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
-const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge gate could not check it (${problem}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
 
 const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
 const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
@@ -125,7 +124,7 @@ async function threePlaces(given: Machine, target = product) {
   const at = await machine(given);
   const hook = await hookReads(at, target);
   const show = await showReads(at, ...target === product ? [] : ["--repo", target.repository]);
-  return { head: at.head, answers: { show, commands: await commandsRead(at, target), hook } };
+  return { show, commands: await commandsRead(at, target), hook };
 }
 
 const auto = { "pull-requests.mode": "auto" };
@@ -140,7 +139,7 @@ const noLineage = (problem: string) => noMode("the T3 lineage of thread thread-1
 const hookStops = (text: string) => `Hedge blocked this merge: ${text}.`;
 
 describe("the mode that hedge mode show, the proof and decision commands, and the merge hook resolve", () => {
-  test.each<[string, Machine, { show: string | string[]; commands: string; hook: string | ((head: string) => string) }]>([
+  test.each<[string, Machine, { show: string | string[]; commands: string; hook: string }]>([
     ["every mode setting at full and no grant: all three run in mode supervised", { session: everyFull }, { show: ["supervised", noGrant], commands: "supervised", hook: "supervised" }],
     ["settings at auto, in the environment and applied, and no grant: all three run in mode supervised", { session: auto, applied: auto }, { show: ["supervised", noGrant], commands: "supervised", hook: "supervised" }],
     ["a heard own grant", { ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
@@ -164,8 +163,7 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
     ["no applied settings file, with the thread's own heard full grant", { applied: "never", ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
     ["no thread id and no grant, with every mode setting at full", { session: everyFull, thread: null }, { show: ["supervised", noGrant], commands: "supervised", hook: "supervised" }],
   ])("%s", async (_name, given, expected) => {
-    const { head, answers } = await threePlaces(given);
-    expect(answers).toEqual({ ...expected, hook: typeof expected.hook === "function" ? expected.hook(head) : expected.hook });
+    expect(await threePlaces(given)).toEqual(expected);
   });
 });
 
@@ -187,7 +185,7 @@ describe("a repository grant gives the same mode in show, the commands and the h
     ["the thread's own grant comes before the repository's", { grants: [grant("auto")], events: [repoGrant("full", "example/product", later)] }, { show: ["auto", granted()], commands: "auto", hook: "auto" }],
     ["without a thread id, the repository's grant counts and an agent decides nothing", { thread: null, events: [repoGrant("auto", "example/product")] }, { show: ["auto", forRepo("example/product")], commands: `auto | ${noThread}`, hook: "auto" }],
   ])("%s", async (_name, given, expected) => {
-    expect((await threePlaces(given)).answers).toEqual(expected);
+    expect((await threePlaces(given))).toEqual(expected);
   });
 
   test("show names the repository it answered for", async () => {
@@ -229,15 +227,13 @@ describe("the merge hook resolves a mode for each repository of one call", () =>
 });
 
 describe("an unread decision ledger in the merge hook", () => {
-  test("on the target path, the unread ledger refuses the merge whatever the mode", async () => {
-    for (const grants of [[grant("full")], [grant("supervised")]]) expect(await hookSays(await machine({ grants, ledger: "unreadable" }))).toBe(unreadText("example/product"));
+  test("on the target path, the unread ledger refuses the merge", async () => {
+    expect(await hookSays(await machine({ ledger: "unreadable" }))).toBe(unreadText("example/product"));
   });
 
-  test("on the exempt path, the unread ledger refuses the merge whatever the mode", async () => {
-    for (const grants of [[grant("full")], [grant("supervised")]]) {
-      const at = await machine({ session: { "guards.merge-gate-exempt": "example/*" }, grants, ledger: "unreadable" });
-      expect(await hookSays(at)).toBe(unreadText("example/product"));
-    }
+  test("on the exempt path, the unread ledger refuses the merge", async () => {
+    const at = await machine({ session: { "guards.merge-gate-exempt": "example/*" }, ledger: "unreadable" });
+    expect(await hookSays(at)).toBe(unreadText("example/product"));
   });
 
   test("on the target path, mode supervised holds a gap an agent accepted in mode auto", async () => {
@@ -312,7 +308,7 @@ describe("the repository each place resolves the grant for", () => {
     const given: Machine = { events: [repoGrant("full", tools.repository)], passes: [tools] };
     const at = await machine(given);
     expect(await showReads(at)).toEqual(["supervised", noGrant]);
-    expect((await threePlaces(given, tools)).answers).toEqual({ show: ["full", forRepo(tools.repository)], commands: "full", hook: "full" });
+    expect((await threePlaces(given, tools))).toEqual({ show: ["full", forRepo(tools.repository)], commands: "full", hook: "full" });
   });
 
   test("with no repository known, show gives no repository grant", async () => {

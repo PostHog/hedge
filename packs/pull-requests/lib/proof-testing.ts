@@ -472,11 +472,6 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const stalls: ((result: SshResult) => void)[] = [];
   const stall = () => { stalled(); return new Promise<SshResult>((resolve) => stalls.push(resolve)); };
   const releaseAppends = () => stalls.splice(0).forEach((resolve) => resolve(refused));
-  const grants = existsSync(ledgerPath(pr.home)) ? readFileSync(ledgerPath(pr.home), "utf8").split("\n").filter((line) => line.startsWith('{"type":"mode"')) : [];
-  if (grants.length) {
-    mkdirSync(join(ledgerPath(remote), ".."), { recursive: true });
-    appendFileSync(ledgerPath(remote), grants.map((line) => `${line}\n`).join(""));
-  }
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "hub.alias": "hedge-hub" });
   pr.hub.ssh = async (host, command, stdin) => {
     hosts.push(host);
@@ -494,19 +489,19 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
 }
 
 let grantsMade = 0;
-const appendGrant = (home: string, grant: (at: string, message: string) => ModeGrant | RepoGrant) => {
+const appendGrant = (home: string, mode: Mode, target: { for: string } | { repo: string }, thread: string) => {
+  grantsMade += 1;
+  const grant = { type: "mode", mode, ...target, words: `2026-01-01 "mode ${mode}"`, thread, message: `m-in-mode-${grantsMade}`, machine: "box", at: new Date(Date.UTC(2026, 0, 1) + grantsMade * 1000).toISOString() } as ModeGrant | RepoGrant;
   mkdirSync(join(ledgerPath(home), ".."), { recursive: true });
-  appendFileSync(ledgerPath(home), `${JSON.stringify(grant(new Date(Date.UTC(2026, 0, 1) + ++grantsMade * 1000).toISOString(), `m-in-mode-${grantsMade}`))}\n`);
+  appendFileSync(ledgerPath(home), `${JSON.stringify(grant)}\n`);
 };
-const words = (mode: Mode) => `2026-01-01 "mode ${mode}"`;
 
 export const inMode = (pr: Checkout, mode: Mode) => {
   const thread = pr.env.T3CODE_THREAD_ID ?? "thread-1";
-  const home = JSON.parse(pr.env.HEDGE_SETTINGS!)["hub.alias"] ? join(pr.home, "hub-home") : pr.home;
-  appendGrant(home, (at, message) => ({ type: "mode", mode, for: thread, words: words(mode), thread, message, machine: "box", at }));
+  appendGrant(JSON.parse(pr.env.HEDGE_SETTINGS!)["hub.alias"] ? join(pr.home, "hub-home") : pr.home, mode, { for: thread }, thread);
 };
 
-export const inRepoMode = (home: string, mode: Mode, repo = "example/product") => appendGrant(home, (at, message) => ({ type: "mode", mode, repo, words: words(mode), thread: "conductor", message, machine: "box", at }));
+export const inRepoMode = (home: string, mode: Mode) => appendGrant(home, mode, { repo: "example/product" }, "conductor");
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 
