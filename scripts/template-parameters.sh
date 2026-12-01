@@ -34,7 +34,8 @@ printf '%s' "$parameters" | json '
     my $words = join " ", map { $_ // "" } @{$parameter}{qw(name display_name description description_plaintext)};
     my $type = $parameter->{type} // "string";
     my @options = map { $_->{value} } @{ $parameter->{options} // [] };
-    $words =~ s/\bauthors?\b//gi if $git_identity{$parameter->{name} // ""} && $type eq "string" && !@options;
+    my $free_text = ($parameter->{form_type} // "input") =~ /\A(?:input|textarea)\z/;
+    $words =~ s/\bauthors?\b//gi if $git_identity{$parameter->{name} // ""} && $type eq "string" && !@options && $free_text;
     my @facts = ($type);
     push @facts, "mutable" if $parameter->{mutable};
     push @facts, "ephemeral" if $parameter->{ephemeral};

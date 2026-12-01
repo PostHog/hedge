@@ -323,7 +323,7 @@ says what to do with a template parameter that holds one.
    | The disk size | Pass the size that item 4 gives. |
    | The dotfiles | Pass the profile repo of item 3, as `git@github.com:<profile repo>.git`. |
    | The dotfiles branch, such as `dotfiles_branch` | Pass its default, mostly empty, which is the profile's default branch. Setup saves the answers to the branch the box checks out, so a box on another branch never changes the default branch. |
-   | A free-text `git_name` or `git_email`, with no list of allowed values | Ask for the name and email they commit with. The email is a private value. The default on the template's page can be a placeholder that Coder saved when it imported the template. |
+   | A free-text `git_name` or `git_email`, with no list of allowed values | Ask for the name and email they commit with. The email is a private value. Pass both only when neither holds a double quote, a comma, or a line break: `coder create` reads each `--parameter` as CSV, and when it fails it prints both values. Otherwise create every workspace in the Coder web UI, as for a secret in item 4. The default on the template's page can be a placeholder that Coder saved when it imported the template. |
    | The region | Ask. |
    | Another parameter without a default | Ask. |
    | Another parameter with a `default hidden` | Ask for the value to pass. The person reads the default on the template's page in the Coder web app. When it holds a credential, it is a secret. |

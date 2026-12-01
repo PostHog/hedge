@@ -352,6 +352,8 @@ describe("the agent setup guide", () => {
       identity("name", { type: "number", default_value: pin }),
       identity("name", { options: [{ value: hidden }, { value: option }] }),
       identity("name", { form_type: "password" }),
+      identity("email", { form_type: "dropdown", options: [] }),
+      identity("name", { form_type: "radio" }),
     ];
 
     const [shown, near, ...bypassed] = await templateParameters([allowed, nearNames, ...exactNameBypasses.map((bypass) => [bypass])]);
@@ -359,6 +361,11 @@ describe("the agent setup guide", () => {
     expect(near).toEqual(nearNames.map(asSecret));
     expect(bypassed).toEqual(exactNameBypasses.map((bypass) => [asSecret(bypass)]));
     for (const value of [hidden, option, pin]) expect([shown, near, ...bypassed].flat().join("\n")).not.toContain(value);
+    expect(await templateParameters([[identity("name", { form_type: "textarea" }), { ...identity("email"), form_type: undefined }]])).toEqual([["git_name (Git name): string, mutable, default hidden", "git_email (Git email): string, mutable, default hidden"]]);
+  });
+
+  test("passes the Git name and email to coder create only when neither holds a double quote, a comma or a line break, and else leaves both to the Coder web form", () => {
+    expect(words(step(5))).toContain("Pass both only when neither holds a double quote, a comma, or a line break: `coder create` reads each `--parameter` as CSV, and when it fails it prints both values. Otherwise create every workspace in the Coder web UI, as for a secret in item 4.");
   });
 
   test("gives the dotfiles the private profile's SSH address, names the dotfiles branch, and says a fresh node's start script fails until hedge devbox add", () => {
