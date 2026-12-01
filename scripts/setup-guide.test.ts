@@ -772,7 +772,8 @@ esac | jq -r "$expr"` });
     const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
     expect(results).toEqual({ newMac: false, command: true, jobFile: true, loadedJob: true, ...Object.fromEntries(legacyPaths.map(([path]) => [path, true])) });
     if (Bun.which("zsh")) {
-      const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: "/usr/bin:/bin" } });
+      const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n"` });
+      const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: `${launchctl}:/usr/bin:/bin` } });
       expect({ code: zsh.exitCode, err: zsh.stderr.toString() }).toEqual({ code: 1, err: "" });
     }
   });

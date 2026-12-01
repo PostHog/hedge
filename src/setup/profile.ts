@@ -173,7 +173,7 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export const profileFoundStop = (repo: string) => `${repo} is your Hedge profile already, and --new-profile makes only a new one, so setup stops here and changes nothing. To set this machine up from that profile, run hedge setup again without --new-profile.`;
+export const profileFoundStop = (repo: string) => `${repo} is your Hedge profile already, and --new-profile makes only a new one, so setup stops here and changes nothing.`;
 
 export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], newProfile = false): Promise<Profile | undefined> {
   const { found, dir } = await lookUp(machine, home, packs, picked, undefined, newProfile);
