@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -466,7 +466,11 @@ describe("hedge triage opens a public issue only when it proves the report names
     }],
     ["a repo named like Hedge's yes/no prompt", (home) => {
       defaultsMachine(home);
-      writeRecords(home, "  could not fetch y/n");
+      writeRecords(home, "  could not fetch (Y/n)");
+    }],
+    ["an apply ledger whose undo text names a team repo under an engine pack's name", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "slack", id: "app", probe: ["true"], undo: "Delete the app in acme/team-pack" }] });
     }],
     ["a sign-in path on another host", (home) => {
       defaultsMachine(home);
@@ -563,21 +567,42 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.saved).toHaveLength(1);
   });
 
-  test("a failure record with a malformed step and timings with a broken row refuse the public route but keep what reads in the saved report", async () => {
+  test("a failure record with a malformed step refuses the public route but keeps its error in the saved report", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
     writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", step: 4, error: "hedge apply could not set up this machine." });
-    writeJson(join(logs(home), "setup-timings.json"), { steps: [null, { id: "apply", title: "Set up this Mac", outcome: "failed" }] });
     const result = await triageOn(home, ["--send"]);
     expect(result.opened).toEqual([]);
     expect(result.saved[0]).toContain("- Failed at 2026-11-11T10:03:00.000Z: hedge apply could not set up this machine.");
+  });
+
+  test("timings with a broken row refuse the public route but keep the rows that read in the saved report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    writeJson(join(logs(home), "setup-timings.json"), { steps: [null, { id: "apply", title: "Set up this Mac", outcome: "failed" }] });
+    const result = await triageOn(home, ["--send"]);
+    expect(result.opened).toEqual([]);
     expect(result.saved[0]).toContain("| Set up this Mac |  | no | failed |");
+  });
+
+  test("--save refuses a link and leaves it and its target alone", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const target = join(home, "target.md");
+    writeFileSync(target, "kept\n");
+    symlinkSync(target, join(home, "report.md"));
+    const result = await triageOn(home, ["--save", join(home, "report.md")]);
+    expect(result.code).toBe(2);
+    expect(result.output).toEndWith(`hedge triage: ${join(home, "report.md")} is a link; pass the file it points to`);
+    expect(lstatSync(join(home, "report.md")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, "utf8")).toBe("kept\n");
   });
 
   test("a report never takes over an earlier one, and --save replaces a readable file with an owner-only one", async () => {
     const home = temp.make("home-");
     defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
-    const minute = (offset: number) => new Date(Date.now() + offset * 60_000).toISOString().slice(0, 16).replace(/:/g, "-");
+    const now = Date.now();
+    const minute = (offset: number) => new Date(now + offset * 60_000).toISOString().slice(0, 16).replace(/:/g, "-");
     for (const stamp of [minute(0), minute(1)]) for (let index = 1; index <= 100; index++) writeFileSync(join(home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`), "an earlier report\n", { mode: 0o644 });
     const sent = await triageOn(home, ["--send"]);
     expect(sent.saved).toHaveLength(201);

@@ -1,4 +1,5 @@
-import { writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, lstat, rm, writeFile } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -212,18 +213,27 @@ async function save(report: TriageReport, context: TriageContext, chosen?: strin
 
 async function write(report: TriageReport, context: TriageContext, chosen?: string) {
   const text = `# ${report.title}\n\n${report.body}\n`;
-  if (chosen) return await writePrivateFile(chosen, text), chosen;
+  if (chosen) {
+    if ((await lstat(chosen).catch(() => undefined))?.isSymbolicLink()) throw new FlagError(`${chosen} is a link; pass the file it points to`);
+    return await writePrivateFile(chosen, text), chosen;
+  }
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
-  for (let index = 1; ; index++) {
-    const path = join(context.home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`);
-    const made = await writeFile(path, text, { flag: "wx", mode: 0o600 }).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== "EEXIST") throw error;
-        return false;
-      },
-    );
-    if (made) return path;
+  const written = join(context.home, `.hedge-triage-${randomBytes(6).toString("hex")}`);
+  await writeFile(written, text, { flag: "wx", mode: 0o600 });
+  try {
+    for (let index = 1; ; index++) {
+      const path = join(context.home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`);
+      const made = await link(written, path).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST") throw error;
+          return false;
+        },
+      );
+      if (made) return path;
+    }
+  } finally {
+    await rm(written, { force: true });
   }
 }
 
