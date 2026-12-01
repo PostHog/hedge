@@ -941,23 +941,25 @@ a Mac, and follow steps 1 to 11.
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
 here already. Then leave out the Packs and AI plan questions in Mac 2, and
-in Mac 4 leave out `--preset`, `--plan` and `--new-profile`: setup starts from the packs and
+in Mac 4 leave out `--preset` and `--plan`: setup starts from the packs and
 the plan in this Mac's profile, and `--add` and `--remove` name only what
 changes.
 
-The preview does not cover two other cases yet: an earlier Fleet on this
-Mac, and a Hedge profile from cloud boxes or another Mac. Look for an
+The preview does not cover an earlier Fleet on this Mac yet. Look for an
 earlier Fleet with
 `{ ls -d ~/.config/fleet ~/.local/state/fleet ~/.local/share/fleet ~/.local/share/fleet-cli-proxy ~/.local/share/fleet-hub-https ~/.local/share/fleet-mcphub ~/.ssh/fleet_ed25519 ~/.ssh/fleet_ed25519.pub ~/.ssh/fleet-allowed-signers ~/.ssh/fleet-coder-git.pub ~/.ssh/fleet-peers.conf ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet|(dev|com)[.]fleet[.]'`.
 When Hedge is not set up here and `gh auth status` passes, look for their
 profile in their own repos and in each GitHub org they belong to, with
 `login=$(gh api user --jq '.login|ascii_downcase'); for repo in $login/$login-hedge $login/hedge-profile $login/fleet-profile $(gh api --paginate user/orgs --jq ".[].login | . + \"/$login-hedge \" + . + \"/hedge-profile-$login \" + . + \"/fleet-profile-$login\""); do gh repo view $repo --json nameWithOwner --jq .nameWithOwner 2>/dev/null; done; gh repo list $login --limit 10000 --json nameWithOwner,repositoryTopics --jq ".[] | select(any(.repositoryTopics[]?; .name == \"hedge-for-$login\")) | .nameWithOwner"`.
-Each line it prints is a profile of theirs. When that finds none, or
-`gh auth status` does not pass, ask one **Profile** question on its own,
-before Mac 2: "Do you have a Hedge profile already, from cloud boxes or
-another Mac?", with No (recommended) and Yes.
+Each line it prints is a profile of theirs. Then leave out the same
+questions and flags as on a Mac where Hedge is set up: after the GitHub
+sign-in, setup looks for their profile again and starts from its packs and
+plan. When the lookup finds none, or `gh auth status` does not pass, ask
+one **Profile** question on its own, before Mac 2: "Do you have a Hedge
+profile already, from cloud boxes or another Mac?", with No (recommended)
+and Yes.
 
-When the Fleet check prints anything, or they have a profile, tell the
+When the Fleet check prints anything, or they answer Yes, tell the
 person that the Mac preview does not cover it yet, offer the cloud path,
 steps 1 to 11, and stop here.
 
@@ -1014,12 +1016,10 @@ again. Use the wait (see "Mac: while something runs").
 Build the command from the answers, so setup asks nothing twice:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both> --new-profile
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>
 ```
 
 For one by one, change the preset and the packs as item 3 of step 7 says.
-When it stops with `is your Hedge profile already`, they have a profile:
-do as Mac 1 says for one.
 Start it in the background and read its output as it comes. It waits for
 each sign-in that ends in the browser:
 
