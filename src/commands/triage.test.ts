@@ -522,6 +522,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "  fetch https://github.com/PostHog/hedge/../../acme/team-pack", "  open https://github.com/login/device/../../acme/team-pack");
     }],
+    ["a URL on an IPv6 host with a team repo path", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetch https://[2001:db8::1]/acme/team-pack.git failed");
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));

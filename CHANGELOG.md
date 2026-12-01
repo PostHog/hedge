@@ -19,8 +19,9 @@
   failed before its transcript named the profile repo still gets the public
   issue. Once the transcript names that repo, triage always saves the report
   to a file.
-- Each report file is written for its owner only, and a new report never
-  takes the place of an earlier one.
+- Each report file is written for its owner only. A report that triage
+  names itself never takes the place of an earlier one; `--save <file>`
+  replaces the file it names.
 
 ### The proof gate needs the Decisions table
 

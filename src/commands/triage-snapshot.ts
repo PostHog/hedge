@@ -69,7 +69,9 @@ export function namesOnlyPublicRepos(text: string) {
   let rest = text;
   for (const [shape, allowed] of repoShapes) {
     for (const [whole, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase(), whole)) return false;
-    rest = rest.replace(shape, " ").replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, " ");
+    rest = rest.replace(shape, " ");
+    if (/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]*\//i.test(rest)) return false;
+    rest = rest.replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, " ");
   }
   return true;
 }
