@@ -8,7 +8,7 @@ import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
-import { gateRunDirectory, startGateRun, writeJson } from "../pull-requests/lib/proof.ts";
+import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
 import { mergeGate } from "./hooks/merge-gate.ts";
 import {
@@ -22,6 +22,7 @@ afterEach(() => temp.cleanup());
 const head = "a".repeat(40);
 const lower = "b".repeat(40);
 const older = "c".repeat(40);
+const olderEngineRecord = (home: string, pr: number, commit: string, record: object) => writeJson(join(home, ".local/state/hedge/proof/example/product", String(pr), "gate-record", commit, "1.json"), record);
 const exempt = exemptList("own/*, example/notes");
 const files: Record<string, string> = { "body.md": "/trunk merge\n", "note.md": "Merged after review.\n", "payload.json": '{"body":"/trunk merge"}', "query.json": '{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}', "merge.graphql": "mutation { mergePullRequest(input: {}) { clientMutationId } }", "read.graphql": "query($owner: String!) { repository(owner: $owner, name: \"product\") { id } }", "note.json": '{"body":"Ready for review."}', "read.json": '{"query":"query { viewer { login } }"}', "$F": "Ready for review.\n", "repo-read.graphql": "query($q: String!) { search(query: $q, type: ISSUE, first: 1) { issueCount } } # {repo} :owner", "{repo}.graphql": "query($q: String!) { search(query: $q, type: ISSUE, first: 1) { issueCount } }", "comment.graphql": "mutation($b: String!) { addComment(input: {subjectId: \"x\", body: $b}) { clientMutationId } }", "deep.json": `{"body":"/trunk merge","junk":${"[".repeat(200_000)}${"]".repeat(200_000)}}` };
 const workFiles = mkdtempSync(join(tmpdir(), "merge-gate-work-"));
@@ -624,12 +625,12 @@ describe("the PreToolUse hook", () => {
     expect(await mergeGate(call("gh pr comment 9 --repo example/product --body '/trunk merge'"), { ...where, gate: gate({ ledger: [gatePass(9, head)] }) })).toBeUndefined();
   });
 
-  test("a gate run on this machine counts only through the ledger, so a local record with a pass and no ledger row merges nothing", async () => {
+  test("a gate pass counts only through the ledger, so a local record of an older engine with a pass and no ledger row merges nothing", async () => {
     const home = homeWith({ "guards.person": "Robin" });
     const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
     const where = { home, env: { HEDGE_SETTINGS: undefined }, github, intent: io };
     const merge = async () => (await mergeGate(call("gh pr merge 9 --repo example/product"), where))?.hookSpecificOutput.permissionDecisionReason;
-    await (await startGateRun(home, { repository: "example/product", pr: 9, commit: head }))({ code: 0, reason: "every proof is in" });
+    await olderEngineRecord(home, 9, head, { code: 0, reason: "every proof is in" });
     expect(await merge()).toContain("has not passed at the head of example/product#9");
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
     expect(await merge()).toBeUndefined();
@@ -950,20 +951,15 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
   ])("a gate record an agent writes by hand on this machine never hides a gap an agent accepted from the hold, in mode %s", async (mode, gaps) => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [heldGap, pass("example/product", 9, head)]);
     writeFileSync(join(hook.home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "Robin", "pull-requests.mode": mode }));
-    await writeJson(join(gateRunDirectory(hook.home, { repository: "example/product", pr: 9, commit: head }), "1.json"), { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z", ...gaps });
+    await olderEngineRecord(hook.home, 9, head, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z", ...gaps });
     const refusal = await hook("gh pr merge 9 --repo example/product");
     expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
     expect(refusal).toContain("(🤖 d-agent for live-run)");
   });
 
-  test.each([
-    ["a failed gate run", async (records: string, run: () => ReturnType<typeof startGateRun>) => { await (await run())({ code: 1, reason: "CI is red" }); }],
-    ["a gate run still going or stopped without a result", async (records: string, run: () => ReturnType<typeof startGateRun>) => { await run(); }],
-    ["an unreadable gate record", async (records: string) => { mkdirSync(join(records, "1.json"), { recursive: true }); }],
-  ])("%s on this machine that never reached the ledger leaves an earlier ledger pass at the head counting", async (_state, leave) => {
+  test("a later gate failure that never reached the ledger leaves an earlier ledger pass at the head counting", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
-    const identity = { repository: "example/product", pr: 9, commit: head };
-    await leave(gateRunDirectory(hook.home, identity), () => startGateRun(hook.home, identity, new Date("2026-11-16T08:10:00Z")));
+    await olderEngineRecord(hook.home, 9, head, { code: 1, reason: "CI is red", startedAt: "2026-11-16T08:10:00Z" });
     expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
   });
 
@@ -978,7 +974,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const ledger = join(hook.home, ".local/state/hedge/decisions.jsonl");
     rmSync(ledger);
     mkdirSync(ledger);
-    for (const [pr, commit] of [[9, head], [7, head], [6, lower]] as const) await (await startGateRun(hook.home, { repository: "example/product", pr, commit }))({ code: 0, reason: "every proof is in" });
+    for (const [pr, commit] of [[9, head], [7, head], [6, lower]] as const) await olderEngineRecord(hook.home, pr, commit, { code: 0, reason: "every proof is in" });
     for (const command of ["gh pr merge 9 --repo example/product", "gh pr merge 7 --repo example/product"]) {
       expect(await hook(command)).toContain("the decision ledger could not be read, so no gate pass counts");
     }

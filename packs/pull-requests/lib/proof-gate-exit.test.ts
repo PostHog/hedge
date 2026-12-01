@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { lastGateRun } from "./proof.ts";
+import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { ledgerRoot } from "./proof.ts";
 import { checkout, cleanFixtures, graded, hubAt, reviewHead, verdict } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -117,14 +118,13 @@ test("--json carries the reason of a failure, and of a failure that throws", asy
   expect(JSON.parse(thrown.output)).toEqual({ code: 1, reason: "~/.agents/guides/coding-standards.md is missing or empty; it holds the coding standards to review against" });
 });
 
-test("CI that is still running exits 75, names the checks it waits on and how to wait, and records the wait", async () => {
-  const { pr, head } = await reviewed();
+test("CI that is still running exits 75 and names the checks it waits on and how to wait", async () => {
+  const { pr } = await reviewed();
   pr.required("main", [{ context: "test" }]);
   pr.ci([{ name: "test", bucket: "pending" }]);
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(75);
   expect(lastLine(gate.output)).toBe("gate: pending (exit 75): CI is still running: required waiting on: test. Run the gate again with --wait <minutes>, such as --wait 10, to wait for CI to finish");
-  expect(await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head })).toEqual({ code: 75, reason: "CI is still running: required waiting on: test" });
 });
 
 test("CI still running beside a missing proof fails the gate on the missing proof", async () => {
@@ -152,7 +152,7 @@ test("--wait waits for running CI to finish, then gates on its outcome", async (
 });
 
 test("--wait stops at its limit, exits 75, and names only the checks that still run then", async () => {
-  const { pr, head } = await reviewed();
+  const { pr } = await reviewed();
   pr.ci([{ name: "build", bucket: "pending" }, { name: "test", bucket: "pending" }]);
   pr.panel.onPause = async () => {
     pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
@@ -161,7 +161,6 @@ test("--wait stops at its limit, exits 75, and names only the checks that still 
   const gate = await pr.hedge("gate", "--wait", "2");
   expect(gate.code).toBe(75);
   expect(lastLine(gate.output)).toBe("gate: pending (exit 75): CI is still running: waiting on: test. CI still ran after --wait 2. Open the checks it waits on: a required check that has not reported may never start, such as when a check it needs failed. Wait again only while they run");
-  expect(await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head })).toEqual({ code: 75, reason: "CI is still running: waiting on: test. CI still ran after --wait 2" });
   const json = await pr.hedge("gate", "--wait", "2", "--json");
   expect(JSON.parse(json.output)).toMatchObject({ code: 75, reason: "CI is still running: waiting on: test. CI still ran after --wait 2" });
 });
@@ -242,21 +241,6 @@ test("a usage error with a carriage return still ends in one verdict line", asyn
   expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): --wait takes a number of minutes");
 });
 
-test("the gate record keeps the same reason as the last line when the gate fails after a wait that a failed read ended", async () => {
-  const { pr, head } = await reviewed();
-  pr.ci([{ name: "test", bucket: "pending" }]);
-  const github = join(dirname(pr.home), "github");
-  pr.panel.onPause = async () => {
-    pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)\nretry later" });
-    pr.whileGithubReadsPull(`echo 'rm -f "${github}/pull-error-42"' > "${github}/while-reading"`);
-    pr.ci([{ name: "test", bucket: "pass" }]);
-    rmSync(join(pr.home, ".agents/guides/coding-standards.md"));
-  };
-  const gate = await pr.hedge("gate", "--wait", "10");
-  expect(gate.code).toBe(1);
-  expect(`gate: fail (exit 1): ${(await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head }))?.reason}`).toBe(lastLine(gate.output)!);
-});
-
 test("--wait does not wait when it cannot share the failure first, writes the ledger once, and fails naming why at once", async () => {
   const { pr } = await reviewed();
   pr.ci([{ name: "test", bucket: "pending" }]);
@@ -269,12 +253,28 @@ test("--wait does not wait when it cannot share the failure first, writes the le
   };
   const gate = await pr.hedge("gate", "--wait", "10");
   expect(gate.code).toBe(1);
-  expect(gate.output.split("\n").filter((line) => line.includes("recorded on this machine only"))).toEqual([expect.stringMatching(/^merge gate: failure recorded on this machine only \(/)]);
+  expect(gate.output.split("\n").filter((line) => line.startsWith("merge gate: "))).toEqual([expect.stringMatching(/^merge gate: the decision ledger did not take the failure \(/)]);
   expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): CI is still running: waiting on: test. --wait did not wait: the decision ledger did not take the failure (");
   expect(lastLine(gate.output)).toEndWith("). Fix the ledger's reach, such as the hub connection, then run the gate again");
-  expect((await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: (await pr.git("rev-parse", "HEAD")) }))?.reason).toContain("--wait did not wait: the decision ledger did not take the failure (");
   const json = await pr.hedge("gate", "--wait", "10", "--json");
-  expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: failure recorded on this machine only \(/) });
+  expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger did not take the failure \(/) });
+});
+
+test("a gate run that fails after a ledger pass at the head writes its failure to the ledger, even when this machine cannot write anything else first", async () => {
+  const { pr, head } = await reviewed();
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  expect(await merge()).toBeUndefined();
+  pr.ci([{ name: "test", bucket: "fail" }]);
+  const blocked = join(ledgerRoot(pr.home), "example/product/42/gate-record");
+  rmSync(blocked, { recursive: true, force: true });
+  writeFileSync(blocked, "not a directory\n");
+  expect((await pr.hedge("gate")).code).toBe(1);
+  const rows = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  expect(rows.filter((row) => row.type === "gate" && row.commit === head).map((row) => row.passed)).toEqual([true, false]);
+  expect((await merge())?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head");
 });
 
 test("a pass that the ledger refuses to take exits 1, since the merge gate counts only passes in the ledger, and prints no merge card", async () => {
@@ -299,18 +299,6 @@ test("a pass that the ledger refuses to take exits 1, since the merge gate count
   const json = JSON.parse(asJson.output);
   expect(json).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger may not have taken the pass \(/) });
   expect(json).not.toHaveProperty("mergeCard");
-});
-
-test("while --wait waits, the gate record says CI is still running", async () => {
-  const { pr, head } = await reviewed();
-  pr.ci([{ name: "test", bucket: "pending" }]);
-  const seen: unknown[] = [];
-  pr.panel.onPause = async () => {
-    seen.push(await lastGateRun(pr.home, { repository: "example/product", pr: 42, commit: head }));
-    pr.ci([{ name: "test", bucket: "pass" }]);
-  };
-  expect((await pr.hedge("gate", "--wait", "10")).code).toBe(0);
-  expect(seen[0]).toEqual({ code: 75, reason: "CI is still running: waiting on: test" });
 });
 
 test("--wait stops at a failed read of GitHub and names it", async () => {
