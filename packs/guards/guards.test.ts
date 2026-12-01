@@ -824,6 +824,10 @@ describe("the ledger guard", () => {
     "hedge packs --set guards.person=nobody",
     "fleet set guards.merge-gate-exempt=example/*",
     "ssh hub 'cat >> .local/state/hedge/decisions.jsonl' < grant.json",
+    `ssh hub 'cp grants.jsonl "$HOME/.local/state/hedge/decisions.jsonl"'`,
+    `ssh hub "tee -a '.local/state/hedge/decisions.jsonl'" < grant.json`,
+    "sh -c 'f=$HOME/.local/state/hedge/decisions.jsonl; cat grant.json >> $f'",
+    "bash -c 'cat grant.json >> $(echo ~/.local/state/hedge/decisions.jsonl)'",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });

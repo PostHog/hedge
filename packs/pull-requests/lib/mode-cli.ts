@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { sameThread, thisMachine, type ModeGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, grantedBy, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, blockerOf, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, grantedBy, grantFor, grantOf, isMode, modeChoices, modeLabel, modeLine, modeQuestion, modes, blockerOf, NoMode, readModeLedger, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -91,7 +91,7 @@ async function set(parsed: Parsed, context: ModeContext) {
     throw new Error(`Thread ${newer.for} has a grant in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one or as new and stricter, so this answer would not count for thread ${target}. Only a newer answer switches it; ${ask}`);
   }
   const recorded = same ? events : await appendHeard(ledger, grant);
-  const now = threadMode(context.env, await grantOf(recorded, target, threadsOf(context))).of().mode;
+  const now = grantFor(recorded, chain, lost)?.mode ?? threadMode(context.env, await grantOf(recorded, target, threadsOf(context))).of().mode;
   context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded at the same moment decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
 }

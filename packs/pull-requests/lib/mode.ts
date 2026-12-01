@@ -110,7 +110,7 @@ export function grantFor(events: LedgerEvent[], chain: string[], lineageUnknown 
     const own = grants.filter((grant) => sameThread(grant.for, thread));
     const counted = own.filter((grant) => !blockerOf(grants.slice(0, grants.indexOf(grant)), grant, chain.slice(index), lineageUnknown));
     const latest = counted.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
-    if (latest) return lineageUnknown && own.some((grant) => !counted.includes(grant) && Date.parse(grant.at) >= Date.parse(latest.at)) ? undefined : { ...latest, inherited: index > 0 };
+    if (latest) return lineageUnknown && own.some((grant) => !counted.includes(grant) && !blockerOf(grants.slice(0, grants.indexOf(grant)), grant, [thread]) && Date.parse(grant.at) >= Date.parse(latest.at)) ? undefined : { ...latest, inherited: index > 0 };
   }
   return undefined;
 }

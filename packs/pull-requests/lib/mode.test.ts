@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
@@ -157,6 +157,20 @@ describe("the mode of a proof or decision command", () => {
   });
 });
 
+const racingHub = (landsFirst: LedgerEvent): Ssh => {
+  const hub = temp.make("mode-hub-");
+  let landed = false;
+  return async (_alias, command, input) => {
+    if (input !== undefined && !landed) {
+      landed = true;
+      mkdirSync(dirname(ledgerPath(hub)), { recursive: true });
+      appendFileSync(ledgerPath(hub), `${JSON.stringify(landsFirst)}\n`);
+    }
+    const ran = Bun.spawnSync(["sh", "-c", command], { env: { HOME: hub, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
+    return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
+  };
+};
+
 describe("hedge mode", () => {
   const card = (choice: string, question: string, id = choice, at = "2026-11-27T08:00:00.000Z", where = "conductor"): ThreadWord => ({ thread: where, id, text: choice, answered: question, at, source: "question" });
   const typed = (text: string, where = "conductor"): ThreadWord => ({ thread: where, id: `t-${text}`, text, answered: "", at: "2026-11-27T08:00:00.000Z", source: "typed" });
@@ -228,15 +242,20 @@ describe("hedge mode", () => {
   test("an answer that a parent's newer grant overtakes while it is recorded prints the mode the ledger gives, not the one asked for", async () => {
     const printed: string[] = [];
     const parent: ModeGrant = { type: "mode", mode: "supervised", for: "conductor", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "parent", machine: "box", at: "2026-11-27T09:00:00.000Z" };
-    const rows: string[] = [];
-    const ssh: Ssh = async (_hub, _command, input) => {
-      if (input === undefined) return { code: 0, stdout: rows.join(""), stderr: "" };
-      rows.push(`${JSON.stringify(parent)}\n`, input);
-      return { code: 0, stdout: "", stderr: "" };
-    };
-    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), ssh, env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), ssh: racingHub(parent), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
     expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
     expect(printed.at(-1)).toStartWith("Mode: Supervised for thread lane, as a grant recorded at the same moment decides over the answer for mode full\nlabel: mode:supervised");
+  });
+
+  test("set prints the recorded mode from the lineage it read before the write, so T3 going down after the write fails nothing", async () => {
+    const printed: string[] = [];
+    const other: ModeGrant = { type: "mode", mode: "supervised", for: "side-fix", words: '2026-11-27 "mode supervised"', thread: "side-fix", message: "other", machine: "box", at: "2026-11-27T10:00:00.000Z" };
+    let reads = 0;
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), threads: async () => { if (reads++) throw new Error("T3 restarted"); return threads; } };
+    mkdirSync(dirname(ledgerPath(run.home)), { recursive: true });
+    writeFileSync(ledgerPath(run.home), `${JSON.stringify(other)}\n`);
+    expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
+    expect(printed.at(-1)).toStartWith("Mode: Full for thread lane\nlabel: mode:full");
   });
 
   test("an older answer never replaces a newer grant, and an answer for one lane never blocks another", async () => {
