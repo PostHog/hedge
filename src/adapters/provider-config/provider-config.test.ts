@@ -273,6 +273,16 @@ describe("provider config", () => {
     expect(read(home, claude)).toEqual({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" }, apiKeyHelper: 'cat "$HOME/.config/hedge/cli-proxy.key"' });
   });
 
+  test("a record of another Haiku model never lets Hedge take over the one you set by hand to its own value", async () => {
+    const home = temp.make("home-");
+    await apply(plan([...proxyRoute, { ...hubHaiku, value: "my-haiku", pack: "profile" }]), { home, adapters: adapters() });
+    const routed = read(home, claude) as { env: Record<string, string> };
+    write(home, claude, { ...routed, env: { ...routed.env, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" } });
+    await apply(plan([...proxyRoute, hubHaiku]), { home, adapters: adapters() });
+    await apply(plan([]), { home, adapters: adapters() });
+    expect(read(home, claude)).toEqual({ env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" } });
+  });
+
   test("Hedge never takes over a Haiku model you set by hand to its own value, so turning the route off keeps it", async () => {
     const home = temp.make("home-");
     write(home, claude, { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" } });

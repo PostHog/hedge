@@ -134,7 +134,7 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
     const applied: Field[] = [];
     for (const field of fields) {
       const old = oldOf(field);
-      if (hubRider(field) && !keeps(field) && (routeHeld || (!old && !adopt && same(get(current, field.path), field.value)))) {
+      if (hubRider(field) && !keeps(field) && (routeHeld || (!same(old?.value, field.value) && !adopt && same(get(current, field.path), field.value)))) {
         if (routeHeld && old && same(get(current, field.path), old.value)) {
           remove(current, field.path);
           removed.push(field.path.join("."));
