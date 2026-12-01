@@ -479,6 +479,14 @@ describe("hedge setup and triage", () => {
     expect(report.output.toLowerCase()).not.toContain("acme/other-pack");
   });
 
+  test("hides a short --team value in any case", async () => {
+    const home = temp.make("home-");
+    const shouting = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: `${ref.repo.toUpperCase()} not found` });
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "Q/z"], [], fakeMachine(home), shouting)).code).toBe(1);
+    const report = await triage(home, ["--print"], []);
+    expect(report.output).not.toContain("Q/Z");
+  });
+
   test("makes records that an earlier run left readable to others private", async () => {
     const home = temp.make("home-");
     const logs = join(home, ".local/state/hedge/logs");

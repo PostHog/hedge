@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
@@ -352,6 +352,22 @@ describe("hedge setup --team", () => {
       expect(rerun.code).toBe(0);
       expect((await pushedAnswers(home, "acme/nora-hedge")).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([url]);
     }
+  });
+
+  test("shows and records a saved team source without the credentials in its URL", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const secret = ["pretend", "pass", "x"].join("-");
+    editSources(home, (source) => (source.name === "acme" ? { ...source, repo: `https://nora:${secret}@github.com/acme/team-pack.git` } : source));
+    await spawnGit(profilePath(home), "commit", "-qam", "Use a URL with credentials");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
+    const stopped = await run(home, [...quiet, ...team], unreachable);
+    expect(stopped.code).toBe(1);
+    expect(stopped.output).not.toContain(secret);
+    newMachine(home);
+    expect((await run(home, [...quiet, ...team])).code).toBe(0);
+    const logs = join(home, ".local/state/hedge/logs");
+    for (const name of readdirSync(logs)) expect(readFileSync(join(logs, name), "utf8")).not.toContain(secret);
   });
 
   test("on a fresh machine, a cached team source at another ref does not decide the picks before the fetch", async () => {

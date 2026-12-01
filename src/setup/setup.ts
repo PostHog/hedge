@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
-import { cachedSource, fetchSource } from "../pack/sources.ts";
+import { cachedSource, fetchSource, withoutUserinfo } from "../pack/sources.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
@@ -57,7 +57,7 @@ class SetupStop extends Error {
   }
 }
 
-const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${ref.repo} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${ref.repo}, then run it again.`, 1);
+const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${withoutUserinfo(ref.repo)} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${withoutUserinfo(ref.repo)}, then run it again.`, 1);
 
 const otherTeamRepo = (held: SourceRef, flag: SourceRef) => new SetupStop(`your profile takes the source ${held.name} from another repo, so setup did not switch it to ${flag.repo} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup changed nothing in your profile.`, 2);
 
@@ -115,7 +115,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       const ticked = source.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
       const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
       await answer({ sources: [...sources.filter((kept) => kept.name !== ref.name), ref], ...picked });
-      terminal.print(`  ✓ Your team's source ${ref.repo} is loaded, so the ${packList(source.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
+      terminal.print(`  ✓ Your team's source ${withoutUserinfo(ref.repo)} is loaded, so the ${packList(source.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
     }
     catalog.teamsKnown = true;
   };
@@ -183,7 +183,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return false;
-    options.foundTeams?.(teamRefs(existing.sources).map((ref) => ref.repo));
+    options.foundTeams?.(teamRefs(existing.sources).map((ref) => withoutUserinfo(ref.repo)));
     const savedUnderItsName = flags.team && savedEntry(existing.sources, flags.team);
     if (savedUnderItsName) flags.team = savedUnderItsName;
     const held = flags.team && existing.sources.find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
