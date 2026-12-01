@@ -260,6 +260,8 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
   for (const body of [
     "Greets new members.\n\nNo load-bearing decisions.\n",
     "Greets new members.\n\nNo load-bearing decisions.\nInvolvement: no human decisions.\n",
+    "Greets new members.\n\nNo load-bearing decisions.  \nInvolvement: no human decisions.\n",
+    "Greets new members.\n\n| **Question** | *Answer* | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
     `Greets new members.\r\n\r\n${table.replaceAll("\n", "\r\n")}`,
     "Greets new members.\n\n|Question|Answer|Who|Where|\n|-|-|-|-|\n|Which greeting?|A short one|👍 Accepted default|[comment](https://github.com/example/product/pull/42#issuecomment-1)|\n",
     `Greets new members.\n\n<!-- an example:\n\`\`\`\n-->\n\n${table}`,
@@ -287,6 +289,8 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\n| Question | Answer | Who | Where |\n<!-- note -->\n| --- | --- | --- | --- |\n",
     "Greets new members.\n\nAn example <!--\nNo load-bearing decisions.\n-->\n",
     "Greets new members.\n\nNo load-bearing decisions. We chose a short greeting.\n",
+    "Greets new members.\n\n<!-- <p>No load-bearing decisions.</p> -->\n",
+    "Greets new members.\n\n<!-- <table><thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead></table>\n",
     "Greets new members.\n\n| Question | Answer | Who | Link |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
     `Greets new members.\n\n\`\`\`html\n<!-- an example\n\`\`\`\n\n<!-- a note -->\n\n\`\`\`md\n${table}\`\`\`\n`,
   ]) {

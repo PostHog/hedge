@@ -1347,10 +1347,10 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
 }
 
 const decisionsHeader = /<thead>\s*<tr>\s*<th[^>]*>\s*Question\s*<\/th>\s*<th[^>]*>\s*Answer\s*<\/th>\s*<th[^>]*>\s*Who\s*<\/th>\s*<th[^>]*>\s*Where\s*<\/th>\s*<\/tr>\s*<\/thead>/i;
-const noDecisions = /<p>No load-bearing decisions\.(?:\n|<\/p>)/;
+const noDecisions = /<p>No load-bearing decisions\.(?:\n|<br\s*\/?>|<\/p>)/;
 
 export function showsDecisions(body: string) {
-  const shown = Bun.markdown.html(body);
+  const shown = Bun.markdown.html(body).replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<\/?(?:strong|em)>/g, "");
   return decisionsHeader.test(shown) || noDecisions.test(shown);
 }
 
