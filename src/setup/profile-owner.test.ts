@@ -290,7 +290,6 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
   });
 
   const head = (home: string, repo: string) => spawnGit(home, "--git-dir", githubRepo(home, repo), "rev-parse", "main");
-  const listings = (box: ReturnType<typeof fakeMachine>) => box.calls.filter(({ command }) => command.slice(0, 4).join(" ") === "gh api --paginate user/orgs").length;
   const failsFirst = { orgs: ["acme"], orgsFail: "HTTP 502: Bad Gateway", orgsFailTimes: 1 };
   const unlisted = "  · Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway), so it cannot tell whether one of them holds it.";
 
@@ -359,10 +358,52 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 
-  test("lists the orgs once in a run that finds no profile", async () => {
-    const home = temp.make("home-");
-    const box = fakeMachine(home, {}, { orgs: ["acme"] });
-    const result = await hedgeSetup(home, [...quiet, ...starter], [], box);
-    expect([result.code, listings(box)]).toEqual([0, 1]);
+  test("stops in every run and names an org profile the person is not an admin of", async () => {
+    for (const [args, replies] of [[quiet, []], [["--chat", "--devbox", "skip"], []], [["--devbox", "skip"], Array(10).fill("")]] as const) {
+      const home = await orgOnlyProfile();
+      const before = await head(home, "acme/nora-hedge");
+      const result = await newMachine(home, [...args, ...starter], [...replies], { orgs: ["acme"], notAdmin: ["acme/nora-hedge"] });
+      expect(result.code).toBe(1);
+      expect(result.output).toContain("Hedge found acme/nora-hedge in a GitHub org, but you are not an admin of it, so Hedge cannot tell that it is your profile.");
+      expect(await head(home, "acme/nora-hedge")).toBe(before);
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    }
+  });
+
+  const page = (orgs: string[], sso = "") => `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n${sso}\r\n${JSON.stringify(orgs.map((login) => ({ login })))}\n`;
+
+  test("reads every page of the org list", async () => {
+    const home = await orgOnlyProfile();
+    const result = await newMachine(home, quiet, [], { orgsOutput: page(["other"]) + page(["acme"]) + page(["third"]) });
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/nora-hedge")]);
+  });
+
+  test("stops when a later page is cut short for SAML, or gh prints no HTTP response or no JSON", async () => {
+    const cases = [
+      [page(["other"]) + page([], "X-Github-Sso: partial-results; organizations=1\r\n"), "GitHub left out the orgs that need SAML single sign-on for your gh token"],
+      ['[{"login":"acme"}]\n', "gh printed no HTTP response"],
+      ["HTTP/2.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html>\n", "Hedge could not look for your profile in your GitHub orgs ("],
+    ] as const;
+    for (const [orgsOutput, said] of cases) {
+      const home = await orgOnlyProfile();
+      const result = await newMachine(home, [...quiet, ...starter], [], { orgsOutput });
+      expect([result.code, result.output]).toEqual([1, expect.stringContaining(said)]);
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    }
+  });
+
+  test("treats an org list that GitHub cut short for SAML sign-on as a failed list", async () => {
+    for (const args of [quiet, ["--chat", "--devbox", "skip"]]) {
+      const home = await orgOnlyProfile();
+      const result = await newMachine(home, [...args, ...starter], [], { orgs: [], orgsPartial: true });
+      expect(result.code).toBe(1);
+      expect(result.output).toContain("Hedge could not look for your profile in your GitHub orgs (GitHub left out the orgs that need SAML single sign-on for your gh token)");
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    }
+    const home = await orgOnlyProfile();
+    const asked = await newMachine(home, ["--devbox", "skip", ...starter], [""], { orgs: [], orgsPartial: true });
+    expect(asked.code).toBe(1);
+    expect(asked.prompts).toContain("? Make a new profile in your own GitHub account? (y/N) ");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 });

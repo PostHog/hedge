@@ -38,9 +38,11 @@ contents() {
 api() {
   path=
   jq=
+  include=
   while [ $# -gt 0 ]; do
     case "$1" in
       --jq | -q) jq=$2; shift 2 ;;
+      -i | --include) include=1; shift ;;
       -H | --header | -X | --method | --input | -f | -F | --field | --raw-field) shift 2 ;;
       -*) shift ;;
       *) [ -n "$path" ] || path=$1; shift ;;
@@ -56,7 +58,7 @@ api() {
     user/emails) printf '[{"email":"%s","primary":true,"verified":true,"visibility":"public"}]\n' "$email" ;;
     user/keys) keys authentication "$jq" ;;
     user/ssh_signing_keys) keys signing "$jq" ;;
-    user/orgs) [ -n "$jq" ] || echo '[]' ;;
+    user/orgs) [ -z "$include" ] || printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n\r\n'; [ -n "$jq" ] || echo '[]' ;;
     repos/PostHog/hedge/contents/*) contents "$path" ;;
     *) refuse "hedge-proof sandbox gh: api $path is not part of the proof" ;;
   esac

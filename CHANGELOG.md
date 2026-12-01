@@ -10,9 +10,11 @@
 - On a new machine with no profile in your own account, setup looks for
   your profile in each GitHub org you belong to, by the name setup gives it
   there or by your profile topic. A repo counts only when it holds
-  `hedge.json`, or `fleet.json` for an older profile. Setup looks once per
-  run. When it finds more than one, it stops and names them. When GitHub
-  does not list your orgs, setup stops and makes nothing. Run by a person,
+  `hedge.json`, or `fleet.json` for an older profile, and you are an admin
+  of it; a match you are not an admin of stops setup and is named. Setup
+  looks once per run. When it finds more than one, it stops and names them.
+  When GitHub does not list your orgs, or leaves out orgs that need SAML
+  single sign-on, setup stops and makes nothing. Run by a person,
   it first asks whether to make a new profile in your own account.
   `--set base.profileOwner=own` makes one in any run.
 - On a new machine, while your profile lists a team source that is not

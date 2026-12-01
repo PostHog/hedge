@@ -116,10 +116,12 @@ Setup first looks for a profile you already have, in your own account and
 then in each GitHub org you belong to, also with an older name such as
 `hedge-profile`, `hedge-profile-<login>` or `fleet-profile`, and keeps it
 with its name. A repo in an org counts only when it holds `hedge.json`, or `fleet.json`
-for an older profile.
-When GitHub does not list your orgs, setup stops and makes nothing. Run it
-again, or add `--set base.profileOwner=own` to make a new profile in your
-own account. When the Memory pack is on and you have no separate
+for an older profile, and you are an admin of it. When you are not an admin
+of it, setup stops and names it: clone it to the profile folder if it is
+yours, or ask an org admin to make you one. When GitHub does not list your
+orgs, or leaves out orgs that need SAML single sign-on, setup stops and
+makes nothing. Run it again, or add `--set base.profileOwner=own` to make a
+new profile in your own account. When the Memory pack is on and you have no separate
 memory repo yet, setup points `context.repo` at that same profile repo, so
 memory (`memory/`), dreams (`dreams/`), and the context library live there too.
 If you already have a personal profile, setup keeps it

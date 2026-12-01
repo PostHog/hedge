@@ -22,7 +22,9 @@ const legacyMemoryRepoName = "fleet-memory";
 export const profilePath = (home: string) => join(home, ".local", "share", "hedge", "profile");
 export const ownerSetting = "base.profileOwner";
 
-export type OrgLookup = { result?: Promise<{ found: string[] } | { failed: string }> };
+type OrgProfiles = { found: string[]; notAdmin: string[] } | { failed: string };
+
+export type OrgLookup = { result?: Promise<OrgProfiles> };
 
 const orgsAdvice = `Hedge made and pushed nothing. Run hedge setup again, or run hedge setup --set ${ownerSetting}=own to make a new profile in your own GitHub account.`;
 
@@ -201,27 +203,45 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
     const inOrgs = await (orgs.result ??= orgProfiles(machine, gh, login));
     if ("failed" in inOrgs && owned !== "own") throw new OrgsUnlisted(inOrgs.failed);
     if ("failed" in inOrgs) orgNote = `Hedge could not look for your profile in your GitHub orgs (${inOrgs.failed}), so it looked in your own account only.`;
+    else if (inOrgs.notAdmin.length) throw new Error(`Hedge found ${inOrgs.notAdmin.join(", ")} in a GitHub org, but you are not an admin of it, so Hedge cannot tell that it is your profile. If it is yours, clone it to ${dir} or ask an org admin to make you an admin of it, then run hedge setup again.`);
     else if (inOrgs.found.length > 1) throw new Error(`Hedge found a profile of yours in more than one GitHub org: ${inOrgs.found.join(", ")}. Clone the one you use to ${dir}, then run hedge setup again.`);
     else found = inOrgs.found[0];
   }
   return { gh, login, exists, name, org, team, dir, found, personal, orgNote };
 }
 
-async function orgProfiles(machine: Machine, gh: (...args: string[]) => Promise<string>, login: string): Promise<{ found: string[] } | { failed: string }> {
-  const listed = await machine.exec(["gh", "api", "--paginate", "user/orgs", "--jq", ".[].login"]);
+async function orgProfiles(machine: Machine, gh: (...args: string[]) => Promise<string>, login: string): Promise<OrgProfiles> {
+  const listed = await machine.exec(["gh", "api", "-i", "--paginate", "user/orgs"]);
   if (listed.code !== 0) return { failed: lastLine(listed.output) };
   const topic = profileTopic(login);
-  const found: string[] = [];
+  const matched: string[] = [];
   try {
-    for (const org of listed.output.split("\n").map((line) => line.trim()).filter(Boolean)) {
+    const orgs = orgLogins(listed.output);
+    if ("failed" in orgs) return orgs;
+    for (const org of orgs.logins) {
       const marked = JSON.parse(await gh("repo", "list", org, "--topic", topic, "--limit", "1000", "--json", "nameWithOwner,repositoryTopics")) as Array<Topics & { nameWithOwner: string }>;
       const named = [`${org}/${profileRepoName(login)}`, `${org}/${oldProfileRepoName}-${login}`, `${org}/${legacyProfileRepoName}-${login}`];
-      for (const repo of [...named, ...marked.filter((repo) => repo.repositoryTopics?.some((item) => item.name === topic)).map((repo) => repo.nameWithOwner)]) if (await holdsProfile(machine, repo)) found.push(repo);
+      for (const repo of [...named, ...marked.filter((repo) => repo.repositoryTopics?.some((item) => item.name === topic)).map((repo) => repo.nameWithOwner)]) if (await holdsProfile(machine, repo)) matched.push(repo);
     }
+    const unique = matched.filter((repo, index) => matched.findIndex((other) => same(other, repo)) === index);
+    const admin = new Set<string>();
+    for (const repo of unique) if ((await gh("api", `repos/${repo}`, "--jq", ".permissions.admin")) === "true") admin.add(repo);
+    return { found: unique.filter((repo) => admin.has(repo)), notAdmin: unique.filter((repo) => !admin.has(repo)) };
   } catch (error) {
     return { failed: error instanceof Error ? error.message : String(error) };
   }
-  return { found: found.filter((repo, index) => found.findIndex((other) => same(other, repo)) === index) };
+}
+
+function orgLogins(output: string): { logins: string[] } | { failed: string } {
+  const pages = output.split(/^HTTP\/[\d.]+ \d+.*$/m).slice(1);
+  if (!pages.length) return { failed: `gh printed no HTTP response: ${lastLine(output)}` };
+  const logins: string[] = [];
+  for (const page of pages) {
+    const [headers = "", ...body] = page.replace(/^\r?\n/, "").split(/\r?\n\r?\n/);
+    if (/^x-github-sso:.*partial-results/im.test(headers)) return { failed: "GitHub left out the orgs that need SAML single sign-on for your gh token" };
+    logins.push(...(JSON.parse(body.join("\n\n")) as Array<{ login: string }>).map((org) => org.login));
+  }
+  return { logins };
 }
 
 async function holdsProfile(machine: Machine, repo: string) {
