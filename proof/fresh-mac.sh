@@ -38,7 +38,6 @@ taken=$(hedge_labels)
 switches=$(hedge_switches) || die "launchctl print-disabled $domain failed, so the proof cannot tell whether launchd turned Hedge's labels off."
 turned_off=$(printf '%s\n' "$switches" | grep -E '=> (disabled|true)' | grep -o 'dev[.]hedge[.][A-Za-z0-9._-]*' | sort -u || true)
 [ -z "$turned_off" ] || die "launchd has Hedge jobs turned off ($(printf '%s' "$turned_off" | tr '\n' ' ')), so the proof's jobs under those labels could not load. Run it on a Mac without Hedge, or turn each one on with launchctl enable $domain/<label>."
-runner_gh=$(command -v gh || true)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/hedge-mac-proof.XXXXXX")
 work=$(CDPATH='' cd -- "$work" && pwd -P)
@@ -131,7 +130,6 @@ fresh_home() {
   release_launchd
   mkdir -p "$home/.proof/bin" "$home/.ssh"
   chmod 700 "$home/.ssh"
-  [ -z "$runner_gh" ] || ln -s "$runner_gh" "$home/.proof/bin/gh"
   cat >"$home/.proof/bin/t3" <<'EOF'
 #!/bin/sh
 case "${1:-}" in
@@ -249,14 +247,69 @@ check_launch_agents() {
   fi
 }
 
+check_installed_tools() {
+  home=$1
+  for dir in .local/bin .bun/bin; do
+    names=
+    for file in "$home/$dir"/*; do [ -e "$file" ] && names="$names ${file##*/}"; done
+    note "get.sh installed into ~/$dir:${names:- nothing}"
+  done
+  note "the PATH line in ~/.zprofile: $(cat "$home/.zprofile" 2>/dev/null || echo none)"
+  pinned=$(sed -n 's/^gh_mac_version=//p' "$work/get.sh")
+  gh_line=$(in_home "$home" "$home/.local/bin/gh" --version 2>&1 | head -n 1 || true)
+  note "the installed gh says: ${gh_line:-nothing}"
+  case "$gh_line" in
+    "gh version $pinned "*) pass "gh install" "get.sh installed gh $pinned from the release into ~/.local/bin, and setup's signed-out stop came from it" ;;
+    *) fail "gh install" "expected gh $pinned in ~/.local/bin, got: ${gh_line:-no gh}" ;;
+  esac
+  bun_line=$(in_home "$home" "$home/.bun/bin/bun" --version 2>&1 | head -n 1 || true)
+  pinned_bun=$(sed -n 's/^bun_version=//p' "$work/get.sh")
+  if [ "$bun_line" = "$pinned_bun" ]; then pass "bun install" "get.sh installed Bun $pinned_bun into ~/.bun/bin"; else fail "bun install" "expected Bun $pinned_bun in ~/.bun/bin, got: ${bun_line:-no bun}"; fi
+}
+
 check_t3_app() {
   fresh_home t3-app
   note "reserved for the T3 Code app check"
 }
 
+claude_stand_in() {
+  cat >"$1/.proof/bin/claude" <<'EOF'
+#!/bin/sh
+case "$*" in
+  --version) echo "2.1.0 (Claude Code)" ;;
+  "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}' ;;
+  "-p ok") echo ok ;;
+  *) echo "hedge-proof stand-in claude: $* is not part of the proof" >&2; exit 1 ;;
+esac
+EOF
+  chmod 755 "$1/.proof/bin/claude"
+  note "installed a stand-in claude at ~/.proof/bin/claude: signed in, and it answers a request"
+}
+
 check_first_run() {
   fresh_home first-run
-  note "reserved for the first run of a new person"
+  sign_in "$home"
+  claude_stand_in "$home"
+  accounts="$github/remotes"
+  mv "$accounts/hedge-proof" "$accounts/hedge-proof.main"
+  mkdir "$accounts/hedge-proof"
+  note "the sandbox account has no profile repo yet, and no codex is on the PATH"
+  first_run="curl -fsSL file://$work/get.sh | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday"
+  note "\$ $first_run"
+  code=$(logged "$work/first-run" in_home "$home" sh -c "$first_run")
+  note "exit $code"
+  plan=$(git --git-dir="$accounts/hedge-proof/hedge-proof-hedge.git" show main:hedge.json 2>/dev/null | sed -n 's/^ *"plan": "\([a-z]*\)",\{0,1\}$/\1/p' || true)
+  mv "$accounts/hedge-proof" "$accounts/hedge-proof.first-run"
+  mv "$accounts/hedge-proof.main" "$accounts/hedge-proof"
+  if [ "$code" = 0 ]; then pass "first run" "setup without --plan ran to its done screen"; else fail "first run" "expected setup without --plan to end with exit 0, got exit $code: $(open_needs "$work/first-run" | tr '\n' '|')"; fi
+  chatgpt="no ChatGPT sign-in"
+  ! grep -q 'Sign in to ChatGPT' "$work/first-run" || chatgpt="a ChatGPT sign-in"
+  if [ "$plan" = claude ] && [ "$chatgpt" = "no ChatGPT sign-in" ]; then pass "plan default" "without codex, the pushed profile says plan claude, and setup asked no ChatGPT sign-in"; else fail "plan default" "expected plan claude and no ChatGPT sign-in, got plan ${plan:-none} and $chatgpt"; fi
+  prompt="a /build prompt"
+  grep -q -F -x '  /build Look around this repo and suggest three small improvements. When I pick one, make it on a branch and open a draft pull request for me to review.' "$work/first-run" || prompt="no /build prompt"
+  skill="the build skill"
+  { [ -f "$home/.claude/skills/build/SKILL.md" ] && [ -r "$home/.claude/skills/build/SKILL.md" ]; } || skill="no readable ~/.claude/skills/build/SKILL.md"
+  if [ "$prompt" = "a /build prompt" ] && [ "$skill" = "the build skill" ]; then pass "first prompt" "the done screen gives the /build prompt, and Claude Code has the build skill"; else fail "first prompt" "expected a /build prompt and the build skill, got $prompt and $skill"; fi
 }
 
 say "Hedge fresh-Mac proof"
@@ -269,8 +322,19 @@ say "Tool inventory"
 for tool in gh bun git curl claude codex t3 brew node python3; do
   note "$tool: on the runner's PATH $(command -v "$tool" || echo none); on the proof's PATH $(PATH=$base_path command -v "$tool" || echo none)"
 done
-[ -n "$runner_gh" ] || die "gh is not installed, and get.sh needs it on a Mac."
-note "the proof links the runner's gh $runner_gh into each home's ~/.proof/bin, signed out"
+[ -z "$(PATH=$base_path command -v gh)" ] || die "the proof's PATH holds a gh, so get.sh would not install its own."
+note "the proof's PATH has no gh, so get.sh installs gh from its pinned release"
+say "What get.sh reads to pick the builds"
+note "uname -m: $(uname -m)"
+for name in sysctl.proc_translated hw.optional.arm64 hedge.proof.unknown; do
+  set +e
+  value=$(sysctl -n "$name" 2>"$work/sysctl.err")
+  code=$?
+  set -e
+  note "sysctl -n $name: exit $code, out '${value}', err '$(cat "$work/sysctl.err")'"
+done
+developer=$(xcode-select -p 2>/dev/null || true)
+note "\$(xcode-select -p)/usr/bin/git --version: $([ -n "$developer" ] && "$developer/usr/bin/git" --version 2>&1 || echo 'no developer folder')"
 
 mkdir -p "$github/remotes/hedge-proof" "$work/tmp"
 for file in calls.log keys-authentication keys-signing; do : >"$github/$file"; done
@@ -294,6 +358,7 @@ else
   fail "signed-out stop" "expected setup to stop at the GitHub sign-in with exit 2, got exit $code"
 fi
 check_commit "$home"
+check_installed_tools "$home"
 
 say "The newcomer signs in to GitHub (the sandbox account) and runs the one-liner again"
 sign_in "$home"

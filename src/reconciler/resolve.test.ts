@@ -744,6 +744,16 @@ describe("a step's undo", () => {
     expect(elsewhere.world.on).toBe(true);
   });
 
+  test("leaves a step alone when the hub does not serve its service, even with its workflow off", async () => {
+    const unserved = withPack({ schema: 1, name: "team", summary: "Team.", workflows: [{ id: "boxes", name: "Boxes", sentence: "Boxes.", default: true }], served: [{ id: "box-api", on: ["darwin"], roles: ["hub"], port: 4630, health: "/health" }], steps: [{ ...step, whenServed: "team/box-api" }] });
+    const off = plan({ packs: ["team"], workflows: { boxes: false } }, devbox, [engine, unserved]);
+    expect(off.dropped).toContainEqual({ pack: "team", item: "step auto-box", reason: "the hub does not serve team/box-api" });
+    const { world, run } = box(true);
+    const applied = await apply(off, { home: temp.make("home-"), run });
+    expect(world.on).toBe(true);
+    expect(applied.actions.filter((action) => action.target.startsWith("step "))).toEqual([]);
+  });
+
   test("an undo that fails is reported, and the next apply tries again", async () => {
     const { world, run } = box(true, 1);
     const report = await apply(planWith([step], { boxes: false }), { home: temp.make("home-"), run });
@@ -1123,5 +1133,31 @@ describe("a pack that a profile names only by its old name", () => {
     const taking = (name: string) => withPack({ schema: 1, name, summary: "Takes library.", aliases: [{ name: "library", workflows: [] }] } as PackManifest);
     expect(() => plan({ packs: ["notes"], settings: {} }, mac, [engine, renamed, taking("boxes")])).toThrow("packs notes and boxes both take the old name library");
     expect(() => plan({ packs: ["notes"], settings: {} }, mac, [engine, renamed, withPack({ schema: 1, name: "library", summary: "Still here." } as PackManifest)])).toThrow("pack notes takes the old name library, which another pack still has");
+  });
+});
+
+describe("a hub that the profile lists", () => {
+  const steps = (step: NonNullable<PackManifest["steps"]>[number], overrides: Partial<Profile>, machine: KnownMachine) =>
+    plan({ packs: ["nodes"], ...overrides }, machine, [engine, validPack({ schema: 1, name: "nodes", summary: "Nodes.", steps: [step] })]).steps.filter((planned) => planned.pack === "nodes").map((planned) => planned.id);
+  const hub: KnownMachine = { schema: 1, role: "hub", os: "linux", name: "hub-1" };
+  const node: KnownMachine = { schema: 1, role: "devbox", os: "linux", name: "node-1" };
+
+  test("plans an item scoped to devbox alone, and an unlisted hub drops it", () => {
+    const nodeOnly = { id: "node-only", run: ["true"], roles: ["devbox" as const] };
+    expect(steps(nodeOnly, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual(["node-only"]);
+    expect(steps(nodeOnly, { hub: "hub-1", devboxes: ["node-1"] }, hub)).toEqual([]);
+  });
+
+  test("drops a notOnHub item, which a node and a solo machine still plan", () => {
+    const reachHub = { id: "reach-hub", run: ["true"], roles: ["hub" as const, "devbox" as const, "solo" as const], notOnHub: true };
+    expect(steps(reachHub, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub)).toEqual([]);
+    expect(steps(reachHub, { hub: "hub-1", devboxes: ["hub-1", "node-1"] }, node)).toEqual(["reach-hub"]);
+    expect(steps(reachHub, {}, { schema: 1, role: "linux", os: "linux" })).toEqual(["reach-hub"]);
+  });
+
+  test("fails, naming both owners, when it matches a member-only and a hub-only entry for one config key", () => {
+    const memberSide = validPack({ schema: 1, name: "member-side", summary: "Member side.", config: [{ provider: "claude", key: "env.WHERE", value: "member", roles: ["devbox"] }] });
+    const hubSide = validPack({ schema: 1, name: "hub-side", summary: "Hub side.", config: [{ provider: "claude", key: "env.WHERE", value: "hub", roles: ["hub"] }] });
+    expect(() => plan({ packs: ["member-side", "hub-side"], hub: "hub-1", devboxes: ["hub-1", "node-1"] }, hub, [engine, memberSide, hubSide])).toThrow(new ResolveError("claude:env.WHERE is owned by both member-side and hub-side"));
   });
 });

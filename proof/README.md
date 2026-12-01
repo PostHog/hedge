@@ -122,20 +122,26 @@ manages that home as the account's own.
 1. It checks that launchd has the user's GUI domain (`launchctl print
    gui/<uid>`) and runs no `dev.hedge.*` job yet, and prints the macOS
    version, the chip, the developer tools, and where each tool is on the
-   runner's `PATH` and on the proof's `PATH`.
+   runner's `PATH` and on the proof's `PATH`. It also prints what `get.sh`
+   reads to pick the builds for the chip: `uname -m`, `sysctl -n` for
+   `sysctl.proc_translated`, `hw.optional.arm64` and a name that does not
+   exist, and the `git` in the folder that `xcode-select -p` names.
 2. It serves `get.sh` and the engine from `HEDGE_PROOF_ENGINE` at
    `HEDGE_PROOF_COMMIT` (the repo's `HEAD` by default). CI passes the pull
    request's head commit.
 3. Each run starts from a controlled `PATH`: the home's `~/.proof/bin`, then
-   `/usr/bin:/bin:/usr/sbin:/sbin`. `~/.proof/bin` holds a link to the
-   runner's real `gh`, signed out, and a stand-in `t3`, because setup checks
-   for `t3` before the GitHub sign-in.
+   `/usr/bin:/bin:/usr/sbin:/sbin`. This `PATH` holds no `gh`, so `get.sh`
+   installs `gh` from its pinned release into `~/.local/bin`. `~/.proof/bin`
+   holds only a stand-in `t3`, because setup checks for `t3` before the
+   GitHub sign-in.
 4. The newcomer runs
    `curl -fsSL <get.sh> | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday --plan both`.
    Setup stops at the GitHub sign-in with its instruction. The installed
-   engine must be at the tested commit.
-5. The newcomer signs in: the sandbox `gh` (`sandbox-gh.sh`) replaces the
-   real one, as in the Linux proof. The one-liner runs again. Setup creates
+   engine must be at the tested commit. `~/.local/bin/gh` must be the pinned
+   `gh`, and `~/.bun/bin/bun` the pinned Bun.
+5. The newcomer signs in: the sandbox `gh` (`sandbox-gh.sh`) goes into
+   `~/.proof/bin`, and the `gh` that `get.sh` installed moves to
+   `~/.proof/real`, as in the Linux proof. The one-liner runs again. Setup creates
    the profile repo, applies it, and stops at the Claude sign-in.
 6. It checks that each LaunchAgent Hedge wrote is loaded in `gui/<uid>`,
    that a fresh `/bin/zsh -lc` without the installer's `PATH` runs
@@ -161,7 +167,13 @@ manages that home as the account's own.
    no file, LaunchAgent, or launchd switch of Hedge.
 8. It calls `check_t3_app` and `check_first_run`. Each starts from a new
    home of its own with `fresh_home`, which first boots out the jobs the
-   homes before it loaded. They hold no check yet.
+   homes before it loaded. `check_t3_app` holds no check yet.
+   `check_first_run` signs in to the sandbox GitHub account, which has no
+   profile repo yet, and puts a signed-in stand-in `claude` on the `PATH`,
+   with no `codex`. It runs the one-liner with `--preset everyday` and no
+   `--plan`. Setup must reach its done screen with exit 0, push a profile
+   with plan `claude`, ask no ChatGPT sign-in, give the `/build` prompt, and
+   install the build skill at `~/.claude/skills/build/SKILL.md`.
 9. On exit it prints a failure report when a check failed, boots out each
    launchd job it loaded, and removes its work folder. When launchd still
    runs a Hedge job, it keeps the folder and exits non-zero.
@@ -169,7 +181,9 @@ manages that home as the account's own.
 ## What is real
 
 Everything but GitHub and T3 Code: get.sh's downloads, the Claude Code and
-Codex installs, launchd, and the login shell. The runner's own `gh` stays
+Codex installs, launchd, and the login shell. `check_first_run` is the one
+exception: its `claude` is a stand-in that is signed in and answers a
+request, and its home has no `codex`. The `gh` that `get.sh` installed stays
 signed out up to the sign-in stop. A launchd job runs with the runner
 user's real `HOME`, not the proof's home, so the marker shows that launchd
 started Hedge's job, not what the job did. The launcher run with the
