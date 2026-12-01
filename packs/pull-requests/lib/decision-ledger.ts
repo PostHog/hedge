@@ -52,7 +52,7 @@ type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repository?: un
 const inThread = (event: NonNullable<RawEvent>) => isFilled(event.words) && isTime(event.at) && isFilled(event.thread) && isFilled(event.message);
 const heardEvent = (event: NonNullable<RawEvent>) => inThread(event) || (isFilled(event.words) && isTime(event.at) && isFilled(event.comment));
 
-export function validEvent(value: unknown): value is LedgerEvent {
+function validEvent(value: unknown): value is LedgerEvent {
   const event = value as RawEvent;
   if (event?.type === "void") return isText(event.id) && isText(event.reason);
   if (event?.type === "reverse") return isFilled(event.id) && heardEvent(event);
@@ -117,7 +117,7 @@ export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
   return hub ? sshLedger(hub, ssh) : localLedger(home);
 }
 
-export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME || hostname();
+export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();
 
 export type DecisionState = Decision & { voided?: { reason: string; at: string }; reversed?: { at: string; mark: Mark; answer: string; rejected?: string } };
 

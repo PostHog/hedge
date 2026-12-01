@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf } from "./decision-cli.ts";
-import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, validEvent, type Decision, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, decidesAll, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
 import { configuredMode } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, runIn } from "./pr-ci.ts";
@@ -1274,9 +1274,7 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
 
 async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, held: { agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
   try {
-    const row = { type: "gate" as const, repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), ...passed ? { ...ranOnEnd(context, head.repository), ...held } : {} };
-    if (!validEvent(row)) throw new Error("the decision ledger cannot read this gate row, such as when the machine name is blank");
-    await ledgerOf(context).append(row);
+    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), ...passed ? { ...ranOnEnd(context, head.repository), ...held } : {} });
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

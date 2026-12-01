@@ -275,15 +275,17 @@ test("a gate run that fails after a ledger pass at the head refuses the merge, e
   expect((await merge())?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head");
 });
 
-test("a pass whose ledger row the merge hook could not read, such as with a blank machine name, exits 1 and prints no merge card", async () => {
-  const { pr } = await reviewed();
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
+test("a blank workspace name falls back to the host name, so a failure after a pass still reaches the ledger and refuses the merge", async () => {
+  const { pr, head } = await reviewed();
   pr.ci([{ name: "test", bucket: "pass" }]);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  expect(await merge()).toBeUndefined();
+  pr.ci([{ name: "test", bucket: "fail" }]);
   pr.env.CODER_WORKSPACE_NAME = " ";
-  const gate = await pr.hedge("gate");
-  expect(gate.code).toBe(1);
-  expect(gate.output).not.toContain("merge card:");
-  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): the gate passed, but the decision ledger may not have taken the pass (the decision ledger cannot read this gate row, such as when the machine name is blank)");
+  expect((await pr.hedge("gate")).code).toBe(1);
+  expect((await merge())?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head");
 });
 
 test("a gate run that throws after a pass names the ledger error when the ledger does not take its failure", async () => {
