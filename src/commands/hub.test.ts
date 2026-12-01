@@ -346,7 +346,7 @@ describe("hedge hub here moves the decision ledger before it names the hub", () 
     expect((await pushed()).hub).toBe("old-hub");
   });
 
-  test("a push that the remote rejects keeps the move's commit, and the next run refuses until the commit is pushed", async () => {
+  test("a push that the remote rejects keeps the move's commit, and the next run refuses until the commit is dropped", async () => {
     const { home, remote, profile, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
     otherMachine("old-hub", events);
     hosts.up("new-hub", home);
@@ -358,11 +358,8 @@ describe("hedge hub here moves the decision ledger before it names the hub", () 
     expect(ledgerOf(home)).toBe(events);
     rmSync(join(remote, "hooks/pre-receive"));
     const again = await hedge(["hub", "here"], "new-hub");
-    expect([again.code, again.output]).toEqual([1, expect.stringContaining(`This machine's profile, ${profile}, has commits that its remote lacks. Push them with git -C ${profile} push, or drop them`)]);
-    await spawnGit(profile, "push", "-q");
-    expect((await hedge(["hub", "here"], "new-hub")).code).toBe(0);
-    expect((await pushed()).hub).toBe("new-hub");
-    expect(ledgerOf(home)).toBe(events);
+    expect([again.code, again.output]).toEqual([1, expect.stringContaining(`This machine's profile, ${profile}, names new-hub the hub in a commit that its remote lacks, and old-hub may have taken decisions since. Drop that commit, then run hedge hub here again`)]);
+    expect((await pushed()).hub).toBe("old-hub");
   });
 
   test("a move whose rejected commit is dropped copies the ledger again on the next run", async () => {

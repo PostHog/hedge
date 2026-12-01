@@ -8,7 +8,7 @@ import { quote, sshLine } from "./ssh.ts";
 
 export class HandoffRefused extends Error {}
 
-export type LedgerMove = { home: string; candidate: string; holder?: string; probers: string[]; ssh: CommandRunner; print(line: string): void };
+export type LedgerMove = { home: string; candidate: string; holder?: string; probers: string[]; ssh: CommandRunner; print(line: string): void; deadline?: number };
 
 const stagedFile = `${ledgerFile}.incoming`;
 const probeFile = `${ledgerFile}.probe`;
@@ -17,10 +17,15 @@ const sshDeadline = 60_000;
 
 const reason = (stderr: string | undefined, code: number) => stderr?.trim().split("\n").at(-1)?.replace(/\.$/, "") || `exit ${code}`;
 
+async function ask(move: LedgerMove, host: string, line: string, failed: string, input?: string) {
+  const deadline = move.deadline ?? sshDeadline;
+  const signal = AbortSignal.timeout(deadline);
+  const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new HandoffRefused(`${failed}: no answer within ${deadline / 1000} s`)), { once: true }));
+  return Promise.race([move.ssh(sshLine(host, line), { signal, ...(input === undefined ? {} : { input }) }), late]);
+}
+
 async function onHost(move: LedgerMove, host: string, line: string, failed: string, input?: string) {
-  const signal = AbortSignal.timeout(sshDeadline);
-  const answer = await move.ssh(sshLine(host, line), { signal, ...(input === undefined ? {} : { input }) });
-  if (signal.aborted) throw new HandoffRefused(`${failed}: no answer within ${sshDeadline / 1000} s`);
+  const answer = await ask(move, host, line, failed, input);
   if (answer.code !== 0) throw new HandoffRefused(`${failed}: ${reason(answer.stderr, answer.code)}`);
   return answer.stdout;
 }

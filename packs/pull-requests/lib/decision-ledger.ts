@@ -123,11 +123,14 @@ async function ownEvents(home: string) {
   }
 }
 
+const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, field]) => [key, sorted(field)])) : value;
+const identity = (event: LedgerEvent) => JSON.stringify(sorted(event));
+
 function heldInOrder(own: LedgerEvent[], hubs: LedgerEvent[]) {
-  const theirs = hubs.map((event) => JSON.stringify(event));
+  const theirs = hubs.map(identity);
   let at = 0;
   for (const event of own) {
-    at = theirs.indexOf(JSON.stringify(event), at) + 1;
+    at = theirs.indexOf(identity(event), at) + 1;
     if (!at) return false;
   }
   return true;

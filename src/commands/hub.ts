@@ -1,6 +1,6 @@
 import type { CommandRunner } from "../adapters/run.ts";
 import { HandoffRefused, type LedgerMove, oneMoveAtATime, placeLedger, prepareLedger } from "../hub/ledger-handoff.ts";
-import { hasUnpushedCommits, saveMachine, validHost } from "../profile/profile.ts";
+import { hasUnpushedCommits, publishedHub, saveMachine, validHost } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
 import { type ChangeContext, saveAndApply } from "./change.ts";
 
@@ -33,9 +33,16 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   }
 }
 
+async function refuseUnpushed({ profileDir, profile }: HubContext) {
+  if (!(await hasUnpushedCommits(profileDir))) return;
+  const published = await publishedHub(profileDir);
+  if (profile.hub !== undefined && profile.hub !== published) throw new HandoffRefused(`This machine's profile, ${profileDir}, names ${profile.hub} the hub in a commit that its remote lacks, and ${typeof published === "string" ? published : "the hub"} may have taken decisions since. Drop that commit, then run hedge hub here again`);
+  throw new HandoffRefused(`This machine's profile, ${profileDir}, has commits that its remote lacks. Push them with git -C ${profileDir} push, or drop them, then run hedge hub here again`);
+}
+
 async function moveHere(context: HubContext, name: string) {
   const { machine } = context.plan;
-  if (await hasUnpushedCommits(context.profileDir)) throw new HandoffRefused(`This machine's profile, ${context.profileDir}, has commits that its remote lacks. Push them with git -C ${context.profileDir} push, or drop them, then run hedge hub here again`);
+  await refuseUnpushed(context);
   const holder = ledgerHolder(context, name);
   const probers = holder ? [holder] : (context.profile.devboxes ?? []).filter((member) => member !== name && member !== machine.name);
   const move: LedgerMove = { home: context.home, candidate: name, holder, probers, ssh: context.ssh, print: context.print };

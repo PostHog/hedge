@@ -146,3 +146,19 @@ test("without the Hub pack, a member refuses a hub that holds its own decisions 
 
   await expect(hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).rejects.toThrow(`this machine's own decision ledger, ${ledgerPath(node)}, holds decisions that the ledger on hub-1`);
 });
+
+test("without the Hub pack, a member reads a hub that holds its own decision with its fields in another order", async () => {
+  const hosts = sshHosts(temp.make("ssh-"));
+  const hub = machineHome("hub-1");
+  hosts.up("hub-1", hub);
+  const reordered = Object.fromEntries(Object.entries(gate).reverse());
+  mkdirSync(join(hub, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(hub), JSON.stringify(reordered) + "\n");
+  const profile = temp.make("profile-");
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, hub: "hub-1" }));
+  const node = machineHome("node-2");
+  mkdirSync(join(node, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(node), JSON.stringify(gate) + "\n");
+
+  expect(await hubLedger(node, { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).read()).toEqual([gate]);
+});

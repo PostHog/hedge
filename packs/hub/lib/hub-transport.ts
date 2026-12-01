@@ -47,7 +47,12 @@ export function ledgerHub(home: string, env: Env, host = hostname()) {
   return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : target;
 }
 
-export const remoteHub = (home: string, env: Env, host = hostname()) => viaHubPack(env) ? ledgerHub(home, env, host) : undefined;
+export function remoteHub(home: string, env: Env, host = hostname()) {
+  const alias = optionalStringSetting("hub.alias", env);
+  if (!alias) return undefined;
+  const hub = profileHub(env);
+  return isTheHub({ hub }, thisMachine(savedMachine(home), process.platform, env, host)) ? undefined : (hub ?? alias);
+}
 
 export const hedgeOnHub = (hub: string, args: string[]) => onHub(hub, args).at(-1)!;
 

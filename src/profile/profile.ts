@@ -116,6 +116,12 @@ async function push(dir: string) {
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 
+export async function publishedHub(dir: string) {
+  const shown = await run(dir, "git", "show", `@{upstream}:${basename(profileFile(dir))}`);
+  try { return shown.ok ? (JSON.parse(shown.stdout) as { hub?: unknown }).hub : undefined; }
+  catch { return undefined; }
+}
+
 export async function hasUnpushedCommits(dir: string) {
   const ahead = await run(dir, "git", "rev-list", "--count", "@{upstream}..HEAD");
   return ahead.ok && Number(ahead.stdout.trim()) > 0;
