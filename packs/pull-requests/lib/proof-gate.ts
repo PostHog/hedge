@@ -64,7 +64,8 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     pushedHead, openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(), devPull: devPullOf(run),
   });
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, pull as PullRequest | undefined) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
-  const removed = verdict.code === 0 ? decisionsStatus(head, pushedHead()) : undefined;
+  const reread = verdict.code === 0 ? pushedHead() : undefined;
+  const removed = reread && "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : reread && decisionsStatus(head, reread);
   const judged: Judged = removed ? { ...verdict, code: 1, lines: [...verdict.lines, removed.line], reason: removed.line } : verdict;
   const shown = pull === undefined ? undefined : receiptMarker((pull as PullRequest).body);
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
@@ -75,7 +76,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     reason,
     lines: [...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, code: judged.code, judge: judged.judge, growth },
+    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth },
   };
   if (!pull) return gate;
   const read = pull as PullRequest;

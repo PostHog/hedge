@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { answeredFindings, reviewedFindings, startReview } from "./proof.ts";
+import { answeredFindings, reviewedFindings, showsDecisions, startReview } from "./proof.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, noDecisions, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -279,10 +279,7 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\nInvolvement: no human decisions.  \nNo load-bearing decisions.\n",
     "Greets new members.\n\n<table><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr><tr><td>Which greeting?</td><td>A short one</td><td>🤖 Agent</td><td>none</td></tr></table>\n",
     `Greets new members.\n\n${table}\n| File | Change |\n| --- | --- |\n| greeting.ts | Adds the greeting |\n`,
-  ]) {
-    pr.pullRequestState({ body });
-    expect((await pr.hedge("gate")).code).toBe(0);
-  }
+  ]) expect([body, showsDecisions(body)]).toEqual([body, true]);
 
   for (const body of [
     "Greets new members.\n\n- **Decisions:** 8 lines in [the decisions comment](https://github.com/example/product/pull/42#issuecomment-1)\n",
@@ -314,14 +311,21 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\n> Some context.\n| Question | Answer | Who | Where |\n> | --- | --- | --- | --- |\n> | Which greeting? | A short one | 🤖 Agent | none |\n",
     "Greets new members.\n\n> | Question | Answer | Who | Where |\n> | --- | --- | --- | --- |\n> | Which greeting? | A short one | 🤖 Agent | none |\n",
     "Greets new members.\n\n| Step | Result | By | Link |\n| --- | --- | --- | --- |\n| Question | Answer | Who | Where |\n",
-  ]) {
-    pr.pullRequestState({ body });
-    const held = await pr.hedge("gate");
-    expect(held.code).toBe(1);
-    expect(held.output).toContain("decisions: the PR body has no Decisions table and no \"No load-bearing decisions.\" line; run hedge decision list --pr example/product#42 and write the table with the pr-description skill");
-    expect(JSON.parse((await pr.hedge("gate", "--json")).output).decisions).toContain("decisions: the PR body has no Decisions table");
-  }
+  ]) expect([body, showsDecisions(body)]).toEqual([body, false]);
 
+  pr.pullRequestState({ body: "Greets new members.\n\n- **Decisions:** 8 lines in [the decisions comment](https://github.com/example/product/pull/42#issuecomment-1)\n" });
+  const held = await pr.hedge("gate");
+  expect(held.code).toBe(1);
+  expect(held.output).toContain("decisions: the PR body has no Decisions table and no \"No load-bearing decisions.\" line; run hedge decision list --pr example/product#42 and write the table with the pr-description skill");
+  expect(JSON.parse((await pr.hedge("gate", "--json")).output).decisions).toContain("decisions: the PR body has no Decisions table");
+});
+
+test("the gate checks the Decisions table under --landed, on each read of the body, after the judge, and on a Bun without Markdown", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  await panelReview(pr);
+  const table = "| Question | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 👤 Human | [comment](https://github.com/example/product/pull/42#issuecomment-1) |\n";
   pr.pullRequestState({ body: "Greets new members.\n" });
   const landed = await pr.hedge("gate", "--landed");
   expect(landed.code).toBe(1);
@@ -335,13 +339,24 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
   expect(edited.code).toBe(1);
   expect(edited.output).toContain("decisions: the PR body has no Decisions table");
 
-  pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
-  const third = `cp "${github}/edited-body" "${github}/body"`;
-  const second = `printf '%s\\n' '${third}' > "${github}/while-reading"`;
-  pr.whileGithubReadsPull(`printf '%s\\n' '${second.replaceAll("'", "'\\''")}' > "${github}/while-reading"`);
-  const judging = await pr.hedge("gate");
+  const whileJudging = async (command: string, ...args: string[]) => {
+    const fresh = await checkout();
+    await fresh.commit("feature.txt", "new\n");
+    await fresh.hedge("require", "--none", "--reason", "docs only");
+    await panelReview(fresh);
+    fresh.pullRequestState({ body: `Greets new members.\n\n${table}` });
+    const github = join(dirname(fresh.home), "github");
+    writeFileSync(join(github, "edited-body"), JSON.stringify("Greets new members.\n"));
+    fresh.env.HEDGE_PROOF_JUDGE = `${command.replaceAll("<github>", github)}; ${fresh.env.HEDGE_PROOF_JUDGE}`;
+    return fresh.hedge("gate", ...args);
+  };
+  const judging = await whileJudging(`cp "<github>/edited-body" "<github>/body"`, "--json");
   expect(judging.code).toBe(1);
-  expect(judging.output).toContain("gate: fail (exit 1): decisions: the PR body has no Decisions table");
+  expect(JSON.parse(judging.output).decisions).toStartWith("decisions: the PR body has no Decisions table");
+
+  const unread = await whileJudging(`printf 'gh: Bad Gateway (HTTP 502)' > "<github>/pull-error-42"; printf '%s\\n' 'rm -f "<github>/pull-error-42"' > "<github>/while-reading.next"; printf 'mv "<github>/while-reading.next" "<github>/while-reading"\\n' > "<github>/while-reading"`);
+  expect(unread.code).toBe(1);
+  expect(unread.output).toContain("gate: fail (exit 1): decisions: cannot read the PR body again after the judge (gh api repos/example/product/pulls/42 failed (gh: Bad Gateway (HTTP 502)))");
 
   pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
   const markdown = Bun.markdown;
