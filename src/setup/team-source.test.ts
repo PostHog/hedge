@@ -165,8 +165,8 @@ describe("hedge setup --team", () => {
     expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme"], sources: expect.arrayContaining([pinned]) });
   });
 
-  test("refuses a team source that is no owner/repo, or whose name the engine or a default source takes", async () => {
-    for (const source of ["acme", "acme/", "acme/team/pack", "engine/team-pack", "agent-skills/tools", "memory/team-pack"]) {
+  test("refuses a team source that is no owner/repo, or whose name or repo the engine or a default source takes", async () => {
+    for (const source of ["acme", "acme/", "acme/team/pack", "engine/team-pack", "agent-skills/tools", "memory/team-pack", "mattpocock/skills", "PostHog/hedge"]) {
       const home = temp.make("home-");
       const result = await run(home, [...quiet, "--team", source]);
       expect(result.code).toBe(2);
@@ -240,6 +240,7 @@ describe("hedge setup --team", () => {
     newMachine(home);
     const fresh = await run(home, [...quiet, "--team", "acme/new-pack"], both);
     expect(fresh.code).toBe(1);
+    expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual({ ...teamRef, repo: "acme/new-pack" });
     expect(fresh.output).toContain("your profile takes the source acme from acme/team-pack, so setup did not switch it to acme/new-pack");
     expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
   });
@@ -280,5 +281,26 @@ describe("hedge setup --team", () => {
     const refused = await run(home, [...quiet, "--team", "acme/tools", "--preset", "starter", "--add", "acme"], tools);
     expect(refused.code).toBe(2);
     expect(refused.output).toContain("hedge setup: no pack named acme");
+  });
+
+  test("the flag for a repo the profile holds under another name takes the saved entry, and a fresh machine stops instead of adding it twice", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const renamed = { ...teamRef, name: "tools" };
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: saved.sources.map((source: SourceRef) => (source.name === "acme" ? renamed : source)) }, null, 2) + "\n");
+    const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
+    expect(rerun.code).toBe(0);
+    const pushed = await pushedAnswers(home, "acme/nora-hedge");
+    expect(pushed.packs).toEqual(["pull-requests", "acme", "communication"]);
+    expect(pushed.sources.filter((source: SourceRef) => source.repo === teamRef.repo)).toEqual([renamed]);
+
+    newMachine(home);
+    const fresh = await run(home, [...quiet, ...team]);
+    expect(fresh.code).toBe(1);
+    expect(fresh.output).toContain("your profile takes acme/team-pack as the source tools, so setup did not add it again as acme");
+    expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual(teamRef);
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(pushed);
   });
 });

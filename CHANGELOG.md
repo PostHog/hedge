@@ -11,9 +11,11 @@
 - When the source named by `--team` does not load or has no packs, setup
   stops with exit 1 and names the source and the reason. This holds also for
   a source the profile already has. It saves and pushes nothing for it.
-- `--team` refuses with exit 2 a source whose owner has the name of a Hedge
-  pack, and a repo that would replace a source of the same name in the
-  profile. `hedge triage` hides every source that `--team` named.
+- `--team` refuses with exit 2 the repo of Hedge or of a default source, a
+  source whose owner has the name of a Hedge pack, and a repo that would
+  replace a source of the same name in the profile. A repo that the profile
+  holds under another name keeps that name. `hedge triage` hides every
+  source that `--team` named.
 - When setup creates a profile in your own account, it says to run your
   team's setup command instead when you have one.
 - The team pack that has its source's name makes its own devbox, so setup

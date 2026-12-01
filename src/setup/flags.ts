@@ -1,6 +1,6 @@
 import { isKeptForBoxes, isNodeName } from "../hub/names.ts";
 import type { AiPlan, PackSetting, SettingValue, SourceRef } from "../pack/types.ts";
-import { defaultSources } from "./defaults.ts";
+import { defaultSources, engineRepo } from "./defaults.ts";
 
 export type SetupFlags = {
   preset?: string;
@@ -58,12 +58,14 @@ export function parseSetupFlags(args: string[]): SetupFlags {
 }
 
 const takenSourceNames = new Set(["engine", ...defaultSources.map((source) => source.name)]);
+const takenRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)].map((repo) => repo.toLowerCase()));
 
 function teamSource(text: string): SourceRef {
   const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/.exec(text);
   if (!match || /^\.+$/.test(match[2]!)) throw new FlagError(`--team ${text}: name the team's pack source as <owner>/<repo>, as your team's setup command does`);
   const name = match[1]!.toLowerCase();
   if (takenSourceNames.has(name)) throw new FlagError(`--team ${text}: the source name ${name} is taken by Hedge itself`);
+  if (takenRepos.has(text.toLowerCase())) throw new FlagError(`--team ${text}: Hedge loads this repo itself, so it is no team source`);
   return { name, repo: text, ref: "main" };
 }
 

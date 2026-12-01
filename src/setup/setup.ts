@@ -4,7 +4,7 @@ import { cachedSource, fetchSource } from "../pack/sources.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
-import { defaultPlan, defaultSources, engineRepo, sameSource, teamRefs } from "./defaults.ts";
+import { defaultPlan, defaultSources, engineRepo, sameRepo, sameSource, teamRefs } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
@@ -55,7 +55,7 @@ class SetupStop extends Error {
 
 const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${ref.repo} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${ref.repo}, then run it again.`, 1);
 
-const otherTeamRepo = (held: SourceRef, flag: SourceRef, code: number) => new SetupStop(`your profile takes the source ${held.name} from ${held.repo}, so setup did not switch it to ${flag.repo} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup saved nothing for it.`, code);
+const otherTeamRepo = (held: SourceRef, flag: SourceRef, code: number) => new SetupStop(`your profile takes the source ${held.name} from ${held.repo}, so setup did not switch it to ${flag.repo} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup changed nothing in your profile.`, code);
 
 export async function setup(args: string[], options: SetupOptions): Promise<number> {
   const clock = options.clock ?? Date;
@@ -74,7 +74,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
-  if (flags.team) {
+  const savedUnderOtherName = flags.team && teamRefs(progress.draft.sources).find(sameRepo(flags.team));
+  if (savedUnderOtherName) flags.team = savedUnderOtherName;
+  else if (flags.team) {
     const held = teamRefs(progress.draft.sources).find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
     const enginePacks = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest.name);
     const refused = held ? otherTeamRepo(held, flags.team, 2) : enginePacks.includes(flags.team.name) ? new SetupStop(`--team ${flags.team.repo}: the source name ${flags.team.name} is the name of a Hedge pack. Ask your team for a source whose owner has another name.`, 2) : undefined;
@@ -154,10 +156,19 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
-    await joinTeams();
-    if (!machine.profileDir && (await startFromExisting())) {
-      catalog.teams = teamsOf(progress.draft, flags.team);
+    const before = structuredClone(progress.draft);
+    try {
       await joinTeams();
+      if (!machine.profileDir && (await startFromExisting())) {
+        catalog.teams = teamsOf(progress.draft, flags.team);
+        await joinTeams();
+      }
+    } catch (error) {
+      if (error instanceof SetupStop) {
+        for (const key of Object.keys(progress.draft)) delete progress.draft[key as keyof Draft];
+        await answer(before);
+      }
+      throw error;
     }
     picksFrom(flags, catalog, progress.draft);
     const fromFlags = settingsFrom(flags, catalog);
@@ -168,6 +179,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (!existing) return false;
     const held = flags.team && existing.sources.find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
     if (held) throw otherTeamRepo(held, flags.team!, 1);
+    const renamed = flags.team && existing.sources.find((ref) => sameRepo(ref)(flags.team!) && ref.name !== flags.team!.name);
+    if (renamed) throw new SetupStop(`your profile takes ${renamed.repo} as the source ${renamed.name}, so setup did not add it again as ${flags.team!.name}. Change that source's name to ${flags.team!.name} in your profile's hedge.json, then run hedge setup again. Setup changed nothing in your profile.`, 1);
     const joined = flags.team && !existing.sources.some(sameSource(flags.team)) ? (catalog.sources.find((source) => fromFlag(source.ref))?.packs ?? []).map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name)) : [];
     const saved = { ...profileDraft(existing), packs: [...new Set([...existing.packs, ...joined])] };
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
