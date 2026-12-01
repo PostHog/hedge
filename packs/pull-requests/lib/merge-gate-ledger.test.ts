@@ -190,7 +190,7 @@ test("a gate run that finds no mode asks no judge, so no failing verdict is thro
   expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true, false]);
 });
 
-test("a --wait run that shared its pending failure and then finds no mode keeps that failure here too, so the merge hook refuses the merge", async () => {
+test("a --wait run without a mode shares its pending failure and keeps it after the wait, so the merge hook refuses the merge", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
@@ -202,8 +202,8 @@ test("a --wait run that shared its pending failure and then finds no mode keeps 
     expect((await pr.hedge("gate")).code).toBe(0);
     pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
     pr.ci([{ name: "test", bucket: "pending" }]);
+    pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
     pr.panel.onPause = async (ms = 0) => {
-      pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
       pr.clock.now = new Date(pr.clock.now.getTime() + ms);
       pr.ci([{ name: "test", bucket: "pass" }]);
     };
@@ -213,6 +213,20 @@ test("a --wait run that shared its pending failure and then finds no mode keeps 
   expect(await lastGateResult(pr.home, { repository: "example/product", pr: 42, commit: head })).toMatchObject({ passed: false });
   const merge = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
   expect(merge?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head of example/product#42");
+});
+
+test("a gate run reads the mode before it opens its record, so a run stopped while T3 is slow leaves the last pass standing", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const lane = pr.t3.threads;
+  const whileT3Reads: unknown[] = [];
+  pr.t3.threads = async () => { whileT3Reads.push(await lastGateResult(pr.home, { repository: "example/product", pr: 42, commit: head })); return lane(); };
+  try { expect((await pr.hedge("gate")).code).toBe(0); } finally { pr.t3.threads = lane; }
+  expect(whileT3Reads[0]).toMatchObject({ passed: true });
 });
 
 test("a gap recorded while the thread has no mode stores nothing", async () => {

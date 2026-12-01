@@ -245,7 +245,7 @@ describe("hedge mode", () => {
     const parent: ModeGrant = { type: "mode", mode: "supervised", for: "conductor", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "parent", machine: "box", at: "2026-11-27T09:00:00.000Z" };
     const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), ssh: racingHub(parent), env: settings({ "pull-requests.mode": "auto", "hub.alias": "hub" }) };
     expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
-    expect(printed.at(-1)).toStartWith("Mode: Supervised for thread lane, as a grant recorded at the same moment decides over the answer for mode full\nlabel: mode:supervised");
+    expect(printed.at(-1)).toStartWith("Mode: Supervised for thread lane, as a grant recorded while this answer was written decides over the answer for mode full\nlabel: mode:supervised");
   });
 
   test("set prints the recorded mode from the lineage it read before the write, so T3 going down after the write fails nothing", async () => {

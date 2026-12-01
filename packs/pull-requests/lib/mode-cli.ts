@@ -108,7 +108,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   }
   const recorded = same ? events : await appendHeard(ledger, grant);
   const now = grantFor(recorded, chain, lost)?.mode ?? threadMode(context.env, await grantOf(recorded, target, threadsOf(context))).of().mode;
-  context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded at the same moment decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
+  context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded while this answer was written decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
 }
 
