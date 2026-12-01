@@ -43,7 +43,8 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledger = await strictly(() => readLedger(home));
   const enginePacks = await strictly(() => packNames(engineRoot));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
-  const teams: unknown = await strictly(() => JSON.parse(readText(join(home, ".config/hedge/teams.json")) ?? "[]"));
+  const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json")));
+  const noTeams = await strictly(() => teams === undefined || isEmptyList(JSON.parse(teams)));
   const sources = [...(profile?.sources ?? []), ...(draft?.sources ?? [])];
   const packs = [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.pack).concat(profile?.packs ?? [], draft?.packs ?? [], secrets ?? []);
   const engines = [profile?.engine.repo, draft?.engine].filter((repo) => repo !== undefined);
@@ -53,7 +54,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     sources.every((source) => defaultSources.some((known) => known.name === source.name && known.repo === source.repo)) &&
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
-    Array.isArray(teams) && teams.length === 0 &&
+    noTeams === true &&
     [log.replace(/\? \((?:Y\/n|y\/N)\) (?:y|yes|n|no)?$/gim, "?"), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, secrets, teams, given, unreadable]);
@@ -109,6 +110,7 @@ async function packNames(engineRoot: string) {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
+const isEmptyList = (value: unknown) => Array.isArray(value) && value.length === 0;
 
 function asFailure(file: Record<string, unknown>): { value: SetupFailure; exact: boolean } {
   if (!isText(file.at) || !isText(file.error)) throw new Error("not a setup failure");

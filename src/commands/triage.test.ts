@@ -493,6 +493,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "=== hedge setup --teams=acme at 2026-11-11T10:00:00.000Z");
     }],
+    ["a deeply nested teams file", (home) => {
+      defaultsMachine(home);
+      writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
+    }],
     ["a teams file that is a dangling link", (home) => {
       defaultsMachine(home);
       symlinkSync(join(home, "gone.json"), join(home, ".config/hedge/teams.json"));

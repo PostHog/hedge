@@ -231,9 +231,8 @@ must use only Hedge's default sources and packs, and the setup records must
 name no `--team` value and no repository outside them. A `teams.json` file
 in `~/.config/hedge` must hold no team. When Hedge cannot read
 one of these files or cannot prove this, it saves the report to a file, and
-`--send` saves it too. Setup prints the name of your profile repo before it
-makes the repo, so once setup gets that far Hedge always saves the report to a
-file.
+`--send` saves it too. Once the setup transcript names your profile repo,
+Hedge always saves the report to a file.
 
 An agent can run `hedge triage --print` to show you the report in the chat,
 and `hedge triage --send` once you say yes. `--save <file>` writes it to a
