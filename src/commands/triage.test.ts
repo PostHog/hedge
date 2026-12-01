@@ -546,6 +546,11 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       symlinkSync(join(home, "gone.json"), join(home, ".config/hedge/teams.json"));
     }],
+    ["a teams file that is a link through a regular file", (home) => {
+      defaultsMachine(home);
+      writeFileSync(join(home, "plain.txt"), "not a folder");
+      symlinkSync(join(home, "plain.txt", "teams.json"), join(home, ".config/hedge/teams.json"));
+    }],
     ["a teams file that is a pipe", (home) => {
       defaultsMachine(home);
       expect(Bun.spawnSync(["mkfifo", join(home, ".config/hedge/teams.json")]).exitCode).toBe(0);

@@ -4,7 +4,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
 import { loadMachine, loadProfile, machinePath } from "../profile/profile.ts";
-import { readLedger } from "../reconciler/ledger.ts";
+import { asLedger } from "../reconciler/ledger.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
@@ -48,7 +48,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   if (failure?.exact === false || timings?.exact === false) unreadable = true;
   const log = (await strictly(() => readText(transcriptPath(home), linked))) ?? "";
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
-  const ledger = await strictly(() => readLedger(home));
+  const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const enginePacks = await strictly(() => packNames(engineRoot));
   const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => ["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked) ?? "")));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
@@ -85,17 +85,27 @@ export function namesOnlyPublicRepos(text: string) {
 const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 function readText(path: string, linked: () => void): string | undefined {
+  const entry = entryAt(path);
+  if (!entry) return undefined;
+  if (!entry.isFile()) {
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) fail(`${path} is not a regular file`);
+    linked();
+  }
+  return readFileSync(path, "utf8");
+}
+
+function entryAt(path: string) {
   try {
-    if (!lstatSync(path).isFile()) {
-      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${path} is not a regular file`);
-      linked();
-    }
-    return readFileSync(path, "utf8");
+    return lstatSync(path);
   } catch (error) {
     if (absent(error)) return undefined;
     throw error;
   }
 }
+
+const fail = (message: string): never => {
+  throw new Error(message);
+};
 
 function folders(path: string): string[] {
   try {
