@@ -7,6 +7,7 @@ export const backgroundReason = (ids: string[], person: string) => `Hedge blocke
   + "and nothing waits on it, so its result lands after the turn and nobody acts on it. "
   + `Call t3_background_wait with taskIds ${JSON.stringify(ids)}, then end the turn; T3 wakes this thread when it ends. `
   + "If the task is a server meant to outlive the turn, end the turn again. "
+  + `If your last message asks ${person} to act, such as a sign-in or a code, and the task waits on them, end the turn again so the ask reaches their inbox. `
   + `If you are not sure, stop and ask ${person}.`;
 
 const blocks = (line: TurnLine): Block[] => (Array.isArray(line.message?.content) ? (line.message.content as Block[]) : []);
