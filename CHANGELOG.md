@@ -2,32 +2,20 @@
 
 ## Unreleased
 
-### `hedge hub here` checks a first hub before it names it
+### `hedge hub here` names only a first hub
 
 - `hedge hub here` names only a first hub. While the profile names another
   hub, or the Hub pack's `hub.alias` names one and the profile names none,
   it refuses and changes nothing: moving an existing hub is not supported
   yet. It runs again on the hub that the profile names only when this
-  machine's own machine file holds the hub role; otherwise it refuses.
-- Before it names a first hub, one member of the profile reads the decision
-  ledger and appends a probe through the new hub's SSH name, with the same
-  shell command that clients append with. Each probe writes its own file.
-  The member also checks its own ledger with the ledger client's check: when
-  its own ledger holds decisions that the new hub's ledger lacks, it refuses
-  the hub. Otherwise each member is tried in turn. A ledger that this
-  account cannot append to refuses the hub.
+  machine's own machine file holds the hub role; otherwise it refuses and
+  says to run `hedge apply` if this is that machine.
 - It pulls the profile first and checks the hub on what it pulled. It
-  refuses while the profile checkout holds commits its remote lacks. The hub
-  is saved through the same pull, commit and push as every profile change,
-  and the machine takes the hub role only after that push. When that push
-  fails, it names the hub's commit and how to publish or drop it. It refuses when
-  the profile's hub changed while a member probed, and when no member with
-  an SSH host name can probe. The probe uses the decision ledger client's
-  SSH timeouts: 10 s to connect, 20 s to answer.
-- The decision ledger finds the hub by the profile's `hub` with or without
-  the Hub pack. Without the Hub pack, a member whose own ledger holds
-  decisions that the hub's ledger lacks refuses the hub's ledger and names
-  its own file.
+  refuses while the profile checkout holds commits its remote lacks. The
+  hub is saved through the same pull, commit and push as every profile
+  change, and the machine takes the hub role only after that push. When
+  that push fails, it names the hub's commit and the commands to publish or
+  drop it.
 
 ### Add any Linux machine
 

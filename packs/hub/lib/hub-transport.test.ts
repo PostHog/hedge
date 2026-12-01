@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { remoteHub } from "./hub-transport.ts";
@@ -64,11 +64,4 @@ test("a profile file caught mid-write falls back to the hub alias and the saved 
   const hub = machineWith({ schema: 1, role: "hub", name: "my-hub" }, { hub: "my-hub" });
   writeFileSync(join(hub.env.HEDGE_PROFILE_DIR!, "hedge.json"), "");
   expect(remoteHub(hub.home, hub.env, "my-hub")).toBeUndefined();
-});
-
-test("secrets follow the hub pack's alias when the environment names no profile, even when the saved machine's profile names another hub", () => {
-  const { home, env } = machineWith({ schema: 1, role: "devbox", name: "node-1" }, { hub: "new-hub" }, "old-hub");
-  const machine = JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"));
-  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machine, profileDir: env.HEDGE_PROFILE_DIR }));
-  expect(remoteHub(home, { HEDGE_SETTINGS: env.HEDGE_SETTINGS }, "node-1")).toBe("old-hub");
 });

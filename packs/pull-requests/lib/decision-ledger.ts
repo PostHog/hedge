@@ -1,8 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname } from "node:path";
-import { appendLedger, heldInOrder, ledgerPath, readLedger } from "../../../src/hub/ledger.ts";
-import { HubUnreachable, ledgerHub, runSsh, viaHubPack, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
+import { dirname, join } from "node:path";
+import { HubUnreachable, remoteHub, runSsh, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
 export type AskClass = (typeof askClasses)[number];
@@ -35,11 +34,13 @@ export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
-export { HubUnreachable, ledgerPath, type Env, type Ssh, type SshResult };
+export { HubUnreachable, type Env, type Ssh, type SshResult };
 
 export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<void> };
 const lines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
 
+const relativePath = ".local/state/hedge/decisions.jsonl";
+export const ledgerPath = (home: string) => join(home, relativePath);
 
 const isText = (value: unknown): value is string => typeof value === "string";
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
@@ -94,56 +95,26 @@ export function localLedger(home: string): Ledger {
   };
 }
 
+const remoteFile = `"$HOME/${relativePath}"`;
+
 function sshLedger(hub: string, ssh: Ssh): Ledger {
   const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
   return {
     read: async () => {
-      const result = await ssh(hub, readLedger());
+      const result = await ssh(hub, `f=${remoteFile}; [ ! -e "$f" ] || cat "$f"`);
       if (result.code !== 0) throw unreachable(result);
       return parseEvents(result.stdout);
     },
     append: async (...events) => {
-      const result = await ssh(hub, appendLedger(), lines(events));
+      const result = await ssh(hub, `umask 077 && f=${remoteFile} && mkdir -p "$(dirname "$f")" && t=$(mktemp "$f.XXXXXX") && { [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf '\\n' >> "$t"; } && cat >> "$t" && cat "$t" >> "$f"; s=$?; rm -f "$t"; exit $s`, lines(events));
       if (result.code !== 0) throw unreachable(result);
     },
   };
 }
 
 export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
-  let hub: string | undefined;
-  try { hub = ledgerHub(home, env); }
-  catch (error) {
-    if (!(error instanceof HubUnreachable)) throw error;
-    return { read: () => Promise.reject(error), append: () => Promise.reject(error) };
-  }
-  if (!hub) return localLedger(home);
-  return viaHubPack(env) ? sshLedger(hub, ssh) : unlessOwnDecisions(home, hub, sshLedger(hub, ssh));
-}
-
-async function ownEvents(home: string) {
-  try { return parseEvents(await readFile(ledgerPath(home), "utf8")); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new HubUnreachable(`could not read this machine's own decision ledger, ${ledgerPath(home)} (${(error as NodeJS.ErrnoException).code ?? String(error)}), so the hub's ledger may lack its decisions`);
-  }
-}
-
-function unlessOwnDecisions(home: string, hub: string, ledger: Ledger): Ledger {
-  const refuseMissing = (own: LedgerEvent[], hubs: LedgerEvent[]) => {
-    if (!heldInOrder(own, hubs)) throw new HubUnreachable(`this machine's own decision ledger, ${ledgerPath(home)}, holds decisions that the ledger on ${hub}, the profile's hub, lacks or holds in another order. Copy the decisions you need into the ledger on ${hub}, then move this file aside`);
-  };
-  return {
-    read: async () => {
-      const [own, hubs] = await Promise.all([ownEvents(home), ledger.read()]);
-      refuseMissing(own, hubs);
-      return hubs;
-    },
-    append: async (...events) => {
-      const own = await ownEvents(home);
-      if (own.length) refuseMissing(own, await ledger.read());
-      await ledger.append(...events);
-    },
-  };
+  const hub = remoteHub(home, env);
+  return hub ? sshLedger(hub, ssh) : localLedger(home);
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();

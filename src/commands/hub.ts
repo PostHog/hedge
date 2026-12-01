@@ -1,15 +1,14 @@
 import { basename } from "node:path";
-import type { CommandRunner } from "../adapters/run.ts";
-import { checkLedger, HandoffRefused, oneMoveAtATime } from "../hub/ledger-handoff.ts";
-import { defaultGit, hubAlready, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullAnswers, pullProfile, pushedHub, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
+import { quote } from "../hub/ssh.ts";
 import { profileFile } from "../legacy.ts";
+import { defaultGit, hubAlready, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullAnswers, pullProfile, pushedHub, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
 
 const usage = "usage: hedge hub here [<ssh name>], or hedge hub status";
 
-type HubContext = ChangeContext & { home: string; ssh: CommandRunner };
+type HubContext = ChangeContext & { home: string };
 
 /** Names this machine the first hub in the profile, or shows this machine's name and the hub. */
 export async function hubCommand(args: string[], context: HubContext): Promise<number> {
@@ -21,34 +20,26 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     return 0;
   }
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
+  const dir = context.profileDir;
   try {
-    await pullProfile(context.profileDir);
-    const unpushed = Number((await defaultGit(context.profileDir)(["rev-list", "--count", "@{upstream}..HEAD"])).output);
-    if (unpushed > 0) return context.print(`✗ ${context.profileDir} has ${unpushed === 1 ? "1 commit" : `${unpushed} commits`} that its remote lacks. Push ${unpushed === 1 ? "it" : "them"} with git -C ${context.profileDir} push, or drop ${unpushed === 1 ? "it" : "them"} with git -C ${context.profileDir} reset --keep @{upstream}, then run hedge hub here again. Nothing changed.`), 1;
-    const profile = await loadProfile(context.profileDir);
+    await pullProfile(dir);
+    const unpushed = Number((await defaultGit(dir)(["rev-list", "--count", "@{upstream}..HEAD"])).output);
+    if (unpushed > 0) return context.print(`✗ ${dir} has ${unpushed === 1 ? "1 commit" : `${unpushed} commits`} that its remote lacks. Push ${unpushed === 1 ? "it" : "them"} with git -C ${quote(dir)} push, or drop ${unpushed === 1 ? "it" : "them"} with git -C ${quote(dir)} reset --keep @{upstream}, then run hedge hub here again. Nothing changed.`), 1;
+    const profile = await loadProfile(dir);
     const saved = (await loadMachine(context.home))?.role;
     const hub = otherHub(profile, name, { name: machine.name, role: saved ?? machine.role });
     if (hub) return context.print(`✗ ${hubAlready(hub)}`), 1;
-    const pushed = await pushedHub(context.profileDir);
-    const rerun = pushed === name && machine.name === name;
-    if (rerun && saved !== "hub") return context.print(`✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. Nothing changed.`), 1;
-    return await oneMoveAtATime(context.home, () => placeHere(context, name, profile, rerun)).catch((error) => refused(context, error, pushed));
+    if ((await pushedHub(dir)) === name && machine.name === name && saved !== "hub") return context.print(`✗ The profile names ${name} the hub already, and this machine's file does not hold the hub role. If this is ${name} and a hedge hub here stopped after its push, run hedge apply; it saves the role. Nothing changed.`), 1;
+    return await placeHere(context, name, profile);
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
     throw error;
   }
 }
 
-function refused(context: HubContext, error: unknown, hub: string | undefined) {
-  if (!(error instanceof HandoffRefused)) throw error;
-  context.print(`✗ ${error.message}. ${hub ? `The hub stays ${hub}` : "The profile names no hub yet"}, and nothing changed.`);
-  return 1;
-}
-
-async function placeHere(context: HubContext, name: string, profile: Profile, rerun: boolean) {
+async function placeHere(context: HubContext, name: string, profile: Profile) {
   const { machine } = context.plan;
   const dir = context.profileDir;
-  if (!rerun) await checkFromMembers(context, name, profile);
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
   await pullAnswers(dir, answers);
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
@@ -66,15 +57,6 @@ async function pushOrName(dir: string, name: string, committed: boolean) {
   catch (error) {
     if (!(error instanceof ProfileError) || !committed) throw error;
     const commit = (await defaultGit(dir)(["log", "-1", "--format=%h", "@{upstream}..HEAD", "--", basename(profileFile(dir))])).output;
-    throw new ProfileError(`${error.message} The commit ${commit} naming ${name} the hub is in ${dir} but not on its remote. To publish it later, run git -C ${dir} pull --rebase && git -C ${dir} push; to drop it, run git -C ${dir} reset --keep ${commit}~1 while it is the newest commit. Then run hedge hub here again.`);
+    throw new ProfileError(`${error.message} The commit ${commit} naming ${name} the hub is in ${dir} but not on its remote. To publish it later, run git -C ${quote(dir)} pull --rebase && git -C ${quote(dir)} push; to drop it, run git -C ${quote(dir)} reset --keep ${commit}~1 while it is the newest commit. Then run hedge hub here again.`);
   }
-}
-
-async function checkFromMembers(context: HubContext, name: string, profile: Profile) {
-  const members = profile.devboxes ?? [];
-  const skipped = members.filter((member) => !validHost(member));
-  const probers = members.filter((member) => validHost(member) && member !== name && member !== context.plan.machine.name);
-  if (skipped.length && !probers.length) throw new HandoffRefused(`No member can check the ledger: ${skipped.join(", ")} ${skipped.length === 1 ? "is not an SSH host name" : "are not SSH host names"}. Fix devboxes in your profile, then run hedge hub here again`);
-  for (const member of skipped) context.print(`Note: skipped the member ${member}, since it is not an SSH host name.`);
-  await checkLedger({ home: context.home, candidate: name, probers, ssh: context.ssh, print: context.print });
 }
