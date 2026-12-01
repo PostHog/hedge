@@ -9,8 +9,8 @@
   `~/.config/hedge/teams.json`. After the GitHub sign-in, setup checks that
   the account is an active member of the owner's org and fetches the repo
   at `main` from GitHub, never from the cache. When the check or the fetch
-  fails, the repo has no packs, or one of its packs has the name of a pack
-  Hedge has, setup stops with exit 1, names the repo, and drops the entry.
+  fails, or the repo has no packs, setup stops with exit 1, names the repo,
+  and drops the entry.
   Then setup ticks the team's packs as before. The entry waits until the
   profile holds the source, so a run that stops on a team question joins
   on the run that answers it.

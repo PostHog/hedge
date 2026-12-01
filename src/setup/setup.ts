@@ -125,26 +125,18 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const dropTeam = async (entry: TeamEntry) => saveTeams(options.home, (await readTeams(options.home)).filter((team) => team.source.name !== entry.source.name));
-  const refuseJoin = async (entry: TeamEntry, failure: string): Promise<never> => {
-    await dropTeam(entry);
-    throw new Error(`--team ${entry.source.repo}: ${failure}. Setup saved nothing for it. Fix that, then run hedge setup --team ${entry.source.repo} again.`);
-  };
   const checkPending = async () => {
     const pending = (await readTeams(options.home)).filter((team) => team.pending);
     for (const entry of pending) {
       const fetched = (await memberSources(box, [entry])).length ? await (options.fetchSource ?? fetchSource)(entry.source, sourceCache(options.home)) : undefined;
       const failure = !fetched ? `your GitHub account is not an active member of the ${entry.org} org` : "error" in fetched ? `its packs could not be fetched (${fetched.error})` : fetched.stale ? `its packs could not be fetched fresh (${fetched.stale})` : !fetched.packs.length ? "it has no packs" : undefined;
-      if (failure) await refuseJoin(entry, failure);
+      if (failure) {
+        await dropTeam(entry);
+        throw new Error(`--team ${entry.source.repo}: ${failure}. Setup saved nothing for it. Fix that, then run hedge setup --team ${entry.source.repo} again.`);
+      }
       verified.set(`${entry.source.name} ${entry.source.repo.toLowerCase()}`, fetched!);
     }
     return pending;
-  };
-  const refuseTwins = async (joining: TeamEntry[]) => {
-    for (const entry of joining) {
-      const added = catalog.sources.find((source) => sameSource(source.ref, entry.source));
-      const twin = added?.packs.find((pack) => catalog.sources.some((other) => other !== added && other.packs.some((loaded) => loaded.manifest.name === pack.manifest.name)));
-      if (twin) await refuseJoin(entry, `its pack ${twin.manifest.name} has the name of a pack Hedge already has`);
-    }
   };
   const undoJoin = async (joining: TeamEntry[], before: Draft) => {
     for (const key of Object.keys(progress.draft)) delete progress.draft[key as keyof Draft];
@@ -169,7 +161,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         await context.answer({ sources: [...(progress.draft.sources ?? defaultSources), ref], ...picked });
         terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
       }
-      await refuseTwins(joining);
       catalog.teamsKnown = true;
       if (!machine.profileDir) await startFromExisting(joining);
       picksFrom(flags, catalog, progress.draft);

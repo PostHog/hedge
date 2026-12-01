@@ -171,33 +171,6 @@ describe("hedge setup --team", () => {
     expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme"], sources: expect.arrayContaining([teamRef]) });
   });
 
-  test("a team pack named like a pack Hedge has stops with exit 1 and saves nothing for it", async () => {
-    const home = temp.make("home-");
-    const clash = await run(home, [...quiet, ...team, "--preset", "starter"], teamSource({ [teamRef.repo]: [{ schema: 1, name: "memory", summary: "Team memory." }] }));
-    expect(clash.code).toBe(1);
-    expect(clash.output).toContain("--team acme/team-pack: its pack memory has the name of a pack Hedge already has");
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-    const retried = await run(home, [...quiet, "--preset", "starter", "--devbox", "skip"]);
-    expect(retried.code).toBe(0);
-    expect((await pushedAnswers(home)).sources).not.toContainEqual(teamRef);
-  });
-
-  test("a team pack named like a pack of a team source already in the teams file stops with exit 1 and saves nothing for it", async () => {
-    const home = temp.make("home-");
-    const beta = { org: "beta", source: { name: "beta", repo: "beta/packs", ref: "main" } };
-    mkdirSync(join(home, ".config/hedge"), { recursive: true });
-    writeFileSync(teamsPath(home), JSON.stringify([beta]));
-    const served = teamSource({ [teamRef.repo]: [acmePack], [beta.source.repo]: [{ ...acmePack, profileOrg: "beta" }] });
-    const clash = await run(home, [...quiet, ...team, "--preset", "starter", "--devbox", "skip"], served);
-    expect(clash.code).toBe(1);
-    expect(clash.output).toContain("--team acme/team-pack: its pack acme has the name of a pack Hedge already has");
-    expect(teamsFile(home)).toEqual([beta]);
-    const retried = await run(home, [...quiet, "--preset", "starter", ...inOrg], served);
-    expect(retried.code).toBe(0);
-    expect(await pushedAnswers(home, "beta/nora-hedge")).toMatchObject({ sources: expect.arrayContaining([beta.source]) });
-    expect((await pushedAnswers(home, "beta/nora-hedge")).sources).not.toContainEqual(teamRef);
-  });
-
   test("a fresh join that setup refuses with exit 2 after the sign-in leaves no team behind", async () => {
     const home = temp.make("home-");
     const refused = await run(home, [...quiet, ...team, "--preset", "starter", "--workflows", "typo=off"]);
