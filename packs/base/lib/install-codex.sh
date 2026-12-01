@@ -30,7 +30,6 @@ fetch() {
     sleep "$pause"
     pause=$((pause * 2))
   done
-  printf '%s' "$fetched"
 }
 
 published() {
@@ -76,7 +75,8 @@ if [ -e "$link" ] || [ -L "$link" ]; then
   esac
 fi
 
-latest=$(fetch -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/openai/codex/releases/latest) || fail "could not find the latest Codex release."
+fetch -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/openai/codex/releases/latest || fail "could not find the latest Codex release."
+latest=$fetched
 tag=${latest##*/}
 case "$tag" in
   rust-v*) ;;

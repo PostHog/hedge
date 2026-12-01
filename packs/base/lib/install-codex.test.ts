@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { main } from "../../../src/cli.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
@@ -18,6 +19,7 @@ const tag = "rust-v9.9.9";
 const realMv = Bun.which("mv") ?? "/bin/mv";
 const realReadlink = Bun.which("readlink") ?? "/bin/readlink";
 const realFlock = Bun.which("flock") ?? "/usr/bin/flock";
+const realSleep = Bun.which("sleep") ?? "/bin/sleep";
 
 function stub(bin: string, name: string, body: string, keep?: string) {
   if (keep) copyFileSync(join(bin, name), keep);
@@ -77,7 +79,7 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
       'if [ "$tries" -lt "$fails" ]; then [ -z "$effective" ] || printf \'%s\' "$url"; echo "curl: (22) The requested URL returned error: 503" >&2; exit 22; fi',
       `latest=$(cat "${root}/latest")`,
       `[ -z "$effective" ] || { printf '%s' "https://github.com/openai/codex/releases/tag/$latest"; exit 0; }`,
-      `[ ! -f "${bin}/term-on-download" ] || case "$url" in *.tar.gz) kill -TERM "$PPID"; exit 22 ;; esac`,
+      `[ ! -f "${bin}/stall-download" ] || case "$url" in *.tar.gz) echo "downloading $url" >&2; exec ${realSleep} 60 ;; esac`,
       'case "$url" in https://github.com/openai/codex/releases/download/*) ;; *) exit 22 ;; esac',
       'rest=${url#https://github.com/openai/codex/releases/download/}',
       `file="${root}/$rest"`,
@@ -98,6 +100,18 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
 async function install(box: { bin: string; home: string }, path = `${box.bin}:${box.home}/.local/bin:/usr/bin:/bin`, env: Record<string, string> = {}) {
   const child = Bun.spawn(["/bin/sh", script], { env: { HOME: box.home, PATH: path, ...env }, stdout: "pipe", stderr: "pipe" });
   return { code: await child.exited, stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text() };
+}
+
+async function stopMidDownload(box: { bin: string; home: string }) {
+  const child = spawn("/bin/sh", [script], { env: { HOME: box.home, PATH: `${box.bin}:/usr/bin:/bin` }, stdio: ["ignore", "ignore", "pipe"], detached: true });
+  const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+  let stopped = false;
+  for await (const chunk of child.stderr!) {
+    if (stopped || !String(chunk).includes("downloading ")) continue;
+    stopped = true;
+    process.kill(-child.pid!, "SIGTERM");
+  }
+  return exited;
 }
 
 async function version(home: string) {
@@ -254,9 +268,8 @@ describe("install-codex.sh", () => {
 
   onLinux("removes its partial download when it is stopped", async () => {
     const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
-    writeFileSync(join(box.bin, "term-on-download"), "");
-    const result = await install(box);
-    expect(result.code).not.toBe(0);
+    writeFileSync(join(box.bin, "stall-download"), "");
+    expect(await stopMidDownload(box)).toBe(143);
     expect(readdirSync(join(box.home, ".local/share/hedge"))).toEqual(["codex.lock"]);
     expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
   });
