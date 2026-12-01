@@ -12,13 +12,12 @@
   ledger and appends a probe through the new hub's SSH name, with the same
   shell command that clients append with. Each member is tried in turn. A
   ledger that this account cannot append to refuses the hub.
-- The profile change is pushed only while the remote branch still sits at
-  the commit that the check read. This machine then takes it with a
-  fast-forward pull on the same branch, and saves itself as the hub only
-  when the pulled profile names it. Otherwise it says the hub is published
-  and saves nothing here. A push that fails changes nothing. It refuses
-  while the profile has changes that are not committed or commits that its
-  remote lacks, and when no member with an SSH host name can probe.
+- It pulls the profile first and checks the hub on what it pulled. The hub
+  is saved through the same pull, commit and push as every profile change,
+  and the machine takes the hub role only after that push. It refuses when
+  the profile's hub changed while a member probed, and when no member with
+  an SSH host name can probe. The probe uses the decision ledger client's
+  SSH timeouts: 10 s to connect, 20 s to answer.
 - The decision ledger finds the hub by the profile's `hub` with or without
   the Hub pack. Without the Hub pack, a member whose own ledger holds
   decisions that the hub's ledger lacks refuses the hub's ledger and names

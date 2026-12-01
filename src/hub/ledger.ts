@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 export const ledgerFile = ".local/state/hedge/decisions.jsonl";
 export const ledgerPath = (home: string, file = ledgerFile) => join(home, file);
+export const ledgerSsh = { connectSeconds: 10, answerMs: 20_000 };
 
 const onTheHost = (file: string) => `"$HOME/${file}"`;
 

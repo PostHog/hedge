@@ -3,7 +3,7 @@ import { constants, existsSync } from "node:fs";
 import { access, link, lstat, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
-import { appendLedger, ledgerFile, ledgerPath, readLedger } from "./ledger.ts";
+import { appendLedger, ledgerFile, ledgerPath, ledgerSsh, readLedger } from "./ledger.ts";
 import { quote, sshLine } from "./ssh.ts";
 
 export class HandoffRefused extends Error {}
@@ -12,14 +12,13 @@ export type LedgerCheck = { home: string; candidate: string; probers: string[]; 
 
 const probeFile = `${ledgerFile}.probe`;
 const lockFile = ".local/state/hedge/hub-move.lock";
-const sshDeadline = 60_000;
 
 const reason = (stderr: string | undefined, code: number) => stderr?.trim().split("\n").at(-1)?.replace(/\.$/, "") || `exit ${code}`;
 
 async function ask(check: LedgerCheck, host: string, line: string, failed: string, input?: string) {
-  const signal = (check.timeout ?? AbortSignal.timeout)(sshDeadline);
-  const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new HandoffRefused(`${failed}: no answer within ${sshDeadline / 1000} s`)), { once: true }));
-  return Promise.race([check.ssh(sshLine(host, line), { signal, ...(input === undefined ? {} : { input }) }), late]);
+  const signal = (check.timeout ?? AbortSignal.timeout)(ledgerSsh.answerMs);
+  const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new HandoffRefused(`${failed}: no answer within ${ledgerSsh.answerMs / 1000} s`)), { once: true }));
+  return Promise.race([check.ssh(sshLine(host, line, ledgerSsh.connectSeconds), { signal, ...(input === undefined ? {} : { input }) }), late]);
 }
 
 async function onHost(check: LedgerCheck, host: string, line: string, failed: string, input?: string) {
@@ -28,7 +27,7 @@ async function onHost(check: LedgerCheck, host: string, line: string, failed: st
   return answer.stdout;
 }
 
-const throughCandidate = (check: LedgerCheck, line: string) => sshLine(check.candidate, line).map(quote).join(" ");
+const throughCandidate = (check: LedgerCheck, line: string) => sshLine(check.candidate, line, ledgerSsh.connectSeconds).map(quote).join(" ");
 
 async function probe(check: LedgerCheck, prober: string) {
   await onHost(check, prober, throughCandidate(check, readLedger()), `${prober} could not read the decision ledger through ${check.candidate}`);

@@ -4,7 +4,8 @@ import { forwardedMark, legacyForwardedMark } from "../usage/usage.ts";
 
 export const forwardId = "hub-forward";
 
-const batch = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ForwardAgent=no"];
+const batchWithin = (connectSeconds: number) => ["-o", "BatchMode=yes", "-o", `ConnectTimeout=${connectSeconds}`, "-o", "ForwardAgent=no"];
+const batch = batchWithin(30);
 const keepAlive = ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3"];
 export const remoteLauncher = '"$(l="$HOME/.local/share/hedge/engine/hedge"; [ -e "$l" ] || l="$HOME/.local/share/fleet/engine/fleet"; printf %s "$l")"';
 const launcher = `${forwardedMark}=1 ${legacyForwardedMark}=1 PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH" sh ${remoteLauncher}`;
@@ -25,9 +26,9 @@ export function onHub(hub: string, args: string[]): string[] {
   return onHost(hub, args);
 }
 
-export function sshLine(host: string, line: string): string[] {
+export function sshLine(host: string, line: string, connectSeconds = 30): string[] {
   if (!validHost(host)) throw new Error(`${host} is not an SSH host name`);
-  return ["ssh", "-T", ...batch, host, line];
+  return ["ssh", "-T", ...batchWithin(connectSeconds), host, line];
 }
 
 /** The same ssh call from the hub to a node. options: more ssh options, such as keepalives. */
