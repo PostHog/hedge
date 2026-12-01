@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### An add redoes every step on the machine
+
+- `hedge devbox add` now redoes every step on the machine on each run, and
+  registers the machine only after its checks pass.
+
 ### Setup explains a secret Git name and email
 
 - Step 5 of `SETUP.md` tells the person why the template parameter script

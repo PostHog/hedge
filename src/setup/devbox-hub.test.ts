@@ -33,13 +33,13 @@ describe("hedge devbox add with a hub", () => {
     expect(box.credentials).toEqual([{ node: "coder.hedge-node-1", issued: true }]);
     expect(io.output()).toContain("✓ The hub, coder.hedge-hub, took coder.hedge-node-1: its disk watch, tunnels and credentials include it now.");
     expect(box.hubLinked).toEqual(["coder.hedge-node-1"]);
-    expect(io.output()).toEndWith("✓ The hub, coder.hedge-hub, linked coder.hedge-node-1 in T3 Code.");
+    expect(io.output()).toContain("✓ The hub, coder.hedge-hub, linked coder.hedge-node-1 in T3 Code.\n\ncoder.hedge-node-1 is your devbox now.");
 
     const down = fakeMachine(home, {}, { hubDown: true });
     expect(await add("coder.hedge-node-2", down)).toBe(0);
     expect((await pushedAnswers(home)).devboxes).toEqual(["coder.hedge-node-1", "coder.hedge-node-2"]);
     expect(io.output()).toContain("· The hub, coder.hedge-hub, did not answer. It takes coder.hedge-node-2 at its next hedge update, or run hedge update there now.");
-    expect(io.output()).toEndWith(`· The hub, coder.hedge-hub, has not linked coder.hedge-node-2 in T3 Code yet. To link it, run ssh coder.hedge-hub 'PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge peers link coder.hedge-node-2' now.`);
+    expect(io.output()).toContain(`· The hub, coder.hedge-hub, has not linked coder.hedge-node-2 in T3 Code yet. To link it, run ssh coder.hedge-hub 'PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge peers link coder.hedge-node-2' now.\n\ncoder.hedge-node-2 is your devbox now.`);
 
     const failing = fakeMachine(home, {}, { hubUpdateFails: "hedge update: /home/nora/.local/share/hedge/engine has local changes." });
     expect(await add("coder.hedge-node-3", failing)).toBe(0);
@@ -105,7 +105,6 @@ describe("hedge devbox add with a hub", () => {
     const box = fakeMachine(home, { "box:t3": 1 });
     expect(await add("node-4", box)).toBe(0);
     expect(boxMachineFile(home, "node-4")).toEqual({ schema: 1, role: "linux", name: "node-4", os: "linux" });
-    expect(machineFile(home).setup.done).toContain("devbox:node-4:link");
   });
 
   test("hedge devbox add for the hub itself lists it once and asks nothing of a hub", async () => {
