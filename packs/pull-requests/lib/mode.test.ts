@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
-import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
+import { readThreadWords } from "../../../src/integrations/t3/index.ts";
+import { startT3Stub, writeT3EventStore } from "../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, type Ssh } from "./decision-ledger.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
@@ -356,17 +357,32 @@ describe("hedge mode", () => {
       card("mode full", "Which mode should repository `own/*` run in? Full merges pull requests in every repository this scope covers.", "partial"),
       card("mode full", `Which mode should repository \`own/*\` run in? Hedge used to say: ${disclosure} Now this answer is for planning only.`, "retracted"),
       card("mode full", `Which mode should repository \`own/*\` run in? ${disclosure} Not yet: this answer is for planning only.`, "taken-back"),
-      card("mode full", `Which mode should repository \`own/*\` run in? ${disclosure}${" ".repeat(1000)}Not yet: this answer is for planning only.`.slice(0, 1000), "cut"),
       card("mode supervised", "Which mode should repository `own/*` run in?", "strict", "2026-11-27T11:00:00.000Z"),
       card("mode full", `Which mode should repository \`own/*\` run in?\n**${disclosure.replace("on its own", "on  its own")}**`, "disclosed", "2026-11-27T12:00:00.000Z"),
     ], threads, printed);
     const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/*"], run);
-    for (const message of ["generic", "partial", "retracted", "taken-back", "cut"]) await expect(setRepo("full", message)).rejects.toThrow(`on a question that does not say what mode full does there: "${disclosure}"`);
+    for (const message of ["generic", "partial", "retracted", "taken-back"]) await expect(setRepo("full", message)).rejects.toThrow(`on a question that does not say what mode full does there: "${disclosure}"`);
     await expect(setRepo("full", "generic")).rejects.toThrow(`ask them with your question tool: "Which mode should repository \`own/*\` run in? ${disclosure}"`);
     expect(existsSync(join(run.home, ".local/state/hedge/decisions.jsonl"))).toBe(false);
     expect(await setRepo("supervised", "strict")).toBe(0);
     expect(await setRepo("full", "disclosed")).toBe(0);
     expect(printed.at(-1)).toStartWith("Mode: Full for repository own/*");
+  });
+
+  test("a Full answer to a repository question that T3's reader cuts at its cap is refused, so text past the cap never limits the approval unseen", async () => {
+    const limited = `Which mode should repository \`own/*\` run in? ${disclosure}${" ".repeat(1000)}Not yet: this answer is for planning only.`;
+    const item = { item: { id: "q1", requestId: "r1", type: "user_input_request", startedAt: "2026-11-27T08:00:00Z", updatedAt: "2026-11-27T08:00:00Z", questionAnswer: { questionTextById: { "0": limited }, answers: { "0": "mode full" } } } };
+    const client = {
+      getShell: async () => ({ projects: [], threads: [{ id: "conductor" }] }),
+      call: async () => ({ projects: [], threads: [] }),
+      get: async () => ({ projection: { visibleTurnItems: [item] }, historyCursor: null, hasMoreHistory: false }),
+    };
+    const words: ThreadWord[] = [];
+    const run = context(words, threads, []);
+    words.push(...await readThreadWords(client as never, "conductor", writeT3EventStore(join(run.home, "statev2.sqlite"), [{ thread: "conductor", request: "r1", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000001" }])));
+    expect(words.map((word) => [word.id, word.text, word.answered.length])).toEqual([["q1:0", "mode full", 1000]]);
+    await expect(modeCommand(["set", "full", "--thread", "conductor", "--message", "q1:0", "--words", '2026-11-27 "mode full"', "--repo", "own/*"], run)).rejects.toThrow("on a question that does not say what mode full does there");
+    expect(existsSync(join(run.home, ".local/state/hedge/decisions.jsonl"))).toBe(false);
   });
 
   test("an older answer for a repository scope never replaces a newer one", async () => {
