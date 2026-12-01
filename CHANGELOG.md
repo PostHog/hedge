@@ -9,13 +9,18 @@
   `~/.config/hedge/teams.json`. After the GitHub sign-in, setup checks that
   the account is an active member of the owner's org and fetches the repo
   at `main` from GitHub, never from the cache. When the check or the fetch
-  fails, or the repo has no packs, setup stops with exit 1, names the repo,
-  and drops the entry. Then setup ticks the team's packs as before.
+  fails, the repo has no packs, or one of its packs has the name of a pack
+  Hedge has, setup stops with exit 1, names the repo, and drops the entry.
+  Then setup ticks the team's packs as before. The entry waits until the
+  profile holds the source, so a run that stops on a team question joins
+  on the run that answers it.
 - `--team` refuses with exit 2 a value that is no `<owner>/<repo>`, Hedge's
   own repo or default sources, and a source name that the teams file, the
-  setup answers or the profile hold for another repo.
+  setup answers or the profile hold for another repo, also a profile that
+  setup finds after the GitHub sign-in. A refused command writes no entry.
 - A `--team` on a machine past the GitHub sign-in runs the sign-in step, the
-  profile, apply and the check again, so the profile gets the team.
+  profile, apply and the check again, and the packs step when the command
+  picks packs or workflows, so the profile gets the team.
 - When setup finds an existing profile, it fetches the profile's team
   sources before the questions.
 - A pack with `"ownDevbox": true` in its `pack.json` makes its own devbox:

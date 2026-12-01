@@ -6,7 +6,7 @@ import { FlagError } from "./flags.ts";
 
 export type TeamEntry = { org: string; source: SourceRef; pending?: true };
 
-export const teamsPath = (home: string) => join(home, ".config", "hedge", "teams.json");
+const teamsPath = (home: string) => join(home, ".config", "hedge", "teams.json");
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -40,15 +40,16 @@ export async function readTeams(home: string): Promise<TeamEntry[]> {
 export async function saveTeams(home: string, teams: TeamEntry[]) {
   const path = teamsPath(home);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(`${path}.tmp`, `${JSON.stringify(teams, null, 2)}\n`);
-  await rename(`${path}.tmp`, path);
+  const staged = `${path}.${process.pid}.tmp`;
+  await writeFile(staged, `${JSON.stringify(teams, null, 2)}\n`);
+  await rename(staged, path);
 }
 
 const ownerName = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
 const repoName = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-export function teamFromFlag(value: string): TeamEntry {
+function teamFromFlag(value: string): TeamEntry {
   const [owner = "", repo = "", ...rest] = value.split("/");
   const refuse = (why: string): never => {
     throw new FlagError(`--team ${value}: ${why}`);
@@ -60,17 +61,15 @@ export function teamFromFlag(value: string): TeamEntry {
   return { org: owner, source: { name, repo: value, ref: "main" }, pending: true };
 }
 
-export async function addTeam(home: string, value: string, saved: SourceRef[]): Promise<boolean> {
+export const takenBy = (value: string, name: string, repo: string) => new FlagError(`--team ${value}: the source name ${name} is taken by ${repo}. Remove that source first, or use it.`);
+
+export function withTeam(teams: TeamEntry[], value: string, saved: SourceRef[]): TeamEntry[] {
   const wanted = teamFromFlag(value);
-  const teams = await readTeams(home);
   const held = [...teams.map((team) => team.source), ...saved].filter((source) => source.name === wanted.source.name);
   const other = held.find((source) => !same(source.repo, value));
-  if (other) throw new FlagError(`--team ${value}: the source name ${wanted.source.name} is taken by ${other.repo}. Remove that source first, or use it.`);
-  if (teams.some((team) => team.source.name === wanted.source.name)) return false;
-  if (held.length) {
-    await saveTeams(home, [...teams, { org: wanted.org, source: held[0]! }]);
-    return false;
-  }
-  await saveTeams(home, [...teams, wanted]);
-  return true;
+  if (other) throw takenBy(value, wanted.source.name, other.repo);
+  if (teams.some((team) => team.source.name === wanted.source.name)) return teams;
+  return [...teams, held.length ? { org: wanted.org, source: held[0]! } : wanted];
 }
+
+export const sameSource = (a: SourceRef, b: SourceRef) => a.name === b.name && same(a.repo, b.repo);

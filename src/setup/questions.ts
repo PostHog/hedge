@@ -22,7 +22,6 @@ export type Catalog = {
   teamPacks: string[];
   /** True once GitHub sign-in has shown which team sources this person may use. */
   teamsKnown: boolean;
-  /** The names of the team sources: the teams file's, and those the draft or profile saved. */
   teams: string[];
   add(source: AvailableSource): void;
 };

@@ -16,7 +16,7 @@ import { readTimings, usableSeconds } from "../commands/triage-record.ts";
 import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources } from "./signins.ts";
-import { addTeam, readTeams, saveTeams, type TeamEntry } from "./teams.ts";
+import { readTeams, sameSource, saveTeams, takenBy, withTeam, type TeamEntry } from "./teams.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
 
@@ -57,18 +57,20 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
+  const written = await readTeams(options.home);
+  let teams: TeamEntry[];
   try {
     flags = parseSetupFlags(args);
-    if (flags.team) await addTeam(options.home, flags.team, progress.draft.sources ?? []);
+    teams = (flags.team === undefined ? written : withTeam(written, flags.team, progress.draft.sources ?? [])).map((team) => (team.pending && teamRefs(progress.draft).some((ref) => sameSource(ref, team.source)) ? { org: team.org, source: team.source } : team));
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     terminal.print(`hedge setup: ${error.message}`);
     return 2;
   }
-  const teams = await readTeams(options.home);
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home, teams);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
-  const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
+  const verified = new Map<string, FetchedSource>();
+  const fetchTeam = (ref: SourceRef) => verified.get(`${ref.name} ${ref.repo.toLowerCase()}`) ?? (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const fetchSaved = async () => {
     for (const ref of teamRefs(progress.draft)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
@@ -83,7 +85,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   }
   if (progress.done.includes("github") && teams.some((team) => team.pending)) {
     catalog.teamsKnown = false;
-    progress.done = progress.done.filter((id) => !signInWithAnswers.some((step) => id === step || id.startsWith(`${step}:`)));
+    const rejoined = [...signInWithAnswers, ...(hasPicks(flags) ? ["packs"] : [])];
+    progress.done = progress.done.filter((id) => !rejoined.some((step) => id === step || id.startsWith(`${step}:`)));
   }
   try {
     const saved = progress.draft;
@@ -104,6 +107,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     terminal.print(`hedge setup: ${error.message}`);
     return 2;
   }
+  if (JSON.stringify(teams) !== JSON.stringify(written)) await saveTeams(options.home, teams);
   const appliedWhole = checked(progress.done) && !progress.done.includes("apply-codex");
   const planDefault = defaultPlan(box);
   const context: QuestionContext = {
@@ -120,21 +124,25 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
-  const confirmTeams = async () => {
-    for (const entry of (await readTeams(options.home)).filter((team) => team.pending)) {
+  const dropTeam = async (entry: TeamEntry) => saveTeams(options.home, (await readTeams(options.home)).filter((team) => team.source.name !== entry.source.name));
+  const checkPending = async () => {
+    const pending = (await readTeams(options.home)).filter((team) => team.pending);
+    for (const entry of pending) {
       const value = entry.source.repo;
-      const fetched = (await memberSources(box, [entry])).length ? await fetchTeam(entry.source) : undefined;
-      const failure = !fetched ? `your GitHub account is not an active member of the ${entry.org} org` : "error" in fetched ? `its packs could not be fetched (${fetched.error})` : fetched.stale ? `its packs could not be fetched fresh (${fetched.stale})` : fetched.packs.length ? undefined : "it has no packs";
-      const others = (await readTeams(options.home)).filter((team) => team.source.name !== entry.source.name);
+      const fetched = (await memberSources(box, [entry])).length ? await (options.fetchSource ?? fetchSource)(entry.source, sourceCache(options.home)) : undefined;
+      const twin = fetched && !("error" in fetched) && fetched.packs.find((pack) => catalog.packs.some((loaded) => loaded.manifest.name === pack.manifest.name));
+      const failure = !fetched ? `your GitHub account is not an active member of the ${entry.org} org` : "error" in fetched ? `its packs could not be fetched (${fetched.error})` : fetched.stale ? `its packs could not be fetched fresh (${fetched.stale})` : !fetched.packs.length ? "it has no packs" : twin ? `its pack ${twin.manifest.name} has the name of a pack Hedge already has` : undefined;
       if (failure) {
-        await saveTeams(options.home, others);
+        await dropTeam(entry);
         throw new Error(`--team ${value}: ${failure}. Setup saved nothing for it. Fix that, then run hedge setup --team ${value} again.`);
       }
-      await saveTeams(options.home, [...others, { org: entry.org, source: entry.source }]);
+      verified.set(`${entry.source.name} ${entry.source.repo.toLowerCase()}`, fetched!);
     }
+    return pending;
   };
   const addTeamSources = async () => {
-    await confirmTeams();
+    const before = structuredClone(progress.draft);
+    const joining = await checkPending();
     for (const ref of await memberSources(box, await readTeams(options.home))) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
@@ -149,14 +157,23 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       terminal.print(`  ✓ You are in the ${ref.repo.split("/")[0]} org, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
     }
     catalog.teamsKnown = true;
-    if (!machine.profileDir) await startFromExisting();
+    if (!machine.profileDir) await startFromExisting(joining, before);
     picksFrom(flags, catalog, progress.draft);
     const fromFlags = settingsFrom(flags, catalog);
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
-  const startFromExisting = async () => {
+  const startFromExisting = async (joining: TeamEntry[], before: Draft) => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return;
+    for (const entry of joining) {
+      const held = existing.sources.find((ref) => ref.name === entry.source.name && !sameSource(ref, entry.source));
+      if (!held) continue;
+      for (const key of Object.keys(progress.draft)) delete progress.draft[key as keyof Draft];
+      Object.assign(progress.draft, before);
+      await remember();
+      await dropTeam(entry);
+      throw takenBy(entry.source.repo, entry.source.name, held.repo);
+    }
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });

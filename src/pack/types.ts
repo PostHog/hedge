@@ -168,7 +168,6 @@ export type PackManifest = {
   served?: ServedService[];
   models?: Partial<Record<AiPlan, ModelRow[]>>;
   profileOrg?: string;
-  /** True when the pack makes the person's devbox itself, so setup asks for no SSH devbox. */
   ownDevbox?: boolean;
   /** The words each command of this pack takes first, such as list or start. Usage events name only these, never a free first argument such as a host. */
   subcommands?: Record<string, string[]>;
