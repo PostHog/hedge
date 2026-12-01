@@ -54,7 +54,7 @@ describe("hedge devbox add", () => {
     const io = scripted([]);
     const options = { home, engineRoot, platform: "linux" as const, print: io.terminal.print, terminal: io.terminal };
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: failing.machine } })).toBe(1);
-    expect(io.output()).toContain("hedge: Hedge did not install on the devbox. Fix what it says above, then run hedge devbox add node-2 again.");
+    expect(io.output()).toContain("hedge: Hedge did not install on the devbox. Fix what it says above, then run hedge machine add node-2 again.");
 
     const box = fakeMachine(home);
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: box.machine } })).toBe(0);
@@ -76,7 +76,7 @@ describe("hedge devbox add", () => {
     const hub: { connectHere: boolean; serverWithoutLinkState: Array<"box" | "here"> } = { connectHere: true, serverWithoutLinkState: ["here"] };
     const box = fakeMachine(home, {}, hub);
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: box.machine } })).toBe(1);
-    expect(io.output()).toContain("Hedge could not find this machine's tunnel address. Update T3 Code here, then run hedge devbox add node-2 again so node-2 links back.");
+    expect(io.output()).toContain("Hedge could not find this machine's tunnel address. Update T3 Code here, then run hedge machine add node-2 again so node-2 links back.");
     expect(box.peerLinks.box).toEqual([]);
 
     hub.serverWithoutLinkState = [];
@@ -92,7 +92,7 @@ describe("hedge devbox add", () => {
     const options = { home, engineRoot, platform: "linux" as const, print: io.terminal.print, terminal: io.terminal };
     const box = fakeMachine(home, {}, { connectHere: true, hereStatusFailures: 1 });
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: box.machine } })).toBe(1);
-    expect(io.output()).toContain("T3 Code here did not answer t3 connect status. Check that T3 Code runs here, then run hedge devbox add node-2 again.");
+    expect(io.output()).toContain("T3 Code here did not answer t3 connect status. Check that T3 Code runs here, then run hedge machine add node-2 again.");
     expect(io.output()).not.toContain("T3 Connect is off here");
     expect(box.peerLinks.box).toEqual([]);
 
@@ -114,7 +114,7 @@ describe("hedge devbox add", () => {
     const box = fakeMachine(home, {}, hub);
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: box.machine } })).toBe(1);
     expect(io.output()).toContain("T3 Connect here is not ready");
-    expect(io.output()).toContain("run t3 up --connect here, then run hedge devbox add node-2 again.");
+    expect(io.output()).toContain("run t3 up --connect here, then run hedge machine add node-2 again.");
     expect(io.output()).not.toContain("T3 Connect is off here");
     expect(box.peerLinks.box).toEqual([]);
 
@@ -172,8 +172,8 @@ describe("hedge devbox add", () => {
     const options = { home, engineRoot, platform: "linux" as const, print: io.terminal.print, terminal: io.terminal };
     const box = fakeMachine(home, { "box:chatgpt": 99 }, { exits: { "box:chatgpt": 1 } });
     expect(await main(["devbox", "add", "coder.hedge-node-1"], { ...options, setup: { machine: box.machine } })).toBe(1);
-    expect(io.output()).toContain(`codex login -c cli_auth_credentials_store="file" --device-auth ended with code 1, but Sign in to ChatGPT on coder.hedge-node-1 still does not pass its check. Fix what it says above, then run hedge devbox add coder.hedge-node-1 again.`);
-    expect(io.output()).toContain("and open the link it prints. Then run hedge devbox add coder.hedge-node-1 again.");
+    expect(io.output()).toContain(`codex login -c cli_auth_credentials_store="file" --device-auth ended with code 1, but Sign in to ChatGPT on coder.hedge-node-1 still does not pass its check. Fix what it says above, then run hedge machine add coder.hedge-node-1 again.`);
+    expect(io.output()).toContain("and open the link it prints. Then run hedge machine add coder.hedge-node-1 again.");
     expect(io.output()).not.toContain("hedge setup again");
   });
 
@@ -183,7 +183,7 @@ describe("hedge devbox add", () => {
     const io = scripted([]);
     const box = fakeMachine(home, { "box:chatgpt": 1 }, { exits: { "box:chatgpt": 0 }, boxCodexAfterSignIn: "ERROR: You hit your spend cap.\n" });
     await main(["devbox", "add", "coder.hedge-node-1"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: box.machine } });
-    expect(io.output()).toContain("Codex is signed in, but its test request failed: You hit your spend cap. Setup keeps that sign-in and starts no new one. To replace it, run codex logout first. Fix that, then run hedge devbox add coder.hedge-node-1 again.");
+    expect(io.output()).toContain("Codex is signed in, but its test request failed: You hit your spend cap. Setup keeps that sign-in and starts no new one. To replace it, run codex logout first. Fix that, then run hedge machine add coder.hedge-node-1 again.");
     expect(io.output()).not.toContain("hedge setup again");
   });
 
@@ -242,7 +242,7 @@ describe("hedge devbox add", () => {
     const options = { home, engineRoot, platform: "linux" as const, print: io.terminal.print, terminal: io.terminal };
     const signedOut = fakeMachine(home, { coder: 1, "box:coder": 1 });
     expect(await main(["devbox", "add", "coder.hedge-node-1"], { ...options, setup: { machine: signedOut.machine } })).toBe(1);
-    expect(io.output()).toContain("Coder is not signed in on this machine. Run coder login <your Coder address> here, then hedge devbox add coder.hedge-node-1 again.");
+    expect(io.output()).toContain("Coder is not signed in on this machine. Run coder login <your Coder address> here, then hedge machine add coder.hedge-node-1 again.");
 
     const plain = fakeMachine(home, { "box:coder": 1 });
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: plain.machine } })).toBe(0);

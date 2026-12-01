@@ -277,7 +277,7 @@ and Hedge does not wrap it in a unit.
   entry (`tunnels.ts:29,93-103`) until their packs move in step 4: the
   proxy port then joins the catalog, and the rest goes with `peers`. It no
   longer carries the gateway port to a devbox that the profile names. A
-  devbox that only the hub's machine file names (`hedge devbox add`) keeps
+  devbox that only the hub's machine file names (`hedge machine add`) keeps
   the gateway port in its hub tunnel until the profile names it and names
   a hub. In the switch, the node's forward retries until the hub's tunnel
   lets go of the port, so the gateway is back once both have applied. A box gets
