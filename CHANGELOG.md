@@ -13,13 +13,14 @@
   ledger and appends a probe through the new hub's SSH name, with the same
   shell command that clients append with. Each probe writes its own file.
   The member also checks its own ledger with the ledger client's check: when
-  its own ledger holds decisions that the new hub's ledger lacks, the probe
-  fails. Each member is tried in turn. A ledger that this account cannot
-  append to refuses the hub.
-- It pulls the profile first and checks the hub on what it pulled. The hub
+  its own ledger holds decisions that the new hub's ledger lacks, it refuses
+  the hub. Otherwise each member is tried in turn. A ledger that this
+  account cannot append to refuses the hub.
+- It pulls the profile first and checks the hub on what it pulled. It
+  refuses while the profile checkout holds commits its remote lacks. The hub
   is saved through the same pull, commit and push as every profile change,
   and the machine takes the hub role only after that push. When that push
-  fails, it takes the hub's commit back out of the profile checkout. It refuses when
+  fails, it names the hub's commit and how to publish or drop it. It refuses when
   the profile's hub changed while a member probed, and when no member with
   an SSH host name can probe. The probe uses the decision ledger client's
   SSH timeouts: 10 s to connect, 20 s to answer.

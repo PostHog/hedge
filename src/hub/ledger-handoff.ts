@@ -7,6 +7,7 @@ import { appendLedger, heldInOrder, ledgerFile, ledgerPath, ledgerSsh, readLedge
 import { quote, sshLine } from "./ssh.ts";
 
 export class HandoffRefused extends Error {}
+class OwnDecisionsRefused extends HandoffRefused {}
 
 export type LedgerCheck = { home: string; candidate: string; probers: string[]; ssh: CommandRunner; print(line: string): void; timeout?: (ms: number) => AbortSignal };
 
@@ -34,8 +35,8 @@ const events = (text: string) => text.split("\n").flatMap((line) => {
 });
 
 async function refuseOwnDecisions(check: LedgerCheck, prober: string, candidates: string) {
-  const own = await onHost(check, prober, readLedger(), `${prober} could not read its own decision ledger`);
-  if (!heldInOrder(events(own), events(candidates))) throw new HandoffRefused(`${prober}'s own decision ledger holds decisions that the ledger on ${check.candidate} lacks or holds in another order. Copy the decisions it needs into the ledger on ${check.candidate}, then move that file aside`);
+  const own = await onHost(check, prober, readLedger(), `${prober} could not read its own decision ledger`).catch((error: unknown) => { throw error instanceof HandoffRefused ? new OwnDecisionsRefused(error.message) : error; });
+  if (!heldInOrder(events(own), events(candidates))) throw new OwnDecisionsRefused(`${prober}'s own decision ledger holds decisions that the ledger on ${check.candidate} lacks or holds in another order. Copy the decisions it needs into the ledger on ${check.candidate}, then move that file aside`);
 }
 
 async function probe(check: LedgerCheck, prober: string) {
@@ -59,7 +60,7 @@ async function probeFromAny(check: LedgerCheck) {
       await probe(check, prober);
       return check.print(`✓ ${prober} read the decision ledger and wrote a probe through ${check.candidate}.`);
     } catch (error) {
-      if (!(error instanceof HandoffRefused)) throw error;
+      if (!(error instanceof HandoffRefused) || error instanceof OwnDecisionsRefused) throw error;
       failures.push(error.message);
     }
   }

@@ -1,6 +1,8 @@
+import { basename } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
 import { checkLedger, HandoffRefused, oneMoveAtATime } from "../hub/ledger-handoff.ts";
 import { defaultGit, hubAlready, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullAnswers, pullProfile, pushedHub, pushProfile, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
+import { profileFile } from "../legacy.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
@@ -21,6 +23,8 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
   try {
     await pullProfile(context.profileDir);
+    const unpushed = Number((await defaultGit(context.profileDir)(["rev-list", "--count", "@{upstream}..HEAD"])).output);
+    if (unpushed > 0) return context.print(`✗ ${context.profileDir} has ${unpushed === 1 ? "1 commit" : `${unpushed} commits`} that its remote lacks. Push ${unpushed === 1 ? "it" : "them"} with git -C ${context.profileDir} push, or drop ${unpushed === 1 ? "it" : "them"} with git -C ${context.profileDir} reset --keep @{upstream}, then run hedge hub here again. Nothing changed.`), 1;
     const profile = await loadProfile(context.profileDir);
     const saved = (await loadMachine(context.home))?.role;
     const hub = otherHub(profile, name, { name: machine.name, role: saved ?? machine.role });
@@ -48,7 +52,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, re
   const answers = { hub: name, systems: { ...profile.systems, [name]: machine.os } };
   await pullAnswers(dir, answers);
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
-  await pushOrTakeBack(dir, await saveAnswers(dir, answers));
+  await pushOrName(dir, name, await saveAnswers(dir, answers));
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
   await saveMachine(context.home, { ...machine, name, role: "hub" });
   const code = await context.apply();
@@ -57,16 +61,12 @@ async function placeHere(context: HubContext, name: string, profile: Profile, re
   return 0;
 }
 
-async function pushOrTakeBack(dir: string, committed: boolean) {
-  const git = defaultGit(dir);
-  const ours = committed ? (await git(["rev-parse", "HEAD"])).output : undefined;
+async function pushOrName(dir: string, name: string, committed: boolean) {
   try { await pushProfile(dir); }
   catch (error) {
-    if (!(error instanceof ProfileError) || !ours) throw error;
-    const catchUp = `Run git -C ${dir} pull --rebase.`;
-    if ((await git(["rev-parse", "HEAD"])).output !== ours) throw new ProfileError(`${error.message} ${dir} moved on after the hub's commit, and hedge hub here left it as it is. ${catchUp}`);
-    if (!(await git(["reset", "-q", "--keep", `${ours}~1`])).ok) throw new ProfileError(`${error.message} The hub's commit stays in ${dir}, since its changes block taking it back. ${catchUp}`);
-    throw new ProfileError(`${error.message} Took the hub's commit back out of ${dir}.`);
+    if (!(error instanceof ProfileError) || !committed) throw error;
+    const commit = (await defaultGit(dir)(["log", "-1", "--format=%h", "@{upstream}..HEAD", "--", basename(profileFile(dir))])).output;
+    throw new ProfileError(`${error.message} The commit ${commit} naming ${name} the hub is in ${dir} but not on its remote. To publish it later, run git -C ${dir} pull --rebase && git -C ${dir} push; to drop it, run git -C ${dir} reset --keep ${commit}~1 while it is the newest commit. Then run hedge hub here again.`);
   }
 }
 
