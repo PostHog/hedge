@@ -312,7 +312,7 @@ describe("hedge setup profile", () => {
   test("with --new-profile, stops when a failed org create finds the repo there, since another machine may have made it, and pushes nothing", async () => {
     const home = temp.make("home-");
     const result = await teamSetup(home, [...starter, "--new-profile"], ["", ""], { createFailsAfterMaking: "acme" });
-    const pushed = await spawnGit(home, "--git-dir", githubRepo(home, "acme/nora-hedge"), "branch", "--list").catch(() => "");
+    const pushed = await spawnGit(home, "--git-dir", githubRepo(home, "acme/nora-hedge"), "branch", "--list");
     expect({ code: result.code, stop: result.output.includes("acme/nora-hedge is your Hedge profile already"), pushed: pushed.trim(), personal: existsSync(githubRepo(home, "nora/nora-hedge")) }).toEqual({ code: 1, stop: true, pushed: "", personal: false });
   });
 
