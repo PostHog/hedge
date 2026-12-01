@@ -372,7 +372,7 @@ describe("hedge setup and triage", () => {
   test("hides the team source that --team named, also when setup stopped before it saved the source", async () => {
     const home = temp.make("home-");
     const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
-    const failed = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "acme/first-pack", "--set", "acme.handle=two\nlines", "--team", "Acme/secret-pack"], [], fakeMachine(home), unreachable);
+    const failed = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "acme/first-pack", "--set", "acme.handle=two\nlines --team", "--team", "Acme/secret-pack"], [], fakeMachine(home), unreachable);
     expect(failed.code).toBe(1);
     const report = await triage(home, ["--print"], []);
     expect(report.output).toContain("--team <team source>");
