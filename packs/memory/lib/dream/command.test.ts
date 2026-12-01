@@ -426,39 +426,25 @@ test("final finding 4: collect saves the machines it could not reach in the run,
 
 const filesIn = (root: string): string[] => readdirSync(root, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesIn(join(root, entry.name)) : [join(root, entry.name)]);
 
-test("findings.md and the run name a fixed cause for a failed Claude analyst, never its error text, and no cause for Codex, whose stderr echoes the session", async () => {
+test("findings.md and the run name a failed Claude analyst's cause only from the structured fields of its envelope, never its error text, and no cause for Codex", async () => {
   const secret = ["PASSWORD=", "fake", "AnalystError", "88993"].join("");
   const envelope = (fields: object) => JSON.stringify({ type: "result", ...fields });
   const answers: Array<[string, Awaited<ReturnType<Spawn>>, ("claude" | "codex")?]> = [
     ["exit 1 (not signed in)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Not logged in · Please run /login ${secret}` }), stderr: "" }],
-    ["exit 1 (unknown model)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `API Error: 400 unknown provider for model ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
-    ["exit 1 (overloaded)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: 529 overloaded" }), stderr: "key helper: dropped a cached key, Invalid API key, used the fallback\n" }],
-    ["exit 1 (rate limited)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 429, result: `You've hit your weekly limit ${secret}` }), stderr: "" }],
-    ["exit 1 (rate limited)", { code: 1, stdout: envelope({ is_error: true, result: `You've hit your weekly limit · resets Monday ${secret}` }), stderr: "" }],
-    ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503, result: secret }), stderr: "" }],
-    ["exit 1 (no connection)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: Connection error." }), stderr: "" }],
-    ["exit 1 (no connection)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: Request timed out." }), stderr: "" }],
-    ["exit 1 (unknown model)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 400, result: `API Error: 400 unknown provider for model ${secret}` }), stderr: "" }],
-    ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 401, result: `Your apiKeyHelper script is failing ${secret}` }), stderr: "" }],
-    ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Your apiKeyHelper script is failing · This usually means you need to re-authenticate with your provider ${secret}` }), stderr: "" }],
-    ["exit 1 (overloaded)", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
-    ["exit 1 (out of credit)", { code: 1, stdout: envelope({ is_error: true, result: `Credit balance is too low ${secret}` }), stderr: "" }],
-    ["exit 1", { code: 1, stdout: `${secret}\nCredit balance is too low\n`, stderr: "" }],
+    ["exit 1 (API error 400, invalid_request_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 400, api_error_type: "invalid_request_error", result: `API Error: 400 unknown provider for model claude-authentication_error ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 401, authentication_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 401, api_error_type: "authentication_error", result: `Your apiKeyHelper script is failing ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 429, rate_limit_error)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 429, api_error_type: "rate_limit_error", result: `You've hit your weekly limit ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503, api_error_type: `${secret}_error` }), stderr: "key helper: Invalid API key, used the fallback\n" }],
+    ["exit 1", { code: 1, stdout: envelope({ is_error: true, api_error_status: 999, result: "API Error: 999" }), stderr: "API Error: Request rejected (429)\n" }],
+    ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns", is_error: true, api_error_status: 429, errors: [`the session hit a rate limit ${secret}`] }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: "error_private_fixture_marker" }), stderr: "" }],
-    ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503 }), stderr: "key helper: Invalid API key, used the fallback\n" }],
-    ["exit 1 (rate limited)", { code: 1, stdout: "", stderr: `${secret} API Error: 429 rate_limit_error\n` }],
-    ["exit 1 (API error 500)", { code: 1, stdout: envelope({ is_error: true, result: `API Error: 500 ${secret}` }), stderr: "" }],
-    ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns" }), stderr: "" }],
-    ["bad answer (not signed in)", { code: 0, stdout: envelope({ is_error: true, result: `Invalid API key ${secret}` }) }],
-    ["exit 1 (unknown model)", { code: 1, stdout: envelope({ is_error: true, result: `Request failed ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
-    ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: secret }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ subtype: `error ${secret}` }), stderr: "" }],
-    ["exit 1", { code: 1, stdout: "", stderr: `error_fetch_token_for_acme ${secret}\n` }],
-    ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns", is_error: true, errors: [`the session hit a rate limit and the API was overloaded ${secret}`] }), stderr: "" }],
-    ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: `could not generate limit lines while not logged in ${secret}` }), stderr: "" }],
-    ["timed out", { code: 137, timedOut: true, stdout: `Why did the rate limit hit? ${secret}`, stderr: "" }],
-    ["exit 1", { code: 1, stdout: `{"type":"result","structured_output":{"findings":[{"claim":"overloaded ${secret}`, stderr: "" }],
-    ["exit 1", { code: 1, stdout: "", stderr: `user: why did the rate limit and error_fetch_token_for_acme hit? API Error: 500 ${secret}\n` }, "codex"],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: `API Error: 500 overloaded_error, not logged in ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
+    ["exit 1", { code: 1, stdout: `${secret}\nNot logged in · Please run /login\n`, stderr: "" }],
+    ["bad answer (API error 401, authentication_error)", { code: 0, stdout: envelope({ is_error: true, api_error_status: 401, api_error_type: "authentication_error", result: `Invalid API key ${secret}` }) }],
+    ["timed out", { code: 137, timedOut: true, stdout: `{"type":"result","is_error":true,"api_error_status":429,"result":"${secret}`, stderr: "" }],
+    ["exit 1", { code: 1, stdout: "", stderr: `user: why did the rate limit hit? API Error: 500 ${secret}\n` }, "codex"],
   ];
   for (const [reason, answer, provider = "claude"] of answers) {
     const home = hubHome();
