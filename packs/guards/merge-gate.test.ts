@@ -569,8 +569,9 @@ describe("the gate pass each layer needs", () => {
 function fakeGh(responses: Record<string, unknown>) {
   const bin = temp.make("bin-");
   writeFileSync(join(bin, "answers.json"), JSON.stringify(responses));
-  writeFileSync(join(bin, "gh"), `#!${process.execPath}\nif (process.argv[2] !== "api" || process.argv[3] !== "-i" || process.argv.length !== 5) { process.stderr.write("unknown command"); process.exit(1); }\n`
-    + `const body = (await Bun.file(${JSON.stringify(join(bin, "answers.json"))}).json())[process.argv[4]];\n`
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}\nconst [group, ...rest] = process.argv.slice(2);\nconst [path, ...more] = rest.filter((arg) => !arg.startsWith("-"));\n`
+    + `if (group !== "api" || !rest.some((arg) => arg === "-i" || arg === "--include") || rest.length !== 2 || more.length) { process.stderr.write("unknown command"); process.exit(1); }\n`
+    + `const body = (await Bun.file(${JSON.stringify(join(bin, "answers.json"))}).json())[path];\n`
     + `process.stdout.write(body === undefined ? "HTTP/2.0 404 Not Found\\r\\n\\r\\n{}" : "HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));\nprocess.exit(body === undefined ? 1 : 0);\n`);
   chmodSync(join(bin, "gh"), 0o755);
   return bin;
@@ -1257,6 +1258,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
     for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
+    for (const command of ["gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [`gh api -H -- --method PUT repos/example/product/pulls/9/merge`, `gh api -H -- --method=PUT -f merge_method=squash repos/example/product/pulls/9/merge`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [
       `gh pr merge 9 --repo example/product --match-head-commit ${head}`,

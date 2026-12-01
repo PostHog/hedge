@@ -302,7 +302,9 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     endpoint = endpoint.replace(/\{owner\}|:owner/, owner ?? "").replace(/\{repo\}|:repo/, repo ?? "");
   }
   const method = values(parseGh(inOrder(args).map((arg) => arg.replace(/^--method(?==|$)/, "-X"))), "-X").at(-1)?.toUpperCase() ?? (fields.length || values(gh, "--input").length ? "POST" : "GET");
-  if ((method === "GET" || method === "HEAD") && found.name !== "xargs") return { targets: [] };
+  const standsAlone = [marked.action, ...marked.operands, ...marked.flags.keys()].some(isRunTime);
+  if (standsAlone && [gh.action, ...gh.operands].some((word) => /pulls\/\d+\/merge\b/.test(word))) return { targets: [], refusal: strictMergeReason };
+  if ((method === "GET" || method === "HEAD") && found.name !== "xargs" && !standsAlone) return { targets: [] };
   const opaque = !unreadByTrunk.test(endpoint) || isRunTime(endpointOf(marked)) || found.name === "xargs";
   const scoped = opaque ? sent : { ...sent, unread: sent.missing, built: false, piped: false };
   const comment = endpoint.match(/^repos\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)\/comments$/);
