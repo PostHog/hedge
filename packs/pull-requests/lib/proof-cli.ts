@@ -3,10 +3,10 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { answerNumbers, askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, ledgerRoot, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
-import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf } from "./decision-cli.ts";
+import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
-import { autonomyOf, decidesAll, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
-import { configuredMode } from "./mode.ts";
+import { autonomyOf, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
+import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, runIn } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
@@ -39,12 +39,12 @@ export type { RunIO };
 export type ProofContext = {
   home: string; cwd: string; env: Record<string, string | undefined>; print: (text: string) => void; now?: () => Date; threadWords?: ThreadWords;
   detach?: (args: string[], log: string) => Promise<number>; pause?: (ms?: number) => Promise<void>; github?: GitHub; runIO?: RunIO;
-  ssh?: Ssh; pid?: number; startTime?: StartTime;
+  ssh?: Ssh; pid?: number; startTime?: StartTime; threads?: ReadThreads; modes?: Modes;
 };
 type Result = { code: number; stdout: string; stderr: string };
 type Run = (command: string[]) => Result;
 type Parsed = { options: Map<string, string>; lists: Map<string, string[]>; flags: Set<string>; files: string[]; command?: string[] };
-type CommandContext = ProofContext & { run: Run; lock: () => Promise<RoundLock> };
+type CommandContext = ProofContext & { run: Run; lock: () => Promise<RoundLock>; modes: Modes };
 type Subcommand = {
   usage: string; summary: string; examples: string[]; options?: string[]; repeatable?: string[]; flags?: string[]; hidden?: boolean; takesCommand?: boolean;
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
@@ -411,9 +411,10 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
       const kind = required(options, "--kind", "gap");
       if (options.has("--accept")) throw usageError("gap", `--accept is gone. Record the user's answer with ${recordGapCommand(identity(), kind)}`);
       const reason = required(options, "--reason", "gap");
+      const { mode } = await context.modes(identity().repository);
       const gap = await recordGap(context.home, identity(), kind, reason, context.now?.());
       context.print(JSON.stringify(gap));
-      const autonomy = autonomyOf(context.env, () => gradeAt(identity(), context), identity().repository);
+      const autonomy = autonomyOf(mode, () => gradeAt(identity(), context));
       const decisions = autonomy === "end" ? await readDecisions(ledgerOf(context)) : [];
       const afterGap = Array.isArray(decisions) ? decisions.filter((decision) => kind !== "judge" || decision.at >= gap.recordedAt) : undefined;
       const owed = afterGap && keptOwed(afterGap, identity(), kind) && !usersAcceptance(afterGap, identity(), kind);
@@ -518,6 +519,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const { print } = context;
       const wait = waitMinutes(options.get("--wait"));
       const head = identity();
+      let onEnd: { onEnd?: true } = {};
       const clock = () => context.now?.() ?? new Date();
       const startedAt = clock();
       let gate: FinalGate;
@@ -534,14 +536,15 @@ code and the reason. The gate's lines and hedge decision report come from the sa
           gate = await gateHead();
           if (gate.code === ciRunningCode && waited.ranOut) gate = { ...gate, reason: `${gate.reason}. CI still ran after --wait ${wait}`, verdict: `gate: pending (exit ${gate.code}): ${gate.reason}. CI still ran after --wait ${wait}. Open the checks it waits on: a required check that has not reported may never start, such as when a check it needs failed. Wait again only while they run` };
         }
+        if (gate.code === 0) onEnd = await ranOnEnd(context, head.repository);
       } catch (error) {
         const message = `${String((error as Error).message ?? error)}${waited?.failedRead ? ` (--wait stopped early at a failed read of GitHub: ${waited.failedRead})` : ""}`;
-        const failure = error instanceof RoundBusy ? undefined : await shareGateResult(head, false, gatedAt, context);
+        const failure = error instanceof RoundBusy || error instanceof NoMode ? undefined : await shareGateResult(head, false, gatedAt, context);
         if (failure?.failed) throw new Error(`${message}. ${failure.line}`);
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, heldGaps(gate));
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, { ...onEnd, ...heldGaps(gate) });
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
@@ -833,8 +836,8 @@ async function takeOverride(directory: string, options: Map<string, string>, hea
 async function recordRound(directory: string, context: CommandContext) {
   const reservation = await readReservation(directory);
   if (!reservation?.decision || reservation.recorded) return;
-  if (reservation.decision.mark === "🤖" && !decidesAll(context.env, reservation.repository)) {
-    if (await ledgerHolds(ledgerOf(context), reservation.decision.id)) return markRecorded(directory);
+  if (reservation.decision.mark === "🤖" && await ledgerHolds(ledgerOf(context), reservation.decision.id)) return markRecorded(directory);
+  if (reservation.decision.mark === "🤖" && (await context.modes(reservation.repository)).mode === "supervised") {
     throw new Error(`${refText(reservation)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${directory} is not recorded. If the mode is right, remove ${directory} and reserve a new round without --agent. If Hedge could not read the mode, run the same command again`);
   }
   try { await appendOnce(ledgerOf(context), reservation.decision); }
@@ -1101,20 +1104,22 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ autonomy: () => ReviewAutonomy; limits: { ceiling: number }; decision?: Decision }> {
-  let decides: ReviewAutonomy | undefined;
-  const autonomy = () => decides ??= reviewAutonomy(context.env, () => pullOf(head, context.run)?.body, head.repository);
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ autonomy: () => Promise<ReviewAutonomy>; limits: { ceiling: number }; decision?: Decision }> {
+  let read: Promise<Mode> | undefined;
+  const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
+  let decides: Promise<ReviewAutonomy> | undefined;
+  const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => pullOf(head, context.run)?.body));
   const rest = { autonomy, limits: { ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
   if (words !== undefined && reason !== undefined) throw new Error("Pass --override with the user's answer or --agent with your reason, not both");
-  if (words !== undefined && configuredMode(context.env, head.repository).mode === "full") throw new Error("In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>'. On a PR without a Tier line in its merge-risk callout, add the callout first");
+  if (words !== undefined && await mode() === "full") throw new Error("In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>'. On a PR without a Tier line in its merge-risk callout, add the callout first");
   if (words === undefined && reason === undefined) return rest;
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;
   if (reason !== undefined && !reason.trim()) throw new Error("--agent needs your reason for this review");
-  if (reason !== undefined && !decidesAll(context.env, head.repository)) throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
+  if (reason !== undefined && await mode() === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
   const ledger = ledgerOf(context);
   const decision = words !== undefined
     ? await hearUser({ ...ask, mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, lead, [runOption, stopOption], "Stop the review loop") }, context, ledger)
@@ -1215,13 +1220,14 @@ export async function proofCommand(args: string[], context: ProofContext): Promi
   const own = split < 0 ? args : args.slice(0, split);
   if (own.includes("--help") || own.includes("-h")) { context.print(help(name, command)); return 0; }
   const json = own.includes("--json");
+  const modes = modesOf(context);
   const execute = () => {
     if (split >= 0 && !command.takesCommand) throw usageError(name, "Unknown option --");
     const run = runIn(context.cwd, context.env);
     const parsed = { ...parse(name, command, own), ...split >= 0 ? { command: args.slice(split + 1) } : {} };
     let identity: ProofIdentity | undefined;
     let lock: Promise<RoundLock> | undefined;
-    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, run, lock: () => lock ??= roundLock(lockOwner(context)) });
+    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, run, lock: () => lock ??= roundLock(lockOwner(context)), modes });
   };
   return name === "gate" ? gateReporting(json, context, execute) : execute();
 }
@@ -1263,7 +1269,7 @@ async function untilCiFinishes(head: ProofIdentity, context: CommandContext, min
 
 type Shared = { line: string; failed: boolean; error?: string };
 
-const ranOnEnd = ({ env }: ProofContext, repository: string): { onEnd?: true } => decidesAll(env, repository) ? { onEnd: true } : {};
+const ranOnEnd = async ({ modes }: CommandContext, repository: string): Promise<{ onEnd?: true }> => (await modes(repository)).mode !== "supervised" ? { onEnd: true } : {};
 
 function heldGaps({ code, summary, seenGaps }: FinalGate): { agentGaps?: string[]; seenGaps?: string[] } {
   return code === 0 ? { agentGaps: summaryGaps(summary).flatMap(({ kind, gap }) => gap.accepted?.mark === "🤖" ? [gap.accepted.id ?? kind] : []), seenGaps: seenGaps ?? [] } : {};
@@ -1273,9 +1279,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, held: { agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
   try {
-    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), ...passed ? { ...ranOnEnd(context, head.repository), ...held } : {} });
+    await ledgerOf(context).append({ type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), ...passed ? held : {} });
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

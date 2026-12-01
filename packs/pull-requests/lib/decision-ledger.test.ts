@@ -753,7 +753,12 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   await pr.decide("reverse", reversed, "--words", `2026-10-25 "Use the shared parser"`, "--thread", "thread-1");
   await expect(pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "why", "--link", "t3-thread://elsewhere")).rejects.toThrow("--link belongs to a scope decision");
   const side = idIn((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Fix the flaky clock test on the side?", "--answer", "Yes, in its own thread", "--rejected", "Leave it", "--reason", "It fails one run in ten", "--link", "t3-thread://side-fix")).output);
-  await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane", "--thread", "other-thread");
+  pr.env.T3CODE_THREAD_ID = "other-thread";
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => [{ id: "other-thread", title: "other-thread", projectId: "product", status: "idle" }];
+  await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane");
+  pr.env.T3CODE_THREAD_ID = "thread-1";
+  pr.t3.threads = lane;
   pr.chooseGap("judge", "The judge times out", "Yes", 41);
   const recommended = idIn((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "judge", "--pr", "example/product#41")).output);
   pr.chooseGap("prod-shape", "A side PR without a sandbox", "Accept the gap", 45);
@@ -907,6 +912,27 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
   inMode(pr, "auto");
   expect((await pr.hedge(...agentRead)).code).toBe(0);
   expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toHaveLength(1);
+});
+
+test("an agent's round whose decision the hub already holds is taken as recorded while T3 cannot give the thread's lineage", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.txt", "new\n");
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
+  await pr.commit("feature.txt", "newer\n");
+  const hub = hubAt(pr, "stalls after it lands an append");
+  void pr.hedgeAs(await exitedPid(), "review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read");
+  await hub.appendStalled;
+  hub.state.hub = "up";
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+    expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  } finally { pr.t3.threads = lane; }
+  expect(hubLines(hub.remote)).toHaveLength(1);
 });
 
 test("in mode supervised, an agent's round whose decision the hub already holds is taken as recorded, and the round stays while the hub is down", async () => {
