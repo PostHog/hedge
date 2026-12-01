@@ -16,8 +16,9 @@
   refuses while the checkout holds commits its remote lacks, naming only
   how to check and drop them. The hub is saved through the same pull,
   commit and push as every profile change, and the machine takes the hub
-  role only after that push. When that push fails, it names the hub's
-  commit, and the command to drop it only while that commit is the newest.
+  role only after that push. When that push fails, it says the remote does
+  not name the hub yet, shows how to see the commit the remote lacks, and
+  says to run `hedge hub here` again.
 - `hedge machine remove` of the hub says that moving an existing hub is not
   supported yet, instead of pointing at `hedge hub here`.
 
