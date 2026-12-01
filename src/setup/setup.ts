@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
+import { packAliases, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
@@ -84,6 +85,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   let flagSource: AvailableSource | undefined;
+  const flagTicked = () => (flagSource?.packs ?? []).map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
   const heldFlagTeam = (team: SourceRef) => {
     const held = teamRefs(progress.draft.sources).find((ref) => ref.name === team.name);
     if (held && held.repo.toLowerCase() !== team.repo.toLowerCase()) throw new TeamSourceFailed(team, `the source ${team.name} already comes from another repo here`);
@@ -91,7 +93,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const fetchFlagTeam = async () => {
     if (!team) return;
-    const fetched = await fetchTeam(heldFlagTeam(team) ?? team);
+    heldFlagTeam(team);
+    const fetched = await fetchTeam(team);
     const failure = "error" in fetched ? fetched.error : fetched.stale ? `only a cached copy loads: ${fetched.stale}` : fetched.packs.length ? undefined : "it has no packs";
     if (failure || "error" in fetched) throw new TeamSourceFailed(team, failure ?? "");
     catalog.add(fetched);
@@ -100,7 +103,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const keepFlagTeam = async () => {
     const fetched = flagSource;
     if (!team || !fetched || heldFlagTeam(team)) return;
-    const ticked = fetched.packs.map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name));
+    const ticked = flagTicked();
     const picked = progress.draft.packs ? { packs: [...new Set([...progress.draft.packs, ...ticked])] } : {};
     await answer({ sources: [...(progress.draft.sources ?? defaultSources), team], ...picked });
     terminal.print(`  ✓ Your team's source ${team.repo} is loaded, so the ${packList(fetched.packs.map((pack) => pack.manifest.name), catalog)} pack is ticked`);
@@ -165,7 +168,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
+    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ? [...new Set([...progress.draft.packs, ...flagTicked()])] : catalog.teamPacks);
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
@@ -317,7 +320,8 @@ function planFor(context: QuestionContext, machine: KnownMachine) {
 function setupSteps(context: QuestionContext, machine: KnownMachine, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
   const { profile, plan } = planFor(context, machine);
   const box = human.machine;
-  const sshDevbox = profile.packs.every((pack) => context.catalog.sources[0]!.packs.some((engine) => engine.manifest.name === pack)) && (machine.role === "mac" || machine.role === "linux");
+  const engine = context.catalog.sources[0]!.packs.map((pack) => pack.manifest);
+  const sshDevbox = packsNamed(packAliases(engine), profile.packs).every((pack) => engine.some((manifest) => manifest.name === pack)) && (machine.role === "mac" || machine.role === "linux");
   const waitsForSignIns = !human.nonInteractive || human.chat === true;
   const devboxAsked = !sshDevbox || machine.devboxes !== undefined || context.flags.devbox !== undefined;
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
