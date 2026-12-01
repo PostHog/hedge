@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
@@ -111,9 +111,9 @@ describe("hedge devbox add is safe to run again", () => {
     rmSync(boxHome(home, "node-2"), { recursive: true, force: true });
     const before = io.output().length;
 
-    expect(await add(fakeMachine(home))).toBe(0);
+    expect(await add(fakeMachine(home, {}, { node: {} }))).toBe(0);
     expect(io.output().slice(before)).toContain("▶ Install Hedge on node-2");
-    expect(existsSync(join(boxHome(home, "node-2"), ".config/hedge/machine.json"))).toBe(true);
+    expect(nodeEngine(home, "node-2")).toEqual({ commit: thisEngine, launcher: nodeLauncher, runs: true });
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
   });
 
