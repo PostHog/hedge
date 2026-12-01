@@ -32,8 +32,8 @@ own, such as a side fix, takes the defaults. An older answer never replaces a ne
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
 \`<scope>\` run in?" with the same options, the scope in inline code so that it shows as written; the scope must be the
 one the question names. Describe "mode full" as
-"Merges pull requests in every repository this scope covers on its own; a repository that wants your approval for
-each one still asks you". A thread without a grant of its
+"Merges pull requests in every repository this scope covers on its own, also where a repository wants your approval
+for each one". A thread without a grant of its
 own or from the thread that started it runs in the mode of the most specific scope that covers its repository, and
 for one scope the newest answer counts.`;
 

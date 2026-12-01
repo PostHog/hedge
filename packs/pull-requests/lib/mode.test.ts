@@ -335,8 +335,10 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toContain("already recorded");
     const recorded = readFileSync(join(run.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     expect(recorded).toHaveLength(1);
-    expect(await grantOf(recorded, "conductor", async () => threads)).toBeUndefined();
-    expect(await grantOf(recorded, "lane", async () => threads)).toBeUndefined();
+    for (const thread of ["conductor", "lane"]) {
+      await modeCommand(["show", "--thread", thread, "--repo", "other/tools"], run);
+      expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
+    }
     for (const repository of ["own/tools", "own/strict"]) {
       await modeCommand(["show", "--thread", "side-fix", "--repo", repository], run);
       expect(printed.at(-1)).toBe(`Mode: Full\nfrom: the repository grant for own/* of 2026-11-27 in thread conductor\nrepository: ${repository}\nlabel: mode:full`);
