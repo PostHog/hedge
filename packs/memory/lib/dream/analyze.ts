@@ -147,7 +147,7 @@ function errorOf(stdout: string) {
   const errors = Array.isArray(envelope.errors) ? envelope.errors.filter((item): item is string => typeof item === "string").join("\n").trim() : "";
   const status = Number.isInteger(envelope.api_error_status) && (envelope.api_error_status as number) >= 100 && (envelope.api_error_status as number) <= 599 ? envelope.api_error_status as number : 0;
   const type = apiErrorTypes.find((known) => known === envelope.api_error_type) ?? "";
-  return { message: result || errors, subtype: failedSubtype(envelope), status, type };
+  return { message: result || errors, result, subtype: failedSubtype(envelope), status, type };
 }
 
 function errorText(answer: Answer, envelope: boolean) {
@@ -159,7 +159,7 @@ function knownClaudeError(answer: Answer) {
   const reported = errorOf(answer.stdout);
   if (!reported) return "";
   const api = [reported.status ? `API error ${reported.status}` : "", reported.type].filter(Boolean).join(", ");
-  return knownSubtypeOf(reported.subtype) || api || (reported.message.startsWith("Not logged in") ? "not signed in" : "");
+  return knownSubtypeOf(reported.subtype) || api || (reported.result.startsWith("Not logged in · Please run /login") ? "not signed in" : "");
 }
 
 function failure(reason: FailureReason, answer: Answer, envelope: boolean) {

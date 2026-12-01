@@ -442,6 +442,8 @@ test("findings.md and the run name a failed Claude analyst's cause only from the
     ["exit 1", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
     ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: `API Error: 500 overloaded_error, not logged in ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
     ["exit 1", { code: 1, stdout: `${secret}\nNot logged in · Please run /login\n`, stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [`Not logged in to the upstream proxy ${secret}`] }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: `Not logged in to the upstream proxy ${secret}` }), stderr: "" }],
     ["bad answer (API error 401, authentication_error)", { code: 0, stdout: envelope({ is_error: true, api_error_status: 401, api_error_type: "authentication_error", result: `Invalid API key ${secret}` }) }],
     ["timed out", { code: 137, timedOut: true, stdout: `{"type":"result","is_error":true,"api_error_status":429,"result":"${secret}`, stderr: "" }],
     ["exit 1", { code: 1, stdout: "", stderr: `user: why did the rate limit hit? API Error: 500 ${secret}\n` }, "codex"],
