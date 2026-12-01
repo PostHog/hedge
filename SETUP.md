@@ -365,14 +365,16 @@ says what to do with a template parameter that holds one.
    They give the workspace the name from item 1, and fill in the values
    you give them. They leave a secret that has a default as it is, and
    type a secret without a default themselves. When a secret is
-   `git_name` or `git_email`, tell them it is only their Git commit name
-   or email: the script marks it a secret because its text says "author".
-   They type it in the form, and you never ask for it. Tell them first
-   that Coder keeps each value of the form with the workspace's build, so
-   anyone who can see the workspace can read the secret they type. Coder
-   does this for every workspace made from that template, so they decide
-   whether to type it. When they tell you the workspace name, go on with
-   item 5.
+   `git_name` or `git_email`, tell them that the word "author" in a Git
+   author name or email makes the script mark it a secret. When the form
+   describes it as only their Git commit name or email, they keep its
+   default, or type their own when it has none. When its description
+   names a token, a key, or a password, it is a real secret. You never
+   ask for it. Tell them first that Coder keeps each value of the form
+   with the workspace's build, so anyone who can see the workspace can
+   read the secret they type. Coder does this for every workspace made
+   from that template, so they decide whether to type it. When they tell
+   you the workspace name, go on with item 5.
 
    When the template has no secret parameter, run `coder create`. Pass each
    parameter with its own `--parameter`, also those where the default is

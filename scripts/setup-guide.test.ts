@@ -299,9 +299,9 @@ describe("the agent setup guide", () => {
     expect(blocksIn(guide()).join("\n")).not.toContain("coder templates pull");
   });
 
-  test("tells the person that a secret git_name or git_email is only their Git commit name or email, marked for the word author, and leaves it to the Coder web form", () => {
+  test("tells the person why a secret git_name or git_email is marked, keeps its default, names a real secret by its description, and leaves it to the Coder web form", () => {
     const create = words(step(5));
-    expect(create).toContain("When a secret is `git_name` or `git_email`, tell them it is only their Git commit name or email: the script marks it a secret because its text says \"author\". They type it in the form, and you never ask for it.");
+    expect(create).toContain("When a secret is `git_name` or `git_email`, tell them that the word \"author\" in a Git author name or email makes the script mark it a secret. When the form describes it as only their Git commit name or email, they keep its default, or type their own when it has none. When its description names a token, a key, or a password, it is a real secret. You never ask for it.");
     expect(create).toContain("When the template has no secret parameter, run `coder create`.");
   });
 
