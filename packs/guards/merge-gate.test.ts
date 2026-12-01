@@ -1313,8 +1313,8 @@ describe("the merge hook is the one authority for agent merges", () => {
   test("through the hook, grants come from the ledger, the settings and the T3 lineage, and the login from gh", async () => {
     const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }, { id: "conductor", title: "conductor", projectId: "product", status: "idle" }];
     const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
-    type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null };
-    const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh" }: Machine = {}) => {
+    type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null; command?: string };
+    const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh", command = merging(9, "example/product") }: Machine = {}) => {
       const home = homeIn({ "guards.person": "Robin", ...settings });
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
       const bin = fakeGh({
@@ -1322,7 +1322,7 @@ describe("the merge hook is the one authority for agent merges", () => {
         ...login ? { user: { login } } : {},
       });
       const where = { home, env: { T3CODE_THREAD_ID: "lane", PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads };
-      return (await mergeGate({ tool_name: "Bash", tool_input: { command: merging(9, "example/product") }, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
+      return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
     };
     expect(await hook({ events: [grant("lane")], author: "someone", branch: "dream/2026-11-30" })).toBeUndefined();
     expect(await hook({ events: [grant("conductor")], author: "someone" })).toBeUndefined();
@@ -1333,6 +1333,8 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ settings: ownRepository, login: null })).toContain(askRobin);
     expect(await hook({ settings: { "pull-requests.mode": "full" } })).toContain(`${askRobin}. This thread runs in mode full (the profile default)`);
     expect(await hook()).toContain(askRobin);
+    for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
+    expect(await hook({ events: [grant("lane")], command: "hedge heavy bun run test" })).toBeUndefined();
   });
 
   test("a thread's own full grant merges any PR; an inherited one merges any PR but a dream PR", async () => {
