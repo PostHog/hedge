@@ -486,13 +486,26 @@ describe("hedge setup --team", () => {
     }
   });
 
-  test("refuses the flag when the profile holds its name for a repo on another Git host", async () => {
+  test("refuses the flag when the profile holds its name for a repo that Git reads as another place", async () => {
+    for (const repo of ["github:acme/team-pack", "acme/team-pack/"]) {
+      const home = temp.make("home-");
+      expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+      editSources(home, (source) => (source.name === "acme" ? { ...teamRef, repo } : source));
+      const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
+      expect(rerun.code).toBe(2);
+      expect(rerun.output).toContain("from another repo");
+    }
+  });
+
+  test("a saved entry of the flag's source at another ref that fails stays a warning", async () => {
     const home = temp.make("home-");
     expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
-    const aliased = { ...teamRef, repo: "github:acme/team-pack" };
-    editSources(home, (source) => (source.name === "acme" ? aliased : source));
-    const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
-    expect(rerun.code).toBe(2);
-    expect(rerun.output).toContain("from another repo");
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: [...saved.sources, { ...teamRef, ref: "legacy" }] }, null, 2) + "\n");
+    const loads = teamSource();
+    const rerun = await run(home, [...quiet, ...team, "--add", "communication"], (ref) => (ref.ref === "legacy" ? unreachable(ref) : loads(ref)));
+    expect(rerun.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("communication");
   });
 });

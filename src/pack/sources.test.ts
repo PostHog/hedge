@@ -91,6 +91,17 @@ describe("fetchSource", () => {
     }
   });
 
+  test("an edited checkout at the very commit a source pins serves that pin", async () => {
+    const cache = temp.make("cache-");
+    const repo = await packRepo("Team rules.");
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    writePack(join(cache, "team"), "Edited rules.");
+    const head = await spawnGit(join(cache, "team"), "rev-parse", "HEAD");
+    const pinned = await fetchSource({ name: "team", repo, ref: head }, cache);
+    if ("error" in pinned) throw new Error(pinned.error);
+    expect(pinned.servedRef).toBeUndefined();
+  });
+
   test("serves an edited checkout when the source names its repo in another form", async () => {
     const cache = temp.make("cache-");
     const repo = await packRepo("Team rules.");

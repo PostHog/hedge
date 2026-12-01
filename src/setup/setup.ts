@@ -35,10 +35,8 @@ export type SetupOptions = {
   /** The environment the standalone check reads, and that tells a Coder workspace apart. */
   env?: Record<string, string | undefined>;
   clock?: { now(): number };
-  /** False once the setup record has lost a team source, so setup keeps no more timings that could show it. */
-  records?: () => boolean;
-  /** Called with the team sources of a profile that setup finds, before it prints anything about them. */
   foundTeams?: (repos: string[]) => void;
+  scrub?: (text: string) => string;
 };
 
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
@@ -94,7 +92,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const joinsTeam = flags.team !== undefined && !teamRefs(progress.draft.sources).some(sameSource(flags.team));
-  const fromFlag = (ref: SourceRef) => flags.team !== undefined && sameSource(ref)(flags.team);
+  const fromFlag = (ref: SourceRef) => flags.team !== undefined && sameSource(ref)(flags.team) && ref.ref === flags.team.ref;
   const joinTeams = async () => {
     for (const ref of catalog.teams) {
       let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref) && loaded.ref.ref === ref.ref);
@@ -278,8 +276,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     });
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   const log = openTimings(options.home, clock.now(), unfinished);
-  const keeps = () => options.records?.() !== false;
-  const timings = { record: async (step: Parameters<typeof log.record>[0]) => (keeps() ? log.record(step) : undefined), usable: async (at: number) => (keeps() ? log.usable(at) : undefined) };
+  const scrub = options.scrub ?? ((text: string) => text);
+  const timings = { ...log, record: (step: Parameters<typeof log.record>[0]) => log.record(step.error ? { ...step, error: scrub(step.error) } : step) };
   try {
     const result = await runSteps(steps, {
       terminal,

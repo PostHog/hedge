@@ -125,7 +125,8 @@ async function keepEdits(ref: SourceRef, dir: string, repo: string, edits: strin
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
   const head = (await git(dir, "rev-parse", "HEAD")).stdout;
-  const servedRef = !good || head !== good.commit ? head : good.ref !== ref.ref ? good.ref : undefined;
+  const atPin = isCommitPin(ref.ref) && head.toLowerCase() === ref.ref.toLowerCase();
+  const servedRef = atPin ? undefined : !good || head !== good.commit ? head : good.ref !== ref.ref ? good.ref : undefined;
   return { ref, dir, packs: loaded.packs, stale: reason, ...(servedRef ? { servedRef } : {}) };
 }
 
@@ -211,7 +212,7 @@ export function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const github =
     trimmed.match(/^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?(?:ssh\.)?github\.com(?::\d+)?\/|git@github\.com:)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
-    (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
+    (/^[\w.-]+\/[\w.-]+$/.test(value.trim()) ? trimmed.replace(/\.git$/i, "") : undefined);
   return github ? `github:${github.toLowerCase()}` : `git:${trimmed.replace(/\.git$/, "")}`;
 }
 

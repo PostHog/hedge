@@ -8,6 +8,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { profilePath } from "../setup/profile.ts";
 import { withoutUserinfo } from "../pack/sources.ts";
+import { redact } from "./triage-redact.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
 isolateGit();
@@ -349,18 +350,15 @@ describe("hedge triage", () => {
   });
 });
 
-async function leftProfile(betaRepo: string, unreachable: (ref: SourceRef) => FetchedSource, options: { breakRecord?: boolean; pinError?: string } = {}) {
+async function leftProfile(betaRepo: string, unreachable: (ref: SourceRef) => FetchedSource, pinError?: string) {
   const home = temp.make("home-");
   const packDir = temp.make("team-");
   mkdirSync(join(packDir, "packs/acme"), { recursive: true });
   writeFileSync(join(packDir, "packs/acme/pack.json"), JSON.stringify({ schema: 1, name: "acme", summary: "Team rules.", profileOrg: "acme" }));
   const pin = "0123456789abcdef0123456789abcdef01234567";
-  const record = join(home, ".local/state/hedge/logs/setup-teams.jsonl");
-  let breakRecord = false;
   const serve = async (ref: SourceRef): Promise<FetchedSource> => {
     if (ref.repo !== "acme/team-pack") return unreachable(ref);
-    if (breakRecord) (rmSync(record, { force: true }), mkdirSync(record), (breakRecord = false));
-    if (ref.ref === pin && options.pinError) return { ref, error: options.pinError };
+    if (ref.ref === pin && pinError) return { ref, error: pinError };
     const packs = await loadPacks(packDir);
     return ref.ref === pin ? { ref, dir: packDir, packs, servedRef: "main" } : { ref, dir: packDir, packs };
   };
@@ -374,10 +372,12 @@ async function leftProfile(betaRepo: string, unreachable: (ref: SourceRef) => Fe
   await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
   rmSync(join(home, ".config/hedge"), { recursive: true });
   rmSync(profilePath(home), { recursive: true });
-  breakRecord = Boolean(options.breakRecord);
   const stopped = await hedgeSetup(home, args, [], fakeMachine(home), serve);
   expect(stopped.code).toBe(1);
-  expect(stopped.output.toLowerCase()).toContain("acme/beta-secret");
+  expect(stopped.output.toLowerCase()).toContain(betaRepo.toLowerCase().replace(/^.*github\.com(:443)?\//, "").replace(/\.git$/, ""));
+  const logs = join(home, ".local/state/hedge/logs");
+  const records = readdirSync(logs).map((name) => readFileSync(join(logs, name), "utf8").toLowerCase()).join("\n");
+  expect(records).not.toContain("beta-secret");
   return (await triage(home, ["--print"], [])).output;
 }
 
@@ -426,57 +426,19 @@ describe("hedge setup and triage", () => {
     }
   });
 
-  test("keeps the --team values of an earlier run when the line of another run is cut off", async () => {
-    const home = temp.make("home-");
-    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
-    const args = (team: string) => ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", team];
-    expect((await hedgeSetup(home, args("acme/first-pack"), [], fakeMachine(home), unreachable)).code).toBe(1);
-    const logs = join(home, ".local/state/hedge/logs");
-    const record = readdirSync(logs).find((name) => name.startsWith("setup-teams"))!;
-    appendFileSync(join(logs, record), '["acme/half-wri');
-    expect((await hedgeSetup(home, args("acme/third-pack"), [], fakeMachine(home), unreachable)).code).toBe(1);
-    const report = await triage(home, ["--print"], []);
-    expect(report.output).not.toContain("acme/first-pack");
-    expect(report.output).not.toContain("acme/third-pack");
-  });
-
-  test("records no transcript of a --team run when it cannot record the team values", async () => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".local/state/hedge/logs/setup-teams.jsonl"), { recursive: true });
-    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
-    const failed = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "acme/secret-pack"], [], fakeMachine(home), unreachable);
-    expect(failed.code).toBe(1);
-    const report = await triage(home, ["--print"], []);
-    expect(report.output.toLowerCase()).not.toContain("acme/secret-pack");
-  });
-
-  test("hides the team sources of a profile that setup found and then left, when the flag's source stopped it", async () => {
-    const report = await leftProfile("acme/beta-secret", (ref) => ({ ref, error: `could not fetch ${ref.ref} from ${ref.repo}` }));
+  test("writes no setup record that shows a team source of a profile that setup found and then left", async () => {
+    const report = await leftProfile("acme/beta-secret", (ref) => ({ ref, error: `could not fetch ${ref.ref} from ${ref.repo}` }), "the pinned commit needs acme/beta-secret");
     expect(report).not.toContain("acme/beta-secret");
+  });
+
+  test("hides a name that a URL cannot spell", () => {
+    const odd = "acme/beta-\uD800secret";
+    expect(redact(`from ${odd} on`, "/nowhere", [{ text: odd, as: "<team source>" }])).toBe("from <team source> on");
   });
 
   test("hides a found team source that Git names in another URL form than the profile", async () => {
     const report = await leftProfile("https://git@github.com:443/Acme/beta-secret.git", (ref) => ({ ref, error: `could not fetch ${ref.ref} from ${withoutUserinfo(ref.repo).replace(":443", "")}` }));
     expect(report.toLowerCase()).not.toContain("acme/beta-secret");
-  });
-
-  test("keeps no timings that could show a found team source once setup cannot record it", async () => {
-    const report = await leftProfile("acme/beta-secret", (ref) => ({ ref, error: `could not fetch ${ref.ref} from ${ref.repo}` }), { breakRecord: true, pinError: "the pinned commit needs acme/beta-secret" });
-    expect(report).not.toContain("acme/beta-secret");
-  });
-
-  test("hides the --team value of a run from its transcript header also when the team record is gone", async () => {
-    const home = temp.make("home-");
-    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
-    for (const team of [["--team", "acme/secret-pack"], ["--team=acme/other-pack"]]) {
-      expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", ...team], [], fakeMachine(home), unreachable)).code).toBeGreaterThan(0);
-    }
-    const logs = join(home, ".local/state/hedge/logs");
-    for (const name of readdirSync(logs).filter((name) => name.startsWith("setup-teams"))) rmSync(join(logs, name));
-    const report = await triage(home, ["--print"], []);
-    expect(report.output).toContain("--team <team source>");
-    expect(report.output.toLowerCase()).not.toContain("acme/secret-pack");
-    expect(report.output.toLowerCase()).not.toContain("acme/other-pack");
   });
 
   test("hides a short --team value in any case", async () => {

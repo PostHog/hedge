@@ -56,6 +56,23 @@ function evenCases({ letters, upper }: Tally) {
   return letters >= tokenLetters && Math.min(upper, letters - upper) * 4 >= letters;
 }
 
+export function hideNames(text: string, known: KnownName[]): string {
+  let result = text;
+  const spellings = known.filter((entry) => entry.text.length >= 2).flatMap((entry) => [...new Set([entry.text, urlSpelling(entry.text), entry.text.replace(/ /g, "+")])].map((text) => ({ text, as: entry.as })));
+  for (const name of spellings.sort((a, b) => b.text.length - a.text.length)) {
+    result = result.replace(new RegExp(`(?<![\\w-])${escape(name.text)}(?![\\w-])`, name.text.length < 4 && !name.text.includes("/") ? "g" : "gi"), name.as);
+  }
+  return result;
+}
+
+function urlSpelling(text: string) {
+  try {
+    return encodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /**
  * Removes what must not leave the machine in a report: keys, tokens, private
  * keys, passwords in URLs, email addresses, IP addresses, private hostnames,
@@ -63,11 +80,7 @@ function evenCases({ letters, upper }: Tally) {
  * hostname and its devboxes.
  */
 export function redact(text: string, home: string, known: KnownName[] = []): string {
-  let result = text;
-  const spellings = known.filter((entry) => entry.text.length >= 2).flatMap((entry) => [...new Set([entry.text, encodeURIComponent(entry.text), entry.text.replace(/ /g, "+")])].map((text) => ({ text, as: entry.as })));
-  for (const name of spellings.sort((a, b) => b.text.length - a.text.length)) {
-    result = result.replace(new RegExp(`(?<![\\w-])${escape(name.text)}(?![\\w-])`, name.text.length < 4 && !name.text.includes("/") ? "g" : "gi"), name.as);
-  }
+  let result = hideNames(text, known);
   if (home.length > 1) result = result.split(home.replace(/\/$/, "")).join("~");
   for (const [pattern, replacement] of rules) result = result.replace(pattern, replacement as string);
   return result;
