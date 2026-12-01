@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PackManifest, Profile, ProfileFile, SettingValue } from "../pack/types.ts";
+import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from "../pack/types.ts";
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
@@ -29,6 +29,7 @@ export type ProfileContext = {
   engineRoot: string;
   nonInteractive: boolean;
   draft: Draft;
+  defaultPlan: AiPlan;
   current?: string;
   packs(): PackManifest[];
   answer(fields: Draft): Promise<void>;
@@ -261,12 +262,13 @@ async function makeProfile(context: ProfileContext) {
   await git(machine, dir, "config", "user.email", `${login}@users.noreply.github.com`);
   await startFiles(dir, context, same(profileRepo, team) ? org : undefined);
   const started = await untracked(machine, dir, startFileNames);
+  if (found && draft.plan === undefined && existsSync(profileFile(dir))) Object.assign(draft, { plan: (await loadProfile(dir)).plan });
   const answeredElsewhere = (draft.inferred ?? []).filter((key) => Object.hasOwn(saved, key));
   Object.assign(draft, { settings: { ...draft.settings, ...Object.fromEntries(answeredElsewhere.map((key) => [key, saved[key] as SettingValue])) } });
   const { inferred: _inferred, ...picked } = draft;
   const memorySetting = shareProfile ? { "context.repo": profileRepo } : memory && memory.repo !== shared?.named ? { [memory.key]: memory.repo } : undefined;
   const answers: Partial<ProfileFile> = {
-    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: await enginePin(context), sources: defaultSources, plan: "both", settings: {}, workflows: {} }),
+    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: await enginePin(context), sources: defaultSources, plan: context.defaultPlan, settings: {}, workflows: {} }),
     ...picked,
     ...(memorySetting ? { settings: { ...draft.settings, ...memorySetting } } : {}),
   };
