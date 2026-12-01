@@ -264,12 +264,25 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     writeLedger(home, events);
     hosts.up("hub-1", home);
-    otherMachine("node-2", gateEvent(9) + "\n");
+    otherMachine("node-2", gateEvent(1) + "\n");
     const named = await hedge(["hub", "here"]);
     expect(named.output).toStartWith("✓ node-2 read the decision ledger and wrote a probe through hub-1.\n✓ Saved the hub, hub-1,");
     expect(ledgerOf(home)).toBe(events);
     expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
     expect((await pushed()).hub).toBe("hub-1");
+  });
+
+  test("a member whose own ledger holds a decision that the first hub's ledger lacks refuses the hub, and pushes nothing", async () => {
+    const { home, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    writeLedger(home, events);
+    hosts.up("hub-1", home);
+    const member = otherMachine("node-2", gateEvent(9) + "\n");
+    const named = await hedge(["hub", "here"]);
+    expect([named.code, named.output]).toEqual([1, `✗ node-2's own decision ledger holds decisions that the ledger on hub-1 lacks or holds in another order. Copy the decisions it needs into the ledger on hub-1, then move that file aside. The profile names no hub yet, and nothing changed.`]);
+    expect((await pushed()).hub).toBeUndefined();
+    expect(machineFile().role).toBe("linux");
+    expect(ledgerOf(home)).toBe(events);
+    expect(ledgerOf(member)).toBe(gateEvent(9) + "\n");
   });
 
   test("a member that cannot reach the first hub leaves the profile without a hub", async () => {
@@ -296,13 +309,25 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     otherMachine("node-2");
     hosts.up("hub-1", home);
     expect((await hedge(["hub", "here"])).code).toBe(0);
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...machineFile(), role: "linux" }));
     hosts.down("node-2");
     const commits = await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main");
     expect((await hedge(["hub", "here"])).code).toBe(0);
     expect((await pushed()).hub).toBe("hub-1");
     expect(await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main")).toBe(commits);
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a machine named like the profile's hub whose machine file is not the hub refuses, and changes nothing", async () => {
+    const { home, remote, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ hub: "hub-1", systems: { "hub-1": "linux" }, devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    const commits = await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main");
+    const before = machineFile();
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: "✗ hub-1 is the hub already, and moving an existing hub is not supported yet. The hub stays hub-1, and nothing changed." });
+    expect(machineFile()).toEqual(before);
+    expect(stateFiles(home)).toEqual([]);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(await spawnGit(home, "--git-dir", remote, "rev-list", "--count", "main")).toBe(commits);
   });
 
   test("a member that names itself as the profile's hub is checked like any new hub, and refused when that name reaches another machine", async () => {
@@ -318,7 +343,7 @@ describe("hedge hub here places a first hub, and checks that the members reach i
   });
 
   test("on the hub that the profile already names, a rerun leaves a ledger it cannot append to alone", async () => {
-    const { home, hedge, pushed } = await hedgeMachine({ hub: "hub-1", devboxes: ["node-2"] }, { name: "hub-1" });
+    const { home, hedge, pushed } = await hedgeMachine({ hub: "hub-1", devboxes: ["node-2"] }, { name: "hub-1", role: "hub" });
     writeLedger(home, events);
     chmodSync(join(home, ".local/state/hedge/decisions.jsonl"), 0o400);
     expect((await hedge(["hub", "here"])).code).toBe(0);
@@ -391,7 +416,7 @@ describe("hedge hub here places a first hub, and checks that the members reach i
   });
 
   test("on the hub that the profile already names, a member name that is not an SSH host name does not stop the rerun", async () => {
-    const { hedge, machineFile, pushed } = await hedgeMachine({ hub: "hub-1", systems: { "hub-1": "linux" }, devboxes: ["retired node"] }, { name: "hub-1" });
+    const { hedge, machineFile, pushed } = await hedgeMachine({ hub: "hub-1", systems: { "hub-1": "linux" }, devboxes: ["retired node"] }, { name: "hub-1", role: "hub" });
     expect((await hedge(["hub", "here"])).code).toBe(0);
     expect((await pushed()).hub).toBe("hub-1");
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });

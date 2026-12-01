@@ -7,11 +7,15 @@
 - `hedge hub here` names only a first hub. While the profile names another
   hub, or the Hub pack's `hub.alias` names one and the profile names none,
   it refuses and changes nothing: moving an existing hub is not supported
-  yet. On the hub that the profile names, it runs again as before.
+  yet. It runs again on the hub that the profile names only when this
+  machine's own machine file holds the hub role; otherwise it refuses.
 - Before it names a first hub, one member of the profile reads the decision
   ledger and appends a probe through the new hub's SSH name, with the same
-  shell command that clients append with. Each member is tried in turn. A
-  ledger that this account cannot append to refuses the hub.
+  shell command that clients append with. Each probe writes its own file.
+  The member also checks its own ledger with the ledger client's check: when
+  its own ledger holds decisions that the new hub's ledger lacks, the probe
+  fails. Each member is tried in turn. A ledger that this account cannot
+  append to refuses the hub.
 - It pulls the profile first and checks the hub on what it pulled. The hub
   is saved through the same pull, commit and push as every profile change,
   and the machine takes the hub role only after that push. It refuses when

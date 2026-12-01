@@ -41,14 +41,26 @@ test("a probe that lands late from an attempt that ran out of time never passes 
   await expect(checkLedger(retry)).rejects.toThrow("the probe that node-2 wrote through hub-1 did not arrive");
 });
 
-test("a member reaches the candidate with the decision ledger client's own SSH connect timeout", async () => {
+test("a probe that lands late from an earlier attempt while a later attempt runs leaves the later attempt's probe whole", async () => {
   const hosts = sshHosts(temp.make("ssh-"));
   const home = temp.make("hub-1-");
   hosts.up("hub-1", home);
   hosts.up("node-2", temp.make("node-2-"));
-  const lines: string[] = [];
-  const ssh: CommandRunner = (command, options) => (lines.push(command.at(-1)!), hosts.runner(command, options));
-  await checkLedger({ home, candidate: "hub-1", probers: ["node-2"], ssh, print: () => {} });
-  expect(lines.length).toBeGreaterThan(0);
-  for (const line of lines) expect(line.split(" ").filter((word, at, words) => words[at - 1] === "-o")).toEqual(expect.arrayContaining(["BatchMode=yes", "ConnectTimeout=10"]));
+  let lateWrite: (() => ReturnType<CommandRunner>) | undefined;
+  const expiry = new AbortController();
+  const stalls: CommandRunner = async (command, options) => {
+    if (options?.input === undefined) return hosts.runner(command, options);
+    lateWrite = () => hosts.runner(command, { input: options?.input });
+    expiry.abort();
+    return new Promise<never>(() => {});
+  };
+  await expect(checkLedger({ home, candidate: "hub-1", probers: ["node-2"], timeout: () => expiry.signal, ssh: stalls, print: () => {} })).rejects.toThrow("no answer within 20 s");
+
+  const landsLate: CommandRunner = async (command, options) => {
+    if (options?.input !== undefined) await lateWrite!();
+    return hosts.runner(command, options);
+  };
+  const said: string[] = [];
+  await checkLedger({ home, candidate: "hub-1", probers: ["node-2"], ssh: landsLate, print: (line) => said.push(line) });
+  expect(said).toEqual(["✓ node-2 read the decision ledger and wrote a probe through hub-1."]);
 });

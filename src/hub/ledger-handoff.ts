@@ -3,14 +3,13 @@ import { constants, existsSync } from "node:fs";
 import { access, link, lstat, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
-import { appendLedger, ledgerFile, ledgerPath, ledgerSsh, readLedger } from "./ledger.ts";
+import { appendLedger, heldInOrder, ledgerFile, ledgerPath, ledgerSsh, readLedger } from "./ledger.ts";
 import { quote, sshLine } from "./ssh.ts";
 
 export class HandoffRefused extends Error {}
 
 export type LedgerCheck = { home: string; candidate: string; probers: string[]; ssh: CommandRunner; print(line: string): void; timeout?: (ms: number) => AbortSignal };
 
-const probeFile = `${ledgerFile}.probe`;
 const lockFile = ".local/state/hedge/hub-move.lock";
 
 const reason = (stderr: string | undefined, code: number) => stderr?.trim().split("\n").at(-1)?.replace(/\.$/, "") || `exit ${code}`;
@@ -29,10 +28,22 @@ async function onHost(check: LedgerCheck, host: string, line: string, failed: st
 
 const throughCandidate = (check: LedgerCheck, line: string) => sshLine(check.candidate, line, ledgerSsh.connectSeconds).map(quote).join(" ");
 
+const events = (text: string) => text.split("\n").flatMap((line) => {
+  try { return line.trim() ? [JSON.parse(line) as unknown] : []; }
+  catch { return []; }
+});
+
+async function refuseOwnDecisions(check: LedgerCheck, prober: string, candidates: string) {
+  const own = await onHost(check, prober, readLedger(), `${prober} could not read its own decision ledger`);
+  if (!heldInOrder(events(own), events(candidates))) throw new HandoffRefused(`${prober}'s own decision ledger holds decisions that the ledger on ${check.candidate} lacks or holds in another order. Copy the decisions it needs into the ledger on ${check.candidate}, then move that file aside`);
+}
+
 async function probe(check: LedgerCheck, prober: string) {
-  await onHost(check, prober, throughCandidate(check, readLedger()), `${prober} could not read the decision ledger through ${check.candidate}`);
-  const line = `${JSON.stringify({ probe: check.candidate, from: prober, attempt: randomUUID() })}\n`;
-  await rm(ledgerPath(check.home, probeFile), { force: true });
+  const candidates = await onHost(check, prober, throughCandidate(check, readLedger()), `${prober} could not read the decision ledger through ${check.candidate}`);
+  await refuseOwnDecisions(check, prober, candidates);
+  const attempt = randomUUID();
+  const probeFile = `${ledgerFile}.probe-${attempt}`;
+  const line = `${JSON.stringify({ probe: check.candidate, from: prober, attempt })}\n`;
   try {
     await onHost(check, prober, throughCandidate(check, appendLedger(probeFile)), `${prober} could not write a probe through ${check.candidate}`, line);
     if ((await readFile(ledgerPath(check.home, probeFile), "utf8").catch(() => "")) !== line) throw new HandoffRefused(`the probe that ${prober} wrote through ${check.candidate} did not arrive`);

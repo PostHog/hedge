@@ -11,3 +11,16 @@ export const readLedger = (file = ledgerFile) =>
 
 export const appendLedger = (file = ledgerFile) =>
   `umask 077 && f=${onTheHost(file)} && mkdir -p "$(dirname "$f")" && t=$(mktemp "$f.XXXXXX") && { [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf '\\n' >> "$t"; } && cat >> "$t" && cat "$t" >> "$f"; s=$?; rm -f "$t"; exit $s`;
+
+const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, field]) => [key, sorted(field)])) : value;
+const identity = (event: unknown) => JSON.stringify(sorted(event));
+
+export function heldInOrder(own: unknown[], hubs: unknown[]) {
+  const theirs = hubs.map(identity);
+  let at = 0;
+  for (const event of own) {
+    at = theirs.indexOf(identity(event), at) + 1;
+    if (!at) return false;
+  }
+  return true;
+}

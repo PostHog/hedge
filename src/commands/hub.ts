@@ -22,10 +22,13 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   try {
     await pullProfile(context.profileDir);
     const profile = await loadProfile(context.profileDir);
-    const hub = otherHub(profile, name, { name: machine.name, role: (await loadMachine(context.home))?.role ?? machine.role });
+    const saved = (await loadMachine(context.home))?.role;
+    const hub = otherHub(profile, name, { name: machine.name, role: saved ?? machine.role });
     if (hub) return context.print(`✗ ${hubAlready(hub)}`), 1;
     const pushed = await pushedHub(context.profileDir);
-    return await oneMoveAtATime(context.home, () => placeHere(context, name, profile, pushed)).catch((error) => refused(context, error, pushed));
+    const rerun = pushed === name && machine.name === name;
+    if (rerun && saved !== "hub") return context.print(`✗ ${hubAlready(name)}`), 1;
+    return await oneMoveAtATime(context.home, () => placeHere(context, name, profile, rerun)).catch((error) => refused(context, error, pushed));
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
     throw error;
@@ -38,10 +41,10 @@ function refused(context: HubContext, error: unknown, hub: string | undefined) {
   return 1;
 }
 
-async function placeHere(context: HubContext, name: string, profile: Profile, pushed: string | undefined) {
+async function placeHere(context: HubContext, name: string, profile: Profile, rerun: boolean) {
   const { machine } = context.plan;
   const dir = context.profileDir;
-  if (pushed !== name || machine.name !== name) await checkFromMembers(context, name, profile);
+  if (!rerun) await checkFromMembers(context, name, profile);
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
   await saveAnswers(dir, { hub: name, systems: { ...profile.systems, [name]: machine.os } }, { push: true });
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);

@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
-import { appendLedger, ledgerPath, readLedger } from "../../../src/hub/ledger.ts";
+import { appendLedger, heldInOrder, ledgerPath, readLedger } from "../../../src/hub/ledger.ts";
 import { HubUnreachable, ledgerHub, runSsh, viaHubPack, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
@@ -126,19 +126,6 @@ async function ownEvents(home: string) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw new HubUnreachable(`could not read this machine's own decision ledger, ${ledgerPath(home)} (${(error as NodeJS.ErrnoException).code ?? String(error)}), so the hub's ledger may lack its decisions`);
   }
-}
-
-const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, field]) => [key, sorted(field)])) : value;
-const identity = (event: LedgerEvent) => JSON.stringify(sorted(event));
-
-function heldInOrder(own: LedgerEvent[], hubs: LedgerEvent[]) {
-  const theirs = hubs.map(identity);
-  let at = 0;
-  for (const event of own) {
-    at = theirs.indexOf(identity(event), at) + 1;
-    if (!at) return false;
-  }
-  return true;
 }
 
 function unlessOwnDecisions(home: string, hub: string, ledger: Ledger): Ledger {
