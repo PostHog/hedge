@@ -59,4 +59,6 @@ Leave them off on a first setup.
 Guards are hooks. They check each shell command an agent runs. A risky one
 gets a refusal, such as code piped from the network into a shell, or a push
 to `main`. The refusal names you, so the agent stops and asks you. A
-risky command gets it also when a prompt injection slips it in.
+risky command gets it also when a prompt injection slips it in. With
+`shell-guards` off, no shell command is checked, and `package-age` still
+installs only package versions at least three days old.

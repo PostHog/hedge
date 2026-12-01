@@ -55,6 +55,7 @@ explains the rest.
 ## What this pack does for you
 
 A teammate reports a bug in a Slack thread. You react with your trigger
-emoji. A T3 thread starts, with the whole Slack thread as its context. It
+emoji. While `slack-thread` is on, a T3 thread starts, with the Slack
+thread as its context. It
 needs your own Slack app. It runs on your hub, or on this Mac when Hedge
 runs only here, and it answers while that machine is awake.
