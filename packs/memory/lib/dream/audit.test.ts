@@ -3,8 +3,8 @@ import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node
 import { join } from "node:path";
 import { git, gitEnv, template, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
-import { AnalystFailure } from "./analyze.ts";
-import type { Verdict } from "./audit.ts";
+import { AnalystFailure, modelAsk, type Spawn } from "./analyze.ts";
+import { checkerPrompt, checkerSchema, type Verdict } from "./audit.ts";
 import { dreamCommand } from "./command.ts";
 import type { Digest } from "./digest.ts";
 import { dreamNow, note, quietIo, realGit } from "./testing.ts";
@@ -151,6 +151,23 @@ test("a second audit checks only what the sync changed after the first", async (
   expect(second.asked[0]).toContain("Memory: tech/trap.md");
   expect(addedLines(second.asked, "tech/trap.md")).toBe("Run the slow suite once.");
   expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("; 1 checked.");
+});
+
+test("audit lists a failed Claude check with the cause from the structured fields of its result envelope, then its error result", async () => {
+  const { home, run } = await hubWithSyncedNotes();
+  const envelopes: Record<string, object> = {
+    "tech/trap.md": { type: "result", subtype: "success", is_error: true, api_error_status: 529, api_error_type: "overloaded_error", result: "API Error: 529 overloaded" },
+    "projects/app/rule.md": { type: "result", subtype: "error_max_turns" },
+  };
+  const spawn: Spawn = async (_argv, { stdin }) => ({ code: 1, stdout: JSON.stringify(envelopes[/^Memory: (.+)$/m.exec(stdin)![1]!]), stderr: "" });
+  const row = { role: "survey", work: "", provider: "claude", model: "claude-small", effort: "low" as const };
+  const check = modelAsk<Verdict>(row, home, {}, spawn, checkerPrompt, checkerSchema);
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => check }).io)).toBe(0);
+
+  const text = readFileSync(join(run, "audit.md"), "utf8");
+  expect(text).toContain("- tech/trap.md: exit 1 (API error 529, overloaded_error): API Error: 529 overloaded\n");
+  expect(text).toContain("- projects/app/rule.md: exit 1 (error_max_turns)\n");
 });
 
 test("audit lists a check that failed with the tail of its error output, and checks it again next time", async () => {

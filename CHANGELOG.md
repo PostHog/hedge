@@ -22,6 +22,14 @@
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
 
+### Setup explains a secret Git name and email
+
+- Step 5 of `SETUP.md` tells the person why the template parameter script
+  marks a `git_name` or `git_email` secret: the word "author" in a Git
+  author name or email. When the Coder web form describes it as only their
+  Git commit name or email, they keep its default or type their own. The
+  agent never asks for it.
+
 ### The shell guards refuse encoded code
 
 - The `shell-guards` workflow refuses a command that decodes base64, hex, or
