@@ -370,7 +370,7 @@ describe("hedge setup --team", () => {
   });
 
   test("the flag takes a saved source whose repo is a GitHub URL of the same repo", async () => {
-    for (const repo of ["https://github.com/acme/team-pack.git", "ssh://git@ssh.github.com:443/acme/team-pack.git", "ssh://git@github.com:22/acme/team-pack.git", "https://github.com:443/acme/team-pack.git", "github.com:acme/team-pack.git"]) {
+    for (const repo of ["https://github.com/acme/team-pack.git", "ssh://git@ssh.github.com:443/acme/team-pack.git", "ssh://git@github.com:22/acme/team-pack.git", "https://github.com:443/acme/team-pack.git", "github.com:acme/team-pack.git", "https://www.github.com/acme/team-pack.git"]) {
       const home = temp.make("home-");
       expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
       const url = { ...teamRef, repo };

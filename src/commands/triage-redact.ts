@@ -60,7 +60,7 @@ export function hideNames(text: string, known: KnownName[]): string {
   let result = text;
   const spellings = known.filter((entry) => entry.text.length >= 2).flatMap((entry) => [...new Set([entry.text, urlSpelling(entry.text), entry.text.replace(/ /g, "+")])].map((text) => ({ text, as: entry.as })));
   for (const name of spellings.sort((a, b) => b.text.length - a.text.length)) {
-    result = result.replace(new RegExp(`(?<![\\w-])${escape(name.text)}(?![\\w-])`, name.text.length < 4 && !name.text.includes("/") ? "g" : "gi"), name.as);
+    result = result.replace(new RegExp(`(?<![\\w-])${escape(name.text)}${name.text.includes("/") ? "(?!\\w)" : "(?![\\w-])"}`, name.text.length < 4 && !name.text.includes("/") ? "g" : "gi"), name.as);
   }
   return result;
 }

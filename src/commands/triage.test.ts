@@ -216,6 +216,15 @@ describe("hedge triage", () => {
     for (const name of ["silver-fox", "private-packs", "loop-ledger", "acme/"]) expect(`${issue.command[6]}\n${issue.input}`).not.toContain(name);
   });
 
+  test("hides a saved GitHub source by its owner/repo also when the profile saves it as a URL", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    const done = ["bootstrap", "github", "acme/private-packs-check", "Acme/Private-Packs:start"];
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "mac", name: "ssh-silver-fox", setup: { done, draft: { sources: [{ name: "acme", repo: "https://www.github.com/acme/private-packs.git", ref: "main" }] } } }));
+    const result = await triage(home, ["--print"], []);
+    expect(result.output.toLowerCase()).not.toContain("private-packs");
+  });
+
   test("a long title is cut after redaction, so no part of a secret reaches the issue", async () => {
     const home = temp.make("home-");
     const { email } = failedMachine(home);
