@@ -102,6 +102,14 @@ export function duration(seconds: number) {
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
+/** Every team source that a recorded hedge setup run named with --team, saved or not. */
+export function recordedTeamSources(home: string): string[] {
+  const path = transcriptPath(home);
+  if (!existsSync(path)) return [];
+  const named = readFileSync(path, "utf8").matchAll(/^=== hedge setup .*?--team[ =](\S+)/gm);
+  return [...new Set([...named].map((match) => match[1]!))];
+}
+
 /** The newest lines of the setup transcript. */
 export function transcriptTail(home: string, lines: number): { lines: string[]; cut: number } {
   const path = transcriptPath(home);

@@ -14,7 +14,7 @@ export const defaultSources: SourceRef[] = [
 
 export const teamRefs = (sources: SourceRef[] = []) => sources.filter((source) => !defaultSources.some((item) => item.name === source.name));
 
-export const sameSource = (left: SourceRef) => (right: SourceRef) => left.name === right.name && left.repo === right.repo;
+export const sameSource = (left: SourceRef) => (right: SourceRef) => left.name === right.name && left.repo.toLowerCase() === right.repo.toLowerCase();
 
 const retiredDefaultRefs: Record<string, string[]> = {
   "agent-skills": [

@@ -369,6 +369,16 @@ describe("hedge setup and triage", () => {
     expect(after.output).toContain("Welcome back. 8 of 9 done, picking up at Check everything.");
   });
 
+  test("hides the team source that --team named, also when setup stopped before it saved the source", async () => {
+    const home = temp.make("home-");
+    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
+    const failed = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "Acme/secret-pack"], [], fakeMachine(home), unreachable);
+    expect(failed.code).toBe(1);
+    const report = await triage(home, ["--print"], []);
+    expect(report.output).toContain("--team <team source>");
+    expect(report.output.toLowerCase()).not.toContain("acme/secret-pack");
+  });
+
   test("makes records that an earlier run left readable to others private", async () => {
     const home = temp.make("home-");
     const logs = join(home, ".local/state/hedge/logs");

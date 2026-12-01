@@ -44,11 +44,18 @@ const checked = (done: string[] = []) => done.some((id) => id === "check" || id.
 
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
 
-class TeamSourceFailed extends Error {
-  constructor(ref: SourceRef, error: string) {
-    super(`hedge setup: the team source ${ref.repo} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${ref.repo}, then run it again.`);
+class SetupStop extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+  ) {
+    super(`hedge setup: ${message}`);
   }
 }
+
+const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${ref.repo} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${ref.repo}, then run it again.`, 1);
+
+const otherTeamRepo = (held: SourceRef, flag: SourceRef, code: number) => new SetupStop(`your profile takes the source ${held.name} from ${held.repo}, so setup did not switch it to ${flag.repo} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup saved nothing for it.`, code);
 
 export async function setup(args: string[], options: SetupOptions): Promise<number> {
   const clock = options.clock ?? Date;
@@ -67,6 +74,12 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
+  if (flags.team) {
+    const held = teamRefs(progress.draft.sources).find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
+    const enginePacks = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest.name);
+    const refused = held ? otherTeamRepo(held, flags.team, 2) : enginePacks.includes(flags.team.name) ? new SetupStop(`--team ${flags.team.repo}: the source name ${flags.team.name} is the name of a Hedge pack. Ask your team for a source whose owner has another name.`, 2) : undefined;
+    if (refused) return terminal.print(refused.message), refused.code;
+  }
   const catalog = await loadCatalog(options.engineRoot, teamsOf(progress.draft, flags.team), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const answer = async (fields: Draft) => {
@@ -75,12 +88,14 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
   const joinsTeam = flags.team !== undefined && !teamRefs(progress.draft.sources).some(sameSource(flags.team));
+  const fromFlag = (ref: SourceRef) => flags.team !== undefined && sameSource(ref)(flags.team);
   const joinTeams = async () => {
     for (const ref of catalog.teams) {
       let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref));
       if (!source) {
         const fetched = await fetchTeam(ref);
-        if ("error" in fetched && ref === flags.team) throw new TeamSourceFailed(ref, fetched.error);
+        if ("error" in fetched && fromFlag(ref)) throw teamSourceFailed(ref, fetched.error);
+        if (!("error" in fetched) && fromFlag(ref) && !fetched.packs.length) throw teamSourceFailed(ref, "it has no packs");
         if ("error" in fetched) {
           terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
           continue;
@@ -97,12 +112,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }
     catalog.teamsKnown = true;
   };
+  if (joinsTeam && !machine.profileDir) progress.done = progress.done.filter((id) => id !== "github");
   try {
     if (progress.done.includes("github")) await joinTeams();
   } catch (error) {
-    if (!(error instanceof TeamSourceFailed)) throw error;
+    if (!(error instanceof SetupStop)) throw error;
     terminal.print(error.message);
-    return 1;
+    return error.code;
   }
   try {
     const saved = progress.draft;
@@ -115,8 +131,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     ];
     if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
-    const teamUnloaded = flags.team !== undefined && !catalog.sources.some((source) => sameSource(flags.team!)(source.ref));
-    if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog) && !teamUnloaded) {
+    if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog) && (flags.team === undefined || catalog.teamsKnown)) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
       await remember();
     }
@@ -140,17 +155,24 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
     await joinTeams();
-    if (!machine.profileDir) await startFromExisting();
+    if (!machine.profileDir && (await startFromExisting())) {
+      catalog.teams = teamsOf(progress.draft, flags.team);
+      await joinTeams();
+    }
     picksFrom(flags, catalog, progress.draft);
     const fromFlags = settingsFrom(flags, catalog);
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
-    if (!existing) return;
-    const saved = profileDraft(existing);
+    if (!existing) return false;
+    const held = flags.team && existing.sources.find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
+    if (held) throw otherTeamRepo(held, flags.team!, 1);
+    const joined = flags.team && !existing.sources.some(sameSource(flags.team)) ? (catalog.sources.find((source) => fromFlag(source.ref))?.packs ?? []).map((pack) => pack.manifest.name).filter((name) => !flags.remove.includes(name)) : [];
+    const saved = { ...profileDraft(existing), packs: [...new Set([...existing.packs, ...joined])] };
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
+    return true;
   };
   const profile = () => profileSteps({
     terminal,
@@ -274,9 +296,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       terminal.print(`hedge setup: ${error.message}`);
       return 2;
     }
-    if (error instanceof TeamSourceFailed) {
+    if (error instanceof SetupStop) {
       terminal.print(error.message);
-      return 1;
+      return error.code;
     }
     if (!(error instanceof Stopped)) throw error;
     const next = steps().find((step) => !progress.done.includes(step.id));
@@ -354,7 +376,7 @@ function profileDraft(profile: Profile): Draft {
 
 function teamsOf(draft: Draft, flag: SourceRef | undefined) {
   const saved = teamRefs(draft.sources);
-  return !flag || saved.some(sameSource(flag)) ? saved : [...saved.filter((ref) => ref.name !== flag.name), flag];
+  return !flag || saved.some(sameSource(flag)) ? saved : [...saved, flag];
 }
 
 const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";

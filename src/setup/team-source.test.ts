@@ -17,19 +17,33 @@ const quiet = ["--non-interactive", "--plan", "claude"];
 const inOrg = ["--set", "base.profileOwner=org"];
 const personalLine = "  If your team gave you a setup command, run that instead.";
 
-function teamSource(): (ref: SourceRef) => Promise<FetchedSource> {
-  const dir = temp.make("team-");
-  mkdirSync(join(dir, "packs/acme"), { recursive: true });
-  const pack = {
-    schema: 1,
-    name: "acme",
-    summary: "Team rules.",
-    profileOrg: "acme",
-    settings: [{ key: "acme.handle", question: "What is your team handle?", type: "string", ask: "setup", optional: true }],
-    workflows: [{ id: "acme-reviews", name: "Team reviews", default: true, sentence: "Agents ask the team for reviews." }],
+const acmePack = {
+  schema: 1,
+  name: "acme",
+  summary: "Team rules.",
+  profileOrg: "acme",
+  settings: [{ key: "acme.handle", question: "What is your team handle?", type: "string", ask: "setup", optional: true }],
+  workflows: [{ id: "acme-reviews", name: "Team reviews", default: true, sentence: "Agents ask the team for reviews." }],
+};
+const betaPack = { schema: 1, name: "beta", summary: "Other team rules." };
+
+type Served = Record<string, Array<{ name: string }>>;
+
+function teamSource(repos: Served = { [teamRef.repo]: [acmePack] }): (ref: SourceRef) => Promise<FetchedSource> {
+  const dirs = new Map<string, string>();
+  for (const [repo, packs] of Object.entries(repos)) {
+    const dir = temp.make("team-");
+    mkdirSync(join(dir, "packs"));
+    for (const pack of packs) {
+      mkdirSync(join(dir, "packs", pack.name));
+      writeFileSync(join(dir, "packs", pack.name, "pack.json"), JSON.stringify(pack));
+    }
+    dirs.set(repo.toLowerCase(), dir);
+  }
+  return async (ref) => {
+    const dir = dirs.get(ref.repo.toLowerCase());
+    return dir ? { ref, dir, packs: await loadPacks(dir) } : { ref, error: `${ref.repo} not found` };
   };
-  writeFileSync(join(dir, "packs/acme/pack.json"), JSON.stringify(pack));
-  return async (ref) => (ref.repo === teamRef.repo ? { ref, dir, packs: await loadPacks(dir) } : { ref, error: `${ref.repo} not found` });
 }
 
 const unreachable = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "repository not found" });
@@ -146,14 +160,125 @@ describe("hedge setup --team", () => {
     const rerun = await run(home, [...quiet, ...team, "--add", "communication"], onlyThePin);
     expect(rerun.code).toBe(0);
     expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "communication"], sources: expect.arrayContaining([pinned]) });
+    const otherCase = await run(home, [...quiet, "--team", "ACME/Team-Pack", "--remove", "communication"], onlyThePin);
+    expect(otherCase.code).toBe(0);
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme"], sources: expect.arrayContaining([pinned]) });
   });
 
   test("refuses a team source that is no owner/repo, or whose name the engine or a default source takes", async () => {
-    for (const source of ["acme", "acme/", "acme/team/pack", "engine/team-pack", "agent-skills/tools"]) {
+    for (const source of ["acme", "acme/", "acme/team/pack", "engine/team-pack", "agent-skills/tools", "memory/team-pack"]) {
       const home = temp.make("home-");
       const result = await run(home, [...quiet, "--team", source]);
       expect(result.code).toBe(2);
       expect(result.output).toContain(`hedge setup: --team ${source}`);
     }
+  });
+
+  test("a run that stopped after the GitHub sign-in and goes on with the flag keeps the team's existing profile", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg, "--add", "communication"])).code).toBe(0);
+    newMachine(home);
+    const stopped = await run(home, ["--plan", "claude"]);
+    expect(stopped.code).not.toBe(0);
+    expect(machineFile(home).setup?.done).toContain("github");
+
+    const resumed = await run(home, [...quiet, ...team]);
+    expect(resumed.code).toBe(0);
+    expect(resumed.output).toContain("  ✓ Reusing your repo acme/nora-hedge");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "communication"], sources: expect.arrayContaining([teamRef]) });
+  });
+
+  test("a fresh machine loads every team source of the profile it finds", async () => {
+    const home = temp.make("home-");
+    const both = teamSource({ [teamRef.repo]: [acmePack], "beta/tools": [betaPack] });
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg], both)).code).toBe(0);
+    expect((await run(home, [...quiet, "--team", "beta/tools"], both)).code).toBe(0);
+    newMachine(home);
+    const fresh = await run(home, [...quiet, ...team, "--add", "communication"], both);
+    expect(fresh.code).toBe(0);
+    expect(fresh.output).not.toContain("could not be fetched");
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "beta", "communication"], sources: expect.arrayContaining([teamRef, { name: "beta", repo: "beta/tools", ref: "main" }]) });
+  });
+
+  test("a fresh machine without the flag loads the team source its personal profile holds", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", "--set", "base.profileOwner=own"])).code).toBe(0);
+    expect((await pushedAnswers(home)).sources).toContainEqual(teamRef);
+    newMachine(home);
+    const fresh = await run(home, [...quiet, "--add", "communication"]);
+    expect(fresh.code).toBe(0);
+    expect(fresh.output).not.toContain("No devbox for now");
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme", "communication"], sources: expect.arrayContaining([teamRef]) });
+  });
+
+  test("the flag on a fresh machine adds the team to a personal profile that lacks it, minus --remove", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, "--preset", "starter", "--devbox", "skip"])).code).toBe(0);
+    newMachine(home);
+    const joined = await run(home, [...quiet, ...team]);
+    expect(joined.code).toBe(0);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "acme"], sources: expect.arrayContaining([teamRef]) });
+
+    const other = temp.make("home-");
+    expect((await run(other, [...quiet, "--preset", "starter", "--devbox", "skip"])).code).toBe(0);
+    newMachine(other);
+    const removed = await run(other, [...quiet, ...team, "--remove", "acme", "--devbox", "skip"]);
+    expect(removed.code).toBe(0);
+    expect(await pushedAnswers(other)).toMatchObject({ packs: ["pull-requests"], sources: expect.arrayContaining([teamRef]) });
+  });
+
+  test("refuses to switch a team source the profile holds to another repo of the same owner", async () => {
+    const home = temp.make("home-");
+    const both = teamSource({ [teamRef.repo]: [acmePack], "acme/new-pack": [acmePack] });
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg], both)).code).toBe(0);
+    const before = await pushedAnswers(home, "acme/nora-hedge");
+    const switched = await run(home, [...quiet, "--team", "acme/new-pack"], both);
+    expect(switched.code).toBe(2);
+    expect(switched.output).toContain("your profile takes the source acme from acme/team-pack, so setup did not switch it to acme/new-pack");
+
+    newMachine(home);
+    const fresh = await run(home, [...quiet, "--team", "acme/new-pack"], both);
+    expect(fresh.code).toBe(1);
+    expect(fresh.output).toContain("your profile takes the source acme from acme/team-pack, so setup did not switch it to acme/new-pack");
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
+  });
+
+  test("the flag stops setup when the source the profile already holds does not load, and a rerun without it goes on", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const before = await pushedAnswers(home, "acme/nora-hedge");
+    rmSync(join(home, ".cache"), { recursive: true, force: true });
+    const stopped = await run(home, [...quiet, ...team, "--add", "communication"], unreachable);
+    expect(stopped.code).toBe(1);
+    expect(stopped.output).toContain("the team source acme/team-pack from --team could not be loaded (repository not found)");
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
+
+    const goesOn = await run(home, [...quiet, "--add", "communication"], unreachable);
+    expect(goesOn.output).toContain("  · The acme pack could not be fetched (repository not found). Setup goes on without it.");
+  });
+
+  test("a team source without packs stops with exit 1", async () => {
+    const home = temp.make("home-");
+    const empty = await run(home, [...quiet, ...team, "--preset", "starter"], teamSource({ [teamRef.repo]: [] }));
+    expect(empty.code).toBe(1);
+    expect(empty.output).toContain("the team source acme/team-pack from --team could not be loaded (it has no packs)");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("a setting from --set is saved on a rerun with the flag of a source the profile holds", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const rerun = await run(home, [...quiet, ...team, "--set", "acme.handle=nora"]);
+    expect(rerun.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).settings).toMatchObject({ "acme.handle": "nora" });
+  });
+
+  test("--add takes the source's name only until the fetch shows the source has no pack of that name", async () => {
+    const home = temp.make("home-");
+    const tools = teamSource({ "acme/tools": [{ ...betaPack, name: "acme-rules" }] });
+    const refused = await run(home, [...quiet, "--team", "acme/tools", "--preset", "starter", "--add", "acme"], tools);
+    expect(refused.code).toBe(2);
+    expect(refused.output).toContain("hedge setup: no pack named acme");
   });
 });

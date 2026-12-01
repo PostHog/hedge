@@ -560,7 +560,8 @@ Every command in this step runs on the hub over SSH. Wait until
 
    For one by one, use `--preset starter`, add `--remove pull-requests` when
    they did not pick it, and add `--add <pack>` once per other pack they
-   picked.
+   picked. When the person has their team's setup command, add its
+   `--team <owner>/<repo>`, and keep it in every run of this command.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:

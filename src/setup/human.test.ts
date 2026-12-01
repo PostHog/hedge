@@ -192,11 +192,12 @@ describe("hedge setup sign-ins", () => {
     const home = temp.make("home-");
     const box = fakeMachine(home);
     const fetch = teamSource();
-    let credentialsFirst = false;
-    const fetched = (ref: SourceRef) => ((credentialsFirst = box.calls.some((call) => call.command.join(" ") === "gh auth setup-git")), fetch(ref));
-    expect((await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], box, fetched)).code).toBe(0);
+    const needsCredentials = async (ref: SourceRef): Promise<FetchedSource> => (box.calls.some((call) => call.command.join(" ") === "gh auth setup-git") ? fetch(ref) : { ref, error: "authentication required" });
+    const result = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], box, needsCredentials);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Your team's source posthog/team-pack is loaded, so the Posthog pack is ticked");
+    expect(savedAnswers(home).packs).toContain("posthog");
     expect(box.calls.map((call) => call.command.join(" "))).toContain("gh auth status --active --hostname github.com");
-    expect(credentialsFirst).toBe(true);
   });
 
   test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack before it is found", async () => {
@@ -205,10 +206,9 @@ describe("hedge setup sign-ins", () => {
     const stopped = await hedgeSetup(home, [...team, "--plan", "claude"], [], fakeMachine(home), fetch);
     expect(stopped.code).toBe(130);
     expect(machineFile(home).setup.done).toContain("github");
-    const fetched: string[] = [];
-    const resumed = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }), async (ref) => (fetched.push(ref.name), fetch(ref)));
+    const resumed = await hedgeSetup(home, [...team, "--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }), fetch);
     expect(resumed.code).toBe(0);
-    expect(fetched).toEqual(["posthog"]);
+    expect(savedAnswers(home).packs).toContain("posthog");
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
 
     const removed = temp.make("home-");

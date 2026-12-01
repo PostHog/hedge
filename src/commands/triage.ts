@@ -8,7 +8,7 @@ import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { FlagError } from "../setup/flags.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
-import { duration, readFailure, readTimings, transcriptTail, usableSeconds, type SetupTimings } from "./triage-record.ts";
+import { duration, readFailure, readTimings, recordedTeamSources, transcriptTail, usableSeconds, type SetupTimings } from "./triage-record.ts";
 import { redact, type KnownName } from "./triage-redact.ts";
 
 export type TriageContext = {
@@ -74,7 +74,7 @@ export async function triageReport(context: TriageContext, note?: string): Promi
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
   ]);
-  const known = knownNames(context.hostname, machine, profile, gitName, origin);
+  const known = [...recordedTeamSources(context.home).map((text) => ({ text, as: "<team source>" })), ...knownNames(context.hostname, machine, profile, gitName, origin)];
   const clean = (text: string) => redact(text, context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
   const facts = clean([...setupLines(machine, failure, timings), "", "## Versions", "", ...versions].join("\n"));

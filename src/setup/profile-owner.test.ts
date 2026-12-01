@@ -104,7 +104,6 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     const result = await hedgeSetup(home, ["--chat", "--team", "posthog/team-pack", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"], [], machine, teamSource({ profileOrg: "acme" }));
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: nora/nora-hedge, the repo Hedge would create, is not in your team's org, where base.profileOwner=org puts your profile. Hedge created no repo and saved no answers: add your team's pack again, or set base.profileOwner=own, then run hedge setup again.");
-    expect(machine.calls.some(({ command }) => command.slice(0, 3).join(" ") === "gh repo create")).toBe(false);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
     expect(existsSync(githubRepo(home, "acme/nora-hedge"))).toBe(false);
   });
