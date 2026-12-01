@@ -630,7 +630,7 @@ describe("the PreToolUse hook", () => {
     const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
     const where = { home, env: { HEDGE_SETTINGS: undefined }, github, intent: io };
     const merge = async () => (await mergeGate(call("gh pr merge 9 --repo example/product"), where))?.hookSpecificOutput.permissionDecisionReason;
-    await olderEngineRecord(home, 9, head, { code: 0, reason: "every proof is in" });
+    await olderEngineRecord(home, 9, head, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z" });
     expect(await merge()).toContain("has not passed at the head of example/product#9");
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
     expect(await merge()).toBeUndefined();
@@ -974,7 +974,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const ledger = join(hook.home, ".local/state/hedge/decisions.jsonl");
     rmSync(ledger);
     mkdirSync(ledger);
-    for (const [pr, commit] of [[9, head], [7, head], [6, lower]] as const) await olderEngineRecord(hook.home, pr, commit, { code: 0, reason: "every proof is in" });
+    for (const [pr, commit] of [[9, head], [7, head], [6, lower]] as const) await olderEngineRecord(hook.home, pr, commit, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z" });
     for (const command of ["gh pr merge 9 --repo example/product", "gh pr merge 7 --repo example/product"]) {
       expect(await hook(command)).toContain("the decision ledger could not be read, so no gate pass counts");
     }

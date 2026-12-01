@@ -253,14 +253,14 @@ test("--wait does not wait when it cannot share the failure first, writes the le
   };
   const gate = await pr.hedge("gate", "--wait", "10");
   expect(gate.code).toBe(1);
-  expect(gate.output.split("\n").filter((line) => line.startsWith("merge gate: "))).toEqual([expect.stringMatching(/^merge gate: the decision ledger did not take the failure \(/)]);
-  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): CI is still running: waiting on: test. --wait did not wait: the decision ledger did not take the failure (");
+  expect(gate.output.split("\n").filter((line) => line.startsWith("merge gate: "))).toEqual([expect.stringMatching(/^merge gate: the decision ledger may not have taken the failure \(/)]);
+  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): CI is still running: waiting on: test. --wait did not wait: the decision ledger may not have taken the failure (");
   expect(lastLine(gate.output)).toEndWith("). Fix the ledger's reach, such as the hub connection, then run the gate again");
   const json = await pr.hedge("gate", "--wait", "10", "--json");
-  expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger did not take the failure \(/) });
+  expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger may not have taken the failure \(/) });
 });
 
-test("a gate run that fails after a ledger pass at the head writes its failure to the ledger, even when this machine cannot write anything else first", async () => {
+test("a gate run that fails after a ledger pass at the head refuses the merge, even when this machine cannot write anything else first", async () => {
   const { pr, head } = await reviewed();
   pr.ci([{ name: "test", bucket: "pass" }]);
   expect((await pr.hedge("gate")).code).toBe(0);
@@ -272,9 +272,18 @@ test("a gate run that fails after a ledger pass at the head writes its failure t
   rmSync(blocked, { recursive: true, force: true });
   writeFileSync(blocked, "not a directory\n");
   expect((await pr.hedge("gate")).code).toBe(1);
-  const rows = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  expect(rows.filter((row) => row.type === "gate" && row.commit === head).map((row) => row.passed)).toEqual([true, false]);
   expect((await merge())?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head");
+});
+
+test("a pass whose ledger row the merge hook could not read, such as with a blank machine name, exits 1 and prints no merge card", async () => {
+  const { pr } = await reviewed();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  pr.env.CODER_WORKSPACE_NAME = " ";
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(1);
+  expect(gate.output).not.toContain("merge card:");
+  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): the gate passed, but the decision ledger may not have taken the pass (the decision ledger cannot read this gate row, such as when the machine name is blank)");
 });
 
 test("a pass that the ledger refuses to take exits 1, since the merge gate counts only passes in the ledger, and prints no merge card", async () => {
