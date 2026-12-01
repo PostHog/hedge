@@ -6,7 +6,7 @@ import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, th
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, keptUnknown, packsStep, unloadedPacks, picksFrom, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, packsKeptLine, packsStep, picksFrom, unloadedSource, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -68,7 +68,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   try {
     flags = parseSetupFlags(args);
     const saved = progress.draft;
-    const picked = picksFrom(flags, catalog, saved);
+    const picked = picksFrom(flags, catalog, saved, !machine.profileDir);
+    const unloaded = machine.profileDir ? undefined : unloadedSource(saved, catalog);
+    if (unloaded && saved.packs && hasPicks(flags) && progress.done.includes("packs")) terminal.print(packsKeptLine(unloaded));
     const fromFlags = settingsFrom(flags, catalog);
     const reopened = [
       ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
@@ -95,6 +97,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     defaultPlan: planDefault,
     timeZone: options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     draftMayBeBehind: Boolean(machine.profileDir),
+    newMachine: !machine.profileDir,
     async answer(fields) {
       Object.assign(progress.draft, fields);
       await remember();
@@ -103,7 +106,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const onGitHubSignIn = async () => {
     if (!machine.profileDir) await startFromExisting();
-    picksFrom(flags, catalog, progress.draft);
+    picksFrom(flags, catalog, progress.draft, !machine.profileDir);
     const fromFlags = settingsFrom(flags, catalog);
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
@@ -112,7 +115,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
-    await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
+    await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved, true) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
   };
   const profile = profileStep({
     terminal,
@@ -124,10 +127,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
-    keptPacks(chosen, listed) {
-      const packs = keptUnknown(chosen, listed, catalog);
-      return { packs, kept: unloadedPacks({ packs, sources: listed.sources }, catalog) };
-    },
+    unloadedSource: (listed) => unloadedSource(listed, catalog),
     async saved(dir) {
       machine.profileDir = dir;
       await remember();
