@@ -39,7 +39,7 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
     return true;
   });
   const write = (line: string) => void (ready && quietly(() => appendFileSync(path, `${line}\n`, { mode: 0o600 })));
-  write(`=== hedge setup${args.length ? ` ${args.join(" ")}` : ""} at ${now.toISOString()}`);
+  write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, "\\n")).join(" ")}` : ""} at ${now.toISOString()}`);
   let header: string | undefined;
   let step: string | undefined;
   const print = (line: string) => {

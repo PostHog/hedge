@@ -136,7 +136,7 @@ async function fallBack(ref: SourceRef, dir: string, repo: string, good: Good | 
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: reason };
   await saveGood(dir, { repo: good.repo, ref: good.ref, commit: good.commit, ...(good.ref === ref.ref ? {} : { asked: ref.ref }) });
-  return { ref, dir, packs: loaded.packs, stale: good.ref === ref.ref ? reason : `${reason}; using ${good.ref} instead` };
+  return good.ref === ref.ref ? { ref, dir, packs: loaded.packs, stale: reason } : { ref, dir, packs: loaded.packs, stale: `${reason}; using ${good.ref} instead`, servedRef: good.ref };
 }
 
 const loadedModules = createRequire(import.meta.url).cache;
@@ -294,7 +294,7 @@ export async function cachedSource(ref: SourceRef, cacheRoot: string, clock: Clo
     const head = (await git(dir, "rev-parse", "HEAD")).stdout;
     const asked = good?.ref === ref.ref || good?.asked === ref.ref;
     if (good?.repo !== repoUrl(ref.repo) || !asked || good.commit !== head) return { ref, error: `the cached checkout is not ${ref.ref}; run hedge apply` };
-    return { ref, dir, packs: await loadPacks(dir) };
+    return { ref, dir, packs: await loadPacks(dir), ...(good.ref === ref.ref ? {} : { servedRef: good.ref }) };
   } finally {
     lock.release();
   }

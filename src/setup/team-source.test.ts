@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { fetchSource } from "../pack/sources.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
 
@@ -245,7 +246,7 @@ describe("hedge setup --team", () => {
 
     newMachine(home);
     const fresh = await run(home, [...quiet, "--team", "acme/new-pack"], both);
-    expect(fresh.code).toBe(1);
+    expect(fresh.code).toBe(2);
     expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual({ ...teamRef, repo: "acme/new-pack" });
     expect(fresh.output).toContain("your profile takes the source acme from acme/team-pack, so setup did not switch it to acme/new-pack");
     expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
@@ -331,11 +332,19 @@ describe("hedge setup --team", () => {
     const before = await pushedAnswers(home, "acme/nora-hedge");
     expect(before.sources).toContainEqual({ ...teamRef, ref: pin });
     newMachine(home);
-    const loads = teamSource();
-    const onlyMain = async (ref: SourceRef) => (ref.ref === "main" ? loads(ref) : unreachable(ref));
-    const stopped = await run(home, [...quiet, ...team, "--add", "communication"], onlyMain);
+    const remote = temp.make("remote-");
+    mkdirSync(join(remote, "packs/acme"), { recursive: true });
+    writeFileSync(join(remote, "packs/acme/pack.json"), JSON.stringify(acmePack));
+    await spawnGit(remote, "init", "-q", "-b", "main");
+    await spawnGit(remote, "add", ".");
+    await spawnGit(remote, "commit", "-qm", "Team pack");
+    const fromRemote = async (ref: SourceRef, cache?: string) => ({ ...(await fetchSource({ ...ref, repo: remote }, cache!)), ref });
+    const stopped = await run(home, [...quiet, ...team, "--add", "communication"], fromRemote as typeof unreachable);
     expect(stopped.code).toBe(1);
-    expect(stopped.output).toContain("the team source acme/team-pack from --team could not be loaded (repository not found)");
+    expect(stopped.output).toContain(`the team source acme/team-pack from --team could not be loaded (only main loads, not ${pin})`);
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
+    const again = await run(home, [...quiet, ...team, "--add", "communication"], fromRemote as typeof unreachable);
+    expect(again.code).toBe(1);
     expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
   });
 
@@ -348,5 +357,19 @@ describe("hedge setup --team", () => {
     const fresh = await run(home, [...quiet, ...team, "--workflows", "beta-reviews=off"], both);
     expect(fresh.code).toBe(0);
     expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "beta"], workflows: { "beta-reviews": false } });
+  });
+
+  test("two saved sources of one repo at different refs both load", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    const second = { name: "acme-beta", repo: teamRef.repo, ref: "beta" };
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: [...saved.sources, second], packs: [...saved.packs, "beta"] }, null, 2) + "\n");
+    const byRef = { main: teamSource(), beta: teamSource({ [teamRef.repo]: [betaPack] }) };
+    const fetch = (ref: SourceRef) => (ref.ref === "beta" ? byRef.beta : byRef.main)(ref);
+    const rerun = await run(home, [...quiet, "--workflows", "acme-reviews=off,beta-reviews=off"], fetch);
+    expect(rerun.code).toBe(0);
+    expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "beta"], workflows: { "acme-reviews": false, "beta-reviews": false } });
   });
 });

@@ -8,8 +8,8 @@
   packs. On Linux, `get.sh -- --team <owner>/<repo>` passes it through. Later
   runs take the source from the profile. Setup no longer checks the
   membership of a GitHub org that the engine names.
-- When the source named by `--team` does not load or has no packs, setup
-  stops with exit 1 and names the source and the reason. This holds also for
+- When the source named by `--team` does not load at its ref or has no
+  packs, setup stops with exit 1 and names the source and the reason. This holds also for
   a source the profile already has. It saves and pushes nothing for it.
 - `--team` refuses with exit 2 the repo of Hedge or of a default source, a
   source whose owner has the name of a Hedge pack, and a repo that would
