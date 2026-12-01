@@ -13,6 +13,7 @@ import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/te
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
+import { neededTools } from "../src/setup/preflight.ts";
 import { promptLabels, startPrompt } from "../page/model.ts";
 import { pageData } from "./build-page.ts";
 
@@ -680,9 +681,9 @@ describe("the agent setup guide", () => {
     const named = [...(words(hubStep()).match(/It has ([^.]+)\./)?.[1] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
     const { home, io, hedge } = await hubHome();
     const args = add!.replace("<ssh host>", "node-2").split(" ").slice(1);
-    expect(await hedge(args, fakeMachine(home, { "box:coder": 1 }, { target: { missing: named } }))).toBe(1);
+    expect(await hedge(args, fakeMachine(home, { "box:coder": 1 }, { target: { missing: neededTools } }))).toBe(1);
     const refused = io.output().match(/node-2 has no ([^.]+), which Hedge needs/)?.[1] ?? "";
-    expect(refused.split(/, or |, | or /).toSorted()).toEqual(named.toSorted());
+    expect(named.toSorted()).toEqual(refused.split(/, or |, | or /).toSorted());
     expect(await hedge(args)).toBe(0);
     expect(io.output()).toContain("node-2 is your devbox now.");
   });
