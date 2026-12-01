@@ -476,13 +476,13 @@ describe("T3 adapter with a running server", () => {
   });
 
   test("on a Mac with no t3 on PATH, adds a task project with the T3 Code app's own launcher", async () => {
-    const home = temp.make("home-");
+    const home = join(temp.make("home-"), "it's home");
     const workspace = join(home, "code");
     const launcher = join(home, ".t3/bin/t3");
-    const launched = join(home, "launched");
-    mkdirSync(workspace);
+    const launched = `${launcher}.calls`;
+    mkdirSync(workspace, { recursive: true });
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    writeFileSync(launcher, `#!/bin/sh\n[ -d "$3" ] || exit 1\necho "$@" >> '${launched}'\n`, { mode: 0o755 });
+    writeFileSync(launcher, `#!/bin/sh\n[ -d "$3" ] || exit 1\necho "$@" >> "$0.calls"\n`, { mode: 0o755 });
     const { server, adapter } = setup({}, { t3: false, launcher, env: { PATH: temp.make("bin-") } });
     const job = { ...loop, task: { ...loop.task!, project: workspace } };
     const report = await apply(plan("darwin", [], [job]), { home, adapters: [adapter] });
