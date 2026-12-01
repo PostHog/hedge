@@ -5,7 +5,7 @@ import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
 import { lastGateResult } from "./proof.ts";
-import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -165,6 +165,29 @@ test("a gate run that finds no mode records no failure, so the merge hook still 
     pr.t3.threads = lane;
     rmSync(other, { recursive: true, force: true });
   }
+});
+
+test("a gate run that finds no mode asks no judge, so no failing verdict is thrown away", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const asked = join(pr.home, "judge-asked");
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; touch ${asked}; echo '${verdict({ proof: { verdict: "fail", reason: "No evidence shows the greeting", citations: [] } })}'`;
+  await pr.hedge("require", "--none", "--reason", "docs only, said again");
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    const stopped = await pr.hedge("gate").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+    expect(existsSync(asked)).toBe(false);
+  } finally { pr.t3.threads = lane; }
+  const failed = await pr.hedge("gate");
+  expect(existsSync(asked)).toBe(true);
+  expect(failed.code).toBe(1);
+  expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true, false]);
 });
 
 test("a --wait run that shared its pending failure and then finds no mode keeps that failure here too, so the merge hook refuses the merge", async () => {

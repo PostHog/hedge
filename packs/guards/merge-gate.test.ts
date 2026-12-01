@@ -1198,10 +1198,10 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     const heads: Record<string, string> = { "own/tools": "a".repeat(40), "own/other": "b".repeat(40) };
     const pass = (repository: string, pr: number) => ({ type: "gate", repository, pr, commit: heads[repository], passed: true, machine: "box", at: t2 });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [row("full", "m1", t1), pass("own/tools", 9), pass("own/other", 7)].map((event) => JSON.stringify(event)).join("\n") + "\n");
-    const github = { pull: async (repository: string) => ({ head: heads[repository]!, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+    let restarting = false;
+    const github = { pull: async (repository: string) => { if (repository === "own/other") restarting = true; return { head: heads[repository]!, base: "main", defaultBranch: "main", open: true }; }, pullFor: async () => undefined };
     const merge = (listed: ReadThreads) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 9 --repo own/tools && gh pr merge 7 --repo own/other" }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: "lane" }, github, threads: listed });
-    let reads = 0;
-    expect(await merge(async () => { if (reads++) throw new Error("T3 is restarting"); return threads; })).toBeUndefined();
+    expect(await merge(async () => { if (restarting) throw new Error("T3 is restarting"); return threads; })).toBeUndefined();
     expect((await merge(async () => { throw new Error("T3 is restarting"); }))?.hookSpecificOutput.permissionDecisionReason).toContain(`${lineageGone} (T3 is restarting)`);
   });
 
