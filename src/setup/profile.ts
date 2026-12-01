@@ -45,7 +45,7 @@ export function profileSteps(context: ProfileContext): Step[] {
 
 const owners = (org: string) => [
   { value: "org", label: `In the ${org} GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it`, chosen: `Your profile repo lives in the ${org} GitHub org` },
-  { value: "own", label: "In your own GitHub account: private to your account, and you can delete or move it", chosen: "Your profile repo lives in your own GitHub account" },
+  { value: "own", label: "In your own GitHub account", chosen: "Your profile repo lives in your own GitHub account" },
 ];
 
 function ownerStep(context: ProfileContext, org: string): Step {

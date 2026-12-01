@@ -143,7 +143,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(result.code).toBe(0);
     expect(result.output).toContain("? Where should your profile repo live?");
     expect(result.output).toContain("  1) In the acme GitHub org: teammates and their agents can read it, but you may not be allowed to delete or move it (default)");
-    expect(result.output).toContain("  2) In your own GitHub account: private to your account, and you can delete or move it");
+    expect(result.output).toContain("  2) In your own GitHub account\n");
     expect(result.output).toContain("  ✓ Created the private repo nora/my-hedge");
     expect(existsSync(githubRepo(home, "acme/nora-hedge"))).toBe(false);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
