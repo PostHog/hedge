@@ -43,7 +43,7 @@ function pipesDownloadIntoInterpreter(pipeline: Command[]): boolean {
   return download >= 0 && pipeline.slice(download + 1).some(readsProgramFromStdin);
 }
 
-function lastProgramArgument(command: Command): number {
+export function lastProgramArgument(command: Command): number {
   if (command.name === "eval") return command.args.length - 1;
   if (command.name === "source" || command.name === ".") return 0;
   const input = shellInput(command);

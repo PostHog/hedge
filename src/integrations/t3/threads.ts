@@ -24,11 +24,14 @@ export type ShellThread = {
 export type ShellProject = { id: string; title: string; workspaceRoot: string };
 export type ShellSnapshot = { projects: ShellProject[]; threads: ShellThread[] };
 
+type QuestionOption = { label: string; value?: string };
+type Question = { id: string; options?: QuestionOption[] };
 type QuestionAnswer = { questionTextById: Record<string, string>; answers: Record<string, string | string[]> };
 export type TurnItem = {
   item: {
     id?: string; type: string; createdBy?: string; creationSource?: string; messageId?: string; text?: string;
-    startedAt: string; completedAt?: string | null; updatedAt?: string | null; requestId?: string; questionAnswer?: QuestionAnswer;
+    startedAt: string; completedAt?: string | null; updatedAt?: string | null; requestId?: string;
+    questions?: Question[]; questionAnswer?: QuestionAnswer;
   };
 };
 type BoundedThread = { projection: { visibleTurnItems: TurnItem[] }; historyCursor: string | null; hasMoreHistory: boolean };
@@ -112,6 +115,12 @@ export async function readTurnItems(client: Pick<T3HttpClient, "get">, threadId:
 const answeredCap = 1000;
 const typedByUser = (item: TurnItem["item"]) => item.type === "user_message" && item.createdBy === "user" && ["web", "mobile"].includes(item.creationSource ?? "");
 
+function resolveAnswerText(questions: Question[] | undefined, questionId: string, answer: string | string[]): string {
+  const options = questions?.find((question) => question.id === questionId)?.options;
+  const labelOf = (value: string) => options?.find((option) => option.value === value)?.label ?? value;
+  return [answer].flat().map(labelOf).join(", ");
+}
+
 export async function readThreadWords(client: T3HttpClient, value: string, statePath = t3StatePath(t3UserData(homedir()))): Promise<ThreadWord[]> {
   const threadId = await resolveThreadId(client, value);
   const items = await readTurnItems(client, threadId, () => true);
@@ -123,7 +132,7 @@ export async function readThreadWords(client: T3HttpClient, value: string, state
     if (typedByUser(item) && item.text) words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text, answered: lastAssistant.slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "typed" });
     const answer = item.type === "user_input_request" && answeredInClient().has(item.requestId ?? "") ? item.questionAnswer : undefined;
     Object.entries(answer?.answers ?? {}).forEach(([question, text], index) => words.push({
-      thread: threadId, id: `${item.id}:${index}`, text: [text].flat().join(", "), answered: (answer!.questionTextById[question] ?? question).slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "question",
+      thread: threadId, id: `${item.id}:${index}`, text: resolveAnswerText(item.questions, question, text), answered: (answer!.questionTextById[question] ?? question).slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "question",
     }));
   }
   return words;

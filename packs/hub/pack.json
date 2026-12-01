@@ -271,6 +271,21 @@
       "after": "cli-proxy-client"
     },
     {
+      "provider": "claude",
+      "key": "env.ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "value": "claude-haiku-5-5",
+      "roles": [
+        "hub",
+        "devbox"
+      ],
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing",
+      "after": "cli-proxy-client"
+    },
+    {
       "provider": "codex",
       "key": "model_provider",
       "value": "hedge-proxy",
@@ -498,6 +513,7 @@
       "roles": [
         "mac"
       ],
+      "notOnHub": true,
       "workflow": "linked-hub"
     }
   ],
@@ -610,6 +626,7 @@
       "roles": [
         "mac"
       ],
+      "notOnHub": true,
       "workflow": "linked-hub"
     },
     {

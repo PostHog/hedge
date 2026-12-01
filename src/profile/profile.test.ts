@@ -42,6 +42,11 @@ describe("profile", () => {
     expect(thisMachine({ schema: 1, role: "hub", name: "laptop" }, "darwin", {})).toEqual({ schema: 1, role: "hub", os: "darwin", name: "laptop" });
   });
 
+  test("loads the systems a profile records for its hubs, and refuses one that is not an SSH name mapped to darwin or linux", async () => {
+    expect((await loadProfile(await profileRepo({ ...profile, hub: "my-mac", systems: { "my-mac": "darwin", "old-hub": "linux" } }))).systems).toEqual({ "my-mac": "darwin", "old-hub": "linux" });
+    for (const systems of [["darwin"], { "my-mac": "windows" }, { "two words": "linux" }, { "my-mac": 1 }]) await expect(loadProfile(await profileRepo({ ...profile, systems }))).rejects.toThrow("systems must map SSH names to darwin or linux");
+  });
+
   test("rejects a schema it does not know", async () => {
     const dir = await profileRepo({ ...profile, schema: 3 });
     expect(loadProfile(dir)).rejects.toThrow(new ProfileError(`${join(dir, "hedge.json")}: unknown schema 3`));
@@ -135,6 +140,7 @@ describe("a pick that turns its main workflow on", () => {
     expect(loadProfile(await profileRepo({ ...profile, packs: ["guards"], workflows: [] }))).rejects.toThrow("workflows must map ids to true or false");
     expect(loadProfile(await profileRepo({ ...profile, packs: ["guards"], migrations: "picks-turn-on" }))).rejects.toThrow("migrations must list names");
   });
+
 
   test("turns the workflow on in a profile that a new setup starts", async () => {
     const dir = temp.make("profile-");
