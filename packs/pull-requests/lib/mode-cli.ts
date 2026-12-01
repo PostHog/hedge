@@ -62,7 +62,7 @@ function checkoutRepository(context: ModeContext) {
 }
 
 function githubRepository(origin: string) {
-  const name = /^(?:(?:https|ssh):\/\/(?:[\w.-]+@)?(?:www\.)?github\.com\/|(?:[\w.-]+@)?github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(origin)?.[1];
+  const name = /^(?:(?:https|ssh):\/\/(?:[^@/?#\\\s]+@)?(?:www\.)?github\.com\/|(?:[\w.-]+@)?github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(origin)?.[1];
   return name !== undefined && isScope(name) && !name.includes("*") ? name : undefined;
 }
 

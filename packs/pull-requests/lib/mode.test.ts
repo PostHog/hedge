@@ -512,7 +512,7 @@ describe("hedge mode", () => {
   });
 
   test("show reads the repository from the checkout's GitHub origin, with or without a trailing slash", async () => {
-    for (const origin of ["https://github.com/own/strict/", "git@github.com:own/strict.git", "ssh://git@github.com/own/strict.git", "https://token@github.com/own/strict", "https://GITHUB.COM/own/strict", "https://www.github.com/own/strict.git"]) {
+    for (const origin of ["https://github.com/own/strict/", "git@github.com:own/strict.git", "ssh://git@github.com/own/strict.git", "https://token@github.com/own/strict", "https://GITHUB.COM/own/strict", "https://www.github.com/own/strict.git", ["https://app", "pw@github.com/own/strict.git"].join(":")]) {
       const printed: string[] = [];
       const { repository: _, ...run } = context([], threads, printed);
       Bun.spawnSync(["git", "init", "-q", run.cwd]);
@@ -523,7 +523,7 @@ describe("hedge mode", () => {
   });
 
   test("show reads no repository from an origin on another host or a local path, even one whose name or path holds github.com", async () => {
-    for (const origin of ["https://notgithub.com/own/strict", "https://git.example.net/github.com/own/strict.git", "git@github.com.example.net:own/strict.git", "github.com/own/strict", "evil.example:x@github.com:own/strict", "https://github.com/own/strict!", "https://github.com/own/*", "https:github.com/unused/../own/strict", "https://github.com/unused/../own/strict", "https://github.com:443/own/strict", "https://github.com/own/str%69ct"]) {
+    for (const origin of ["https://notgithub.com/own/strict", "https://git.example.net/github.com/own/strict.git", "git@github.com.example.net:own/strict.git", "github.com/own/strict", "evil.example:x@github.com:own/strict", "https://github.com/own/strict!", "https://github.com/own/*", "https:github.com/unused/../own/strict", "https://github.com/unused/../own/strict", "https://github.com:443/own/strict", "https://github.com/own/str%69ct", "https://evil.example?x@github.com/own/strict", "https://evil.example#x@github.com/own/strict", "https://evil.example\\x@github.com/own/strict", "https://evil.example/x@github.com/own/strict"]) {
       const printed: string[] = [];
       const { repository: _, ...run } = context([], threads, printed);
       Bun.spawnSync(["git", "init", "-q", run.cwd]);
