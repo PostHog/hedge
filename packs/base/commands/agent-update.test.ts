@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { codexInstaller, nightlyAgentUpdate, t3Busy, updateAgents, updatePlugins, updateT3, type Run, type T3Options } from "./agent-update.ts";
 
@@ -205,11 +205,21 @@ test("the nightly update reads T3 Code's own state, in the T3 home that t3 uses,
 });
 
 test("on a Mac the nightly update leaves T3 Code to the app's own updater", async () => {
-  const calls: string[] = [];
-  const result = await nightlyAgentUpdate(machineRun()(calls), { home: temp.make("home-"), env: {}, wait: noWait, platform: "darwin" });
+  const home = temp.make("home-");
+  const bin = temp.make("bin-");
+  const markers = [join(bin, "t3.ran"), join(home, ".t3/bin/t3.ran")];
+  mkdirSync(join(home, ".t3/bin"), { recursive: true });
+  for (const launcher of [join(bin, "t3"), join(home, ".t3/bin/t3")]) writeFileSync(launcher, `#!/bin/sh\necho "$@" >> "$0.ran"\n`, { mode: 0o755 });
+  const others = machineRun()([]);
+  const run: Run = async (command) => {
+    if (basename(command[0]!) !== "t3") return others(command);
+    const child = Bun.spawn(command, { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home } });
+    return { code: await child.exited, out: "" };
+  };
+  const result = await nightlyAgentUpdate(run, { home, env: { PATH: `${bin}:/usr/bin:/bin` }, wait: noWait, platform: "darwin" });
   expect(result.ok).toBe(true);
   expect(result.lines).toContain("T3 Code: on a Mac the T3 Code app updates itself, so Hedge skips it.");
-  expect(calls.filter((call) => call.startsWith("t3 "))).toEqual([]);
+  expect(markers.filter((marker) => existsSync(marker))).toEqual([]);
 });
 
 test("the nightly update stops before t3 update when an agent turn starts during the compaction", async () => {
