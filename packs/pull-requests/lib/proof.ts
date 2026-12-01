@@ -1343,14 +1343,19 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
   return { problem: "missing", line: `bot threads: ${waiting} for an answer: ${threads}. Fix each one and run hedge pr bot-threads --repo ${identity.repository} --pr ${identity.pr} --fixed <URL>, or reply in the thread with why it does not hold, then run the gate again` };
 }
 
-const shownText = (body: string) => unfenced(body).replace(/<!--[\s\S]*?-->/g, "");
-const decisionsTable = /^ {0,3}\|?[ \t]*Question[ \t]*\|[ \t]*Answer[ \t]*\|[ \t]*Who[ \t]*\|[ \t]*Where[ \t]*\|?[ \t]*\n {0,3}\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*){3}\|?[ \t]*$/im;
-const noDecisions = /^[ \t]*No load-bearing decisions\.[ \t]*$/m;
+const withoutUnclosedFence = (body: string) => body.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*$/m, "");
+const shownText = (body: string) => withoutUnclosedFence(unfenced(body.replace(/\r\n?/g, "\n"))).replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+const decisionsTable = /^ {0,3}\|?[ \t]*Question[ \t]*\|[ \t]*Answer[ \t]*\|[ \t]*Who[ \t]*\|[ \t]*Where[ \t]*\|?[ \t]*\n {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){3}\|?[ \t]*$/im;
+const noDecisions = /^ {0,3}No load-bearing decisions\.[ \t]*$/m;
+
+export function showsDecisions(body: string) {
+  const shown = shownText(body);
+  return decisionsTable.test(shown) || noDecisions.test(shown);
+}
 
 function decisionsStatus(identity: ProofIdentity, head: PushedHead): Status | undefined {
   if (!("body" in head) || head.body === undefined) return undefined;
-  const shown = shownText(head.body);
-  if (decisionsTable.test(shown) || noDecisions.test(shown)) return undefined;
+  if (showsDecisions(head.body)) return undefined;
   return { problem: "missing", line: `decisions: the PR body has no Decisions table and no "No load-bearing decisions." line; run hedge decision list --pr ${identity.repository}#${identity.pr} and write the table with the pr-description skill, or that line when no decision is on record` };
 }
 

@@ -257,8 +257,14 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
 
   pr.pullRequestState({ body: `Greets new members.\n\n<details><summary>More context for AI agents</summary>\n\n${table}\nInvolvement: 1 human decision, 1 👤.\n\n</details>\n` });
   expect((await pr.hedge("gate")).code).toBe(0);
-  pr.pullRequestState({ body: "Greets new members.\n\nNo load-bearing decisions.\n" });
-  expect((await pr.hedge("gate")).code).toBe(0);
+  for (const body of [
+    "Greets new members.\n\nNo load-bearing decisions.\n",
+    `Greets new members.\r\n\r\n${table.replaceAll("\n", "\r\n")}`,
+    "Greets new members.\n\n|Question|Answer|Who|Where|\n|-|-|-|-|\n|Which greeting?|A short one|👍 Accepted default|[comment](https://github.com/example/product/pull/42#issuecomment-1)|\n",
+  ]) {
+    pr.pullRequestState({ body });
+    expect((await pr.hedge("gate")).code).toBe(0);
+  }
 
   for (const body of [
     "Greets new members.\n\n- **Decisions:** 8 lines in [the decisions comment](https://github.com/example/product/pull/42#issuecomment-1)\n",
@@ -267,6 +273,9 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     `Greets new members.\n\n<!--\n${table}\nNo load-bearing decisions.\n-->\n`,
     "Greets new members.\n\n| Question | Answer | Who | Where |\n\nNo table follows.\n",
     "Greets new members.\n\n`No load-bearing decisions.`\n",
+    "Greets new members.\n\n    No load-bearing decisions.\n",
+    `Greets new members.\n\n\`\`\`md\nAn example the author never closed.\n\n${table}`,
+    `Greets new members.\n\n<!-- a comment the author never closed\n\n${table}`,
   ]) {
     pr.pullRequestState({ body });
     const held = await pr.hedge("gate");
@@ -388,8 +397,10 @@ test("at the budget a known answer settles a major the PR body lists by file:lin
   expect(unlisted.code).toBe(1);
   expect(unlisted.output).toContain("known issues: round 1 answers findings 2 known, but the \"## Known issues\" section of the PR body does not list their file:line");
   for (const item of ["feature.txt:1 another finding", "README.md:12 a later line", "docs/README.md:1 another file", "the page is terse"]) {
-    pr.pullRequestState({ body: `Greets new members.\n\n## Known issues\n\n- major: ${item}\n` });
-    expect((await pr.hedge("gate")).code).toBe(1);
+    pr.pullRequestState({ body: `Greets new members.\n${noDecisions}\n## Known issues\n\n- major: ${item}\n` });
+    const held = await pr.hedge("gate");
+    expect(held.code).toBe(1);
+    expect(held.output).toContain("known issues: round 1 answers findings 2 known, but the \"## Known issues\" section of the PR body does not list their file:line");
   }
   pr.pullRequestState({ body: `Greets new members.\n${noDecisions}\n## Known issues\n\n- major: README.md:1 the page is terse\n` });
   expect((await pr.hedge("gate")).code).toBe(0);
