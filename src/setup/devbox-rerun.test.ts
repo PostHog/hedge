@@ -12,14 +12,18 @@ afterEach(() => temp.cleanup());
 
 const hub = "coder.hedge-hub";
 
-async function withHub() {
-  const home = temp.make("home-");
-  expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+async function nameHub(home: string) {
   const profile = profilePath(home);
   const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, hub }, null, 2) + "\n");
   await spawnGit(profile, "commit", "-q", "-am", "Name the hub");
   await spawnGit(profile, "push", "-q");
+}
+
+async function withHub() {
+  const home = temp.make("home-");
+  expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+  await nameHub(home);
   const io = scripted([]);
   const options = { home, engineRoot, platform: "linux" as const, print: io.terminal.print, terminal: io.terminal };
   const run = (args: string[], box: ReturnType<typeof fakeMachine>) => main(["devbox", ...args], { ...options, setup: { machine: box.machine } });
@@ -356,6 +360,18 @@ describe("hedge devbox add and hedge setup share what is done", () => {
 
     expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
     expect(again.output).toContain("▶ Apply your profile on node-2");
+  });
+
+  test("hedge setup --devbox after an add made before the profile named a hub has the hub take and link the machine", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+    expect(await devboxIn(home, scripted([]))(["add", "node-2"], fakeMachine(home))).toBe(0);
+    await nameHub(home);
+
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"], ["", ""]);
+
+    expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
+    expect(again.output).toContain(`✓ The hub, ${hub}, linked node-2 in T3 Code.`);
   });
 
   test("hedge setup after a finished add does not set the machine up again", async () => {
