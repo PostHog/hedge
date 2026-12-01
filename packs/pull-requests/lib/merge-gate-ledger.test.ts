@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
-import { threadModeEnv } from "./mode-cli.ts";
-import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -140,6 +139,109 @@ test("a gate pass from while autonomy was end lets a merge through only while it
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
+test("a gate run that finds no mode records no failure, so the merge hook still lets the pass at the same head through", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  const other = join(tmpdir(), `merge-gate-nomode-${process.pid}-${Date.now()}`);
+  mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const lane = pr.t3.threads;
+  try {
+    expect((await pr.hedge("gate")).code).toBe(0);
+    pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+    const stopped = await pr.hedge("gate").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+    pr.t3.threads = lane;
+    expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true]);
+    writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
+    for (const home of [pr.home, other]) expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: undefined }, github })).toBeUndefined();
+  } finally {
+    pr.t3.threads = lane;
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test("a gate run that finds no mode asks no judge, so no failing verdict is thrown away", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const asked = join(pr.home, "judge-asked");
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; touch ${asked}; echo '${verdict({ proof: { verdict: "fail", reason: "No evidence shows the greeting", citations: [] } })}'`;
+  await pr.hedge("require", "--none", "--reason", "docs only, said again");
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    const stopped = await pr.hedge("gate").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+    expect(existsSync(asked)).toBe(false);
+  } finally { pr.t3.threads = lane; }
+  const failed = await pr.hedge("gate");
+  expect(existsSync(asked)).toBe(true);
+  expect(failed.code).toBe(1);
+  expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true, false]);
+});
+
+test("a --wait run without a mode shares its pending failure and keeps it after the wait, so the merge hook refuses the merge", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const lane = pr.t3.threads;
+  try {
+    expect((await pr.hedge("gate")).code).toBe(0);
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
+    pr.ci([{ name: "test", bucket: "pending" }]);
+    pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+    pr.panel.onPause = async (ms = 0) => {
+      pr.clock.now = new Date(pr.clock.now.getTime() + ms);
+      pr.ci([{ name: "test", bucket: "pass" }]);
+    };
+    const stopped = await pr.hedge("gate", "--wait", "10").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
+  } finally { pr.t3.threads = lane; }
+  expect(events(pr.home).filter((event) => event.type === "gate" && event.commit === head).at(-1)).toEqual(expect.objectContaining({ passed: false }));
+  const merge = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  expect(merge?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head of example/product#42");
+});
+
+test("a gate run leaves the last pass standing while it reads T3", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const head = await pr.git("rev-parse", "HEAD");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const lane = pr.t3.threads;
+  const whileT3Reads: unknown[] = [];
+  pr.t3.threads = async () => {
+    if (!whileT3Reads.length) whileT3Reads.push(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github }) ?? "allowed");
+    return lane();
+  };
+  try { expect((await pr.hedge("gate")).code).toBe(0); } finally { pr.t3.threads = lane; }
+  expect(whileT3Reads).toEqual(["allowed"]);
+});
+
+test("a gap recorded while the thread has no mode stores nothing", async () => {
+  const pr = await checkout();
+  const lane = pr.t3.threads;
+  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
+  try {
+    const stopped = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No read access").then(({ output }) => output, (error: Error) => error.message);
+    expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read");
+  } finally { pr.t3.threads = lane; }
+  expect(existsSync(join(pr.home, ".local/state/hedge/proof/example/product/42/gaps/prod-shape.json"))).toBe(false);
+});
+
 test("a gate result in the ledger carries the time its run started, the order the gate runs on this machine keep", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
@@ -223,7 +325,6 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
   async function startedUnder(mode: Mode, body = graded("non-critical")) {
     const pr = await checkout();
     pr.env.HEDGE_SETTINGS = underMode(mode);
-    pr.env.HEDGE_SETTINGS = (await threadModeEnv(pr.home, { ...pr.env }, async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle" }])).HEDGE_SETTINGS;
     pr.pullRequestState({ body });
     await pr.commit("feature.txt", "new\n");
     await reviewHead(pr);

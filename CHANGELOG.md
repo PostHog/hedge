@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### A thread's grant sticks
+
+- A grant is the decision ledger row that `hedge mode set` writes right after
+  the user's card answer. Nothing reads the card answer from T3 again, so a
+  Full grant holds after T3 drops the answer's event.
+- While the decision ledger, or the T3 lineage of a thread without a grant of
+  its own, cannot be read, the thread has no mode. `hedge mode show`, the
+  proof and decision commands, and the merge hook stop and name the source,
+  in place of a lower mode.
+- The proof and decision commands read the mode at the first call that needs
+  one, and keep it for the run. `--help` and the commands that need no mode
+  run without it.
+- An agent decision runs only in the thread it decides for: without
+  `T3CODE_THREAD_ID`, or with a `--thread` that names another thread,
+  `hedge decision record --mark 🤖` and `hedge proof review --agent` refuse.
+- The shell guards refuse an agent's shell command that names a file called
+  `decisions.jsonl` as a write target or argument, and an agent's `hedge set`
+  of a `guards.` setting. The rule stops mistakes, not a hostile agent: a file
+  tool or a program that writes the file is not checked.
+- Without a thread's lineage, `hedge mode set` records an answer in that
+  thread only when it is newer than every grant in the ledger.
+
 ### A team names its pack source at setup
 
 - `hedge setup --team <owner>/<repo>` adds a team's pack source and ticks its
