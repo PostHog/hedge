@@ -258,8 +258,35 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     writeFileSync(hook, "#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE\necho moved > moved.txt && git add moved.txt && git commit -qm 'Moved on' >/dev/null\n");
     chmodSync(hook, 0o755);
     const moved = await hedge(["hub", "here"]);
-    expect([moved.code, moved.output]).toEqual([1, expect.stringContaining(`${profile} moved on while hedge hub here pushed, so the hub's commit stays in it. Run git -C ${profile} pull --rebase.`)]);
+    expect([moved.code, moved.output]).toEqual([1, expect.stringContaining(`${profile} has commits that its remote lacks, and hedge hub here left them as they are. Run git -C ${profile} pull --rebase.`)]);
     expect(await spawnGit(profile, "log", "-1", "--format=%s")).toBe("Moved on");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a refusal before the hub's commit keeps an earlier commit of answers that is not pushed yet", async () => {
+    const { home, profile, hedge, hosts, otherMachine, changeRemote, before, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")), plan: "codex" }, null, 2) + "\n");
+    await spawnGit(profile, "commit", "-qam", "Save Hedge answers");
+    before.ssh = async () => { before.ssh = async () => {}; await changeRemote({ systems: { "node-2": "linux" } }); };
+    const refused = await hedge(["hub", "here"]);
+    expect([refused.code, refused.output]).toEqual([1, expect.stringContaining(`✗ ${profile}: another machine changed systems in your profile while this command ran. Run the command again to change them on top of that. ${profile} has commits that its remote lacks, and hedge hub here left them as they are. Run git -C ${profile} pull --rebase.`)]);
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"))).toMatchObject({ plan: "codex", systems: { "node-2": "linux" } });
+    expect(await spawnGit(profile, "log", "-1", "--format=%s")).toBe("Save Hedge answers");
+    expect((await pushed()).hub).toBeUndefined();
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a member whose own ledger is a link that loops refuses the hub, and pushes nothing", async () => {
+    const { home, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    hosts.up("hub-1", home);
+    const member = otherMachine("node-2");
+    mkdirSync(join(member, ".local/state/hedge"), { recursive: true });
+    symlinkSync("decisions.jsonl", join(member, ".local/state/hedge/decisions.jsonl"));
+    const refused = await hedge(["hub", "here"]);
+    expect([refused.code, refused.output]).toEqual([1, expect.stringMatching(/^✗ node-2 could not read its own decision ledger: .*decisions\.jsonl: Too many levels of symbolic links\. The profile names no hub yet, and nothing changed\.$/)]);
+    expect((await pushed()).hub).toBeUndefined();
     expect(machineFile().role).toBe("linux");
   });
 

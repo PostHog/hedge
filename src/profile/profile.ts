@@ -48,8 +48,6 @@ async function rebasing(dir: string) {
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export const answersCommit = "Save Hedge answers";
-
 export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
   refuseLegacyPath(dir);
   const path = profileFile(dir);
@@ -66,16 +64,18 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   const changed = await run(dir, "git", "diff", "--cached", "--quiet", "--", name);
   if (changed.code !== 0 && changed.code !== 1) throw new ProfileError(`${dir}: could not compare ${name}: ${changed.stderr}`);
   if (changed.code === 1) {
-    const committed = await run(dir, "git", "commit", "-q", "-m", answersCommit, "--", name);
+    const committed = await run(dir, "git", "commit", "-q", "-m", "Save Hedge answers", "--", name);
     if (!committed.ok) throw new ProfileError(`${dir}: could not commit answers: ${committed.stderr}`);
   }
   if (options.push) await push(dir);
   return changed.code === 1;
 }
 
-export async function pushedHub(dir: string) {
+export const pushedHub = (dir: string) => hubAt(dir, "@{upstream}");
+
+export async function hubAt(dir: string, revision: string) {
   const prefix = await run(dir, "git", "rev-parse", "--show-prefix");
-  const shown = await run(dir, "git", "show", `@{upstream}:${prefix.stdout}${basename(profileFile(dir))}`);
+  const shown = await run(dir, "git", "show", `${revision}:${prefix.stdout}${basename(profileFile(dir))}`);
   try { return shown.ok ? (JSON.parse(shown.stdout) as ProfileFile).hub : undefined; }
   catch { return undefined; }
 }

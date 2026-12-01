@@ -1,6 +1,6 @@
 import type { CommandRunner } from "../adapters/run.ts";
 import { checkLedger, HandoffRefused, oneMoveAtATime } from "../hub/ledger-handoff.ts";
-import { answersCommit, defaultGit, hubAlready, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullProfile, pushedHub, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
+import { defaultGit, hubAlready, hubAt, hubHolder, loadMachine, loadProfile, otherHub, ProfileError, pullProfile, pushedHub, saveAnswers, saveMachine, validHost } from "../profile/profile.ts";
 import type { Profile } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
@@ -46,7 +46,7 @@ async function placeHere(context: HubContext, name: string, profile: Profile, re
   const dir = context.profileDir;
   if (!rerun) await checkFromMembers(context, name, profile);
   if (hubHolder(await loadProfile(dir)) !== hubHolder(profile)) throw new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
-  await saveOrTakeBack(dir, { hub: name, systems: { ...profile.systems, [name]: machine.os } });
+  await saveOrTakeBack(dir, name, { hub: name, systems: { ...profile.systems, [name]: machine.os } });
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
   await saveMachine(context.home, { ...machine, name, role: "hub" });
   const code = await context.apply();
@@ -55,15 +55,16 @@ async function placeHere(context: HubContext, name: string, profile: Profile, re
   return 0;
 }
 
-async function saveOrTakeBack(dir: string, answers: Pick<Profile, "hub" | "systems">) {
+async function saveOrTakeBack(dir: string, name: string, answers: Pick<Profile, "hub" | "systems">) {
   const git = defaultGit(dir);
   const before = await git(["rev-parse", "HEAD"]);
   try { await saveAnswers(dir, answers, { push: true }); }
   catch (error) {
     if (!(error instanceof ProfileError)) throw error;
     if ((await git(["rev-parse", "HEAD"])).output === before.output || (await git(["merge-base", "--is-ancestor", "HEAD", "@{upstream}"])).ok) throw error;
-    if ((await git(["log", "-1", "--format=%s", "HEAD"])).output !== answersCommit) throw new ProfileError(`${error.message} ${dir} moved on while hedge hub here pushed, so the hub's commit stays in it. Run git -C ${dir} pull --rebase.`);
-    if (!(await git(["reset", "-q", "--keep", "HEAD~1"])).ok) throw new ProfileError(`${error.message} The hub's commit stays in ${dir}, since its changes block taking it back. Run git -C ${dir} pull --rebase.`);
+    const catchUp = `Run git -C ${dir} pull --rebase.`;
+    if ((await hubAt(dir, "HEAD")) !== name || (await hubAt(dir, "HEAD~1")) === name) throw new ProfileError(`${error.message} ${dir} has commits that its remote lacks, and hedge hub here left them as they are. ${catchUp}`);
+    if (!(await git(["reset", "-q", "--keep", "HEAD~1"])).ok) throw new ProfileError(`${error.message} The hub's commit stays in ${dir}, since its changes block taking it back. ${catchUp}`);
     throw new ProfileError(`${error.message} Took the hub's commit back out of ${dir}, so the profile names no hub yet.`);
   }
 }
