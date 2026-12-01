@@ -416,10 +416,10 @@ test("final finding 4: collect saves the machines it could not reach in the run,
 
 const filesIn = (root: string): string[] => readdirSync(root, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesIn(join(root, entry.name)) : [join(root, entry.name)]);
 
-test("findings.md and the run name a fixed cause for a failed Claude analyst, never its error text", async () => {
+test("findings.md and the run name a fixed cause for a failed Claude analyst, never its error text, and no cause for Codex, whose stderr echoes the session", async () => {
   const secret = ["PASSWORD=", "fake", "AnalystError", "88993"].join("");
   const envelope = (fields: object) => JSON.stringify({ type: "result", ...fields });
-  const answers: Array<[string, Awaited<ReturnType<Spawn>>]> = [
+  const answers: Array<[string, Awaited<ReturnType<Spawn>>, ("claude" | "codex")?]> = [
     ["exit 1 (not signed in)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Not logged in · Please run /login ${secret}` }), stderr: "" }],
     ["exit 1 (unknown model)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `API Error: 400 unknown provider for model ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
     ["exit 1 (overloaded)", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
@@ -428,12 +428,15 @@ test("findings.md and the run name a fixed cause for a failed Claude analyst, ne
     ["exit 1 (API error 500)", { code: 1, stdout: envelope({ is_error: true, result: `API Error: 500 ${secret}` }), stderr: "" }],
     ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns" }), stderr: "" }],
     ["bad answer (not signed in)", { code: 0, stdout: envelope({ is_error: true, result: `Invalid API key ${secret}` }) }],
+    ["exit 1 (unknown model)", { code: 1, stdout: envelope({ is_error: true, result: `Request failed ${secret}` }), stderr: "[claude-code:unrecognized_model]\n" }],
     ["exit 1", { code: 1, stdout: envelope({ is_error: true, result: secret }), stderr: "" }],
+    ["exit 1", { code: 1, stdout: "", stderr: `error_fetch_token_for_acme ${secret}\n` }],
+    ["exit 1", { code: 1, stdout: "", stderr: `user: why did the rate limit and error_fetch_token_for_acme hit? API Error: 500 ${secret}\n` }, "codex"],
   ];
-  for (const [reason, answer] of answers) {
+  for (const [reason, answer, provider = "claude"] of answers) {
     const home = hubHome();
     const run = twoDigests(home);
-    const { io: dream, said } = io(home, { onPeer: async () => ok(), analyst: () => modelAnalyst(lookup("claude"), home, {}, async () => answer) });
+    const { io: dream, said } = io(home, { onPeer: async () => ok(), analyst: () => modelAnalyst(lookup(provider), home, {}, async () => answer) });
     expect([reason, await dreamCommand(["run"], dream)]).toEqual([reason, 1]);
     expect([reason, readFileSync(join(run, "findings.md"), "utf8")]).toEqual([reason, expect.stringContaining(`Analysts failed on:\n- a.json: ${reason}\n- b.json: ${reason}`)]);
     const leaked = [...filesIn(join(home, ".local/state/hedge/dream")).filter((path) => readFileSync(path, "utf8").includes("AnalystError")), ...said.filter((text) => text.includes("AnalystError"))];

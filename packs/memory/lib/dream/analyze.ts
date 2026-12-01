@@ -110,7 +110,7 @@ export class AnalystFailure extends Error {
   }
 }
 
-export function reasonOf(error: unknown) {
+export function reasonOf(error: unknown): FailureReason | `${FailureReason} (${string})` {
   if (!(error instanceof AnalystFailure)) return "not started";
   return error.known ? `${error.reason} (${error.known})` : error.reason;
 }
@@ -159,17 +159,20 @@ const knownErrors: Array<[RegExp, string]> = [
   [/overloaded|API Error: 529\b/i, "overloaded"],
 ];
 
-function knownErrorIn(text: string) {
+function knownClaudeError(answer: Answer) {
+  const text = [errorText(answer, true), answer.stderr ?? ""].join("\n");
   const known = knownErrors.find(([pattern]) => pattern.test(text));
   if (known) return known[1];
   const status = /API Error: (\d{3})\b/.exec(text);
   if (status) return `API error ${status[1]}`;
-  return /\berror_[a-z_]+\b/.exec(text)?.[0] ?? "";
+  const envelope = envelopeIn(answer.stdout);
+  const subtype = envelope ? failedSubtype(envelope) : "";
+  return /^error_[a-z_]+$/.test(subtype) ? subtype : "";
 }
 
 function failure(reason: FailureReason, answer: Answer, envelope: boolean) {
-  const text = errorText(answer, envelope);
-  return new AnalystFailure(reason, redactCredentials(text).trim().slice(-errorTail).trim(), knownErrorIn(text));
+  const detail = redactCredentials(errorText(answer, envelope)).trim().slice(-errorTail).trim();
+  return new AnalystFailure(reason, detail, envelope ? knownClaudeError(answer) : "");
 }
 
 function checked(answer: Answer, envelope: boolean) {
