@@ -170,16 +170,16 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         await joinTeams();
         if (hasPicks(flags)) await answer(picksFrom(flags, catalog, progress.draft));
       }
+      picksFrom(flags, catalog, progress.draft);
+      const fromFlags = settingsFrom(flags, catalog);
+      if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
     } catch (error) {
-      if (error instanceof SetupStop) {
+      if (error instanceof SetupStop || error instanceof FlagError) {
         for (const key of Object.keys(progress.draft)) delete progress.draft[key as keyof Draft];
         await answer(before);
       }
       throw error;
     }
-    picksFrom(flags, catalog, progress.draft);
-    const fromFlags = settingsFrom(flags, catalog);
-    if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);

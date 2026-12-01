@@ -112,6 +112,16 @@ describe("fetchSource", () => {
     expect(edited.servedRef).toBeUndefined();
   });
 
+  test("serves the cache of a branch to a source that names that branch in full when the fetch fails", async () => {
+    const cache = temp.make("cache-");
+    const repo = await packRepo("Team rules.");
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    rmSync(repo, { recursive: true });
+    const cached = await fetchSource({ name: "team", repo, ref: "refs/heads/main" }, cache);
+    if ("error" in cached) throw new Error(cached.error);
+    expect(cached.servedRef).toBeUndefined();
+  });
+
   test("serves an edited checkout when the source names its repo in another form", async () => {
     const cache = temp.make("cache-");
     const repo = await packRepo("Team rules.");

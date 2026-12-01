@@ -338,6 +338,18 @@ describe("hedge setup --team", () => {
     expect(refused.output).toContain("hedge setup: no pack named acme");
   });
 
+  test("a flag that the fetched source refuses on a fresh machine leaves the found personal profile without the source", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, "--preset", "starter", "--devbox", "skip"])).code).toBe(0);
+    newMachine(home);
+    const tools = teamSource({ "acme/tools": [{ ...betaPack, name: "acme-rules" }] });
+    const refused = await run(home, [...quiet, "--team", "acme/tools", "--add", "acme"], tools);
+    expect(refused.code).toBe(2);
+    expect(refused.output).toContain("hedge setup: no pack named acme");
+    expect((await run(home, [...quiet, "--devbox", "skip"], tools)).code).toBe(0);
+    expect((await pushedAnswers(home)).sources.map((source: SourceRef) => source.repo)).not.toContain("acme/tools");
+  });
+
   test("the flag for a repo the profile holds under another name takes the saved entry, also on a fresh machine", async () => {
     const home = temp.make("home-");
     expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
