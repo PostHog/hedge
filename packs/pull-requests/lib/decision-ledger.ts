@@ -1,7 +1,8 @@
+import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
-import { appendLedger, ledgerPath, readLedger } from "../../../src/hub/ledger.ts";
+import { appendLedger, ledgerPath, movedCode, movedPath, readLedger } from "../../../src/hub/ledger.ts";
 import { HubUnreachable, ledgerHub, runSsh, viaHubPack, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
@@ -36,6 +37,15 @@ export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
 export { HubUnreachable, ledgerPath, type Env, type Ssh, type SshResult };
+
+export class HubMoved extends HubUnreachable {
+  constructor(hub: string) { super(`the hub moved to ${hub.trim()}; run hedge update, then try again`); }
+}
+
+async function refuseMoved(home: string) {
+  const moved = await readFile(movedPath(home), "utf8").catch(() => undefined);
+  if (moved !== undefined) throw new HubMoved(moved);
+}
 
 export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<void> };
 const lines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
@@ -83,10 +93,12 @@ export function localLedger(home: string): Ledger {
   const path = ledgerPath(home);
   return {
     read: async () => {
+      await refuseMoved(home);
       try { return parseEvents(await readFile(path, "utf8")); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
     },
     append: async (...events) => {
+      await refuseMoved(home);
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const torn = await readFile(path, "utf8").then((text) => text !== "" && !text.endsWith("\n"), () => false);
       await appendFile(path, (torn ? "\n" : "") + lines(events), { mode: 0o600 });
@@ -95,7 +107,7 @@ export function localLedger(home: string): Ledger {
 }
 
 function sshLedger(hub: string, ssh: Ssh): Ledger {
-  const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
+  const unreachable = ({ code, stdout, stderr }: SshResult) => code === movedCode ? new HubMoved(stdout) : new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
   return {
     read: async () => {
       const result = await ssh(hub, readLedger());
@@ -116,6 +128,7 @@ export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
 }
 
 async function ownEvents(home: string) {
+  if (existsSync(movedPath(home))) return [];
   try { return parseEvents(await readFile(ledgerPath(home), "utf8")); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -55,6 +55,8 @@ async function hedgeMachine(profileFields: Record<string, unknown> = {}, machine
   const otherMachine = (name: string, ledger?: string) => {
     const other = temp.make(`${name}-`);
     if (ledger !== undefined) writeLedger(other, ledger);
+    mkdirSync(join(other, ".local/share/hedge/engine"), { recursive: true });
+    writeFileSync(join(other, ".local/share/hedge/engine/hedge"), 'printf "%s\\n" "$*" >> "$HOME/hedge-runs.log"\n');
     hosts.up(name, other);
     return other;
   };
@@ -87,6 +89,9 @@ function writeLedger(home: string, text: string) {
 const ledgerOf = (home: string) => readFileSync(join(home, ".local/state/hedge/decisions.jsonl"), "utf8");
 const stateFiles = (home: string) => existsSync(join(home, ".local/state/hedge")) ? readdirSync(join(home, ".local/state/hedge")).filter((name) => name.includes("decisions")).sort() : [];
 const gateEvent = (pr: number) => JSON.stringify({ type: "gate", repository: "example/product", pr, commit: "a".repeat(40), passed: true, machine: "node-2", at: "2026-11-30T12:00:00.000Z" });
+const modeOf = (path: string) => (statSync(path).mode & 0o777).toString(8);
+const stoppedFor = (home: string) => modeOf(join(home, ".local/state/hedge/decisions.jsonl")) === "0" ? readFileSync(join(home, ".local/state/hedge/decisions.jsonl.moved"), "utf8").trim() : "writes";
+const oldClientRead = 'f="$HOME/.local/state/hedge/decisions.jsonl"; [ ! -e "$f" ] || cat "$f"';
 const events = [gateEvent(1), gateEvent(2), '{"type":"ga'].join("\n");
 
 const hubless = "Note: Your profile lists devboxes but names no hub, so this machine leaves out 1 item that runs on the hub. Run hedge hub here on the machine that should be the hub.";
@@ -173,11 +178,11 @@ describe("hedge hub here moves the decision ledger before it names the hub", () 
     const old = otherMachine("old-hub", events);
     hosts.up("new-hub", home);
     const moved = await hedge(["hub", "here"], "new-hub");
-    expect(moved.output).toStartWith("✓ Copied the decision ledger from old-hub.\n✓ old-hub read the copy and wrote a probe through new-hub.\n✓ Saved the hub, new-hub, on Linux, in your profile and pushed it.");
+    expect(moved.output).toStartWith("✓ Copied the decision ledger from old-hub.\n✓ old-hub read the copy and wrote a probe through new-hub.\n✓ old-hub takes no more decisions, and its ledger is here as it was.\n✓ Saved the hub, new-hub, on Linux, in your profile and pushed it.");
     expect(moved.code).toBe(0);
     expect(ledgerOf(home)).toBe(events);
     expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
-    expect(ledgerOf(old)).toBe(events);
+    expect(stoppedFor(old)).toBe("new-hub");
     expect(await pushed()).toMatchObject({ hub: "new-hub" });
     expect(machineFile()).toMatchObject({ name: "new-hub", role: "hub" });
   });
@@ -346,23 +351,30 @@ describe("hedge hub here moves the decision ledger before it names the hub", () 
     expect((await pushed()).hub).toBe("old-hub");
   });
 
-  test("a push that the remote rejects keeps the move's commit, and the next run refuses until the commit is dropped", async () => {
+  test("a push that the remote rejects keeps the move's commit and the old hub stopped, and the next run refuses until the commit is pushed", async () => {
     const { home, remote, profile, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
-    otherMachine("old-hub", events);
+    const old = otherMachine("old-hub", events);
     hosts.up("new-hub", home);
     writeFileSync(join(remote, "hooks/pre-receive"), "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
     chmodSync(join(remote, "hooks/pre-receive"), 0o755);
     const moved = await hedge(["hub", "here"], "new-hub");
-    expect([moved.code, moved.output]).toEqual([1, expect.stringContaining("could not push answers")]);
+    expect([moved.code, moved.output]).toEqual([1, expect.stringContaining("✗ Could not publish the hub: ")]);
+    expect(moved.output).toContain("could not push answers");
+    expect(moved.output).toContain(`old-hub takes no decisions while this machine's profile holds the move's commit. Push it with git -C ${profile} push and run hedge hub here again to finish the move, or drop it and run hedge hub here on old-hub to take the move back.`);
+    expect(stoppedFor(old)).toBe("new-hub");
     expect(JSON.parse(await spawnGit(profile, "show", "HEAD:hedge.json")).hub).toBe("new-hub");
     expect(ledgerOf(home)).toBe(events);
     rmSync(join(remote, "hooks/pre-receive"));
     const again = await hedge(["hub", "here"], "new-hub");
-    expect([again.code, again.output]).toEqual([1, expect.stringContaining(`This machine's profile, ${profile}, names new-hub the hub in a commit that its remote lacks, and old-hub may have taken decisions since. Drop that commit, then run hedge hub here again`)]);
-    expect((await pushed()).hub).toBe("old-hub");
+    expect([again.code, again.output]).toEqual([1, expect.stringContaining(`This machine's profile, ${profile}, names new-hub the hub in a commit that its remote lacks, and old-hub takes no decisions for this move. Push it with git -C ${profile} push and run hedge hub here again to finish the move, or drop it and run hedge hub here on old-hub to take the move back`)]);
+    await spawnGit(profile, "push", "-q");
+    expect((await hedge(["hub", "here"], "new-hub")).code).toBe(0);
+    expect((await pushed()).hub).toBe("new-hub");
+    expect(stoppedFor(old)).toBe("new-hub");
+    expect(ledgerOf(home)).toBe(events);
   });
 
-  test("a move whose rejected commit is dropped copies the ledger again on the next run", async () => {
+  test("a move whose rejected commit is dropped finishes on the next run, with the old hub still stopped for it", async () => {
     const { home, remote, profile, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
     const old = otherMachine("old-hub", events);
     hosts.up("new-hub", home);
@@ -371,10 +383,10 @@ describe("hedge hub here moves the decision ledger before it names the hub", () 
     expect((await hedge(["hub", "here"], "new-hub")).code).toBe(1);
     rmSync(join(remote, "hooks/pre-receive"));
     await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
-    writeLedger(old, events + "\n" + gateEvent(9) + "\n");
     expect((await hedge(["hub", "here"], "new-hub")).code).toBe(0);
-    expect(ledgerOf(home)).toBe(events + "\n" + gateEvent(9) + "\n");
+    expect(ledgerOf(home)).toBe(events);
     expect((await pushed()).hub).toBe("new-hub");
+    expect(stoppedFor(old)).toBe("new-hub");
   });
 
   test("commits of this machine's profile that are not pushed refuse the move before it copies anything", async () => {
@@ -400,6 +412,96 @@ describe("hedge hub here moves the decision ledger before it names the hub", () 
     expect((await hedge(["hub", "here"], "new-hub")).code).toBe(1);
     expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
     expect((await pushed()).hub).toBe("old-hub");
+  });
+});
+
+describe("hedge hub here stops writes on the old hub, publishes, and can go back", () => {
+  const later = gateEvent(7) + "\n";
+
+  test("a decision written while it prepares is on the new hub, the old hub refuses every client, and each member updates", async () => {
+    const { home, hedge, hosts, before, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "new-hub" });
+    const old = otherMachine("old-hub", events);
+    const node = otherMachine("node-2");
+    hosts.up("new-hub", home);
+    before.ssh = async (line) => { if (line.includes(".probe")) writeFileSync(join(old, ".local/state/hedge/decisions.jsonl"), events + "\n" + later); };
+    const moved = await hedge(["hub", "here"], "new-hub");
+    expect(moved.code).toBe(0);
+    expect(moved.output).toEndWith("✓ node-2 ran hedge update.\n✓ old-hub ran hedge update.");
+    expect(ledgerOf(home)).toBe(events + "\n" + later);
+    expect(await pushed()).toMatchObject({ hub: "new-hub", devboxes: ["node-2", "old-hub"] });
+    expect(readFileSync(join(node, "hedge-runs.log"), "utf8")).toBe("update\n");
+    expect(stoppedFor(old)).toBe("new-hub");
+    const stale = await hosts.ssh("old-hub", oldClientRead);
+    expect([stale.code, stale.stdout]).toEqual([1, ""]);
+  });
+
+  test("a publish that fails lets the old hub take decisions again, and keeps the profile as it was", async () => {
+    const { home, hedge, hosts, before, otherMachine, changeRemote, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    const old = otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
+    before.ssh = async (line) => { if (line.includes(".probe")) await changeRemote({ hub: "third-hub" }); };
+    const moved = await hedge(["hub", "here"], "new-hub");
+    expect(moved.code).toBe(1);
+    expect(moved.output).toContain("✗ Could not publish the hub: ");
+    expect(moved.output).toEndWith("old-hub takes decisions again.");
+    expect(stoppedFor(old)).toBe("writes");
+    expect(stateFiles(old)).toEqual(["decisions.jsonl"]);
+    expect(ledgerOf(home)).toBe(events);
+    expect(ledgerOf(old)).toBe(events);
+    expect((await pushed()).hub).toBe("third-hub");
+  });
+
+  test("a move that stopped after the write stop finishes when it runs again", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    const old = otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
+    writeFileSync(join(old, ".local/state/hedge/decisions.jsonl.moved"), "new-hub\n");
+    chmodSync(join(old, ".local/state/hedge/decisions.jsonl"), 0);
+    expect((await hedge(["hub", "here"], "new-hub")).code).toBe(0);
+    expect(ledgerOf(home)).toBe(events);
+    expect((await pushed()).hub).toBe("new-hub");
+  });
+
+  test("on the hub the profile still names, takes back a move that stopped before it published", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "hub-1", devboxes: ["node-2"] }, { name: "hub-1" });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    writeLedger(home, events);
+    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl.moved"), "new-hub\n");
+    chmodSync(join(home, ".local/state/hedge/decisions.jsonl"), 0);
+    const back = await hedge(["hub", "here"]);
+    expect(back.output).toStartWith("✓ The move to new-hub did not publish, so this machine takes decisions again.");
+    expect(back.code).toBe(0);
+    expect(stoppedFor(home)).toBe("writes");
+    expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
+    expect(ledgerOf(home)).toBe(events);
+    expect((await pushed()).hub).toBe("hub-1");
+  });
+
+  test("refuses a second move while another move holds the old hub's write stop", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    const old = otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
+    writeFileSync(join(old, ".local/state/hedge/decisions.jsonl.moved"), "third-hub\n");
+    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: "✗ A move of the hub to third-hub is under way. Run hedge hub here on third-hub to finish it, or on old-hub to take it back. The hub stays old-hub, and nothing changed." });
+    expect(readFileSync(join(old, ".local/state/hedge/decisions.jsonl.moved"), "utf8")).toBe("third-hub\n");
+    expect(stateFiles(home)).toEqual([]);
+    expect((await pushed()).hub).toBe("old-hub");
+  });
+
+  test("moves back to a former hub, which takes the decisions written since in place of its stopped copy", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["new-hub"] }, { name: "new-hub" });
+    writeLedger(home, events);
+    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl.moved"), "old-hub\n");
+    chmodSync(join(home, ".local/state/hedge/decisions.jsonl"), 0);
+    const old = otherMachine("old-hub", events + "\n" + later);
+    hosts.up("new-hub", home);
+    const back = await hedge(["hub", "here"], "new-hub");
+    expect(back.code).toBe(0);
+    expect(ledgerOf(home)).toBe(events + "\n" + later);
+    expect(stateFiles(home)).toEqual(["decisions.jsonl"]);
+    expect(stoppedFor(old)).toBe("new-hub");
+    expect(await pushed()).toMatchObject({ hub: "new-hub", devboxes: ["new-hub", "old-hub"] });
   });
 });
 
