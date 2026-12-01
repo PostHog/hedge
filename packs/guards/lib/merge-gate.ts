@@ -300,7 +300,8 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const [owner, repo] = (repositoryOf(gh, found, cwd, io) ?? "/").split("/");
     endpoint = endpoint.replace(/\{owner\}|:owner/, owner ?? "").replace(/\{repo\}|:repo/, repo ?? "");
   }
-  const method = (values(gh, "-X", "--method").at(-1) ?? (fields.length || values(gh, "--input").length ? "POST" : "GET")).toUpperCase();
+  const methods = new Set(values(gh, "-X", "--method").map((given) => given.toUpperCase()));
+  const method = methods.size > 1 ? "PUT" : [...methods][0] ?? (fields.length || values(gh, "--input").length ? "POST" : "GET");
   if ((method === "GET" || method === "HEAD") && found.name !== "xargs") return { targets: [] };
   const opaque = !unreadByTrunk.test(endpoint) || isRunTime(endpointOf(marked)) || found.name === "xargs";
   const scoped = opaque ? sent : { ...sent, unread: sent.missing, built: false, piped: false };
@@ -308,7 +309,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   const posted = (reads: boolean): MergeIntent => ({ targets: [{ repository: comment![1]!, pr: Number(comment![2]), via: `gh api issues/<n>/comments${reads ? "" : unreadVia}` }], ...reads ? {} : { unreadOnly: true as const } });
   if (comment && method === "POST" && sent.piped) return posted(false);
   const merge = endpoint.match(/^repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/merge$/);
-  const sha = values(marked, "-f", "--raw-field", "-F", "--field").flatMap((field) => field.match(/^sha=(.*)$/s)?.[1] ?? []).at(-1);
+  const sha = values(marked, "-f", "--raw-field").flatMap((field) => field.match(/^sha=(.*)$/s)?.[1] ?? []).at(-1);
   if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, values(gh, "--input").length > 0) }] };
   if (!sendsEnqueue({ ...scoped, piped: false }, raw)) return { targets: [] };
   if (comment && method === "POST") return posted(readsEnqueue(scoped, raw));
