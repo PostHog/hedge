@@ -529,10 +529,6 @@ const hubLinkId = (host: string) => `devbox:${host}:hub-link`;
 const waitsOnHub = (host: string) => [registerId(host), `devbox:${host}:profile`, hubLinkId(host)];
 
 export function hubSteps(host: string, context: HubContext & { profileDir: string | undefined; unsettled: Set<string> }): { register: Step; link: Step } {
-  const hubOf = async () => {
-    const hub = context.profileDir ? (await loadProfile(context.profileDir)).hub : undefined;
-    return hub && hub !== host ? hub : undefined;
-  };
   const register: Step = {
     id: registerId(host),
     title: `List ${host} in your profile`,
@@ -542,7 +538,8 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
       context.terminal.print(`▶ ${register.title}`);
       await nameBox(overSsh(context.machine, host), host);
       const listedHub = await listInProfile(context.profileDir, host);
-      if (listedHub && listedHub !== host && !(await tellHub(context, listedHub, host))) for (const id of waitsOnHub(host)) context.unsettled.add(id);
+      if (!listedHub) context.unsettled.add(registerId(host));
+      else if (listedHub !== host && !(await tellHub(context, listedHub, host))) for (const id of waitsOnHub(host)) context.unsettled.add(id);
       context.terminal.print(`  ✓ ${register.title}: done`);
     },
   };
@@ -552,8 +549,9 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
     minutes: 1,
     kind: "auto",
     async run() {
-      const hub = await hubOf();
-      if (hub && !(await linkFromHub(context, hub, host, !context.unsettled.has(registerId(host))))) context.unsettled.add(hubLinkId(host));
+      const named = context.profileDir ? (await loadProfile(context.profileDir)).hub : undefined;
+      if (!named) return void context.unsettled.add(hubLinkId(host));
+      if (named !== host && !(await linkFromHub(context, named, host, !context.unsettled.has(registerId(host))))) context.unsettled.add(hubLinkId(host));
     },
   };
   return { register, link };

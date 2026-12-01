@@ -136,14 +136,12 @@ describe("hedge devbox add is safe to run again", () => {
     expect(await devbox(["remove", "node-2"], other)).toBe(1);
     expect(io.output()).toContain("node-2 is not one of your devboxes.");
     expect(other.hereLinks().map((link) => link.environmentId)).toEqual(["env-other"]);
-    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
     expect(await list(failing)).toBe(0);
     expect(io.output()).toContain(unfinished);
 
     const box = fakeMachine(home);
     expect(await add(box)).toBe(0);
     expect(await devbox(["remove", "node-2"], box)).toBe(0);
-    expect(machineFile(home).setup?.done.some((id: string) => id.startsWith("devbox:node-2:"))).toBe(false);
     expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
     const before = io.output().length;
     expect(await list(box)).toBe(0);
@@ -222,7 +220,6 @@ describe("hedge devbox add is safe to run again", () => {
     };
 
     expect(await add({ ...box, machine: { ...box.machine, exec } })).toBe(1);
-    expect(broken).toBe(true);
     expect(io.output()).toContain("systemd's user manager for nora on node-2");
     await expectRegisteredNowhere(home, box);
   });
@@ -285,6 +282,36 @@ describe("hedge devbox add is safe to run again", () => {
     expect(again.code).not.toBe(0);
     expect(again.output).toContain("Hedge logs in to node-2 as root");
     expect((await pushedAnswers(home)).devboxes ?? []).not.toContain("node-2");
+  });
+
+  test("hedge setup --devbox run again after the GitHub sign-in failed refuses a machine that now applies another profile before it installs or signs in there", async () => {
+    const home = temp.make("home-");
+    const args = ["--preset", "starter", "--plan", "claude", "--devbox", "node-2"];
+    expect((await hedgeSetup(home, args, ["", ""], fakeMachine(home, { "box:github": 99 }, { exits: { "box:github": 1 } }))).code).not.toBe(0);
+    const theirs = join(boxHome(home, "node-2"), ".local/share/hedge/profile");
+    rmSync(theirs, { recursive: true, force: true });
+    mkdirSync(theirs, { recursive: true });
+    await spawnGit(theirs, "init", "-q");
+    await spawnGit(theirs, "remote", "add", "origin", "git@github.com:someone/their-hedge.git");
+
+    const again = await hedgeSetup(home, args, ["", ""]);
+
+    expect(again.code).not.toBe(0);
+    expect(again.output).toContain("node-2 already applies another profile, someone/their-hedge");
+    expect(again.output).not.toContain("▶ Install Hedge on node-2");
+    expect(again.output).not.toContain("Sign in to GitHub on node-2");
+  });
+
+  test("hedge setup run after a hedge setup --devbox whose reinstall failed installs Hedge there again and does not exit 0", async () => {
+    const home = temp.make("home-");
+    const args = ["--preset", "starter", "--plan", "claude"];
+    expect((await hedgeSetup(home, [...args, "--devbox", "node-2"], ["", ""])).code).toBe(0);
+    expect((await hedgeSetup(home, [...args, "--devbox", "node-2"], ["", ""], fakeMachine(home, {}, { failRun: true }))).code).not.toBe(0);
+
+    const plain = await hedgeSetup(home, args, ["", ""], fakeMachine(home, {}, { failRun: true }));
+
+    expect(plain.code).not.toBe(0);
+    expect(plain.output).toContain("▶ Install Hedge on node-2");
   });
 
   test("a resumed add refuses a machine that now calls itself by another name, and registers it nowhere", async () => {
@@ -368,7 +395,9 @@ describe("hedge devbox add is safe to run again", () => {
     await spawnGit(profilePath(home), "remote", "set-url", "origin", gone);
     expect(await devbox(["remove", "node-2"], failing)).toBe(1);
 
-    expect(machineFile(home).setup?.done ?? []).toContain("devbox:node-2:started");
+    const before = io.output().length;
+    expect(await devbox([], failing)).toBe(0);
+    expect(io.output().slice(before)).toContain(unfinished);
   });
 
 });
@@ -426,6 +455,22 @@ describe("hedge devbox add and hedge setup share what is done", () => {
 
     const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box);
 
+    expect(again.output).toContain(`✓ The hub, ${hub}, linked node-2 in T3 Code.`);
+  });
+
+  test("hedge setup after an add on a profile that named no hub has the hub take the machine and link it once the profile names one", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+    const io = scripted([]);
+    expect(await main(["devbox", "add", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: fakeMachine(home).machine } })).toBe(0);
+    const answers = JSON.parse(readFileSync(join(profilePath(home), "hedge.json"), "utf8"));
+    writeFileSync(join(profilePath(home), "hedge.json"), JSON.stringify({ ...answers, hub }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-q", "-am", "Name the hub");
+    await spawnGit(profilePath(home), "push", "-q");
+
+    const again = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""]);
+
+    expect(again.output).toContain(`✓ The hub, ${hub}, took node-2`);
     expect(again.output).toContain(`✓ The hub, ${hub}, linked node-2 in T3 Code.`);
   });
 

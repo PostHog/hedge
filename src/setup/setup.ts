@@ -210,9 +210,14 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [profile, ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  const startDevbox = async (host: string) => {
+    if (machine.devboxes?.includes(host)) await checkTarget(host);
+    progress.done = progress.done.filter((id) => !isStepOf(host, id));
+    await remember();
+  };
   const timings = openTimings(options.home, clock.now(), unfinished);
   try {
-    if (flags.devbox) progress.done = progress.done.filter((id) => !isStepOf(flags.devbox ?? "", id));
+    if (flags.devbox) await startDevbox(flags.devbox);
     const result = await runSteps(steps, {
       terminal,
       clock,

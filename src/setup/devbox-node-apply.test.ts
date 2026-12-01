@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { boxHome, boxMachineFile, engineRoot, fakeMachine, githubRewrite, nodeEngine, nodeHas, setUpToAdd, throughSsh } from "./testing.ts";
@@ -126,9 +126,9 @@ describe("hedge devbox add applies the profile on the node", () => {
   test("an add run again after the profile failed installs the engine and its packages again, and applies the profile", async () => {
     const { home, add } = await signedUp();
     expect(await add(fakeMachine(home, {}, notTheProfile))).toBe(1);
-    writeFileSync(enginePath(home, "node_modules/kept"), "");
+    rmSync(enginePath(home, "node_modules/.installed"));
     expect(await add(fakeMachine(home, {}, { node: {} }))).toBe(0);
-    expect(existsSync(enginePath(home, "node_modules/kept"))).toBe(false);
+    expect(existsSync(enginePath(home, "node_modules/.installed"))).toBe(true);
     expect(nodeEngine(home, node)).toMatchObject({ commit: thisCommit, runs: true });
     expect(profileApplied(home)).toBe(true);
   });
