@@ -356,11 +356,12 @@ describe("hedge mode", () => {
       card("mode full", "Which mode should repository `own/*` run in? Full merges pull requests in every repository this scope covers.", "partial"),
       card("mode full", `Which mode should repository \`own/*\` run in? Hedge used to say: ${disclosure} Now this answer is for planning only.`, "retracted"),
       card("mode full", `Which mode should repository \`own/*\` run in? ${disclosure} Not yet: this answer is for planning only.`, "taken-back"),
+      card("mode full", `Which mode should repository \`own/*\` run in? ${disclosure}${" ".repeat(1000)}Not yet: this answer is for planning only.`.slice(0, 1000), "cut"),
       card("mode supervised", "Which mode should repository `own/*` run in?", "strict", "2026-11-27T11:00:00.000Z"),
       card("mode full", `Which mode should repository \`own/*\` run in?\n**${disclosure.replace("on its own", "on  its own")}**`, "disclosed", "2026-11-27T12:00:00.000Z"),
     ], threads, printed);
     const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/*"], run);
-    for (const message of ["generic", "partial", "retracted", "taken-back"]) await expect(setRepo("full", message)).rejects.toThrow(`on a question that does not say what mode full does there: "${disclosure}"`);
+    for (const message of ["generic", "partial", "retracted", "taken-back", "cut"]) await expect(setRepo("full", message)).rejects.toThrow(`on a question that does not say what mode full does there: "${disclosure}"`);
     await expect(setRepo("full", "generic")).rejects.toThrow(`ask them with your question tool: "Which mode should repository \`own/*\` run in? ${disclosure}"`);
     expect(existsSync(join(run.home, ".local/state/hedge/decisions.jsonl"))).toBe(false);
     expect(await setRepo("supervised", "strict")).toBe(0);

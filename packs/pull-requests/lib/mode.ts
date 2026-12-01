@@ -1,5 +1,5 @@
 import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
-import { matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
+import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
 
@@ -19,7 +19,7 @@ export const repoFullDisclosure = "Full merges pull requests in every repository
 export const repoQuestionStart = (scope: string) => `Which mode should repository \`${scope}\` run in?`;
 export const repoModeQuestion = (scope: string) => `${repoQuestionStart(scope)} ${repoFullDisclosure}`;
 const plainText = (text: string) => text.replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-export const disclosesFull = (question: string, scope: string) => plainText(question) === plainText(repoModeQuestion(scope));
+export const disclosesFull = (question: string, scope: string) => question.length < answeredCap && plainText(question) === plainText(repoModeQuestion(scope));
 export const modeChoices = modes.map((mode) => `mode ${mode}`);
 
 export function grantedBy(choice: string): Mode | undefined {
