@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { answeredFindings, reviewedFindings, startReview } from "./proof.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, noDecisions, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -236,7 +236,7 @@ test("a blocker in the Known issues section of the PR body holds the merge, and 
   await pr.hedge("require", "--none", "--reason", "docs only");
   await panelReview(pr);
 
-  pr.pullRequestState({ body: "Greets new members.\n\n## Known issues\n\n- major: feature.txt:1 the greeting is plain\n" });
+  pr.pullRequestState({ body: `Greets new members.\n${noDecisions}\n## Known issues\n\n- major: feature.txt:1 the greeting is plain\n` });
   expect((await pr.hedge("gate")).code).toBe(0);
 
   pr.pullRequestState({ body: "Greets new members.\n\n## Known issues (2)\n\n- major: feature.txt:1 the greeting is plain\n- blocker: feature.txt:1 the greeting drops the name\n\n## Tests\n\n- blocker: not a known issue\n" });
@@ -246,6 +246,34 @@ test("a blocker in the Known issues section of the PR body holds the merge, and 
   expect(JSON.parse((await pr.hedge("gate", "--json")).output)).toMatchObject({ held: "known issues: an open blocker holds the merge: - blocker: feature.txt:1 the greeting drops the name" });
   pr.pullRequestState({ body: "Greets new members.\n\n```md\n## Known issues\n\n- major: feature.txt:1 an example\n```\n\n## Known issues\n\n- blocker: feature.txt:1 the greeting drops the name\n" });
   expect((await pr.hedge("gate")).output).toContain("known issues: an open blocker holds the merge: - blocker: feature.txt:1 the greeting drops the name");
+});
+
+test("a PR body without a Decisions table or the no-decisions line holds the merge, and names the commands that fill it", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  await panelReview(pr);
+  const table = "| Question | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 👤 Human | [comment](https://github.com/example/product/pull/42#issuecomment-1) |\n";
+
+  pr.pullRequestState({ body: `Greets new members.\n\n<details><summary>More context for AI agents</summary>\n\n${table}\nInvolvement: 1 human decision, 1 👤.\n\n</details>\n` });
+  expect((await pr.hedge("gate")).code).toBe(0);
+  pr.pullRequestState({ body: "Greets new members.\n\nNo load-bearing decisions.\n" });
+  expect((await pr.hedge("gate")).code).toBe(0);
+
+  for (const body of [
+    "Greets new members.\n\n- **Decisions:** 8 lines in [the decisions comment](https://github.com/example/product/pull/42#issuecomment-1)\n",
+    "Greets new members.\n\nDecisions: we chose a short greeting.\n",
+    `Greets new members.\n\n\`\`\`md\n${table}\`\`\`\n`,
+    `Greets new members.\n\n<!--\n${table}\nNo load-bearing decisions.\n-->\n`,
+    "Greets new members.\n\n| Question | Answer | Who | Where |\n\nNo table follows.\n",
+    "Greets new members.\n\n`No load-bearing decisions.`\n",
+  ]) {
+    pr.pullRequestState({ body });
+    const held = await pr.hedge("gate");
+    expect(held.code).toBe(1);
+    expect(held.output).toContain("decisions: the PR body has no Decisions table and no \"No load-bearing decisions.\" line; run hedge decision list --pr example/product#42 and write the table with the pr-description skill");
+    expect(JSON.parse((await pr.hedge("gate", "--json")).output).decisions).toContain("decisions: the PR body has no Decisions table");
+  }
 });
 
 test("a prose finding stays a finding when the review also lists TESTS items", () => {
@@ -363,7 +391,7 @@ test("at the budget a known answer settles a major the PR body lists by file:lin
     pr.pullRequestState({ body: `Greets new members.\n\n## Known issues\n\n- major: ${item}\n` });
     expect((await pr.hedge("gate")).code).toBe(1);
   }
-  pr.pullRequestState({ body: "Greets new members.\n\n## Known issues\n\n- major: README.md:1 the page is terse\n" });
+  pr.pullRequestState({ body: `Greets new members.\n${noDecisions}\n## Known issues\n\n- major: README.md:1 the page is terse\n` });
   expect((await pr.hedge("gate")).code).toBe(0);
 
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n2. known: listed under Known issues.\n");
@@ -403,7 +431,7 @@ test("a docs-only PR gets the combined lens in a checkout that has not fetched i
 
 test("a Read tier PR keeps its panel read after a single read the author saved", async () => {
   const pr = await checkout();
-  pr.pullRequestState({ body: "Greets new members." });
+  pr.pullRequestState({ body: `Greets new members.\n${noDecisions}` });
   const read = await pr.commit("README.md", "Greet new members.\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);

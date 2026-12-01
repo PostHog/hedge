@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, hubAt, inMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -209,7 +209,7 @@ test("in mode auto the gate counts an agent's acceptance on a graded PR, a criti
   expect(accepted.code).toBe(0);
   expect(lineOf(accepted.output, "prod-shape:")).toContain(`accepted by 🤖 decision ${id} (Accept it)`);
 
-  pr.pullRequestState({ body: "## Merge risk\n\nNo tier yet.\n" });
+  pr.pullRequestState({ body: `## Merge risk\n\nNo tier yet.\n${noDecisions}` });
   const ungraded = await pr.hedge("gate");
   expect(ungraded.code).toBe(3);
   expect(lineOf(ungraded.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: ungraded)`);

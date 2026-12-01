@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The proof gate needs the Decisions table
+
+- `hedge proof gate` fails a PR whose body has neither a Decisions table
+  (`| Question | Answer | Who | Where |`) nor the line
+  `No load-bearing decisions.`. A table in a code block or an HTML comment
+  does not count. The failure names `hedge decision list --pr <owner/repo#n>`
+  and the `pr-description` skill, which writes the table.
+
 ### Add any Linux machine
 
 - `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder
