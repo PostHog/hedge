@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
-import { triageCommand } from "./triage.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
@@ -145,7 +144,7 @@ function defaultsMachine(home: string, profile: Record<string, unknown> = defaul
 
 function newcomer(home: string, sources: unknown[] = defaultSources) {
   writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources, packs: ["pull-requests"] } } });
-  writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z", "  Open https://github.com/login/device and enter the code");
+  writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z", "  Open https://github.com/login/device and enter the code", "  Turn it on? (Y/n) y");
 }
 
 function writeRecords(home: string, ...lines: string[]) {
@@ -167,11 +166,10 @@ function github(folder: string): CommandRunner {
   };
 }
 
-async function triageOn(home: string, args: string[], replies: string[] = [], env: Record<string, string> = {}, doctor?: () => Promise<string[]>) {
+async function triageOn(home: string, args: string[], replies: string[] = [], env: Record<string, string> = {}, run: () => Promise<number> = async () => 0) {
   const issues = temp.make("github-");
   const io = scripted(replies);
-  const context = { home, engineRoot, platform: "darwin" as const, terminal: io.terminal, capture: github(issues), hostname: "noras-mbp.local", env };
-  const code = doctor ? await triageCommand(args, { ...context, doctor }) : await main(["triage", ...args], { ...context, print: io.terminal.print, hostname: () => context.hostname, run: async () => 0 });
+  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run });
   const opened = readdirSync(issues).map((name) => readFileSync(join(issues, name), "utf8"));
   return { code, output: io.output(), prompts: io.prompts, opened, saved: savedReports(home).map((name) => readFileSync(join(home, name), "utf8")) };
 }
@@ -458,6 +456,22 @@ describe("hedge triage opens a public issue only when it proves the report names
       rmSync(join(logs(home), "setup.log"));
       mkdirSync(join(logs(home), "setup.log"));
     }],
+    ["a mirror of a default repo on another Git host", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fatal: could not read https://git.example.org/Silthus/agent-skills.git", "  then git@git.example.org:mattpocock/skills.git");
+    }],
+    ["a sign-in path on another host", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  Open https://git.example.org/login/device");
+    }],
+    ["a transcript where setup made the profile repo", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  ✓ Created the private repo nora/hedge-profile");
+    }],
+    ["a secrets folder of a removed pack", (home) => {
+      defaultsMachine(home);
+      mkdirSync(join(home, ".config/hedge/secrets/acme-tools"), { recursive: true });
+    }],
     ["a profile that does not load, whose error names a team source", (home) => void defaultsMachine(home, { ...defaultsProfile, sources: [{ name: "Acme-Tools", repo: "acme/acme-tools", ref: "main" }] })],
     ["a saved profile dir without a profile", (home) => {
       defaultsMachine(home);
@@ -528,22 +542,52 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.output).toContain(refusal);
   });
 
-  test("a ledger entry that appears while doctor runs keeps the report off the public route", async () => {
+  test("a ledger entry that appears while doctor runs its checks keeps the report off the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
-    const doctor = async () => {
-      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "acme-tools", id: "login", check: ["true"], undo: ["true"] }], human: [] });
-      return ["Note: acme/acme-tools left a step behind."];
+    let checks = 0;
+    const check = async () => {
+      if (!checks++) writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "acme-tools", id: "login", check: ["true"], undo: ["true"] }], human: [] });
+      return 0;
     };
-    const result = await triageOn(home, ["--send"], [], {}, doctor);
+    const result = await triageOn(home, ["--send"], [], {}, check);
+    expect(checks).toBeGreaterThan(0);
     expect(result.opened).toEqual([]);
     expect(result.saved).toHaveLength(1);
   });
 
-  test("an allow-listed URL at the end of a record line, and a pack's old name in the ledger, keep the public route", async () => {
+  test("a failure record with a malformed step and timings with a broken row refuse the public route but keep what reads in the saved report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", step: 4, error: "hedge apply could not set up this machine." });
+    writeJson(join(logs(home), "setup-timings.json"), { steps: [null, { id: "apply", title: "Set up this Mac", outcome: "failed" }] });
+    const result = await triageOn(home, ["--send"]);
+    expect(result.opened).toEqual([]);
+    expect(result.saved[0]).toContain("- Failed at 2026-11-11T10:03:00.000Z: hedge apply could not set up this machine.");
+    expect(result.saved[0]).toContain("| Set up this Mac |  | no | failed |");
+  });
+
+  test("a report never takes over an earlier one, and --save replaces a readable file with an owner-only one", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
+    const minute = (offset: number) => new Date(Date.now() + offset * 60_000).toISOString().slice(0, 16).replace(/:/g, "-");
+    for (const stamp of [minute(0), minute(1)]) writeFileSync(join(home, `hedge-triage-${stamp}.md`), "an earlier report\n", { mode: 0o644 });
+    const sent = await triageOn(home, ["--send"]);
+    expect(sent.saved).toHaveLength(3);
+    expect(sent.saved.filter((report) => report === "an earlier report\n")).toHaveLength(2);
+    for (const name of savedReports(home)) if (readFileSync(join(home, name), "utf8") !== "an earlier report\n") expect(statSync(join(home, name)).mode & 0o777).toBe(0o600);
+    const path = join(home, "report.md");
+    writeFileSync(path, "old\n", { mode: 0o644 });
+    await triageOn(home, ["--save", path]);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
+  });
+
+  test("an allow-listed URL at the end of a record line, packs that ship as TypeScript, and a pack's old name in the ledger keep the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
     writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "fetched https://github.com/Silthus/agent-skills.git\nthen the apply failed" });
+    writeJson(join(home, "profile/hedge.json"), { ...defaultsProfile, packs: ["pull-requests", "slack", "incident-io", "mcp-gateway"] });
     writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "recovery", id: "watch", check: ["true"], undo: ["true"] }], human: [] });
     const result = await triageOn(home, ["--send"]);
     expect(result.opened).toHaveLength(1);

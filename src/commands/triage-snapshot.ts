@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { loadPacks } from "../pack/manifest.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { loadMachine, loadProfile } from "../profile/profile.ts";
 import { readLedger } from "../reconciler/ledger.ts";
@@ -12,9 +13,15 @@ type Source = { name: string; repo: string };
 
 type Draft = { sources: Source[]; packs: string[]; engine?: string };
 
-const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo), "login/device"].map((repo) => repo.toLowerCase()));
+const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)].map((repo) => repo.toLowerCase()));
+const githubHosts = new Set(["github.com", "www.github.com", "raw.githubusercontent.com"]);
+const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
 
-const repoShapes = [/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]+\/+([^\s/:@]+)\/([^\s/?#]+)/gi, /(?<![\w.-])[\w.-]+@[\w.-]+:\/*([^\s/:@]+)\/([^\s/?#]+)/g, /(?<![\w.~/@\\%-])([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g];
+const repoShapes: Array<[RegExp, (host: string, slug: string) => boolean]> = [
+  [/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/:@]+)(?::[^\s/]*)?\/+([^\s/:@]+)\/([^\s/?#]+)/gi, (host, slug) => onGitHub(host, slug, "login/device")],
+  [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)/g, (host, slug) => onGitHub(host, slug, "")],
+  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug) || slug === "y/n"],
+];
 
 export async function readSnapshot(home: string, engineRoot: string, env: Record<string, string | undefined>): Promise<Snapshot> {
   let unreadable = false;
@@ -31,11 +38,13 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const draft = await strictly(() => draftOf(machine));
   const failure = await strictly(() => readRecord(failurePath(home), asFailure));
   const timings = await strictly(() => readRecord(timingsPath(home), asTimings));
+  if (failure?.exact === false || timings?.exact === false) unreadable = true;
   const log = (await strictly(() => readText(transcriptPath(home)))) ?? "";
   const ledger = await strictly(() => readLedger(home));
   const enginePacks = await strictly(() => packNames(engineRoot));
+  const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
   const sources = [...(profile?.sources ?? []), ...(draft?.sources ?? [])];
-  const packs = [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.pack).concat(profile?.packs ?? [], draft?.packs ?? []);
+  const packs = [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.pack).concat(profile?.packs ?? [], draft?.packs ?? [], secrets ?? []);
   const engines = [profile?.engine.repo, draft?.engine].filter((repo) => repo !== undefined);
   const given = env.HEDGE_PROFILE_DIR;
   const teamFree =
@@ -45,55 +54,64 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     engines.every((repo) => repo === engineRepo) &&
     [log, failure?.text ?? "", timings?.text ?? ""].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, given, unreadable]);
+  const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, secrets, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
 export function namesOnlyPublicRepos(text: string) {
   if (/--team/i.test(text)) return false;
   const trim = (part: string) => part.replace(/[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
-  return repoShapes.every((shape) => [...text.matchAll(shape)].every(([, owner, repo]) => publicRepos.has(`${owner}/${trim(repo!)}`.toLowerCase())));
+  for (const [shape, allowed] of repoShapes) for (const [, host, owner, repo] of text.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase())) return false;
+  return true;
 }
+
+const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 function readText(path: string): string | undefined {
   try {
     return readFileSync(path, "utf8");
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
+    if (absent(error)) return undefined;
     throw error;
   }
 }
 
-function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => T): { value: T; text: string } | undefined {
+function folders(path: string): string[] {
+  try {
+    return readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  } catch (error) {
+    if (absent(error)) return [];
+    throw error;
+  }
+}
+
+function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => { value: T; exact: boolean }): { value: T; exact: boolean; text: string } | undefined {
   const text = readText(path);
   if (text === undefined) return undefined;
   const parsed: unknown = JSON.parse(text);
   if (!isRecord(parsed)) throw new Error(`${path} is not a record`);
-  return { value: shape(parsed), text: textsIn(parsed).join("\n") };
+  return { ...shape(parsed), text: textsIn(parsed).join("\n") };
 }
 
 const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
 
-function packNames(engineRoot: string) {
-  const root = join(engineRoot, "packs");
-  const manifests = readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, "pack.json")))
-    .map((entry) => JSON.parse(readFileSync(join(root, entry.name, "pack.json"), "utf8")) as { name: string; aliases?: Array<{ name: string }> });
-  return manifests.flatMap((manifest) => [manifest.name, ...(manifest.aliases ?? []).map((alias) => alias.name)]);
+async function packNames(engineRoot: string) {
+  return (await loadPacks(engineRoot)).flatMap(({ manifest }) => [manifest.name, ...(manifest.aliases ?? []).map((alias) => alias.name)]);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
 
-function asFailure(file: Record<string, unknown>): SetupFailure {
-  if (!isText(file.at) || !isText(file.error) || !(file.step === undefined || isText(file.step))) throw new Error("not a setup failure");
-  return { at: file.at, error: file.error, ...(file.step === undefined ? {} : { step: file.step }) };
+function asFailure(file: Record<string, unknown>): { value: SetupFailure; exact: boolean } {
+  if (!isText(file.at) || !isText(file.error)) throw new Error("not a setup failure");
+  return { value: { at: file.at, error: file.error, ...(isText(file.step) ? { step: file.step } : {}) }, exact: file.step === undefined || isText(file.step) };
 }
 
-function asTimings(file: Record<string, unknown>): SetupTimings {
-  const optional = (step: Record<string, unknown>) => ["title", "start", "end", "outcome", "error"].every((key) => step[key] === undefined || isText(step[key])) && (step.blocked === undefined || typeof step.blocked === "boolean");
-  if (!Array.isArray(file.steps) || !file.steps.every((step) => isRecord(step) && isText(step.id) && optional(step))) throw new Error("not setup timings");
-  return { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps: file.steps as TimedStep[] };
+function asTimings(file: Record<string, unknown>): { value: SetupTimings; exact: boolean } {
+  if (!Array.isArray(file.steps)) throw new Error("not setup timings");
+  const valid = (step: unknown): step is TimedStep => isRecord(step) && isText(step.id) && ["title", "start", "end", "outcome", "error"].every((key) => step[key] === undefined || isText(step[key])) && (step.blocked === undefined || typeof step.blocked === "boolean");
+  const steps = file.steps.filter(valid);
+  return { value: { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps }, exact: steps.length === file.steps.length };
 }
 
 function draftOf(machine: MachineFile | undefined): Draft {
