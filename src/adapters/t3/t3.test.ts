@@ -7,7 +7,7 @@ import { tempDirs } from "../../testing/git.ts";
 import { engineAdapters } from "../index.ts";
 import type { HedgeTask } from "../jobs/adapter.ts";
 import { jobsAdapter } from "../jobs/adapter.ts";
-import { spawnRunner, type CommandRunner } from "../run.ts";
+import type { CommandRunner } from "../run.ts";
 import { t3Adapter } from "./adapter.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { t3Tasks } from "./tasks.ts";
@@ -160,7 +160,7 @@ function fakeServer(options: { up?: boolean; settings?: Record<string, unknown>;
   return { state, calls, tags, server };
 }
 
-type Machine = { home?: string; bus?: { runtime: string; address: string }; t3?: boolean; service?: "installed" | "not installed" | "unavailable"; manager?: boolean; linger?: "yes" | "no" | ""; sudo?: boolean; originHead?: string; refs?: string[]; remotes?: string[]; gitBroken?: boolean; feed?: string; installFailures?: number; env?: Record<string, string>; reloadFailures?: number; restartFailures?: number; sudoRefusal?: string; launcher?: string };
+type Machine = { home?: string; bus?: { runtime: string; address: string }; t3?: boolean; service?: "installed" | "not installed" | "unavailable"; manager?: boolean; linger?: "yes" | "no" | ""; sudo?: boolean; originHead?: string; refs?: string[]; remotes?: string[]; gitBroken?: boolean; feed?: string; installFailures?: number; env?: Record<string, string>; reloadFailures?: number; restartFailures?: number; sudoRefusal?: string };
 
 const releasesFeed = ["mobile-android-build%2F2.3.0%2Fabc", "v0.1.9-nightly.20990102.7", "v0.1.9-nightly.20990101.3"]
   .map((tag) => `<entry><link rel="alternate" type="text/html" href="https://github.com/pingdotgg/t3code/releases/tag/${tag}"/></entry>`)
@@ -201,20 +201,15 @@ function runner(server: ReturnType<typeof fakeServer>, machine: Machine = {}) {
     systemd.running = { invocation: systemd.starts, settings: settings ? JSON.parse(settings) : undefined, zone: systemd.unit.zone, token: token ? /^CLAUDE_CODE_OAUTH_TOKEN=(.*)$/m.exec(token)?.[1] : undefined };
   };
   const run: CommandRunner = async (whole) => {
-    if (machine.launcher !== undefined && whole[0] === machine.launcher) {
-      const launched = await spawnRunner(whole);
-      if (launched.code !== 0) return launched;
-    }
     const busVars = envOf(whole);
-    const byLauncher = machine.launcher !== undefined && whole[0] === machine.launcher;
-    const command = byLauncher ? ["t3", ...whole.slice(1)] : withoutBus(whole);
+    const command = withoutBus(whole);
     const line = command.join(" ");
     calls.push(line);
     const bus = machine.bus ?? { runtime: "/run/user/1000", address: "unix:path=/run/user/1000/bus" };
     const onBus = (busVars.XDG_RUNTIME_DIR ?? machine.env?.XDG_RUNTIME_DIR) === bus.runtime && (busVars.DBUS_SESSION_BUS_ADDRESS ?? machine.env?.DBUS_SESSION_BUS_ADDRESS) === bus.address;
     const managerRuns = machine.manager !== false || state.lingering;
     if ((line.startsWith("systemctl --user ") || line.startsWith("t3 service ")) && !(onBus && managerRuns)) return { code: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" };
-    if (command[0] === "t3" && !state.t3 && !byLauncher) return { code: 127, stdout: "" };
+    if (command[0] === "t3" && !state.t3) return { code: 127, stdout: "" };
     if (line === "t3 --version") return { code: 0, stdout: "0.9.0-nightly\n" };
     if (command[0] === "curl" && command.at(-1) === "https://github.com/pingdotgg/t3code/releases.atom") return machine.feed === undefined ? { code: 0, stdout: releasesFeed } : machine.feed ? { code: 0, stdout: machine.feed } : { code: 22, stdout: "", stderr: "curl: (22) The requested URL returned error: 503" };
     if (line.includes("t3.codes/install.sh")) {
@@ -473,22 +468,6 @@ describe("T3 adapter with a running server", () => {
     await apply(plan("linux", [], [loop]), { home, adapters: [adapter] });
     await apply(plan("linux", [], [loop]), { home, adapters: [adapter] });
     expect(commands.calls.filter((line) => line.startsWith("t3 project add"))).toEqual([`t3 project add ${project}`]);
-  });
-
-  test("on a Mac with no t3 on PATH, adds a task project with the T3 Code app's own launcher", async () => {
-    const home = join(temp.make("home-"), "it's home");
-    const workspace = join(home, "code");
-    const launcher = join(home, ".t3/bin/t3");
-    const launched = `${launcher}.calls`;
-    mkdirSync(workspace, { recursive: true });
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    writeFileSync(launcher, `#!/bin/sh\n[ -d "$3" ] || exit 1\necho "$@" >> "$0.calls"\n`, { mode: 0o755 });
-    const { server, adapter } = setup({}, { t3: false, launcher, env: { PATH: temp.make("bin-") } });
-    const job = { ...loop, task: { ...loop.task!, project: workspace } };
-    const report = await apply(plan("darwin", [], [job]), { home, adapters: [adapter] });
-    expect(readFileSync(launched, "utf8")).toBe(`project add ${workspace}\n`);
-    expect(server.state.projects.map((added) => added.workspaceRoot)).toEqual([workspace]);
-    expect(report.findings.filter((found) => found.repair === "human")).toEqual([]);
   });
 
   test("hands the Jobs adapter a task client once the server answers", async () => {

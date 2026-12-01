@@ -4,7 +4,6 @@ import { cachedSource, fetchSource } from "../pack/sources.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
-import { t3Command, unrunnableLauncher } from "../adapters/t3/command.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, waitsForTeams, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
@@ -277,7 +276,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
   const codexOnly = plan.ai === "both" && waitsForSignIns ? plan.steps.filter((step) => step.plans && !step.plans.includes("claude")).map((step) => `${step.pack}/${step.id}`) : [];
   const devboxAsk = sshDevbox && machine.devboxes?.length ? planFor(context, asDevbox(machine)).plan.ask.filter((setting) => !plan.ask.some((asked) => asked.key === setting.key)) : [];
   return [
-    bootstrapStep(context.terminal, box.has, options),
+    bootstrapStep(context.terminal, box.has, options.platform),
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
@@ -329,15 +328,11 @@ function teamRefs(draft: Draft) {
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
-const openTheAppOnce = (home: string) => {
-  const unrunnable = unrunnableLauncher(home);
-  if (unrunnable) return `${unrunnable} is there but does not run. Move it away, open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.`;
-  return "T3 Code's t3 command is missing. Open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.";
-};
+const t3FromTheApp = "T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.";
 
 const installWithGetSh = (missing: string[]) => `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Install ${missing.length === 1 ? "it" : "them"} with get.sh, then run hedge setup again.`;
 
-function bootstrapStep(terminal: Terminal, has: Machine["has"], { home, platform }: SetupOptions): Step {
+function bootstrapStep(terminal: Terminal, has: Machine["has"], platform: SetupOptions["platform"]): Step {
   return {
     id: "bootstrap",
     title: "Install the basics",
@@ -345,9 +340,9 @@ function bootstrapStep(terminal: Terminal, has: Machine["has"], { home, platform
     kind: "auto",
     async run() {
       const missing = ["git", "gh", "bun"].filter((tool) => !has(tool));
-      const appMissing = platform === "darwin" && t3Command(home, platform, has) === undefined;
+      const appMissing = platform === "darwin" && !has("t3");
       if (platform !== "darwin" && !has("t3")) missing.push("t3");
-      const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appMissing ? [openTheAppOnce(home)] : [])];
+      const problems = [...(missing.length ? [installWithGetSh(missing)] : []), ...(appMissing ? [t3FromTheApp] : [])];
       if (problems.length) throw new Error(problems.join(" "));
       terminal.print("  ✓ Git, gh, Bun and T3 Code are installed");
     },

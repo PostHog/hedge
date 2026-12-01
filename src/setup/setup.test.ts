@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -46,49 +46,22 @@ describe("hedge setup questions", () => {
     expect(result.skipped).toEqual([["base/codex-cli"], []]);
   });
 
-  test("on a Mac, takes the T3 Code app's own t3 launcher when no t3 is on PATH", async () => {
+  test("on a Mac without t3 on PATH, stops at the first step and says to put the T3 Code app's t3 on PATH, though the app wrote it", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".t3/bin"), { recursive: true });
     writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
-    expect(result.code).toBe(0);
-    expect(result.output).toContain("  ✓ Git, gh, Bun and T3 Code are installed");
-  });
-
-  test("on a Mac without any t3, stops at the first step and says to open the T3 Code app once", async () => {
-    const home = temp.make("home-");
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).not.toContain("Sign in to GitHub");
-    expect(result.output).toContain("T3 Code's t3 command is missing. Open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.");
+    expect(result.output).toContain("T3 Code's t3 command is not on PATH. Open the T3 Code app once, so it writes its t3 command to ~/.t3/bin, put ~/.t3/bin on your PATH, then run hedge setup again.");
     expect(result.output).not.toContain("get.sh");
   });
 
-  test("on a Mac whose ~/.t3/bin/t3 does not run, says to move it away before opening the T3 Code app", async () => {
+  test("on Linux, a missing t3 still points to get.sh", async () => {
     const home = temp.make("home-");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    writeFileSync(join(home, ".t3/bin/t3"), "not a launcher\n", { mode: 0o644 });
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
+    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }));
     expect(result.code).not.toBe(0);
-    expect(result.output).toContain(`${join(home, ".t3/bin/t3")} is there but does not run. Move it away, open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.`);
-  });
-
-  test("on a Mac whose ~/.t3/bin/t3 is a link to nothing, says to move it away before opening the T3 Code app", async () => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    symlinkSync(join(home, "Applications/T3 Code.app/Contents/Resources/t3"), join(home, ".t3/bin/t3"));
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3"] }), undefined, 0, "darwin");
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain(`${join(home, ".t3/bin/t3")} is there but does not run. Move it away, open the T3 Code app once, so it sets up its t3 command, then run hedge setup again.`);
-  });
-
-  test("on Linux, a missing t3 still points to get.sh, though a T3 Code launcher is in the home", async () => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true });
-    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home, {}, { missing: ["t3", "gh"] }));
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain("gh, t3 are missing. Install them with get.sh, then run hedge setup again.");
+    expect(result.output).toContain("t3 is missing. Install it with get.sh, then run hedge setup again.");
   });
 
   test("keeps the name and role that apply saves, though setup writes its progress after apply", async () => {
