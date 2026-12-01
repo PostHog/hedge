@@ -46,8 +46,13 @@ in no mode full and the person chose no "Merge" on a merge card for that head
 in that thread, or when the merge gate refuses the head, so outside the
 repositories in `guards.merge-gate-exempt` it needs a `hedge proof gate` pass
 at the head. A gate override lets a head past the gate, but it does not let
-the thread merge. It refuses a repository whose owner `guards.owners` does
-not list, and every other argument. To let agents run it without the
+the thread merge. It refuses a repository whose owner the installed, signed
+owner list does not name, or `guards.owners` where no list is installed, and
+every other argument. An agent records the person's "Keep it open" with
+`hedge decision record --mark 👤 --class merge --pr <owner/repo#number>` and
+no `--condition`; it holds the PR until their later "Merge" on a merge card
+at that head. A Trunk enqueue cannot bind the head: Trunk takes the head it
+finds. To let agents run it without the
 auto-mode review, add `Bash(hedge pr merge *)` to Claude's
 `permissions.allow`. Codex runs it without asking. The `merge-gate` hook refuses the command unless it runs alone
 and spelled out, with no wrapper, variable or shell around it.

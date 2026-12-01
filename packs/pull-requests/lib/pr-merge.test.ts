@@ -33,8 +33,6 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
   const writes: Request[] = [];
   const gh = async (call: string[]) => {
     const request: Request = { method: "GET", path: "", fields: {} };
-    let paginate = false;
-    let jq: string | undefined;
     for (let index = 1; index < call.length; index++) {
       const word = call[index]!;
       if (word === "-X") request.method = call[++index]!;
@@ -42,16 +40,15 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
         const [key = "", ...value] = call[++index]!.split("=");
         request.fields[key] = value.join("=");
         if (request.method === "GET") request.method = "POST";
-      } else if (word === "--paginate") paginate = true;
-      else if (word === "--jq") jq = call[++index];
-      else if (word.startsWith("-")) throw new Error(`the fake GitHub does not know ${word}`);
+      } else if (word.startsWith("-")) throw new Error(`the fake GitHub does not know ${word}`);
       else request.path = word;
     }
     if (request.method !== "GET") { writes.push(request); return "{}"; }
     onRead?.(request.path);
     if (request.path.includes("/rules/branches/")) {
-      if (jq !== ".[] | @json") throw new Error(`the fake GitHub does not run the jq ${jq}`);
-      return (paginate ? rules : rules.slice(0, 1)).flat().map((rule) => JSON.stringify(rule)).join("\n");
+      const query = new URLSearchParams(request.path.split("?")[1]);
+      if (query.get("per_page") !== "100") throw new Error("the fake GitHub serves rules 100 to a page");
+      return JSON.stringify(rules[Number(query.get("page")) - 1] ?? []);
     }
     if (request.path.includes("/contents/.trunk/")) {
       if (trunk === true) return "{}";
@@ -65,13 +62,16 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
 const putMerge = (method = "merge"): Request => ({ method: "PUT", path: "repos/example/product/pulls/9/merge", fields: { merge_method: method, sha: head } });
 const trunkComment: Request = { method: "POST", path: "repos/example/product/issues/9/comments", fields: { body: "/trunk merge" } };
 
-function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; later?: Pull; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
+function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; pull?: Pull; later?: Pull; sequence?: Pull[]; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
   const { mode = "full", ledger = [pass] } = options;
   const first = "pull" in options ? options.pull : open;
   let reads = 0;
   let pushed: Pull | undefined;
   const io: GateIO = {
-    pull: async () => reads++ === 0 ? first : pushed ?? options.later ?? first,
+    pull: async () => {
+      const read = reads++;
+      return options.sequence?.[read] ?? (read === 0 ? first : pushed ?? options.later ?? first);
+    },
     pullFor: async () => undefined,
     isIssue: async () => false,
     ledger: async () => ledger,
@@ -124,6 +124,11 @@ describe("hedge pr merge", () => {
     await expect(during.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
     const closed = setup({ later: { ...open, open: false } });
     await expect(closed.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
+    const awayAndBack = setup({ sequence: [open, { ...open, head: moved }, open], ledger: [{ ...pass, commit: moved } as LedgerEvent] });
+    await expect(awayAndBack.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
+    const otherBase = setup({ sequence: [open, { ...open, base: "release" }, open] });
+    await expect(otherBase.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
+    expect([...awayAndBack.writes, ...otherBase.writes]).toEqual([]);
     const readingRules = setup({ movesWhileReading: "/rules/branches/" });
     await expect(readingRules.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
     const readingTrunk = setup({ rules: [[{ type: "update" }]], trunk: true, movesWhileReading: "/contents/.trunk/" });
@@ -260,8 +265,8 @@ describe("hedge pr merge", () => {
 
 describe("the one shape it merges in", () => {
   test("a base that only Trunk's queue updates gets /trunk merge and nothing else", async () => {
-    const { run, writes } = setup({ rules: [[{ type: "deletion" }], [{ type: "update" }]], trunk: true });
-    expect(await run()).toContain("the Trunk merge queue takes it from here");
+    const { run, writes } = setup({ rules: [Array.from({ length: 100 }, () => ({ type: "deletion" })), [{ type: "update" }]], trunk: true });
+    expect(await run()).toContain("Trunk enqueues the head it finds then");
     expect(writes).toEqual([trunkComment]);
   });
 
@@ -278,7 +283,8 @@ describe("the one shape it merges in", () => {
   test("any other base merges with the first method the repository and every page of its rules allow", async () => {
     const squashOnly = setup({ repository: { allow_merge_commit: false, allow_squash_merge: true } });
     await squashOnly.run();
-    const laterPage = setup({ rules: [[{ type: "deletion" }], [{ type: "pull_request", parameters: { allowed_merge_methods: ["rebase"] } }]] });
+    const fullPage = Array.from({ length: 100 }, () => ({ type: "deletion" }));
+    const laterPage = setup({ rules: [fullPage, [{ type: "pull_request", parameters: { allowed_merge_methods: ["rebase"] } }]] });
     await laterPage.run();
     expect([...squashOnly.writes, ...laterPage.writes]).toEqual([putMerge("squash"), putMerge("rebase")]);
     const none = setup({ repository: { allow_merge_commit: false, allow_squash_merge: false, allow_rebase_merge: false } });

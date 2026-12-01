@@ -44,8 +44,15 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
     throw refused(layer, `no grant. The thread runs in mode ${mode} for ${layer.repository} (hedge mode show), and ${person} chose no "${mergeCardChoice}" on a merge card for it at ${layer.head} in this T3 thread. An agent merges only in mode full or on that answer`);
   }
   const one: MergeTarget = { repository: layer.repository, pr: layer.pr, via: "hedge pr merge" };
-  const risk = await mergeGateRisk(isExempt(layer.repository, exempt) ? { targets: [], exempt: [one] } : { targets: [one] }, { ...io, ledger: async () => events }, person);
+  const seen: string[] = [];
+  const pullSeen = async (repository: string, pr: number) => {
+    const read = await io.pull(repository, pr);
+    if (repository === layer.repository && pr === layer.pr) seen.push(read?.open ? `${read.head} ${read.base}` : "closed");
+    return read;
+  };
+  const risk = await mergeGateRisk(isExempt(layer.repository, exempt) ? { targets: [], exempt: [one] } : { targets: [one] }, { ...io, pull: pullSeen, ledger: async () => events }, person);
   if (risk) throw new Error(risk);
+  if (seen.some((read) => read !== `${layer.head} ${pull.base}`)) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
   const write = await merge(layer, pull);
   const now = await io.pull(layer.repository, layer.pr);
   if (!now?.open || now.head !== layer.head || now.base !== pull.base) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
@@ -66,8 +73,12 @@ function mergeMethod(rules: Rule[], repository: Repository) {
 
 export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pull) => {
   const base = encodeURIComponent(pull.base);
-  const lines = await gh(["api", "--paginate", "--jq", ".[] | @json", `repos/${repository}/rules/branches/${base}`]);
-  const rules = lines.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Rule);
+  const rules: Rule[] = [];
+  for (let page = 1; ; page++) {
+    const found = JSON.parse(await gh(["api", `repos/${repository}/rules/branches/${base}?per_page=100&page=${page}`])) as Rule[];
+    rules.push(...found);
+    if (found.length < 100) break;
+  }
   if (rules.some((rule) => rule.type === "merge_queue")) throw new Error(`${pull.base} takes merges only through GitHub's merge queue, which hedge pr merge does not enter`);
   if (rules.some((rule) => rule.type === "update")) {
     const trunk = await gh(["api", `repos/${repository}/contents/.trunk/trunk.yaml?ref=${base}`]).then(() => true, (error: Error) => {
@@ -77,7 +88,7 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
     if (!trunk) throw new Error(`only a merge queue may update ${pull.base}, and ${repository} has no .trunk/trunk.yaml there, so hedge pr merge knows no queue to enter`);
     return async () => {
       await gh(["api", `repos/${repository}/issues/${pr}/comments`, "-f", "body=/trunk merge"]);
-      return `Posted /trunk merge on ${repository}#${pr} at ${head}: the Trunk merge queue takes it from here`;
+      return `Posted /trunk merge on ${repository}#${pr} at ${head}: Trunk enqueues the head it finds then, so check the queue`;
     };
   }
   const method = mergeMethod(rules, JSON.parse(await gh(["api", `repos/${repository}`])) as Repository);
