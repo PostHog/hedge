@@ -5,9 +5,10 @@
 ### Setup no longer treats the Git name and email as secrets
 
 - `scripts/template-parameters.sh` no longer marks a free-text parameter
-  named exactly `git_name` or `git_email` as a secret for the word
-  "author" in its name, display name, or description. Its default stays
-  hidden, and step 5 asks for the name and email. A template whose only
+  named exactly `git_name` or `git_email`, with no validation rule, as a
+  secret for the word "author" in its name, display name, or
+  description. Its default stays hidden, and step 5 asks only for the
+  ones the template has. A template whose only
   secret was one of these two no longer sends the person to the Coder web
   app to create each workspace. Every other parameter, and every other
   secret word on those two, keeps the old matching.

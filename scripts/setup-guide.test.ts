@@ -354,6 +354,7 @@ describe("the agent setup guide", () => {
       identity("name", { form_type: "password" }),
       identity("email", { form_type: "dropdown", options: [] }),
       identity("name", { form_type: "radio" }),
+      identity("email", { validation_regex: "^.+@example\\.com$", validation_error: "Use your work email" }),
     ];
 
     const [shown, near, ...bypassed] = await templateParameters([allowed, nearNames, ...exactNameBypasses.map((bypass) => [bypass])]);
@@ -361,11 +362,11 @@ describe("the agent setup guide", () => {
     expect(near).toEqual(nearNames.map(asSecret));
     expect(bypassed).toEqual(exactNameBypasses.map((bypass) => [asSecret(bypass)]));
     for (const value of [hidden, option, pin]) expect([shown, near, ...bypassed].flat().join("\n")).not.toContain(value);
-    expect(await templateParameters([[identity("name", { form_type: "textarea" }), { ...identity("email"), form_type: undefined }]])).toEqual([["git_name (Git name): string, mutable, default hidden", "git_email (Git email): string, mutable, default hidden"]]);
+    expect(await templateParameters([[identity("name", { form_type: "textarea" }), { ...identity("email"), form_type: undefined }], [identity("name", { form_type: "" })]])).toEqual([["git_name (Git name): string, mutable, default hidden", "git_email (Git email): string, mutable, default hidden"], ["git_name (Git name): string, mutable, default hidden"]]);
   });
 
-  test("passes the Git name and email to coder create only when neither holds a double quote, a comma or a line break, and else leaves both to the Coder web form", () => {
-    expect(words(step(5))).toContain("Pass both only when neither holds a double quote, a comma, or a line break: `coder create` reads each `--parameter` as CSV, and when it fails it prints both values. Otherwise create every workspace in the Coder web UI, as for a secret in item 4.");
+  test("asks only for the Git name and email the template has, passes them to coder create only when none holds a double quote, a comma or a line break, and else leaves them to the Coder web form", () => {
+    expect(words(step(5))).toContain("| A free-text `git_name` or `git_email`, with no list of allowed values | Ask only for the Git name and email that the template has, as they commit with them. The email is a private value. Pass them only when none holds a double quote, a comma, or a line break: `coder create` reads each `--parameter` as CSV, and when it fails it prints the values. Otherwise create every workspace in the Coder web UI, as for a secret in item 4.");
   });
 
   test("gives the dotfiles the private profile's SSH address, names the dotfiles branch, and says a fresh node's start script fails until hedge devbox add", () => {
