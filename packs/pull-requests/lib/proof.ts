@@ -1343,8 +1343,23 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
   return { problem: "missing", line: `bot threads: ${waiting} for an answer: ${threads}. Fix each one and run hedge pr bot-threads --repo ${identity.repository} --pr ${identity.pr} --fixed <URL>, or reply in the thread with why it does not hold, then run the gate again` };
 }
 
-const withoutUnclosedFence = (body: string) => body.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*$/m, "");
-const shownText = (body: string) => withoutUnclosedFence(unfenced(body.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "")));
+const fenceOpener = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+const closesFence = (line: string, fence: string) => new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(line);
+const commentBlockOpener = /^ {0,3}<!--/;
+
+function shownText(body: string) {
+  const shown: string[] = [];
+  let fence: string | undefined;
+  let comment = false;
+  for (const line of body.replace(/\r\n?/g, "\n").split("\n")) {
+    if (fence) fence = closesFence(line, fence) ? undefined : fence;
+    else if (comment) comment = !line.includes("-->");
+    else if (fenceOpener.test(line)) fence = fenceOpener.exec(line)![1];
+    else if (commentBlockOpener.test(line)) comment = !line.includes("-->");
+    else shown.push(line);
+  }
+  return shown.join("\n");
+}
 const decisionsTable = /^ {0,3}(?:\|[ \t]*)?Question[ \t]*\|[ \t]*Answer[ \t]*\|[ \t]*Who[ \t]*\|[ \t]*Where[ \t]*\|?[ \t]*\n {0,3}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){3}\|?[ \t]*$/im;
 const noDecisions = /^ {0,3}No load-bearing decisions\.[ \t]*$/m;
 

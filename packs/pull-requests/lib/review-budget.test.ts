@@ -263,6 +263,7 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     "Greets new members.\n\n|Question|Answer|Who|Where|\n|-|-|-|-|\n|Which greeting?|A short one|👍 Accepted default|[comment](https://github.com/example/product/pull/42#issuecomment-1)|\n",
     `Greets new members.\n\n<!-- an example:\n\`\`\`\n-->\n\n${table}`,
     `Greets new members. An HTML comment opens with \`<!--\`.\n\n${table}`,
+    `Greets new members.\n\n\`\`\`git status\`\`\` runs first.\n\n${table}`,
   ]) {
     pr.pullRequestState({ body });
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -279,6 +280,9 @@ test("a PR body without a Decisions table or the no-decisions line holds the mer
     `Greets new members.\n\n\`\`\`md\nAn example the author never closed.\n\n${table}`,
     "Greets new members.\n\nQuestion | Answer | Who | Where\n    - | - | - | -\n",
     "Greets new members.\n\n    Question | Answer | Who | Where\n- | - | - | -\n",
+    `Greets new members.\n\n<!-- a comment the author never closed\n\n${table}`,
+    `Greets new members.\n\n\`\`\`\`md\n\`\`\`\n${table}\`\`\`\`\n`,
+    `Greets new members.\n\n\`\`\`html\n<!-- an example\n\`\`\`\n\n<!-- a note -->\n\n\`\`\`md\n${table}\`\`\`\n`,
   ]) {
     pr.pullRequestState({ body });
     const held = await pr.hedge("gate");
