@@ -261,7 +261,9 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   if (!args) return { targets: [], refusal: shellAliasReason };
   const gh = parseGh(inOrder(args));
   const offset = found.args.length - written.length;
-  const marked = parseGh(inOrder(expandAlias(written.map((arg, index) => found.argExpands[offset + index] ? `${arg}${runTimeMark}` : arg), io) ?? []));
+  const markedArgs = expandAlias(written.map((arg, index) => found.argExpands[offset + index] ? `${arg}${runTimeMark}` : arg), io) ?? [];
+  const marked = parseGh(inOrder(markedArgs));
+  const unfixed = found.args.some((_, index) => index >= offset && (found.argExpands[index] || found.argSubstitutions[index]?.length || /[*?[]|\{[^}]*(?:,|\.\.)/.test((found.rawArgs[index] ?? "").replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, ""))));
   const builtBody = () => values(marked, "-b", "--body", "-F", "--body-file").some(isRunTime);
   if ((gh.group === "pr" || gh.group === "issue") && gh.action === "comment") {
     const sent = sentTexts(found, cwd, io, values(gh, "-b", "--body"), values(gh, "-F", "--body-file"), builtBody());
@@ -281,13 +283,9 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const named = namedPr(gh, found, cwd, io);
     if (!named) return { targets: [], refusal: unnamedReason("merges a PR") };
     const byUrl = prUrl.test(gh.operands.find((operand) => !operand.startsWith("-")) ?? "");
-    const method = (names: string[]) => {
-      const given = names.filter((name) => marked.flags.has(name));
-      const last = given.length === 1 ? marked.flags.get(given[0]!)!.at(-1)! : "";
-      return given.length > 1 || isRunTime(last) ? undefined : given.length === 1 && !/^(?:false|f|0)$/i.test(last);
-    };
-    const methods = [["--merge", "-m"], ["--squash", "-s"], ["--rebase", "-r"]].map(method);
-    const loose = methods.includes(undefined) || methods.filter(Boolean).length !== 1 || !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
+    const strategies = parseGh(inOrder(markedArgs.map((arg) => arg.replace(/^--(merge|squash|rebase)(?==|$)/, (_, name: string) => `-${name[0]}`))));
+    const methods = ["-m", "-s", "-r"].map((name) => strategies.flags.get(name)?.at(-1)).filter((last) => last !== undefined && !/^(?:false|f|0)$/i.test(last));
+    const loose = unfixed || methods.length !== 1 || !(byUrl || values(gh, "-R", "--repo").length) || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
     return { targets: [{ ...named, via: "gh pr merge", direct: directMerge(values(marked, "--match-head-commit").at(-1), loose || found.name === "xargs") }] };
   }
   if (gh.group !== "api") return { targets: [] };
@@ -303,7 +301,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   }
   const method = values(parseGh(inOrder(args).map((arg) => arg.replace(/^--method(?==|$)/, "-X"))), "-X").at(-1)?.toUpperCase() ?? (fields.length || values(gh, "--input").length ? "POST" : "GET");
   const namesMerge = [gh.action, ...gh.operands].some((word) => /^(?:https?:\/\/[^/]+\/(?:api\/v3\/)?|\/)?repos\/.+\/pulls\/[^/]+\/merge\/?$/i.test(word.replace(/[?#].*$/s, "")));
-  if (namesMerge && found.args.some((_, index) => index >= offset && (found.argExpands[index] || found.argSubstitutions[index]?.length))) return { targets: [], refusal: strictMergeReason };
+  if (namesMerge && unfixed) return { targets: [], refusal: strictMergeReason };
   if ((method === "GET" || method === "HEAD") && found.name !== "xargs") return { targets: [] };
   const opaque = !unreadByTrunk.test(endpoint) || isRunTime(endpointOf(marked)) || found.name === "xargs";
   const scoped = opaque ? sent : { ...sent, unread: sent.missing, built: false, piped: false };
@@ -334,8 +332,8 @@ const repositoryKeys = ["repository_full_name", "repo_full_name", "full_name", "
 const numberKeys = ["pull_number", "pullNumber", "pr_number", "prNumber", "issue_number", "issueNumber", "number"];
 
 function serverPr({ owner, repo, pullNumber }: Record<string, unknown>): { repository: string; pr: number } | undefined {
-  const repository = `${owner}/${repo}`;
-  return typeof owner === "string" && typeof repo === "string" && repoSlug.test(repository) && /^\d+$/.test(String(pullNumber ?? "")) ? { repository, pr: Number(pullNumber) } : undefined;
+  if (typeof owner !== "string" || typeof repo !== "string" || !/^\d+$/.test(typeof pullNumber === "number" || typeof pullNumber === "string" ? String(pullNumber) : "")) return undefined;
+  return repoSlug.test(`${owner}/${repo}`) ? { repository: `${owner}/${repo}`, pr: Number(pullNumber) } : undefined;
 }
 
 function mcpPr(input: Record<string, unknown>): { repository: string; pr: number } | undefined {

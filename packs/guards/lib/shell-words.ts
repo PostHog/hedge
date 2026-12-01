@@ -73,7 +73,7 @@ function afterHeavy(texts: string[], index: number): number {
     const word = texts[at]!;
     if (heavyValued.has(word)) at += 2;
     else if (word === "--holders") at += 1;
-    else if (word !== "--" && (word.startsWith("-") || /[$`]/.test(word)) && texts.includes("--", at)) at = texts.indexOf("--", at);
+    else if (word !== "--" && (word.startsWith("-") || /[$`*?[{]/.test(word)) && texts.includes("--", at)) at = texts.indexOf("--", at);
     else break;
   }
   return texts[at] === "--" ? at + 1 : at;

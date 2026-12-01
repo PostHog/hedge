@@ -369,7 +369,7 @@ describe("which calls enqueue or merge", () => {
     expect(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product" }).refusal).toContain("without naming the PR");
     expect(mcp("mcp__github__create_pull_request_review", { owner: "example", repo: "product", pullNumber: 7, body: "/trunk merge" }).refusal).toBe(otherEndpointReason);
     expect(mcp("mcp__plugin_github_github__merge_pull_request", { repository_full_name: "example/product", pr_number: 7 }).refusal).toContain("without naming the PR");
-    expect(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 7, repository_full_name: "example/other", pr_number: 8 }).targets).toMatchObject([{ repository: "example/product", pr: 7 }]);
+    for (const input of [{ owner: { toString: null }, repo: "product", pullNumber: 7 }, { owner: "example", repo: "product", pullNumber: { toString: null } }]) expect(mcp("mcp__github__merge_pull_request", input).refusal).toContain("without naming the PR");
   });
 
   test("T3 Code's PR tools: a merge, an auto-merge, a stack merge and a PR comment that posts /trunk merge target the PR, on either server name", () => {
@@ -1256,6 +1256,8 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
     for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
+    for (const command of [`gh pr merge 9 --repo example/product --squash --match-head-commit ${head} $X`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} *`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --{auto,squash}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --raw-field=commit_{title,message}=x`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} *.json`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    for (const command of [`gh pr merge 9 --repo example/product --squash=false -s --match-head-commit ${head}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --jq '{merged, sha}' -f commit_title="[x] *"`, `gh pr merge 9 --repo example/product -s=false --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of ["gh api -X HEAD repos/example/product/pulls/9/merge -H <(echo x)", "gh api -X HEAD -H $H repos/example/product/pulls/9/merge", "gh api -X GET repos/example/product/pulls/9/merge -H \"Accept: $ACCEPT\"", "gh api repos/example/product/pulls/9/merge?x=1 --cache \"$TTL\"", "bash -c \"gh api -X GET repos/example/product/pulls/9/merge -H 'Accept: $ACCEPT'\"", "gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     expect(await merge({}, "gh api \"search/code?q=pulls/9/merge+repo:example/$PROJECT\"")).toBeUndefined();
     for (const command of [`gh api -H -- --method PUT repos/example/product/pulls/9/merge`, `gh api -H -- --method=PUT -f merge_method=squash repos/example/product/pulls/9/merge`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
@@ -1271,7 +1273,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       `gh pr merge 9 --repo example/product --squash=false --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product --squash --rebase --match-head-commit ${head}`,
       `gh pr merge 9 --repo example/product --squash --squash=false --match-head-commit ${head}`,
-      `gh pr merge 9 --repo example/product -s --squash=false --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product -s --squash=false --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --merge=false -s -m --match-head-commit ${head}`,
       `echo --auto | xargs gh pr merge 9 --repo example/product --squash --match-head-commit ${head}`, `echo --input=body.json | xargs gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`,
       `gh pr merge 9 --repo example/product --squash=$ON --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --merge="$(echo false)" --match-head-commit ${head}`,
       `GH_REPO=example/product gh pr merge 9 --squash --match-head-commit ${head}`,
@@ -1306,6 +1308,9 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await risk(mcp("mcp__t3-code__pull_request_merge", { repository: "example/product", number: 9, expectedHeadSha: older }), at({ grants: ownFull }))).toContain(moved);
     expect(await merge({ grants: ownFull }, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${older}`)).toContain(moved);
     expect(await risk(mcp("mcp__plugin_github_github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: older }), at({ grants: ownFull }))).toContain(moved);
+    const server = (pullNumber: number, alias: number) => risk(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber, expectedHeadSha: head, repository_full_name: "example/product", pr_number: alias }), at({ grants: ownFull }));
+    expect(await server(9, 8)).toBeUndefined();
+    expect(await server(8, 9)).toContain("has not passed at the head of example/product#8");
   });
 
   test("a merge with no thread id is refused, whatever the mode", async () => {
@@ -1460,7 +1465,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- echo hedge decision reverse d-1", "echo d-1 | hedge heavy -- xargs --delimiter , -P 2 fleet decision reverse --words x",
       `echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {} --words '2026-12-01 "Keep it open"'`,
       "hedge heavy -- find ids -type f -exec hedge decision void {} --reason x \\;", "hedge heavy -- find ids -exec env A=1 hedge decision void {} --reason x \\;",
-      "echo d-1 | hedge heavy -- xargs timeout 60 hedge decision void --reason x", 'O="--unit job"; hedge heavy $O -- gh api -X PUT repos/example/product/pulls/9/merge',
+      "echo d-1 | hedge heavy -- xargs timeout 60 hedge decision void --reason x", 'O="--unit job"; hedge heavy $O -- gh api -X PUT repos/example/product/pulls/9/merge', "shopt -s nullglob; hedge heavy *.none -- gh api -X PUT repos/example/product/pulls/9/merge", "hedge heavy {,} -- gh api -X PUT repos/example/product/pulls/9/merge",
       `O="--unit job"; hedge heavy $O -- gh pr comment 9 --repo example/product --body '/trunk merge'`, "hedge heavy -- find ids -execdir bun /engine/src/cli.ts decision void {} --reason x +",
       "hedge heavy -- bun /engine/src/cli.ts decision void d-1", "hedge heavy -- bash -c 'hedge decision reverse d-1'", "hedge heavy -- hed$'g'e decision void d-1",
       "G=gh; hedge heavy -- $G pr merge 9", "hedge heavy -- $(echo gh) pr merge 9", "H=hedge; hedge heavy -- $H decision void d-1",
