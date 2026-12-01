@@ -493,6 +493,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "=== hedge setup --teams=acme at 2026-11-11T10:00:00.000Z");
     }],
+    ["a clone URL shaped like GitHub's sign-in page", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "could not fetch ssh://git@ssh.github.com:443/login/device.git" });
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));

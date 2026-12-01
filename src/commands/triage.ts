@@ -223,8 +223,8 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
   }
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
   const written = join(context.home, `.hedge-triage-${randomBytes(6).toString("hex")}`);
-  await writeFile(written, text, { flag: "wx", mode: 0o600 });
   try {
+    await writeFile(written, text, { flag: "wx", mode: 0o600 });
     for (let index = 1; ; index++) {
       const path = join(context.home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`);
       const made = await link(written, path).then(
