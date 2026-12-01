@@ -125,7 +125,7 @@ async function keepEdits(ref: SourceRef, dir: string, repo: string, edits: strin
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
   const head = (await git(dir, "rev-parse", "HEAD")).stdout;
-  const servedRef = good && good.ref !== ref.ref ? good.ref : good && head !== good.commit ? head : undefined;
+  const servedRef = !good || head !== good.commit ? head : good.ref !== ref.ref ? good.ref : undefined;
   return { ref, dir, packs: loaded.packs, stale: reason, ...(servedRef ? { servedRef } : {}) };
 }
 
@@ -210,7 +210,7 @@ export async function followsBranch(ref: SourceRef, cacheRoot: string) {
 export function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const github =
-    trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/|ssh:\/\/git@ssh\.github\.com:443\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
+    trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@(?:ssh\.)?github\.com(?::(?:22|443))?\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
     (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
   return github ? `github:${github.toLowerCase()}` : `git:${trimmed.replace(/\.git$/, "")}`;
 }

@@ -125,7 +125,15 @@ export function transcriptTail(home: string, lines: number): { lines: string[]; 
 
 export function recordedTeams(home: string): string[] {
   const words = readTeamValues(home).flatMap((value) => value.split(/\s+/));
-  return [...new Set(words.filter((word) => word && !word.startsWith("-")))];
+  return [...new Set([...words.filter((word) => word && !word.startsWith("-")), ...headerTeams(home)])];
+}
+
+function headerTeams(home: string): string[] {
+  const lines = quietly(() => readFileSync(transcriptPath(home), "utf8").split("\n")) ?? [];
+  return lines
+    .filter((line) => line.startsWith("=== hedge setup "))
+    .flatMap((line) => line.split(/\s+/).flatMap((word, index, words) => (word === "--team" ? [words[index + 1] ?? ""] : word.startsWith("--team=") ? [word.slice("--team=".length)] : [])))
+    .filter((word) => word.includes("/"));
 }
 
 function readTeamValues(home: string): string[] {

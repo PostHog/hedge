@@ -76,14 +76,19 @@ describe("fetchSource", () => {
     expect("error" in edited ? edited.error : edited.servedRef).toBe(head);
   });
 
-  test("an edited checkout whose fetch record lacks the repo loads as a checkout without a record", async () => {
+  test("serves an edited checkout without a whole fetch record, and marks it as a stand-in", async () => {
     const cache = temp.make("cache-");
     const repo = await packRepo("Team rules.");
     await fetchSource({ name: "team", repo, ref: "main" }, cache);
-    writeFileSync(join(cache, "team", ".git", "hedge-source.json"), "{}");
     writePack(join(cache, "team"), "Edited rules.");
-    const edited = await fetchSource({ name: "team", repo, ref: "main" }, cache);
-    expect("error" in edited ? edited.error : edited.packs[0]?.manifest.summary).toBe("Edited rules.");
+    const head = await spawnGit(join(cache, "team"), "rev-parse", "HEAD");
+    for (const record of ["{}", "not json"]) {
+      writeFileSync(join(cache, "team", ".git", "hedge-source.json"), record);
+      const edited = await fetchSource({ name: "team", repo, ref: "main" }, cache);
+      if ("error" in edited) throw new Error(edited.error);
+      expect(edited.packs[0]?.manifest.summary).toBe("Edited rules.");
+      expect(edited.servedRef).toBe(head);
+    }
   });
 
   test("serves an edited checkout when the source names its repo in another form", async () => {

@@ -445,6 +445,20 @@ describe("hedge setup and triage", () => {
     expect(report.output).not.toContain("acme/beta-secret");
   });
 
+  test("hides the --team value of a run from its transcript header also when the team record is gone", async () => {
+    const home = temp.make("home-");
+    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
+    for (const team of [["--team", "acme/secret-pack"], ["--team=acme/other-pack"]]) {
+      expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", ...team], [], fakeMachine(home), unreachable)).code).toBeGreaterThan(0);
+    }
+    const logs = join(home, ".local/state/hedge/logs");
+    for (const name of readdirSync(logs).filter((name) => name.startsWith("setup-teams"))) rmSync(join(logs, name));
+    const report = await triage(home, ["--print"], []);
+    expect(report.output).toContain("--team <team source>");
+    expect(report.output.toLowerCase()).not.toContain("acme/secret-pack");
+    expect(report.output.toLowerCase()).not.toContain("acme/other-pack");
+  });
+
   test("makes records that an earlier run left readable to others private", async () => {
     const home = temp.make("home-");
     const logs = join(home, ".local/state/hedge/logs");
