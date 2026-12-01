@@ -22,7 +22,7 @@ type GrantRow = { type: "mode"; mode: "supervised" | "auto" | "full"; words: str
 export type ModeGrant = GrantRow & { for: string };
 export type RepoGrant = GrantRow & { repo: string };
 export const isScope = (scope: string) => /^(?:\*|[A-Za-z0-9][\w-]*\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
-export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
+export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }
   | { type: "void"; id: string; reason: string; at: string }

@@ -13,7 +13,7 @@ export async function removeDevbox(host: string, context: RemoveContext) {
   const profileDir = machineFile.profileDir;
   if (profileDir) await pullProfile(profileDir);
   const profile = profileDir ? await loadProfile(profileDir) : undefined;
-  if (profile?.hub === host) throw new Error(`${host} is your hub. Run hedge hub here on the new hub first, then hedge machine remove ${host}.`);
+  if (profile?.hub === host) throw new Error(`${host} is the hub, and moving an existing hub is not supported yet. The hub stays ${host}, and nothing changed.`);
   const recorded = { ...machineFile.t3Environments };
   const listed = [...(profile?.devboxes ?? []), ...(machineFile.devboxes ?? []), ...Object.keys(recorded)].includes(host);
   if (!listed) throw new Error(`${host} is not one of your devboxes. hedge machine lists them.`);
