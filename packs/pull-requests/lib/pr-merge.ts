@@ -34,16 +34,21 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   const pull = await io.pull(layer.repository, layer.pr);
   if (!pull?.open) throw refused(layer, "it is not an open pull request on GitHub");
   if (pull.head !== layer.head) throw refused(layer, `its head moved to ${pull.head}. Check that head, then name it with --head`);
+  const granted = async () => {
+    const events = await io.ledger();
+    const decisions = fold(events);
+    const hold = ownerHold(decisions, layer);
+    if (hold) throw refused(layer, `${person} chose "${keepOpenChoice}" for it (${hold.id}), which holds it until their newer "${mergeCardChoice}" on a merge card at this head`);
+    const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
+    const thread = io.thread;
+    if (mode !== "full" && !(thread && decisions.some((decision) => mergeCardIn(decision, layer, thread)))) {
+      throw refused(layer, `no grant. The thread runs in mode ${mode} for ${layer.repository} (hedge mode show), and ${person} chose no "${mergeCardChoice}" on a merge card for it at ${layer.head} in this T3 thread. An agent merges only in mode full or on that answer`);
+    }
+    return events;
+  };
+  await granted();
   const write = await merge(layer, pull);
-  const events = await io.ledger();
-  const decisions = fold(events);
-  const hold = ownerHold(decisions, layer);
-  if (hold) throw refused(layer, `${person} chose "${keepOpenChoice}" for it (${hold.id}), which holds it until their newer "${mergeCardChoice}" on a merge card at this head`);
-  const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
-  const thread = io.thread;
-  if (mode !== "full" && !(thread && decisions.some((decision) => mergeCardIn(decision, layer, thread)))) {
-    throw refused(layer, `no grant. The thread runs in mode ${mode} for ${layer.repository} (hedge mode show), and ${person} chose no "${mergeCardChoice}" on a merge card for it at ${layer.head} in this T3 thread. An agent merges only in mode full or on that answer`);
-  }
+  const events = await granted();
   const one: MergeTarget = { repository: layer.repository, pr: layer.pr, via: "hedge pr merge" };
   const seen: string[] = [];
   const pullSeen = async (repository: string, pr: number) => {
@@ -56,6 +61,7 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   if (seen.some((read) => read !== `${layer.head} ${pull.base}`)) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
   const now = await io.pull(layer.repository, layer.pr);
   if (!now?.open || now.head !== layer.head || now.base !== pull.base) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
+  await granted();
   return write();
 }
 

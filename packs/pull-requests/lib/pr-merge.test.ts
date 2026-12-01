@@ -49,13 +49,13 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
       return request.method === "PUT" ? JSON.stringify(merged ?? { sha: "c".repeat(40), merged: true, message: "Pull Request successfully merged" }) : JSON.stringify({ id: 1, body: request.fields.body });
     }
     onRead?.(request.path);
-    if (request.path.includes("/rules/branches/")) {
+    if (request.path.startsWith("repos/example/product/rules/branches/main?")) {
       const query = new URLSearchParams(request.path.split("?")[1]);
       const size = Number(query.get("per_page") ?? 30);
       const page = Number(query.get("page") ?? 1);
       return typeof rules === "string" ? rules : JSON.stringify(rules.flat().slice((page - 1) * size, page * size));
     }
-    if (request.path.includes("/contents/.trunk/")) {
+    if (request.path === "repos/example/product/contents/.trunk/trunk.yaml?ref=main") {
       if (trunk === true) return JSON.stringify({ type: "file", path: ".trunk/trunk.yaml" });
       if (trunk === "directory") return JSON.stringify([{ type: "file", path: ".trunk/trunk.yaml/notes" }]);
       throw trunk || new Error("gh api failed: gh: Not Found (HTTP 404)");
@@ -69,7 +69,7 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
 const putMerge = (method = "merge"): Request => ({ method: "PUT", path: "repos/example/product/pulls/9/merge", fields: { merge_method: method, sha: head } });
 const trunkComment: Request = { method: "POST", path: "repos/example/product/issues/9/comments", fields: { body: "/trunk merge" } };
 
-function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerWhileReading?: LedgerEvent[]; pull?: Pull; later?: Pull; sequence?: Pull[]; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
+function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerWhileReading?: LedgerEvent[]; ledgerFromRead?: [number, LedgerEvent[]]; pull?: Pull; later?: Pull; sequence?: Pull[]; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
   const { mode = "full", ledger = [pass] } = options;
   const first = "pull" in options ? options.pull : open;
   let reads = 0;
@@ -78,6 +78,7 @@ function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerWhileReadin
   const io: GateIO = {
     pull: async () => {
       const read = reads++;
+      if (options.ledgerFromRead && read >= options.ledgerFromRead[0]) ledgerNow = options.ledgerFromRead[1];
       return options.sequence?.[read] ?? (read === 0 ? first : pushed ?? options.later ?? first);
     },
     pullFor: async () => undefined,
@@ -91,7 +92,7 @@ function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerWhileReadin
     if (options.ledgerWhileReading && path.includes("/rules/branches/")) ledgerNow = options.ledgerWhileReading;
   } });
   const run = (given = args, more: Partial<typeof settings> = {}) => prMerge(given, io, ghMerger(remote.gh), { ...settings, ...more });
-  return { run, writes: remote.writes };
+  return { run, writes: remote.writes, reads: () => reads };
 }
 
 describe("hedge pr merge", () => {
@@ -167,6 +168,13 @@ describe("hedge pr merge", () => {
     const heldWhileChecking = setup({ ledger: [pass], ledgerWhileReading: [pass, hold] });
     await expect(heldWhileChecking.run()).rejects.toThrow('Robin chose "Keep it open" for it');
     expect(heldWhileChecking.writes).toEqual([]);
+    const plain = setup();
+    await plain.run();
+    const heldAtLastRead = setup({ ledgerFromRead: [plain.reads() - 1, [pass, hold]] });
+    await expect(heldAtLastRead.run()).rejects.toThrow('Robin chose "Keep it open" for it');
+    expect(heldAtLastRead.writes).toEqual([]);
+    const heldBeforeQueue = setup({ ledger: [pass, hold], rules: [[{ type: "merge_queue" }]] });
+    await expect(heldBeforeQueue.run()).rejects.toThrow('Robin chose "Keep it open" for it');
     const otherHead = setup({ ledger: [pass, hold, merge("Merge", { scope: { prs: [ref], condition: `${moved}: merge card` } })] });
     await expect(otherHead.run()).rejects.toThrow("Keep it open");
     const lifted = setup({ ledger: [pass, hold, merge("Merge")] });
