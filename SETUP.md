@@ -948,9 +948,11 @@ changes.
 The preview does not cover two other cases yet: an earlier Fleet on this
 Mac, and a Hedge profile from cloud boxes or another Mac. Look for an
 earlier Fleet with
-`{ ls -d ~/.config/fleet ~/.local/share/fleet ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet$|(dev|com)[.]fleet[.]'`.
-When Hedge is not set up here, look for their profile as item 3 of step 5
-does, when `gh auth status` passes. When that finds none, or
+`{ ls -d ~/.config/fleet ~/.local/state/fleet ~/.local/share/fleet ~/.local/share/fleet-cli-proxy ~/.local/share/fleet-hub-https ~/.local/share/fleet-mcphub ~/.ssh/fleet_ed25519 ~/.ssh/fleet_ed25519.pub ~/.ssh/fleet-allowed-signers ~/.ssh/fleet-coder-git.pub ~/.ssh/fleet-peers.conf ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet|(dev|com)[.]fleet[.]'`.
+When Hedge is not set up here and `gh auth status` passes, look for their
+profile in their own repos and in each GitHub org they belong to, with
+`login=$(gh api user --jq '.login|ascii_downcase'); for repo in $login/$login-hedge $login/hedge-profile $login/fleet-profile $(gh api --paginate user/orgs --jq ".[].login | . + \"/$login-hedge \" + . + \"/hedge-profile-$login \" + . + \"/fleet-profile-$login\""); do gh repo view $repo --json nameWithOwner --jq .nameWithOwner 2>/dev/null; done; gh repo list $login --limit 10000 --json nameWithOwner,repositoryTopics --jq ".[] | select(any(.repositoryTopics[]?; .name == \"hedge-for-$login\")) | .nameWithOwner"`.
+Each line it prints is a profile of theirs. When that finds none, or
 `gh auth status` does not pass, ask one **Profile** question on its own,
 before Mac 2: "Do you have a Hedge profile already, from cloud boxes or
 another Mac?", with No (recommended) and Yes.
@@ -986,13 +988,10 @@ into `sh` hides what runs:
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh
 ```
 
-Tell the person in two lines what it adds when missing: Bun, the engine in
-`~/.local/share/hedge/engine`, `hedge` in `~/.local/bin`, and one `PATH`
-line in their login file. It needs the GitHub CLI, `gh`. When the script
+Tell the person in two lines what it adds when missing: Bun, the GitHub
+CLI `gh`, the engine in `~/.local/share/hedge/engine`, `hedge` in
+`~/.local/bin`, and one `PATH` line in their login file. When the script
 does more than this, tell them what, and ask before you start it.
-
-Run `gh --version`, with the `PATH` line. When it fails, give the person the GitHub CLI's install
-page, `https://cli.github.com`, and go on once `gh --version` works.
 
 `HEDGE_MAC_PREVIEW=1` lets the script past the stop that keeps it off a Mac
 until the preview ends. Set it on the command, never in a login file. Start

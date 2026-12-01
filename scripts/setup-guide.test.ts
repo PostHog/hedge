@@ -8,6 +8,7 @@ import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
+import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
 import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
@@ -724,6 +725,29 @@ describe("the Mac path of the agent setup guide", () => {
     expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
   });
 
+  test("its profile lookup finds a profile of the person in their own repos and in each org they belong to, and no one else's", async () => {
+    const lookup = words(macStep("Mac 1. Check this Mac")).match(/look for their profile[^`]*`([^`]+)`/)![1]!;
+    const gh = fakeTools({ gh: `expr=""; prev=""; for arg in "$@"; do [ "$prev" = --jq ] && expr=$arg; prev=$arg; done
+case "$1 $2" in
+  "api user") echo '{"login":"Ada"}' ;;
+  "api --paginate") echo '[{"login":"team-org"},{"login":"other-org"}]' ;;
+  "repo view") grep -qixF "$3" "$REPOS" || exit 1; printf '{"nameWithOwner":"%s"}' "$(grep -ixF "$3" "$REPOS")" ;;
+  "repo list") cat "$LISTED" ;;
+esac | jq -r "$expr"` });
+    const found = async (shell: string, repos: string[], topic?: string) => {
+      const dir = temp.make("gh-");
+      writeFileSync(join(dir, "repos"), repos.map((repo) => `${repo}\n`).join(""));
+      writeFileSync(join(dir, "listed"), JSON.stringify(repos.map((nameWithOwner) => ({ nameWithOwner, repositoryTopics: nameWithOwner === topic ? [{ name: "hedge-for-ada" }] : null }))));
+      const child = Bun.spawnSync([shell, "-c", lookup], { env: { HOME: temp.make("home-"), PATH: `${gh}:/usr/bin:/bin`, REPOS: join(dir, "repos"), LISTED: join(dir, "listed") } });
+      return child.stdout.toString().trim().split("\n").filter(Boolean);
+    };
+    const own = ["ada/ada-hedge", "Ada/hedge-profile", "ada/fleet-profile", "Team-Org/ada-hedge", "team-org/hedge-profile-ada", "other-org/fleet-profile-ada"];
+    for (const shell of ["sh", "zsh"]) {
+      const results = await Promise.all(own.map(async (repo) => (await found(shell, [repo, "team-org/hedge-profile", "someone/ada-hedge"])).length === 1));
+      expect({ own: results, topic: await found(shell, ["ada/my-setup"], "ada/my-setup"), none: await found(shell, ["team-org/hedge-profile", "team-org/bob-hedge", "someone/ada-hedge"]) }).toEqual({ own: own.map(() => true), topic: ["ada/my-setup"], none: [] });
+    }
+  });
+
   test("its check for an earlier Fleet finds each Fleet folder, command and launchd job that get.sh would stop or import, and nothing on a new Mac", async () => {
     const check = words(macStep("Mac 1. Check this Mac")).match(/Look for an earlier Fleet with `([^`]+)`/)![1]!;
     const found = async (fleet: { path?: string; loaded?: string }) => {
@@ -734,9 +758,16 @@ describe("the Mac path of the agent setup guide", () => {
       const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.example.agent\\n${fleet.loaded ? `-\\t0\\t${fleet.loaded}\\n` : ""}"` });
       return (await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` })).stdout.trim() !== "";
     };
-    const cases = { newMac: {}, config: { path: ".config/fleet" }, engine: { path: ".local/share/fleet" }, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" } };
+    const cases = { newMac: {}, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" }, ...Object.fromEntries(legacyPaths.map(([path]) => [path, { path }])) };
     const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
-    expect(results).toEqual({ newMac: false, config: true, engine: true, command: true, jobFile: true, loadedJob: true });
+    expect(results).toEqual({ newMac: false, command: true, jobFile: true, loadedJob: true, ...Object.fromEntries(legacyPaths.map(([path]) => [path, true])) });
+    const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: "/usr/bin:/bin" } });
+    expect({ code: zsh.exitCode, err: zsh.stderr.toString() }).toEqual({ code: 1, err: "" });
+  });
+
+  test("lets get.sh install gh on a Mac that lacks it, as get.sh does, and sends no one to install it by hand", () => {
+    const install = words(macStep("Mac 3. Install Hedge on this Mac"));
+    expect({ getShInstallsGh: /\bhas gh \|\| mac_gh\b/.test(readFileSync(join(root, "get.sh"), "utf8")), named: /what it adds when missing: [^.]*`gh`/.test(install), byHand: install.includes("cli.github.com") }).toEqual({ getShInstallsGh: true, named: true, byHand: false });
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
