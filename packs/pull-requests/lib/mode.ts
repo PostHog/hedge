@@ -112,8 +112,8 @@ export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.fi
 const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `granted for repository ${grant.repo} ${grant.at.slice(0, 10)} in thread ${grant.thread}` });
 
 export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
-  const grant = events.filter(isRepoGrant).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo.toLowerCase(), repository)))
-    .sort((a, b) => reach(a.repo) - reach(b.repo) || Date.parse(a.at) - Date.parse(b.at)).at(-1);
+  const grant = newestRepoGrants(events).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo, repository)))
+    .sort((a, b) => reach(a.repo) - reach(b.repo)).at(-1);
   return grant && resolvedGrant(grant);
 }
 
