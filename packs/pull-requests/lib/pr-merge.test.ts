@@ -60,7 +60,8 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
       if (trunk === "directory") return JSON.stringify([{ type: "file", path: ".trunk/trunk.yaml/notes" }]);
       throw trunk || new Error("gh api failed: gh: Not Found (HTTP 404)");
     }
-    return JSON.stringify(repository);
+    if (request.path === "repos/example/product") return JSON.stringify(repository);
+    throw new Error(`gh api failed: gh: Not Found (HTTP 404) for ${request.path}`);
   };
   return { gh, writes };
 }
@@ -327,6 +328,8 @@ describe("the hooks let hedge pr merge run only alone", () => {
     expect(await hook({ command: `  ${plain}\n` })).toBeUndefined();
     expect(await hook({ command: 'env -S "hedge --version"' })).toBeUndefined();
     expect(shellGuard('env -S "hedge --version"')).toBeUndefined();
+    expect(shellGuard("hedge proof gate --repo example/product --pr 9 --commit $(git rev-parse HEAD)")).toBeUndefined();
+    expect(await hook({ command: "hedge proof gate --repo example/product --pr 9 --commit $(git rev-parse HEAD)" })).toBeUndefined();
     for (const borrowed of [`T3CODE_THREAD_ID=other ${plain}`, `sudo ${plain}`, `${plain} --admin`, `env -S "${plain}"`]) expect(shellGuard(borrowed)).toEqual(denial(aloneReason));
     expect(await hook({ cmd: ["bash", "-lc", plain] }, "exec_command")).toBeUndefined();
   });
@@ -338,6 +341,9 @@ describe("the hooks let hedge pr merge run only alone", () => {
     ["a variable", `hedge pr merge ${ref} --head $HEAD`],
     ["a variable for the command", `h=hedge; $h pr merge ${ref} --head ${head}`],
     ["a substitution for the command", `"$(command -v hedge)" pr merge ${ref} --head ${head}`],
+    ["a variable for the group", `g=pr; hedge $g merge ${ref} --head ${head}`],
+    ["a variable for the action", `T3CODE_THREAD_ID=other hedge pr $a ${ref} --head ${head}`],
+    ["a substitution for the action", `hedge pr "$(echo merge)" ${ref} --head ${head}`],
     ["an env assignment", `T3CODE_THREAD_ID=other ${plain}`],
     ["an env wrapper", `env T3CODE_THREAD_ID=other ${plain}`],
     ["sudo", `sudo ${plain}`],
