@@ -29,14 +29,10 @@ parameters=$({ printf 'Coder-Session-Token: '; token; } | curl -q -fsS -H @- "$u
 
 printf '%s' "$parameters" | json '
   my $secret = qr/token|secret|passw|credential|api[_ -]?key|private[_ -]?key|\bkey\b|auth|cookie|session|\bpat\b/i;
-  my %git_identity = map { $_ => 1 } qw(git_name git_email);
   for my $parameter (@{ decode_json(join "", <STDIN>) }) {
     my $words = join " ", map { $_ // "" } @{$parameter}{qw(name display_name description description_plaintext)};
     my $type = $parameter->{type} // "string";
     my @options = map { $_->{value} } @{ $parameter->{options} // [] };
-    my $free_text = ($parameter->{form_type} || "input") =~ /\A(?:input|textarea)\z/;
-    my $unvalidated = !length($parameter->{validation_regex} // "");
-    $words =~ s/\bauthors?\b//gi if $git_identity{$parameter->{name} // ""} && $type eq "string" && !@options && $free_text && $unvalidated;
     my @facts = ($type);
     push @facts, "mutable" if $parameter->{mutable};
     push @facts, "ephemeral" if $parameter->{ephemeral};
