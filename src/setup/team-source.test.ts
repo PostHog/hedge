@@ -434,6 +434,25 @@ describe("hedge setup --team", () => {
     for (const name of readdirSync(logs)) expect(readFileSync(join(logs, name), "utf8")).not.toContain("hidden-target");
   });
 
+  test("records no team source that a found profile's pack names in a setup question", async () => {
+    const home = temp.make("home-");
+    const secretRepo = "acme/beta-secret";
+    const betaUrl = `https://github.com/${secretRepo}.git`;
+    const asking = { ...betaPack, settings: [{ key: "beta.channel", question: `Which channel of ${secretRepo} do you use?`, type: "string", ask: "setup", optional: true }] };
+    const fetch = teamSource({ [teamRef.repo]: [acmePack], [betaUrl]: [asking] });
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg], fetch)).code).toBe(0);
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: [...saved.sources, { name: "beta", repo: betaUrl, ref: "main" }], packs: [...saved.packs, "beta"] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-qam", "Add a second team source");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "HEAD:main");
+    newMachine(home);
+    const fresh = await run(home, [...team, "--plan", "claude"], fetch, ["", "", "", "", "", "", ""]);
+    expect(fresh.output).toContain(secretRepo);
+    const logs = join(home, ".local/state/hedge/logs");
+    for (const name of readdirSync(logs)) expect(readFileSync(join(logs, name), "utf8")).not.toContain(secretRepo);
+  });
+
   test("on a fresh machine, a cached team source at another ref does not decide the picks before the fetch", async () => {
     const home = temp.make("home-");
     const oldAcme = { schema: 1, name: "acme", summary: "Old team rules.", profileOrg: "acme", requires: ["memory"] };

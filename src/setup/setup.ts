@@ -281,7 +281,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   const log = openTimings(options.home, clock.now(), unfinished);
   const scrub = options.scrub ?? ((text: string) => text);
-  const timings = { ...log, record: (step: Parameters<typeof log.record>[0]) => log.record(step.error ? { ...step, error: scrub(step.error) } : step) };
+  const timings = { ...log, record: (step: Parameters<typeof log.record>[0]) => log.record({ ...step, id: scrub(step.id), title: scrub(step.title), ...(step.error ? { error: scrub(step.error) } : {}) }) };
   try {
     const result = await runSteps(steps, {
       terminal,
