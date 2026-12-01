@@ -34,13 +34,11 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   const pull = await io.pull(layer.repository, layer.pr);
   if (!pull?.open) throw refused(layer, "it is not an open pull request on GitHub");
   if (pull.head !== layer.head) throw refused(layer, `its head moved to ${pull.head}. Check that head, then name it with --head`);
+  const write = await merge(layer, pull);
   const events = await io.ledger();
   const decisions = fold(events);
-  const refuseHold = (held: DecisionState[]) => {
-    const hold = ownerHold(held, layer);
-    if (hold) throw refused(layer, `${person} chose "${keepOpenChoice}" for it (${hold.id}), which holds it until their newer "${mergeCardChoice}" on a merge card at this head`);
-  };
-  refuseHold(decisions);
+  const hold = ownerHold(decisions, layer);
+  if (hold) throw refused(layer, `${person} chose "${keepOpenChoice}" for it (${hold.id}), which holds it until their newer "${mergeCardChoice}" on a merge card at this head`);
   const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
   const thread = io.thread;
   if (mode !== "full" && !(thread && decisions.some((decision) => mergeCardIn(decision, layer, thread)))) {
@@ -56,8 +54,6 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   const risk = await mergeGateRisk(isExempt(layer.repository, exempt) ? { targets: [], exempt: [one] } : { targets: [one] }, { ...io, pull: pullSeen, ledger: async () => events }, person);
   if (risk) throw new Error(risk);
   if (seen.some((read) => read !== `${layer.head} ${pull.base}`)) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
-  const write = await merge(layer, pull);
-  refuseHold(fold(await io.ledger()));
   const now = await io.pull(layer.repository, layer.pr);
   if (!now?.open || now.head !== layer.head || now.base !== pull.base) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
   return write();
@@ -86,7 +82,7 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
   }
   if (rules.some((rule) => rule.type === "merge_queue")) throw new Error(`${pull.base} takes merges only through GitHub's merge queue, which hedge pr merge does not enter`);
   if (rules.some((rule) => rule.type === "update")) {
-    const trunk = await gh(["api", `repos/${repository}/contents/.trunk/trunk.yaml?ref=${base}`]).then(() => true, (error: Error) => {
+    const trunk = await gh(["api", `repos/${repository}/contents/.trunk/trunk.yaml?ref=${base}`]).then((answer) => JSON.parse(answer)?.type === "file", (error: Error) => {
       if (/HTTP 404/.test(error.message)) return false;
       throw error;
     });

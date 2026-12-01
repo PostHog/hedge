@@ -29,7 +29,7 @@ const merge = (answer: string, extra: Partial<Decision> = {}, at = "2026-12-01T0
 const override: LedgerEvent = merge("Override the gate", { scope: { prs: [ref], kinds: ["gate-override"], condition: `${head}: incident fix` }, where: { thread: "other", machine: "hub" } });
 
 type Request = { method: string; path: string; fields: Record<string, string> };
-type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | Error; onRead?: (path: string) => void };
+type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | "directory" | Error; onRead?: (path: string) => void };
 function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk = false, onRead }: GitHub = {}) {
   const writes: Request[] = [];
   const gh = async (call: string[]) => {
@@ -53,7 +53,8 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
       return JSON.stringify(rules.flat().slice((page - 1) * size, page * size));
     }
     if (request.path.includes("/contents/.trunk/")) {
-      if (trunk === true) return "{}";
+      if (trunk === true) return JSON.stringify({ type: "file", path: ".trunk/trunk.yaml" });
+      if (trunk === "directory") return JSON.stringify([{ type: "file", path: ".trunk/trunk.yaml/notes" }]);
       throw trunk || new Error("gh api failed: gh: Not Found (HTTP 404)");
     }
     return JSON.stringify(repository);
@@ -64,11 +65,11 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
 const putMerge = (method = "merge"): Request => ({ method: "PUT", path: "repos/example/product/pulls/9/merge", fields: { merge_method: method, sha: head } });
 const trunkComment: Request = { method: "POST", path: "repos/example/product/issues/9/comments", fields: { body: "/trunk merge" } };
 
-function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerLater?: LedgerEvent[]; pull?: Pull; later?: Pull; sequence?: Pull[]; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
+function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerWhileReading?: LedgerEvent[]; pull?: Pull; later?: Pull; sequence?: Pull[]; thread?: string | null; movesWhileReading?: string } & GitHub = {}) {
   const { mode = "full", ledger = [pass] } = options;
   const first = "pull" in options ? options.pull : open;
   let reads = 0;
-  let ledgerReads = 0;
+  let ledgerNow = ledger;
   let pushed: Pull | undefined;
   const io: GateIO = {
     pull: async () => {
@@ -77,11 +78,14 @@ function setup(options: { mode?: Mode; ledger?: LedgerEvent[]; ledgerLater?: Led
     },
     pullFor: async () => undefined,
     isIssue: async () => false,
-    ledger: async () => ledgerReads++ === 0 ? ledger : options.ledgerLater ?? ledger,
+    ledger: async () => ledgerNow,
     mode: async () => mode,
     ...options.thread === null ? {} : { thread: options.thread ?? "lane" },
   };
-  const remote = github({ ...options, onRead: (path) => { if (options.movesWhileReading && path.includes(options.movesWhileReading)) pushed = { ...open, head: moved }; } });
+  const remote = github({ ...options, onRead: (path) => {
+    if (options.movesWhileReading && path.includes(options.movesWhileReading)) pushed = { ...open, head: moved };
+    if (options.ledgerWhileReading && path.includes("/rules/branches/")) ledgerNow = options.ledgerWhileReading;
+  } });
   const run = (given = args, more: Partial<typeof settings> = {}) => prMerge(given, io, ghMerger(remote.gh), { ...settings, ...more });
   return { run, writes: remote.writes };
 }
@@ -133,9 +137,9 @@ describe("hedge pr merge", () => {
     await expect(otherBase.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
     expect([...awayAndBack.writes, ...otherBase.writes]).toEqual([]);
     const readingRules = setup({ movesWhileReading: "/rules/branches/" });
-    await expect(readingRules.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
+    await expect(readingRules.run()).rejects.toThrow(moved.slice(0, 12));
     const readingTrunk = setup({ rules: [[{ type: "update" }]], trunk: true, movesWhileReading: "/contents/.trunk/" });
-    await expect(readingTrunk.run()).rejects.toThrow("changed on GitHub while Hedge checked it");
+    await expect(readingTrunk.run()).rejects.toThrow(moved.slice(0, 12));
     expect([...before.writes, ...during.writes, ...closed.writes, ...readingRules.writes, ...readingTrunk.writes]).toEqual([]);
   });
 
@@ -154,7 +158,7 @@ describe("hedge pr merge", () => {
     await expect(earlierMergeRecordedLate.run()).rejects.toThrow("Keep it open");
     const otherWords = setup({ ledger: [pass, hold, merge("Ship it", { scope: { prs: [ref] } })] });
     await expect(otherWords.run()).rejects.toThrow("Keep it open");
-    const heldWhileChecking = setup({ ledger: [pass], ledgerLater: [pass, hold] });
+    const heldWhileChecking = setup({ ledger: [pass], ledgerWhileReading: [pass, hold] });
     await expect(heldWhileChecking.run()).rejects.toThrow('Robin chose "Keep it open" for it');
     expect(heldWhileChecking.writes).toEqual([]);
     const otherHead = setup({ ledger: [pass, hold, merge("Merge", { scope: { prs: [ref], condition: `${moved}: merge card` } })] });
@@ -281,9 +285,11 @@ describe("the one shape it merges in", () => {
     await expect(noTrunk.run()).rejects.toThrow("has no .trunk/trunk.yaml there");
     const native = setup({ rules: [[{ type: "merge_queue" }]] });
     await expect(native.run()).rejects.toThrow("GitHub's merge queue");
+    const directory = setup({ rules: [[{ type: "update" }]], trunk: "directory" });
+    await expect(directory.run()).rejects.toThrow("has no .trunk/trunk.yaml there");
     const unreadable = setup({ rules: [[{ type: "update" }]], trunk: new Error("gh api failed: HTTP 502") });
     await expect(unreadable.run()).rejects.toThrow("HTTP 502");
-    expect([...noTrunk.writes, ...native.writes, ...unreadable.writes]).toEqual([]);
+    expect([...noTrunk.writes, ...native.writes, ...directory.writes, ...unreadable.writes]).toEqual([]);
   });
 
   test("any other base merges with the first method the repository and every page of its rules allow", async () => {
