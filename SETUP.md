@@ -850,17 +850,19 @@ commands that run on the hub. The add does not set that host up on a plain
 machine. Give the machine an SSH host named `coder.<hub>` in its own
 `~/.ssh/config` that reaches the hub in batch mode, for example with
 `coder login` and `coder config-ssh` there. Check it before the add. The
-check asks the hub to open a forward to a closed port, as Hedge's forwards
-do, so it always exits 255; read what it prints:
+check asks the hub for a forward to the MCP gateway's port, 3317, as Hedge's
+forwards do. When the profile has no MCP gateway, use another port the hub
+serves, such as the proxy's 8317. Read what it prints:
 
 ```sh
-ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> "ssh -o BatchMode=yes -W 127.0.0.1:1 coder.<hub> </dev/null"'
+ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> "timeout 60 ssh -o BatchMode=yes -W 127.0.0.1:3317 coder.<hub> </dev/null"'
 ```
 
-When it prints `connect failed`, the machine reached the hub and the hub
-tried the forward: the route works. When it prints
-`administratively prohibited`, the hub refuses forwards: allow TCP
-forwarding for the person's user in the hub's SSH server. Any other line,
+When it prints nothing or `connect failed`, the machine reached the hub and
+the hub opened or tried the forward: the route works. When it prints
+`administratively prohibited`, the hub refuses that forward: allow TCP
+forwarding to the hub's served ports for the person's user in the hub's SSH
+server. Any other line,
 such as `Permission denied` or `Could not resolve hostname`, means the
 machine does not reach the hub yet: fix its SSH host for the hub.
 

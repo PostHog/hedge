@@ -684,9 +684,10 @@ describe("the agent setup guide", () => {
   test("the guide has the person give a plain Linux machine its SSH host for the hub and check it before the add", () => {
     expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`.");
     const code = codeIn(hubStep());
-    const check = code.indexOf(`ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> "ssh -o BatchMode=yes -W 127.0.0.1:1 coder.<hub> </dev/null"'\n`);
-    expect(words(hubStep())).toContain("When it prints `connect failed`, the machine reached the hub and the hub tried the forward: the route works.");
-    expect(words(hubStep())).toContain("When it prints `administratively prohibited`, the hub refuses forwards: allow TCP forwarding for the person's user in the hub's SSH server.");
+    const check = code.indexOf(`ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> "timeout 60 ssh -o BatchMode=yes -W 127.0.0.1:3317 coder.<hub> </dev/null"'\n`);
+    expect(words(hubStep())).toContain("When the profile has no MCP gateway, use another port the hub serves, such as the proxy's 8317.");
+    expect(words(hubStep())).toContain("When it prints nothing or `connect failed`, the machine reached the hub and the hub opened or tried the forward: the route works.");
+    expect(words(hubStep())).toContain("When it prints `administratively prohibited`, the hub refuses that forward: allow TCP forwarding to the hub's served ports for the person's user in the hub's SSH server.");
     const add = code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
     expect([check >= 0, check < add]).toEqual([true, true]);
   });
