@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### `hedge hub here` checks a first hub before it names it
+
+- `hedge hub here` names only a first hub. While the profile names another
+  hub, or the Hub pack's `hub.alias` names one and the profile names none,
+  it refuses and changes nothing: moving an existing hub is not supported
+  yet. On the hub that the profile names, it runs again as before.
+- Before it names a first hub, one member of the profile reads the decision
+  ledger and appends a probe through the new hub's SSH name, with the same
+  shell command that clients append with. Each member is tried in turn. A
+  ledger that this account cannot append to refuses the hub.
+- The profile change is pushed before this machine's branch takes it. A
+  push that fails leaves the branch and the saved machine as they were, and
+  says to run `hedge hub here` again. It refuses while the profile has
+  changes that are not committed or commits that its remote lacks.
+- The decision ledger finds the hub by the profile's `hub` with or without
+  the Hub pack. Without the Hub pack, a member whose own ledger holds
+  decisions that the hub's ledger lacks refuses the hub's ledger and names
+  its own file.
+
 ### Antigravity in T3 Code on a Linux machine
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's

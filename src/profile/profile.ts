@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
 import { configEntryProblem, isModelRow } from "../pack/manifest.ts";
@@ -55,10 +55,7 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   refuseLegacyPath(path);
   if (options.push) await pullUnder(dir, path, answers);
   refuseLegacyPath(path);
-  const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
-  if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
-  const settings = { ...(current.settings as Record<string, unknown> | undefined), ...answers.settings };
-  await writeFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
+  await writeFile(path, withAnswers(await savedProfile(path), answers));
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);
   const changed = await run(dir, "git", "diff", "--cached", "--quiet", "--", name);
@@ -70,6 +67,64 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   if (options.push) await push(dir);
   return changed.code === 1;
 }
+
+async function savedProfile(path: string) {
+  const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
+  if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
+  return current;
+}
+
+function withAnswers(current: Record<string, unknown>, answers: Partial<ProfileFile>) {
+  const settings = { ...(current.settings as Record<string, unknown> | undefined), ...answers.settings };
+  return JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n";
+}
+
+const rerunHub = "then run hedge hub here again.";
+const asItWas = "This machine's profile is as it was. Run hedge hub here again.";
+
+export async function publishHub(dir: string, hub: string, os: Os) {
+  refuseLegacyPath(dir);
+  const path = profileFile(dir);
+  refuseLegacyPath(path);
+  const step = gitStep(dir);
+  if (await step("read its status", {}, "status", "--porcelain", "--untracked-files=no")) throw new ProfileError(`${dir} has changes that are not committed. Commit or discard them, ${rerunHub}`);
+  const [remote, remoteRef] = (await step("find the remote branch to publish to", {}, "for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", await step("find its branch", {}, "symbolic-ref", "-q", "HEAD"))).split(" ");
+  if (!remote || !remoteRef) throw new ProfileError(`${dir} has no remote branch to publish the hub to. Set one with git -C ${dir} branch --set-upstream-to, ${rerunHub}`);
+  if ((await step("compare it with its remote", {}, "rev-list", "--count", "@{upstream}..HEAD")) !== "0") throw new ProfileError(`${dir} has commits that its remote lacks. Push or drop them, ${rerunHub}`);
+  const current = await savedProfile(path);
+  const systems = current.systems as ProfileFile["systems"];
+  if (current.hub === hub && systems?.[hub] === os) return;
+  const commit = await hubCommit(dir, basename(path), withAnswers(current, { hub, systems: { ...systems, [hub]: os } }), `Name ${hub} the hub`);
+  const pushed = await run(dir, "git", "push", "-q", remote, `${commit}:${remoteRef}`);
+  if (!pushed.ok) throw new ProfileError(`${dir}: could not publish the hub${because(pushed.stderr)}. ${asItWas}`);
+  await step("move its branch onto the published hub", {}, "merge", "-q", "--ff-only", commit);
+}
+
+async function hubCommit(dir: string, name: string, text: string, message: string) {
+  const step = gitStep(dir);
+  const scratch = await mkdtemp(join(tmpdir(), "hedge-hub-"));
+  try {
+    const index = { env: { GIT_INDEX_FILE: join(scratch, "index") } };
+    const head = await step("read its head", {}, "rev-parse", "HEAD");
+    await step("read its tree", index, "read-tree", head);
+    const blob = await step("store the new profile", { input: text }, "hash-object", "-w", "--stdin");
+    await step("stage the new profile", index, "update-index", "--add", "--cacheinfo", `100644,${blob},${name}`);
+    return await step("commit the new profile", {}, "commit-tree", await step("write its tree", index, "write-tree"), "-p", head, "-m", message);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+const gitStep = (dir: string) => async (what: string, options: RunWith, ...args: string[]) => {
+  const result = await runWith(dir, options, "git", ...args);
+  if (!result.ok) throw new ProfileError(`${dir}: could not ${what}${because(result.stderr)}. ${asItWas}`);
+  return result.stdout;
+};
+
+const because = (stderr: string) => {
+  const reason = gitReason(stderr);
+  return reason ? `: ${reason}` : "";
+};
 
 const bringUpToDate = (dir: string, committed: boolean) => `Commit or discard the changes in ${dir} that are not committed. Bring it up to date with git -C ${dir} pull --rebase${committed ? ", or drop setup's commit" : ""}, then run the same hedge setup command again.`;
 
@@ -114,17 +169,6 @@ async function push(dir: string) {
   if (!(await rebaseNonProfileChanges(dir))) throw pushFailed(dir, pushed.stderr);
   const retried = await run(dir, "git", "push", "-q");
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
-}
-
-export async function publishedHub(dir: string) {
-  const shown = await run(dir, "git", "show", `@{upstream}:${basename(profileFile(dir))}`);
-  try { return shown.ok ? (JSON.parse(shown.stdout) as { hub?: unknown }).hub : undefined; }
-  catch { return undefined; }
-}
-
-export async function hasUnpushedCommits(dir: string) {
-  const ahead = await run(dir, "git", "rev-list", "--count", "@{upstream}..HEAD");
-  return ahead.ok && Number(ahead.stdout.trim()) > 0;
 }
 
 export function pushFailed(dir: string, stderr: string) {
@@ -248,8 +292,15 @@ async function readJson(path: string): Promise<Record<string, unknown> | undefin
   return (await file.exists()) ? ((await file.json()) as Record<string, unknown>) : undefined;
 }
 
-async function run(cwd: string, ...command: string[]) {
-  const process = Bun.spawn(command, { cwd, env: withoutRepoEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+type RunWith = { env?: Record<string, string>; input?: string };
+
+function run(cwd: string, ...command: string[]) {
+  return runWith(cwd, {}, ...command);
+}
+
+async function runWith(cwd: string, options: RunWith, ...command: string[]) {
+  const stdin = options.input === undefined ? "ignore" : new Response(options.input);
+  const process = Bun.spawn(command, { cwd, env: { ...withoutRepoEnv(), ...options.env }, stdin, stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
   return { ok: code === 0, code, stdout: stdout.trim(), stderr: stderr.trim() };
 }

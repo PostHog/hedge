@@ -1,20 +1,20 @@
 import type { CommandRunner } from "../adapters/run.ts";
-import { HandoffRefused, type LedgerMove, oneMoveAtATime, placeLedger, prepareLedger } from "../hub/ledger-handoff.ts";
-import { hasUnpushedCommits, publishedHub, saveMachine, validHost } from "../profile/profile.ts";
+import { checkLedger, HandoffRefused, oneMoveAtATime } from "../hub/ledger-handoff.ts";
+import { ProfileError, publishHub, saveMachine, validHost } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
-import { type ChangeContext, saveAndApply } from "./change.ts";
+import type { ChangeContext } from "./change.ts";
 
 const usage = "usage: hedge hub here [<ssh name>], or hedge hub status";
 
 type HubContext = ChangeContext & { home: string; ssh: CommandRunner };
 
-function ledgerHolder({ profile, plan }: HubContext, name: string) {
+function otherHub({ profile, plan }: HubContext, name: string) {
   const alias = plan.settings["hub.alias"];
-  const holder = profile.hub ?? (plan.machine.role === "hub" || typeof alias !== "string" ? undefined : alias);
-  return holder === name || holder === plan.machine.name ? undefined : holder;
+  const hub = profile.hub ?? (plan.machine.role === "hub" || typeof alias !== "string" ? undefined : alias);
+  return hub === name || hub === plan.machine.name ? undefined : hub;
 }
 
-/** Names this machine the hub in the profile, or shows this machine's name and the hub. */
+/** Names this machine the first hub in the profile, or shows this machine's name and the hub. */
 export async function hubCommand(args: string[], context: HubContext): Promise<number> {
   const { machine } = context.plan;
   const [action, name = machine.name, ...rest] = args;
@@ -24,30 +24,27 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     return 0;
   }
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
+  const hub = otherHub(context, name);
+  if (hub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}, and nothing changed.`), 1;
   try {
-    return await oneMoveAtATime(context.home, () => moveHere(context, name));
+    return await oneMoveAtATime(context.home, () => placeHere(context, name));
   } catch (error) {
+    if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
     if (!(error instanceof HandoffRefused)) throw error;
     context.print(`✗ ${error.message}. ${context.profile.hub ? `The hub stays ${context.profile.hub}` : "The profile names no hub yet"}, and nothing changed.`);
     return 1;
   }
 }
 
-async function refuseUnpushed({ profileDir, profile }: HubContext) {
-  if (!(await hasUnpushedCommits(profileDir))) return;
-  const published = await publishedHub(profileDir);
-  if (profile.hub !== undefined && profile.hub !== published) throw new HandoffRefused(`This machine's profile, ${profileDir}, names ${profile.hub} the hub in a commit that its remote lacks, and ${typeof published === "string" ? published : "the hub"} may have taken decisions since. Drop that commit, then run hedge hub here again`);
-  throw new HandoffRefused(`This machine's profile, ${profileDir}, has commits that its remote lacks. Push them with git -C ${profileDir} push, or drop them, then run hedge hub here again`);
-}
-
-async function moveHere(context: HubContext, name: string) {
+async function placeHere(context: HubContext, name: string) {
   const { machine } = context.plan;
-  await refuseUnpushed(context);
-  const holder = ledgerHolder(context, name);
-  const probers = holder ? [holder] : (context.profile.devboxes ?? []).filter((member) => member !== name && member !== machine.name);
-  const move: LedgerMove = { home: context.home, candidate: name, holder, probers, ssh: context.ssh, print: context.print };
-  if (context.profile.hub !== name || machine.name !== name) await prepareLedger(move);
-  await placeLedger(move);
-  const saved = () => saveMachine(context.home, { ...machine, name });
-  return saveAndApply(context, { hub: name, systems: { ...context.profile.systems, [name]: machine.os } }, `the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"},`, saved);
+  const probers = (context.profile.devboxes ?? []).filter((member) => member !== name && member !== machine.name);
+  if (context.profile.hub !== name || machine.name !== name) await checkLedger({ home: context.home, candidate: name, probers, ssh: context.ssh, print: context.print });
+  await publishHub(context.profileDir, name, machine.os);
+  context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
+  await saveMachine(context.home, { ...machine, name, role: "hub" });
+  const code = await context.apply();
+  if (code !== 0) return context.print("The change is saved. Fix what it says above, then run hedge apply."), code;
+  context.print("This machine has it now. Your other machines pick it up at their next hedge update.");
+  return 0;
 }

@@ -843,9 +843,9 @@ person says yes, and it can go at once.
 
    It takes the old host out of their profile and unlinks it in T3 Code on
    the hub. The hub stops its tunnel, disk watch, and link to that host at
-   its next `hedge update`. An old hub can go only after `hedge hub here`
-   named the new one. When it stops with an error, fix what it names and run
-   it again.
+   its next `hedge update`. Keep the old hub: `hedge hub here` does not move
+   an existing hub yet. When it stops with an error, fix what it names and
+   run it again.
 2. Delete the old workspace with `coder delete <old name>`, and remove it in
    T3 Code's Settings → Environments on the Mac.
 

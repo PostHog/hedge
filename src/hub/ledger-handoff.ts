@@ -1,65 +1,53 @@
+import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
-import { writePrivateFile } from "../files/private.ts";
 import { appendLedger, ledgerFile, ledgerPath, readLedger } from "./ledger.ts";
 import { quote, sshLine } from "./ssh.ts";
 
 export class HandoffRefused extends Error {}
 
-export type LedgerMove = { home: string; candidate: string; holder?: string; probers: string[]; ssh: CommandRunner; print(line: string): void; deadline?: number };
+export type LedgerCheck = { home: string; candidate: string; probers: string[]; ssh: CommandRunner; print(line: string): void; timeout?: (ms: number) => AbortSignal };
 
-const stagedFile = `${ledgerFile}.incoming`;
 const probeFile = `${ledgerFile}.probe`;
 const lockFile = ".local/state/hedge/hub-move.lock";
 const sshDeadline = 60_000;
 
 const reason = (stderr: string | undefined, code: number) => stderr?.trim().split("\n").at(-1)?.replace(/\.$/, "") || `exit ${code}`;
 
-async function ask(move: LedgerMove, host: string, line: string, failed: string, input?: string) {
-  const deadline = move.deadline ?? sshDeadline;
-  const signal = AbortSignal.timeout(deadline);
-  const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new HandoffRefused(`${failed}: no answer within ${deadline / 1000} s`)), { once: true }));
-  return Promise.race([move.ssh(sshLine(host, line), { signal, ...(input === undefined ? {} : { input }) }), late]);
+async function ask(check: LedgerCheck, host: string, line: string, failed: string, input?: string) {
+  const signal = (check.timeout ?? AbortSignal.timeout)(sshDeadline);
+  const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new HandoffRefused(`${failed}: no answer within ${sshDeadline / 1000} s`)), { once: true }));
+  return Promise.race([check.ssh(sshLine(host, line), { signal, ...(input === undefined ? {} : { input }) }), late]);
 }
 
-async function onHost(move: LedgerMove, host: string, line: string, failed: string, input?: string) {
-  const answer = await ask(move, host, line, failed, input);
+async function onHost(check: LedgerCheck, host: string, line: string, failed: string, input?: string) {
+  const answer = await ask(check, host, line, failed, input);
   if (answer.code !== 0) throw new HandoffRefused(`${failed}: ${reason(answer.stderr, answer.code)}`);
   return answer.stdout;
 }
 
-const throughCandidate = (move: LedgerMove, line: string) => sshLine(move.candidate, line).map(quote).join(" ");
+const throughCandidate = (check: LedgerCheck, line: string) => sshLine(check.candidate, line).map(quote).join(" ");
 
-async function ownLedger(home: string) {
-  return readFile(ledgerPath(home), "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  });
-}
-
-const holdsMore = (home: string, holder: string) => new HandoffRefused(`This machine's decision ledger, ${ledgerPath(home)}, holds decisions that the one on ${holder}, ~/${ledgerFile}, lacks. Keep the decisions you need in one of them, move the other aside, and run hedge hub here again`);
-
-async function probe(move: LedgerMove, prober: string, file: string, expected: string | undefined, what: string) {
-  const read = await onHost(move, prober, throughCandidate(move, readLedger(file)), `${prober} could not read ${what} through ${move.candidate}`);
-  if (expected !== undefined && read !== expected) throw new HandoffRefused(`${prober} read a copy through ${move.candidate} that differs from the ledger on ${move.holder}`);
-  const line = `${JSON.stringify({ probe: move.candidate, from: prober })}\n`;
-  await rm(ledgerPath(move.home, probeFile), { force: true });
+async function probe(check: LedgerCheck, prober: string) {
+  await onHost(check, prober, throughCandidate(check, readLedger()), `${prober} could not read the decision ledger through ${check.candidate}`);
+  const line = `${JSON.stringify({ probe: check.candidate, from: prober, attempt: randomUUID() })}\n`;
+  await rm(ledgerPath(check.home, probeFile), { force: true });
   try {
-    await onHost(move, prober, throughCandidate(move, appendLedger(probeFile)), `${prober} could not write a probe through ${move.candidate}`, line);
-    if ((await readFile(ledgerPath(move.home, probeFile), "utf8").catch(() => "")) !== line) throw new HandoffRefused(`the probe that ${prober} wrote through ${move.candidate} did not arrive`);
+    await onHost(check, prober, throughCandidate(check, appendLedger(probeFile)), `${prober} could not write a probe through ${check.candidate}`, line);
+    if ((await readFile(ledgerPath(check.home, probeFile), "utf8").catch(() => "")) !== line) throw new HandoffRefused(`the probe that ${prober} wrote through ${check.candidate} did not arrive`);
   } finally {
-    await rm(ledgerPath(move.home, probeFile), { force: true });
+    await rm(ledgerPath(check.home, probeFile), { force: true });
   }
 }
 
-async function probeFromAny(move: LedgerMove, file: string, expected: string | undefined, what: string) {
+async function probeFromAny(check: LedgerCheck) {
   const failures: string[] = [];
-  for (const prober of move.probers) {
+  for (const prober of check.probers) {
     try {
-      await probe(move, prober, file, expected, what);
-      return move.print(`✓ ${prober} read ${what} and wrote a probe through ${move.candidate}.`);
+      await probe(check, prober);
+      return check.print(`✓ ${prober} read the decision ledger and wrote a probe through ${check.candidate}.`);
     } catch (error) {
       if (!(error instanceof HandoffRefused)) throw error;
       failures.push(error.message);
@@ -68,43 +56,14 @@ async function probeFromAny(move: LedgerMove, file: string, expected: string | u
   if (failures.length) throw new HandoffRefused(failures.join("; "));
 }
 
-async function copyFromHolder(move: LedgerMove, holder: string) {
-  const ledger = await onHost(move, holder, readLedger(), `Could not read the decision ledger on ${holder}`);
-  if (!ledger.startsWith(await ownLedger(move.home))) throw holdsMore(move.home, holder);
-  await mkdir(dirname(ledgerPath(move.home)), { recursive: true, mode: 0o700 });
-  await writePrivateFile(ledgerPath(move.home, stagedFile), ledger);
-  move.print(`✓ Copied the decision ledger from ${holder}.`);
-  return ledger;
-}
-
 async function refuseUnwritable(home: string) {
   if (!existsSync(ledgerPath(home))) return;
   await access(ledgerPath(home), constants.W_OK).catch(() => { throw new HandoffRefused(`This machine's decision ledger, ${ledgerPath(home)}, cannot be appended to. Give this account write access to it, then run hedge hub here again`); });
 }
 
-export async function prepareLedger(move: LedgerMove) {
-  try {
-    const ledger = move.holder ? await copyFromHolder(move, move.holder) : undefined;
-    if (ledger === undefined) await refuseUnwritable(move.home);
-    await probeFromAny(move, ledger === undefined ? ledgerFile : stagedFile, ledger, ledger === undefined ? "the decision ledger" : "the copy");
-  } catch (error) {
-    await dropStaged(move.home);
-    throw error;
-  }
-}
-
-const stagedPath = (home: string) => ledgerPath(home, stagedFile);
-const dropStaged = (home: string) => rm(stagedPath(home), { force: true });
-
-export async function placeLedger(move: LedgerMove) {
-  if (!move.holder) return;
-  const staged = await readFile(stagedPath(move.home), "utf8").catch(() => { throw new HandoffRefused("The checked copy of the ledger is gone. Run hedge hub here again"); });
-  const own = await ownLedger(move.home).catch(async (error: unknown) => { await dropStaged(move.home); throw error; });
-  if (!staged.startsWith(own)) {
-    await dropStaged(move.home);
-    throw holdsMore(move.home, move.holder);
-  }
-  await rename(stagedPath(move.home), ledgerPath(move.home));
+export async function checkLedger(check: LedgerCheck) {
+  await refuseUnwritable(check.home);
+  await probeFromAny(check);
 }
 
 async function refuseHeldLock(path: string): Promise<never> {
