@@ -123,7 +123,8 @@ async function keepEdits(ref: SourceRef, dir: string, edits: string[], loadLimit
   const reason = editsReason(ref, dir, edits);
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
-  return { ref, dir, packs: loaded.packs, stale: reason };
+  const good = await lastGood(dir);
+  return { ref, dir, packs: loaded.packs, stale: reason, ...(good && good.ref !== ref.ref ? { servedRef: good.ref } : {}) };
 }
 
 export function repoUrl(repo: string) {

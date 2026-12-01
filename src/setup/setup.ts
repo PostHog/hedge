@@ -55,7 +55,7 @@ class SetupStop extends Error {
 
 const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${ref.repo} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${ref.repo}, then run it again.`, 1);
 
-const otherTeamRepo = (held: SourceRef, flag: SourceRef) => new SetupStop(`your profile takes the source ${held.name} from ${held.repo}, so setup did not switch it to ${flag.repo} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup changed nothing in your profile.`, 2);
+const otherTeamRepo = (held: SourceRef, flag: SourceRef) => new SetupStop(`your profile takes the source ${held.name} from another repo, so setup did not switch it to ${flag.repo} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup changed nothing in your profile.`, 2);
 
 export async function setup(args: string[], options: SetupOptions): Promise<number> {
   const clock = options.clock ?? Date;
@@ -74,7 +74,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
-  const savedUnderOtherName = flags.team && teamRefs(progress.draft.sources).find(sameRepo(flags.team));
+  const savedUnderOtherName = flags.team && savedEntry(teamRefs(progress.draft.sources), flags.team);
   if (savedUnderOtherName) flags.team = savedUnderOtherName;
   else if (flags.team) {
     const held = teamRefs(progress.draft.sources).find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
@@ -179,7 +179,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
     if (!existing) return false;
-    const savedUnderItsName = flags.team && existing.sources.find(sameRepo(flags.team));
+    const savedUnderItsName = flags.team && savedEntry(existing.sources, flags.team);
     if (savedUnderItsName) flags.team = savedUnderItsName;
     const held = flags.team && existing.sources.find((ref) => ref.name === flags.team!.name && !sameSource(ref)(flags.team!));
     if (held) throw otherTeamRepo(held, flags.team!);
@@ -387,6 +387,10 @@ function withoutInferred({ inferred, ...draft }: Draft): Pick<SetupProgress, "dr
 
 function profileDraft(profile: Profile): Draft {
   return { packs: profile.packs, plan: profile.plan, settings: profile.settings, workflows: profile.workflows, sources: profile.sources };
+}
+
+function savedEntry(sources: SourceRef[], flag: SourceRef) {
+  return sources.find(sameSource(flag)) ?? sources.find(sameRepo(flag));
 }
 
 function teamsOf(draft: Draft, flag: SourceRef | undefined) {

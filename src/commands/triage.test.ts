@@ -380,6 +380,14 @@ describe("hedge setup and triage", () => {
     expect(report.output).not.toContain("acme/first-pack");
   });
 
+  test("hides a --team value with spaces before it, which setup refuses", async () => {
+    const home = temp.make("home-");
+    const refused = await hedgeSetup(home, ["--non-interactive", "--team", "  acme/hidden-pack"], [], fakeMachine(home));
+    expect(refused.code).toBe(2);
+    const report = await triage(home, ["--print"], []);
+    expect(report.output).not.toContain("acme/hidden-pack");
+  });
+
   test("makes records that an earlier run left readable to others private", async () => {
     const home = temp.make("home-");
     const logs = join(home, ".local/state/hedge/logs");

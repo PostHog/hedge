@@ -108,7 +108,7 @@ export function transcriptTail(home: string, lines: number): { lines: string[]; 
   if (!existsSync(path)) return { lines: [], cut: 0, teams: [] };
   const all = readFileSync(path, "utf8").replace(/\n$/, "").split("\n");
   const runs = all.filter((line) => line.startsWith("=== hedge setup "));
-  const teams = [...new Set(runs.flatMap((line) => [...line.matchAll(/--team[ =](?=(\S+))/g)].map((match) => match[1]!).filter((value) => !value.startsWith("-"))))];
+  const teams = [...new Set(runs.flatMap((line) => [...line.matchAll(/--team[ =]\s*(?=(\S+))/g)].map((match) => match[1]!).filter((value) => !value.startsWith("-"))))];
   return { lines: all.slice(-lines), cut: Math.max(0, all.length - lines), teams };
 }
 

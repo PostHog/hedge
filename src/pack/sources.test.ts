@@ -41,6 +41,21 @@ async function commitTag(dir: string, tag: string, files: Record<string, string>
 }
 
 describe("fetchSource", () => {
+  test("marks a checkout that stands in for another ref, in the fallback, the cache and a checkout with edits", async () => {
+    const repo = await packRepo("Team rules v1.");
+    const cache = temp.make("cache-");
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    const fallback = await fetchSource({ name: "team", repo, ref: "release" }, cache);
+    expect("error" in fallback ? fallback.error : fallback.servedRef).toBe("main");
+    const cached = await cachedSource({ name: "team", repo, ref: "release" }, cache);
+    expect("error" in cached ? cached.error : cached.servedRef).toBe("main");
+    const own = await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    expect("error" in own ? own.error : own.servedRef).toBeUndefined();
+    writePack(join(cache, "team"), "Edited rules.");
+    const edited = await fetchSource({ name: "team", repo, ref: "release" }, cache);
+    expect("error" in edited ? edited.error : edited.servedRef).toBe("main");
+  });
+
   test("checks a source out at its pinned ref", async () => {
     const repo = await packRepo("Team rules v1.");
     writePack(repo, "Team rules v2.");

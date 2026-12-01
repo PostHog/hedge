@@ -242,13 +242,14 @@ describe("hedge setup --team", () => {
     const before = await pushedAnswers(home, "acme/nora-hedge");
     const switched = await run(home, [...quiet, "--team", "acme/new-pack"], both);
     expect(switched.code).toBe(2);
-    expect(switched.output).toContain("your profile takes the source acme from acme/team-pack, so setup did not switch it to acme/new-pack");
+    expect(switched.output).toContain("your profile takes the source acme from another repo, so setup did not switch it to acme/new-pack");
 
     newMachine(home);
     const fresh = await run(home, [...quiet, "--team", "acme/new-pack"], both);
     expect(fresh.code).toBe(2);
     expect(machineFile(home).setup?.draft?.sources ?? []).not.toContainEqual({ ...teamRef, repo: "acme/new-pack" });
-    expect(fresh.output).toContain("your profile takes the source acme from acme/team-pack, so setup did not switch it to acme/new-pack");
+    expect(fresh.output).toContain("your profile takes the source acme from another repo, so setup did not switch it to acme/new-pack");
+    expect(fresh.output).not.toContain("acme/team-pack");
     expect(await pushedAnswers(home, "acme/nora-hedge")).toEqual(before);
   });
 
@@ -371,5 +372,19 @@ describe("hedge setup --team", () => {
     const rerun = await run(home, [...quiet, "--workflows", "acme-reviews=off,beta-reviews=off"], fetch);
     expect(rerun.code).toBe(0);
     expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ packs: ["pull-requests", "acme", "beta"], workflows: { "acme-reviews": false, "beta-reviews": false } });
+  });
+
+  test("the flag takes the saved entry of its own name when the profile holds its repo under two names", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    const legacy = { name: "acme-legacy", repo: teamRef.repo, ref: "legacy" };
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: [legacy, ...saved.sources] }, null, 2) + "\n");
+    const loads = teamSource();
+    const onlyMain = async (ref: SourceRef) => (ref.ref === "main" ? loads(ref) : unreachable(ref));
+    const rerun = await run(home, [...quiet, ...team, "--add", "communication"], onlyMain);
+    expect(rerun.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toEqual(["pull-requests", "acme", "communication"]);
   });
 });
