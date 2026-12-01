@@ -6,7 +6,10 @@ import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { fetchSource } from "../pack/sources.ts";
 import { profilePath } from "./profile.ts";
-import { fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
+import { parseSetupFlags } from "./flags.ts";
+import { picksFrom } from "./questions.ts";
+import { loadCatalog } from "./setup.ts";
+import { engineRoot, fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -269,13 +272,26 @@ describe("hedge setup --team", () => {
 
   test("a team source without packs stops with exit 1", async () => {
     const home = temp.make("home-");
-    const fetchEmpty = teamSource({ [teamRef.repo]: [] });
+    const remote = temp.make("remote-");
+    mkdirSync(join(remote, "docs"), { recursive: true });
+    writeFileSync(join(remote, "docs/README.md"), "No packs yet.\n");
+    await spawnGit(remote, "init", "-q", "-b", "main");
+    await spawnGit(remote, "add", ".");
+    await spawnGit(remote, "commit", "-qm", "Empty");
+    const fromRemote = (async (ref: SourceRef, cache?: string) => ({ ...(await fetchSource({ ...ref, repo: remote }, cache!)), ref })) as typeof unreachable;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const empty = await run(home, [...quiet, ...team, "--preset", "starter"], fetchEmpty);
+      const empty = await run(home, [...quiet, ...team, "--preset", "starter"], fromRemote);
       expect(empty.code).toBe(1);
       expect(empty.output).toContain("the team source acme/team-pack from --team could not be loaded (it has no packs)");
       expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
     }
+    mkdirSync(join(remote, "packs/acme"), { recursive: true });
+    writeFileSync(join(remote, "packs/acme/pack.json"), JSON.stringify(acmePack));
+    await spawnGit(remote, "add", ".");
+    await spawnGit(remote, "commit", "-qm", "Team pack");
+    const loaded = await run(home, [...quiet, ...team, "--preset", "starter", "--set", "base.profileOwner=own"], fromRemote);
+    expect(loaded.code).toBe(0);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "acme"]);
   });
 
   test("a setting from --set is saved on a rerun with the flag of a source the profile holds", async () => {
@@ -386,5 +402,16 @@ describe("hedge setup --team", () => {
     const rerun = await run(home, [...quiet, ...team, "--add", "communication"], onlyMain);
     expect(rerun.code).toBe(0);
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toEqual(["pull-requests", "acme", "communication"]);
+  });
+
+  test("before the team fetch, --remove takes the source's name even when a stale cache of the source lacks that pack", async () => {
+    const home = temp.make("home-");
+    const catalog = await loadCatalog(engineRoot, [teamRef], home);
+    const renamedPack = { schema: 1, name: "acme-renamed", summary: "Renamed rules." };
+    const stale = await teamSource({ [teamRef.repo]: [renamedPack] })(teamRef);
+    if ("error" in stale) throw new Error(stale.error);
+    catalog.add(stale);
+    const flags = parseSetupFlags([...team, "--preset", "starter", "--remove", "acme"]);
+    expect(picksFrom(flags, catalog).packs).toEqual(["pull-requests", "acme-renamed"]);
   });
 });

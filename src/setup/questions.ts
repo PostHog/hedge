@@ -118,7 +118,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   if (!preset) throw new FlagError(`--preset ${presetId}: choose ${catalog.presets.map((item) => item.id).join(", ")}`);
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
-  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...unloadedTeams(catalog)]);
+  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...(catalog.teamsKnown ? unloadedTeams(catalog) : catalog.teams.map((ref) => ref.name))]);
   for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);

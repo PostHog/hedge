@@ -6,6 +6,7 @@ export const stateDir = (home: string) => join(home, ".local", "state", "hedge")
 const logsDir = (home: string) => join(stateDir(home), "logs");
 export const transcriptPath = (home: string) => join(logsDir(home), "setup.log");
 export const failurePath = (home: string) => join(logsDir(home), "setup-failed.json");
+const teamsPath = (home: string) => join(logsDir(home), "setup-teams.json");
 export const timingsPath = (home: string) => join(logsDir(home), "setup-timings.json");
 
 /** The last failed setup run: when, at which step, and the error it printed. */
@@ -36,10 +37,13 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
     chmodSync(logsDir(home), 0o700);
     rmSync(failurePath(home), { force: true });
     if (existsSync(path)) chmodSync(path, 0o600);
+    if (existsSync(teamsPath(home))) chmodSync(teamsPath(home), 0o600);
     return true;
   });
+  const named = args.flatMap((arg, index) => (arg === "--team" && index + 1 < args.length ? [args[index + 1]!] : arg.startsWith("--team=") ? [arg.slice("--team=".length)] : []));
+  if (ready && named.length) quietly(() => writeFileSync(teamsPath(home), JSON.stringify([...new Set([...readTeamValues(home), ...named])]), { mode: 0o600 }));
   const write = (line: string) => void (ready && quietly(() => appendFileSync(path, `${line}\n`, { mode: 0o600 })));
-  write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, "\\n")).join(" ")}` : ""} at ${now.toISOString()}`);
+  write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, " ")).join(" ")}` : ""} at ${now.toISOString()}`);
   let header: string | undefined;
   let step: string | undefined;
   const print = (line: string) => {
@@ -103,13 +107,21 @@ export function duration(seconds: number) {
 }
 
 /** The newest lines of the setup transcript. */
-export function transcriptTail(home: string, lines: number): { lines: string[]; cut: number; teams: string[] } {
+export function transcriptTail(home: string, lines: number): { lines: string[]; cut: number } {
   const path = transcriptPath(home);
-  if (!existsSync(path)) return { lines: [], cut: 0, teams: [] };
+  if (!existsSync(path)) return { lines: [], cut: 0 };
   const all = readFileSync(path, "utf8").replace(/\n$/, "").split("\n");
-  const runs = all.filter((line) => line.startsWith("=== hedge setup "));
-  const teams = [...new Set(runs.flatMap((line) => [...line.matchAll(/--team[ =]\s*(?=(\S+))/g)].map((match) => match[1]!).filter((value) => !value.startsWith("-"))))];
-  return { lines: all.slice(-lines), cut: Math.max(0, all.length - lines), teams };
+  return { lines: all.slice(-lines), cut: Math.max(0, all.length - lines) };
+}
+
+export function recordedTeams(home: string): string[] {
+  const words = readTeamValues(home).flatMap((value) => value.split(/\s+/));
+  return [...new Set(words.filter((word) => word && !word.startsWith("-")))];
+}
+
+function readTeamValues(home: string): string[] {
+  const values = readJson(teamsPath(home));
+  return Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
 }
 
 function readJson(path: string): unknown {

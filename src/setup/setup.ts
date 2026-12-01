@@ -93,7 +93,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const fromFlag = (ref: SourceRef) => flags.team !== undefined && sameSource(ref)(flags.team);
   const joinTeams = async () => {
     for (const ref of catalog.teams) {
-      let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref) && loaded.ref.ref === ref.ref && !loaded.servedRef);
+      let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref) && loaded.ref.ref === ref.ref && !(fromFlag(ref) && (loaded.servedRef || !loaded.packs.length)));
       if (!source) {
         const fetched = await fetchTeam(ref);
         if ("error" in fetched && fromFlag(ref)) throw teamSourceFailed(ref, fetched.error);
