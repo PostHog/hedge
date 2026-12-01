@@ -121,16 +121,32 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
-function errorOf(stdout: string) {
+type Envelope = { is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown };
+
+function envelopeIn(stdout: string): Envelope | undefined {
   try {
-    const parsed = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
-    return parsed.is_error === true ? { result: typeof parsed.result === "string" ? parsed.result.trim() : "" } : undefined;
+    const value = JSON.parse(stdout) as unknown;
+    return value !== null && typeof value === "object" ? value as Envelope : undefined;
   } catch {
     return undefined;
   }
 }
 
-const detailOf = (answer: Answer, envelope: boolean) => redactCredentials((envelope && errorOf(answer.stdout)?.result) || answer.stderr || "").trim().slice(-errorTail).trim();
+const failedSubtype = (envelope: Envelope) => typeof envelope.subtype === "string" && envelope.subtype.startsWith("error") ? envelope.subtype : "";
+
+function errorOf(stdout: string) {
+  const envelope = envelopeIn(stdout);
+  if (!envelope || (envelope.is_error !== true && !failedSubtype(envelope))) return undefined;
+  const result = typeof envelope.result === "string" ? envelope.result.trim() : "";
+  const errors = Array.isArray(envelope.errors) ? envelope.errors.filter((item): item is string => typeof item === "string").join("\n").trim() : "";
+  return { message: result || errors || failedSubtype(envelope) };
+}
+
+function detailOf(answer: Answer, envelope: boolean) {
+  const reported = envelope ? errorOf(answer.stdout)?.message ?? "" : "";
+  const printed = envelope && !envelopeIn(answer.stdout) ? answer.stdout : "";
+  return redactCredentials(reported || answer.stderr || printed).trim().slice(-errorTail).trim();
+}
 
 function checked(answer: Answer, envelope: boolean) {
   const detail = detailOf(answer, envelope);

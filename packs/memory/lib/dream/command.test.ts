@@ -339,6 +339,27 @@ test("a Claude error result that exits 0 is a bad answer with its message", asyn
   expect([reason, detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
 });
 
+test("a failed Claude check without a result keeps the redacted errors of its envelope", async () => {
+  const errors = [`auth ghp_${"d4".repeat(18)}`, "API Error: 529 overloaded"];
+  const { reason, detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors }), stderr: "" });
+  expect(reason).toBe("exit 1");
+  expect(detail).toEndWith("API Error: 529 overloaded");
+  expect(detail).not.toContain("ghp_");
+});
+
+test("a failed Claude check whose envelope names only an error subtype keeps that subtype", async () => {
+  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns" }), stderr: "" })).detail).toBe("error_max_turns");
+});
+
+test("a failed Claude check that printed plain text keeps its redacted tail, while Codex output stays unread", async () => {
+  const printed = `${"loading\n".repeat(80)}token ghp_${"e5".repeat(18)}\nCredit balance is too low\n`;
+  const claude = (await failureFrom("claude", { code: 1, stdout: printed, stderr: "" })).detail;
+  expect(claude).toEndWith("Credit balance is too low");
+  expect(claude).not.toContain("ghp_");
+  expect(claude.length).toBeLessThanOrEqual(400);
+  expect((await failureFrom("codex", { code: 1, stdout: printed, stderr: "" })).detail).toBe("");
+});
+
 test("a Claude error envelope that exits 0 with an empty result keeps its stderr", async () => {
   const { reason, detail } = await failureFrom("claude", { code: 0, stdout: JSON.stringify({ is_error: true, result: "" }), stderr: "Error: not signed in\n" });
   expect([reason, detail]).toEqual(["bad answer", "Error: not signed in"]);
