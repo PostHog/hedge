@@ -105,12 +105,15 @@ export function analystCommand(row: ModelRow, scratch: string, prompt = analystP
 export type FailureReason = "timed out" | `exit ${number}` | "bad answer" | "not started";
 
 export class AnalystFailure extends Error {
-  constructor(readonly reason: FailureReason, readonly detail = "") {
+  constructor(readonly reason: FailureReason, readonly detail = "", readonly known = "") {
     super(reason);
   }
 }
 
-export const reasonOf = (error: unknown): FailureReason => error instanceof AnalystFailure ? error.reason : "not started";
+export function reasonOf(error: unknown) {
+  if (!(error instanceof AnalystFailure)) return "not started";
+  return error.known ? `${error.reason} (${error.known})` : error.reason;
+}
 export function failureOf(error: unknown) {
   if (error instanceof AnalystFailure) return error.detail ? `${error.reason}: ${error.detail}` : error.reason;
   return error instanceof Error ? error.message : "not started";
@@ -142,16 +145,36 @@ function errorOf(stdout: string) {
   return { message: result || errors || failedSubtype(envelope) };
 }
 
-function detailOf(answer: Answer, envelope: boolean) {
+function errorText(answer: Answer, envelope: boolean) {
   const reported = envelope ? errorOf(answer.stdout)?.message ?? "" : "";
   const printed = envelope && !envelopeIn(answer.stdout) ? answer.stdout : "";
-  return redactCredentials(reported || answer.stderr || printed).trim().slice(-errorTail).trim();
+  return reported || [answer.stderr ?? "", printed].map((part) => part.trim()).filter(Boolean).join("\n");
+}
+
+const knownErrors: Array<[RegExp, string]> = [
+  [/not logged in|please run \/login|invalid api key|authentication_error/i, "not signed in"],
+  [/unrecognized_model|unknown (provider for )?model/i, "unknown model"],
+  [/credit balance is too low/i, "out of credit"],
+  [/rate.?limit|usage limit|API Error: 429\b/i, "rate limited"],
+  [/overloaded|API Error: 529\b/i, "overloaded"],
+];
+
+function knownErrorIn(text: string) {
+  const known = knownErrors.find(([pattern]) => pattern.test(text));
+  if (known) return known[1];
+  const status = /API Error: (\d{3})\b/.exec(text);
+  if (status) return `API error ${status[1]}`;
+  return /\berror_[a-z_]+\b/.exec(text)?.[0] ?? "";
+}
+
+function failure(reason: FailureReason, answer: Answer, envelope: boolean) {
+  const text = errorText(answer, envelope);
+  return new AnalystFailure(reason, redactCredentials(text).trim().slice(-errorTail).trim(), knownErrorIn(text));
 }
 
 function checked(answer: Answer, envelope: boolean) {
-  const detail = detailOf(answer, envelope);
-  if (answer.timedOut) throw new AnalystFailure("timed out", detail);
-  if (answer.code !== 0) throw new AnalystFailure(`exit ${answer.code}`, detail);
+  if (answer.timedOut) throw failure("timed out", answer, envelope);
+  if (answer.code !== 0) throw failure(`exit ${answer.code}`, answer, envelope);
 }
 
 function answerIn<T>(read: () => T | undefined): T {
@@ -173,7 +196,7 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
       checked(answer, true);
-      if (errorOf(answer.stdout)) throw new AnalystFailure("bad answer", detailOf(answer, true));
+      if (errorOf(answer.stdout)) throw failure("bad answer", answer, true);
       return answerIn(() => {
         const parsed = JSON.parse(answer.stdout) as { is_error?: boolean; structured_output?: T };
         return parsed.is_error ? undefined : parsed.structured_output;
