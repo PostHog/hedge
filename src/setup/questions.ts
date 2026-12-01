@@ -1,6 +1,7 @@
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
-import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue, SourceRef } from "../pack/types.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
+import { defaultSources } from "./defaults.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
 import type { Terminal } from "./terminal.ts";
@@ -78,6 +79,20 @@ export function changedPacks(current: string[], add: string[], remove: string[])
   return [...new Set([...current, ...add])].filter((name) => !remove.includes(name));
 }
 
+type Listed = { packs?: string[]; sources?: SourceRef[] };
+
+export function unloadedPacks(listed: Listed, catalog: Pick<Catalog, "packs" | "sources">) {
+  const skills = new Set(defaultSources.map((source) => source.name));
+  const unloaded = (listed.sources ?? []).some((ref) => !skills.has(ref.name) && !catalog.sources.some((source) => source.ref.name === ref.name));
+  if (!unloaded) return [];
+  const known = new Set([...catalog.packs.map((pack) => pack.manifest.name), ...catalogAliases(catalog).keys()]);
+  return (listed.packs ?? []).filter((name) => !known.has(name));
+}
+
+export function keptUnknown(chosen: string[], listed: Listed, catalog: Pick<Catalog, "packs" | "sources">) {
+  return [...chosen, ...unloadedPacks(listed, catalog).filter((name) => !chosen.includes(name))];
+}
+
 export function choosablePacks(catalog: Catalog) {
   const order = [...new Set(catalog.presets.flatMap((preset) => preset.packs))];
   const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length);
@@ -99,7 +114,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
-  const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add, flags.remove);
+  const packs = changedPacks(kept ? saved.packs! : keptUnknown(presetPacks(preset, catalog), saved, catalog), flags.add, flags.remove);
   const [unmet] = unmetNeeds(packs, catalog);
   if (unmet) throw new FlagError(`${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}. Add ${unmet.needs.join(", ")}, or remove ${unmet.pack}.`);
   const manifests = catalog.packs.map((pack) => pack.manifest);
@@ -150,7 +165,7 @@ async function askPacks(context: QuestionContext): Promise<StepOutcome> {
   const lines = [...presets.map((preset) => `${preset.name}  ${packList(presetPacks(preset, catalog), catalog)}`), "One by one"];
   const fallback = presets.findIndex((preset) => preset.id === defaultPreset);
   const index = await chooseFrom(terminal, lines, fallback, presets[fallback]!.name);
-  const chosen = index < presets.length ? { packs: presetPacks(presets[index]!, catalog), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(presets[index], draft), catalog.packs.map((pack) => pack.manifest)) } : { packs: await oneByOne(terminal, catalog, picked.packs), workflows: picked.workflows };
+  const chosen = index < presets.length ? { packs: keptUnknown(presetPacks(presets[index]!, catalog), draft, catalog), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(presets[index], draft), catalog.packs.map((pack) => pack.manifest)) } : { packs: keptUnknown(await oneByOne(terminal, catalog, picked.packs), draft, catalog), workflows: picked.workflows };
   await context.answer(chosen);
   show(chosen);
 }

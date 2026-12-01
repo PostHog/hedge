@@ -543,3 +543,86 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     expect(again.output).toContain("  This machine    Quality gates, Posthog. hedge doctor passes.");
   });
 });
+
+describe("a preset on a new machine whose profile lists a team pack this machine has not loaded", () => {
+  const kept = "  · Kept the posthog pack: its team source is not loaded on this machine yet.";
+  const pushedPacks = async (home: string) => (await pushedAnswers(home)).packs;
+
+  test("keeps the team pack and its source in the profile, without a person", async () => {
+    const home = forgetMachine(await withTeamSwitch());
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack);
+    expect([result.code, result.output.split("\n").filter((line) => line.startsWith("  · Kept"))]).toEqual([0, [kept]]);
+    const answers = await pushedAnswers(home);
+    expect(answers.packs).toEqual(["pull-requests", "posthog"]);
+    expect(answers.sources.map((source: SourceRef) => source.name)).toContain("posthog");
+  });
+
+  test("keeps the team pack when a person changes the picks to a preset, or one by one", async () => {
+    for (const choice of [["1"], ["4", ...Array(13).fill("")]]) {
+      const home = forgetMachine(await withTeamSwitch());
+      const result = await hedgeSetup(home, ["--preset", "starter", "--devbox", "skip"], ["e", ...choice, ...Array(6).fill("")], fakeMachine(home), teamPack);
+      expect([result.code, result.output]).toEqual([0, expect.stringContaining(kept)]);
+      expect(await pushedPacks(home)).toContain("posthog");
+    }
+  });
+
+  test("keeps the team pack in a chat run", async () => {
+    const home = forgetMachine(await withTeamSwitch());
+    const result = await hedgeSetup(home, ["--chat", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack);
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining(kept)]);
+    expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
+  });
+
+  test("drops a pack this machine knows that the preset leaves out", async () => {
+    const home = await withTeamSwitch();
+    expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication"], [], fakeMachine(home), teamPack)).code).toBe(0);
+    expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog", "communication"]);
+    forgetMachine(home);
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(0);
+    expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
+  });
+
+  test("lets --remove drop the team pack once this machine has loaded its source", async () => {
+    const home = forgetMachine(await withTeamSwitch());
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(0);
+    expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
+    const removed = await hedgeSetup(home, ["--non-interactive", "--remove", "posthog"], [], fakeMachine(home), teamPack);
+    expect([removed.code, removed.output]).toEqual([0, expect.not.stringContaining("Kept")]);
+    expect(await pushedPacks(home)).toEqual(["pull-requests"]);
+  });
+
+  test("drops a legacy name of a pack this machine knows, while it keeps the team pack", async () => {
+    const home = await withTeamSwitch();
+    const file = join(profilePath(home), "hedge.json");
+    const answers = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...answers, packs: [...answers.packs, "recovery"] }, null, 2) + "\n");
+    await spawnGit(profilePath(home), "commit", "-q", "-am", "an old pack name");
+    await spawnGit(profilePath(home), "push", "-q", "origin", "main");
+    forgetMachine(home);
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(0);
+    expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
+  });
+
+  test("drops the team pack when this machine has loaded its source and the source no longer has it", async () => {
+    const home = await withTeamSwitch();
+    const renamed = async (ref: SourceRef): Promise<FetchedSource> => {
+      const team = temp.make("renamed-");
+      mkdirSync(join(team, "packs/other"), { recursive: true });
+      writeFileSync(join(team, "packs/other/pack.json"), JSON.stringify({ schema: 1, name: "other", summary: "Other team rules." }));
+      return { ref, dir: team, packs: await loadPacks(team) };
+    };
+    const result = await hedgeSetup(home, ["--non-interactive", "--preset", "starter"], [], fakeMachine(home), renamed);
+    expect([result.code, result.output]).toEqual([0, expect.not.stringContaining("Kept")]);
+    expect(await pushedPacks(home)).toEqual(["pull-requests", "other"]);
+  });
+
+  test("keeps the team pack when a run stops before the save and resumes after this machine has loaded its source", async () => {
+    for (const replies of [[], ["e", "2"]]) {
+      const home = forgetMachine(await withTeamSwitch());
+      const stopped = await hedgeSetup(home, ["--preset", "starter", "--devbox", "skip"], replies, fakeMachine(home), teamPack);
+      expect([stopped.code, machineFile(home).setup.draft.packs]).toEqual([130, ["pull-requests", "posthog"]]);
+      expect((await hedgeSetup(home, ["--non-interactive", "--devbox", "skip"], [], fakeMachine(home), teamPack)).code).toBe(0);
+      expect(await pushedPacks(home)).toEqual(["pull-requests", "posthog"]);
+    }
+  });
+});

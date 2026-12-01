@@ -31,6 +31,7 @@ export type ProfileContext = {
   defaultPlan: AiPlan;
   current?: string;
   packs(): PackManifest[];
+  keptPacks(chosen: string[], listed: Profile): { packs: string[]; kept: string[] };
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string): Promise<void>;
 };
@@ -227,6 +228,11 @@ async function makeProfile(context: ProfileContext) {
   if (found && draft.plan === undefined && existsSync(profileFile(dir))) Object.assign(draft, { plan: (await loadProfile(dir)).plan });
   const answeredElsewhere = (draft.inferred ?? []).filter((key) => Object.hasOwn(saved, key));
   Object.assign(draft, { settings: { ...draft.settings, ...Object.fromEntries(answeredElsewhere.map((key) => [key, saved[key] as SettingValue])) } });
+  if (found && draft.packs && existsSync(profileFile(dir))) {
+    const { packs, kept } = context.keptPacks(draft.packs, await loadProfile(dir));
+    for (const name of kept) terminal.print(`  · Kept the ${name} pack: its team source is not loaded on this machine yet.`);
+    Object.assign(draft, { packs });
+  }
   const { inferred: _inferred, ...picked } = draft;
   const memorySetting = shareProfile ? { "context.repo": profileRepo } : memory && memory.repo !== shared?.named ? { [memory.key]: memory.repo } : undefined;
   const answers: Partial<ProfileFile> = {

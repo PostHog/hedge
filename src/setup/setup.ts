@@ -6,7 +6,7 @@ import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, th
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, keptUnknown, packsStep, unloadedPacks, picksFrom, title, plansStep, settingSteps, settingsFrom, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, notTakenByHub, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
@@ -124,6 +124,10 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     defaultPlan: planDefault,
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
+    keptPacks(chosen, listed) {
+      const packs = keptUnknown(chosen, listed, catalog);
+      return { packs, kept: unloadedPacks({ packs, sources: listed.sources }, catalog) };
+    },
     async saved(dir) {
       machine.profileDir = dir;
       await remember();
