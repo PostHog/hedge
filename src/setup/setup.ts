@@ -6,14 +6,14 @@ import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, th
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
-import { answered, packsKeptLine, packsStep, picksFrom, unloadedSource, title, plansStep, settingSteps, settingsFrom, skippable, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
+import { answered, yesNo, packsKeptLine, packsStep, picksFrom, unloadedSource, title, plansStep, settingSteps, settingsFrom, skippable, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileSteps, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, ownerSetting, OrgsUnlisted, profileSteps, saveSettings, takeFetched, type OrgLookup } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -110,8 +110,17 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     const fromFlags = settingsFrom(flags, catalog);
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
+  const orgs: OrgLookup = {};
+  const lookUpOrAsk = () =>
+    existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, orgs, progress.draft.settings?.[ownerSetting]).catch(async (error) => {
+      if (!(error instanceof OrgsUnlisted) || flags.nonInteractive) throw error;
+      terminal.print(`  · ${error.line}`);
+      if (!(await yesNo(terminal, "? Make a new profile in your own GitHub account?", false))) throw new Error(error.advice);
+      await context.answer(answered(progress.draft, { [ownerSetting]: "own" }));
+      return undefined;
+    });
   const startFromExisting = async () => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
+    const existing = await lookUpOrAsk();
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
@@ -119,6 +128,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const profile = () => profileSteps({
     terminal,
+    orgs,
     machine: box,
     home: options.home,
     engineRoot: options.engineRoot,

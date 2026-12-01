@@ -100,11 +100,9 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
 
   test("a saved org answer with the team pack removed makes no repo", async () => {
     const home = temp.make("home-");
-    const machine = teamMachine(home);
-    const result = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"], [], machine, teamSource({ profileOrg: "acme" }));
+    const result = await hedgeSetup(home, ["--chat", ...starter, "--devbox", "skip", "--remove", "posthog", "--set", "base.profileOwner=org"], [], teamMachine(home), teamSource({ profileOrg: "acme" }));
     expect(result.code).toBe(1);
     expect(result.output).toContain("hedge: nora/nora-hedge, the repo Hedge would create, is not in your team's org, where base.profileOwner=org puts your profile. Hedge created no repo and saved no answers: add your team's pack again, or set base.profileOwner=own, then run hedge setup again.");
-    expect(machine.calls.some(({ command }) => command.slice(0, 3).join(" ") === "gh repo create")).toBe(false);
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
     expect(existsSync(githubRepo(home, "acme/nora-hedge"))).toBe(false);
   });
@@ -291,10 +289,80 @@ describe("hedge setup on a new machine whose only profile is in a GitHub org", (
     expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo nora/nora-hedge")]);
   });
 
-  test("says the org lookup failed and goes on as before when GitHub does not list the orgs", async () => {
+  const head = (home: string, repo: string) => spawnGit(home, "--git-dir", githubRepo(home, repo), "rev-parse", "main");
+  const listings = (box: ReturnType<typeof fakeMachine>) => box.calls.filter(({ command }) => command.slice(0, 4).join(" ") === "gh api --paginate user/orgs").length;
+  const failsFirst = { orgs: ["acme"], orgsFail: "HTTP 502: Bad Gateway", orgsFailTimes: 1 };
+  const unlisted = "  · Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway), so it cannot tell whether one of them holds it.";
+
+  test("stops and pushes nothing over the org profile when the org list fails at sign-in and works later in the run", async () => {
+    for (const args of [quiet, ["--chat", "--devbox", "skip"]]) {
+      const home = await orgOnlyProfile();
+      const before = await head(home, "acme/nora-hedge");
+      const result = await newMachine(home, [...args, ...starter], [], failsFirst);
+      expect(result.code).toBe(1);
+      expect(result.output).toContain("Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway)");
+      expect(result.output).toContain("hedge setup --set base.profileOwner=own");
+      expect(await head(home, "acme/nora-hedge")).toBe(before);
+      expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    }
+  });
+
+  test("asks a person before it makes a profile in their own account when the org list fails, and No stops", async () => {
     const home = await orgOnlyProfile();
-    const result = await newMachine(home, quiet, [], { orgsFail: "HTTP 403: Resource not accessible by integration" });
-    expect(result.output.split("\n").filter((line) => line.includes("could not list your GitHub orgs"))).toEqual(["  · Hedge could not list your GitHub orgs (HTTP 403: Resource not accessible by integration), so it looked for your profile in your own account only."]);
-    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(true);
+    const before = await head(home, "acme/nora-hedge");
+    const stopped = await newMachine(home, ["--devbox", "skip", ...starter], [""], failsFirst);
+    expect(stopped.code).toBe(1);
+    expect(stopped.output).toContain(unlisted);
+    expect(stopped.prompts).toContain("? Make a new profile in your own GitHub account? (y/N) ");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+    const own = await newMachine(home, ["--devbox", "skip", ...starter], ["y", ...Array(10).fill("")], failsFirst);
+    expect([own.code, own.output]).toEqual([0, expect.stringContaining("  ✓ Created the private repo nora/nora-hedge")]);
+    expect(await head(home, "acme/nora-hedge")).toBe(before);
+  });
+
+  test("makes a profile in the person's own account when they pass base.profileOwner=own and the org list fails", async () => {
+    const home = await orgOnlyProfile();
+    const before = await head(home, "acme/nora-hedge");
+    const result = await newMachine(home, [...quiet, ...starter, "--set", "base.profileOwner=own"], [], { orgsFail: "HTTP 502: Bad Gateway" });
+    expect(result.output.split("\n").filter((line) => line.includes("could not look for your profile"))).toEqual(["  · Hedge could not look for your profile in your GitHub orgs (HTTP 502: Bad Gateway), so it looked in your own account only."]);
+    expect([result.code, existsSync(githubRepo(home, "nora/nora-hedge"))]).toEqual([0, true]);
+    expect(await head(home, "acme/nora-hedge")).toBe(before);
+  });
+
+  test("stops when GitHub cannot read a repo it finds in an org", async () => {
+    const home = await orgOnlyProfile();
+    const result = await newMachine(home, [...quiet, ...starter], [], { orgs: ["acme"], contentsFail: "HTTP 502: Bad Gateway" });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("Hedge could not look for your profile in your GitHub orgs (could not read acme/nora-hedge: HTTP 502: Bad Gateway)");
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("skips an org repo with the profile's name or topic that holds no hedge.json", async () => {
+    const home = temp.make("home-");
+    for (const repo of ["acme/nora-hedge", "acme/agents-nora"]) await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, repo));
+    markRepo(home, "acme/agents-nora", "hedge-for-nora");
+    const result = await hedgeSetup(home, [...quiet, ...starter], [], fakeMachine(home, {}, { orgs: ["acme"] }));
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Created the private repo nora/nora-hedge")]);
+    for (const repo of ["acme/nora-hedge", "acme/agents-nora"]) await expect(spawnGit(home, "--git-dir", githubRepo(home, repo), "rev-parse", "--verify", "-q", "main")).rejects.toThrow();
+  });
+
+  test("finds an older profile in an org that keeps its answers in fleet.json", async () => {
+    const home = await orgOnlyProfile();
+    const work = temp.make("legacy-");
+    await spawnGit(work, "clone", "-q", githubRepo(home, "acme/nora-hedge"), "profile");
+    await spawnGit(join(work, "profile"), "mv", "hedge.json", "fleet.json");
+    await spawnGit(join(work, "profile"), "commit", "-q", "-m", "an older profile");
+    await spawnGit(join(work, "profile"), "push", "-q", "origin", "main");
+    renameSync(githubRepo(home, "acme/nora-hedge"), githubRepo(home, "acme/fleet-profile-nora"));
+    const result = await newMachine(home, quiet, [], { orgs: ["acme"] });
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("  ✓ Reusing your repo acme/fleet-profile-nora")]);
+    expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
+  });
+
+  test("lists the orgs once in a run that finds no profile", async () => {
+    const home = temp.make("home-");
+    const box = fakeMachine(home, {}, { orgs: ["acme"] });
+    const result = await hedgeSetup(home, [...quiet, ...starter], [], box);
+    expect([result.code, listings(box)]).toEqual([0, 1]);
   });
 });

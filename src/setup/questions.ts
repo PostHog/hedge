@@ -257,7 +257,7 @@ export async function chooseFrom(terminal: Terminal, lines: string[], fallback: 
   });
 }
 
-async function yesNo(terminal: Terminal, question: string, fallback: boolean) {
+export async function yesNo(terminal: Terminal, question: string, fallback: boolean) {
   return askUntil(terminal, `${question} ${fallback ? "(Y/n)" : "(y/N)"} `, (text) => {
     const answer = text.toLowerCase();
     return answer === "" ? fallback : ["y", "yes"].includes(answer) ? true : ["n", "no"].includes(answer) ? false : undefined;

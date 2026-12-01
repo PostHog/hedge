@@ -5,7 +5,7 @@ import type { AiPlan, PackManifest, Profile, ProfileFile, SettingValue } from ".
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { defaultSources, engineRepo } from "./defaults.ts";
-import { profileFile } from "../legacy.ts";
+import { legacyProfileFileName, profileFile, profileFileName } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
@@ -22,8 +22,23 @@ const legacyMemoryRepoName = "fleet-memory";
 export const profilePath = (home: string) => join(home, ".local", "share", "hedge", "profile");
 export const ownerSetting = "base.profileOwner";
 
+export type OrgLookup = { result?: Promise<{ found: string[] } | { failed: string }> };
+
+const orgsAdvice = `Hedge made and pushed nothing. Run hedge setup again, or run hedge setup --set ${ownerSetting}=own to make a new profile in your own GitHub account.`;
+
+export class OrgsUnlisted extends Error {
+  readonly line: string;
+  readonly advice = orgsAdvice;
+  constructor(reason: string) {
+    const line = `Hedge could not look for your profile in your GitHub orgs (${reason}), so it cannot tell whether one of them holds it.`;
+    super(`${line} ${orgsAdvice}`);
+    this.line = line;
+  }
+}
+
 export type ProfileContext = {
   terminal: Terminal;
+  orgs: OrgLookup;
   machine: Machine;
   home: string;
   engineRoot: string;
@@ -56,7 +71,7 @@ async function askOwner(context: ProfileContext, org: string): Promise<StepOutco
   const { terminal, machine, home, draft } = context;
   const chosen = owners(org).find((choice) => choice.value === draft.settings?.[ownerSetting]);
   if (chosen) return terminal.print(`  ✓ ${chosen.chosen}`);
-  const { found } = await locate(machine, home, context.packs(), draft.packs ?? [], context.current);
+  const { found } = await locate(machine, home, context.packs(), draft.packs ?? [], context.orgs, draft.settings?.[ownerSetting], context.current);
   if (found) return terminal.print(`  ✓ Your profile repo is ${found}`);
   if (context.nonInteractive) return "unanswered";
   terminal.print("? Where should your profile repo live?");
@@ -166,7 +181,7 @@ function githubSlug(named: string, key: string) {
   return slug;
 }
 
-async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
+async function locate(machine: Machine, home: string, packs: PackManifest[], picked: string[], orgs: OrgLookup, owned: unknown, current?: string) {
   const { gh, exists, login: signedIn } = github(machine);
   const login = await signedIn();
   const name = profileRepoName(login);
@@ -183,29 +198,43 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   found ??= await markedProfile(gh, login);
   let orgNote: string | undefined;
   if (!found) {
-    const inOrgs = await orgProfiles(machine, gh, exists, login);
-    if ("failed" in inOrgs) orgNote = `Hedge could not list your GitHub orgs (${inOrgs.failed}), so it looked for your profile in your own account only.`;
+    const inOrgs = await (orgs.result ??= orgProfiles(machine, gh, login));
+    if ("failed" in inOrgs && owned !== "own") throw new OrgsUnlisted(inOrgs.failed);
+    if ("failed" in inOrgs) orgNote = `Hedge could not look for your profile in your GitHub orgs (${inOrgs.failed}), so it looked in your own account only.`;
     else if (inOrgs.found.length > 1) throw new Error(`Hedge found a profile of yours in more than one GitHub org: ${inOrgs.found.join(", ")}. Clone the one you use to ${dir}, then run hedge setup again.`);
     else found = inOrgs.found[0];
   }
   return { gh, login, exists, name, org, team, dir, found, personal, orgNote };
 }
 
-async function orgProfiles(machine: Machine, gh: (...args: string[]) => Promise<string>, exists: (repo: string) => Promise<boolean>, login: string) {
+async function orgProfiles(machine: Machine, gh: (...args: string[]) => Promise<string>, login: string): Promise<{ found: string[] } | { failed: string }> {
   const listed = await machine.exec(["gh", "api", "--paginate", "user/orgs", "--jq", ".[].login"]);
   if (listed.code !== 0) return { failed: lastLine(listed.output) };
   const topic = profileTopic(login);
   const found: string[] = [];
-  for (const org of listed.output.split("\n").map((line) => line.trim()).filter(Boolean)) {
-    for (const repo of [`${org}/${profileRepoName(login)}`, `${org}/${oldProfileRepoName}-${login}`, `${org}/${legacyProfileRepoName}-${login}`]) if (await exists(repo)) found.push(repo);
-    const marked = JSON.parse(await gh("repo", "list", org, "--topic", topic, "--limit", "1000", "--json", "nameWithOwner,repositoryTopics")) as Array<Topics & { nameWithOwner: string }>;
-    found.push(...marked.filter((repo) => repo.repositoryTopics?.some((item) => item.name === topic)).map((repo) => repo.nameWithOwner));
+  try {
+    for (const org of listed.output.split("\n").map((line) => line.trim()).filter(Boolean)) {
+      const marked = JSON.parse(await gh("repo", "list", org, "--topic", topic, "--limit", "1000", "--json", "nameWithOwner,repositoryTopics")) as Array<Topics & { nameWithOwner: string }>;
+      const named = [`${org}/${profileRepoName(login)}`, `${org}/${oldProfileRepoName}-${login}`, `${org}/${legacyProfileRepoName}-${login}`];
+      for (const repo of [...named, ...marked.filter((repo) => repo.repositoryTopics?.some((item) => item.name === topic)).map((repo) => repo.nameWithOwner)]) if (await holdsProfile(machine, repo)) found.push(repo);
+    }
+  } catch (error) {
+    return { failed: error instanceof Error ? error.message : String(error) };
   }
   return { found: found.filter((repo, index) => found.findIndex((other) => same(other, repo)) === index) };
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
-  const located = await locate(machine, home, packs, picked, current);
+async function holdsProfile(machine: Machine, repo: string) {
+  for (const file of [profileFileName, legacyProfileFileName]) {
+    const read = await machine.exec(["gh", "api", `repos/${repo}/contents/${file}`, "--jq", ".type"]);
+    if (read.code === 0) return true;
+    if (!read.output.includes("HTTP 404")) throw new Error(`could not read ${repo}: ${lastLine(read.output)}`);
+  }
+  return false;
+}
+
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], orgs: OrgLookup, owned: unknown, current?: string) {
+  const located = await locate(machine, home, packs, picked, orgs, owned, current);
   const { found, personal, login, dir } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) await checkout(machine, home, dir, found);
@@ -224,14 +253,14 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
-  const { found, dir } = await lookUp(machine, home, packs, picked);
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], orgs: OrgLookup, owned: unknown): Promise<Profile | undefined> {
+  const { found, dir } = await lookUp(machine, home, packs, picked, orgs, owned);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
 async function makeProfile(context: ProfileContext) {
   const { terminal, machine, home, draft } = context;
-  const { gh, login, exists, name, org, team, dir, found, movable, orgNote } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  const { gh, login, exists, name, org, team, dir, found, movable, orgNote } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.orgs, draft.settings?.[ownerSetting], context.current);
   if (orgNote) terminal.print(`  · ${orgNote}`);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
