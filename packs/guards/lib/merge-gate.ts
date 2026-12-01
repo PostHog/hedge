@@ -389,7 +389,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
-export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; repository?: string };
+export type Pull = { head: string; base: string; defaultBranch: string; open: boolean };
 export type GateIO = {
   pull: (repository: string, pr: number) => Promise<Pull | undefined>;
   pullFor: (repository: string, branch: string) => Promise<number | undefined>;
@@ -400,7 +400,7 @@ export type GateIO = {
   thread?: string;
 };
 
-type Layer = { repository: string; pr: number; head: string; home: string };
+type Layer = { repository: string; pr: number; head: string };
 const stackDepth = 12;
 
 async function layersOf(target: MergeTarget, io: GateIO): Promise<Layer[]> {
@@ -416,7 +416,7 @@ async function layersOf(target: MergeTarget, io: GateIO): Promise<Layer[]> {
       if (seen.size === 1 && target.via.includes("comment") && await io.isIssue(target.repository, pr)) return [];
       throw new Error(`cannot read ${target.repository}#${pr} on GitHub`);
     }
-    if (pull.open) layers.push({ repository: target.repository, pr, head: pull.head, home: pull.repository ?? target.repository });
+    if (pull.open) layers.push({ repository: target.repository, pr, head: pull.head });
     pr = pull.base === pull.defaultBranch ? undefined : await io.pullFor(target.repository, pull.base);
   }
   return layers;
@@ -502,7 +502,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
         await readLedger();
         if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((one) => one.repository))]);
         const results = await resultsAt(layer);
-        const mode = await modeOf(layer.home);
+        const mode = await modeOf(layer.repository);
         if (overrideIn(decisions, layer) || latestPassed(results, mode !== "supervised")) { hold(results, layer, mode); continue; }
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
         missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
@@ -512,7 +512,7 @@ export async function mergeGateRisk(intent: MergeIntent, io: GateIO, person: str
       await readLedger();
       if (hubError !== undefined) return unreadReason([...new Set((intent.exempt ?? []).map((one) => one.repository))]);
       if (!decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
-      for (const layer of await layersOf(target, io)) hold(await resultsAt(layer), layer, await modeOf(layer.home));
+      for (const layer of await layersOf(target, io)) hold(await resultsAt(layer), layer, await modeOf(layer.repository));
     }
   } catch (error) {
     if (error instanceof NoMode) return `Hedge blocked this merge: ${error.message}.`;
@@ -551,8 +551,8 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
   };
   return {
     pull: async (repository, pr) => {
-      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string }; base: { ref: string; repo: { default_branch: string; full_name: string } }; state: string } | undefined;
-      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", repository: pull.base.repo.full_name };
+      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string }; base: { ref: string; repo: { default_branch: string } }; state: string } | undefined;
+      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open" };
     },
     pullFor: async (repository, branch) => {
       const head = `head=${repository.split("/")[0]}:${encodeURIComponent(branch)}`;

@@ -77,8 +77,8 @@ const uncheckedText = (problem: string) => `Hedge blocked this merge: the merge 
 const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
 const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
 
-async function hookSays({ pr, head, threads }: At, command = merge(product), movedTo?: string) {
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true, ...movedTo ? { repository: movedTo } : {} }), pullFor: async () => undefined };
+async function hookSays({ pr, head, threads }: At, command = merge(product)) {
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const env = { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: pr.env.T3CODE_THREAD_ID };
   const intent = { readText: () => undefined, checkoutRepo: () => undefined, aliases: () => ({}) };
   const denied = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env, github, intent, threads, deadline: new Promise(() => {}) });
@@ -199,12 +199,6 @@ describe("a repository grant gives the same mode in show, the commands and the h
     ["without a thread id, the repository's grant counts and an agent decides nothing", { session: supervised, thread: null, events: [repoGrant("auto", "example/product")] }, { show: ["auto", forRepo("example/product")], commands: `auto | ${noThread}`, hook: "auto" }],
   ])("%s", async (_name, given, expected) => {
     expect((await threePlaces(given)).answers).toEqual(expected);
-  });
-
-  test("the hook reads the grant for the repository GitHub names, so an old name of a moved repository gives its grant nothing", async () => {
-    const at = await machine({ session: supervised, events: [repoGrant("full", "example/*")] });
-    expect(await hookSays(at, merge(product), "example/product")).toBeUndefined();
-    expect(await hookSays(at, merge(product), "moved/product")).toBe(missingAt(product, at.head));
   });
 
   test("show names the repository it answered for", async () => {
