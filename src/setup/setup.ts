@@ -35,6 +35,8 @@ export type SetupOptions = {
   /** The environment the standalone check reads, and that tells a Coder workspace apart. */
   env?: Record<string, string | undefined>;
   clock?: { now(): number };
+  /** False when this run named a --team value that it could not record, so it keeps no timings that could show it. */
+  timings?: boolean;
 };
 
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
@@ -93,7 +95,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const fromFlag = (ref: SourceRef) => flags.team !== undefined && sameSource(ref)(flags.team);
   const joinTeams = async () => {
     for (const ref of catalog.teams) {
-      let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref) && loaded.ref.ref === ref.ref && !(fromFlag(ref) && (loaded.servedRef || !loaded.packs.length)));
+      let source = catalog.sources.find((loaded) => sameSource(ref)(loaded.ref) && loaded.ref.ref === ref.ref);
       if (!source) {
         const fetched = await fetchTeam(ref);
         if ("error" in fetched && fromFlag(ref)) throw teamSourceFailed(ref, fetched.error);
@@ -272,7 +274,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
   const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
-  const timings = openTimings(options.home, clock.now(), unfinished);
+  const timings = options.timings === false ? { record: async () => {}, usable: async () => {} } : openTimings(options.home, clock.now(), unfinished);
   try {
     const result = await runSteps(steps, {
       terminal,
@@ -462,7 +464,7 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
   };
   for (const ref of team) {
     const cached = await cachedSource(ref, sourceCache(home));
-    if (!("error" in cached)) catalog.add(cached);
+    if (!("error" in cached) && cached.packs.length && !cached.servedRef) catalog.add(cached);
   }
   return catalog;
 }

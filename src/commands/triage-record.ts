@@ -19,6 +19,8 @@ export type SetupTimings = { started?: string; usable?: string; steps: TimedStep
 
 export type Recorder = {
   terminal: Terminal;
+  /** False when the run named a --team value that it could not record: it then writes no record that could show the value. */
+  kept: boolean;
   print(line: string): void;
   /** Saves the failure of this run, with the step the transcript last showed. */
   failed(error: string, now?: Date): void;
@@ -41,8 +43,8 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
     return true;
   });
   const named = args.flatMap((arg, index) => (arg === "--team" && index + 1 < args.length ? [args[index + 1]!] : arg.startsWith("--team=") ? [arg.slice("--team=".length)] : []));
-  if (ready && named.length) quietly(() => appendFileSync(teamsPath(home), `\n${JSON.stringify(named)}\n`, { mode: 0o600 }));
-  const write = (line: string) => void (ready && quietly(() => appendFileSync(path, `${line}\n`, { mode: 0o600 })));
+  const recorded = ready && (!named.length || quietly(() => (appendFileSync(teamsPath(home), `\n${JSON.stringify(named)}\n`, { mode: 0o600 }), true)));
+  const write = (line: string) => void (recorded && quietly(() => appendFileSync(path, `${line}\n`, { mode: 0o600 })));
   write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, " ")).join(" ")}` : ""} at ${now.toISOString()}`);
   let header: string | undefined;
   let step: string | undefined;
@@ -53,6 +55,7 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
   };
   return {
     print,
+    kept: !named.length || Boolean(recorded),
     terminal: {
       ...terminal,
       print(line) {
@@ -69,7 +72,7 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
       write(`✗ ${error}`);
       const where = header ? `${header}${step ? `: ${step}` : ""}` : undefined;
       const failure: SetupFailure = { at: at.toISOString(), ...(where ? { step: where } : {}), error };
-      if (ready) quietly(() => writeFileSync(failurePath(home), `${JSON.stringify(failure, null, 2)}\n`, { mode: 0o600 }));
+      if (recorded) quietly(() => writeFileSync(failurePath(home), `${JSON.stringify(failure, null, 2)}\n`, { mode: 0o600 }));
     },
   };
 }

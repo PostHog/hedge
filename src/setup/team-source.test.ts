@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { fetchSource, repoUrl } from "../pack/sources.ts";
+import { fetchSource, repoKey, repoUrl } from "../pack/sources.ts";
 import { profilePath } from "./profile.ts";
 import { sourceCache } from "./setup.ts";
 import { engineRoot, fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
@@ -40,10 +40,10 @@ function teamSource(repos: Served = { [teamRef.repo]: [acmePack] }): (ref: Sourc
       mkdirSync(join(dir, "packs", pack.name));
       writeFileSync(join(dir, "packs", pack.name, "pack.json"), JSON.stringify(pack));
     }
-    dirs.set(repo.toLowerCase(), dir);
+    dirs.set(repoKey(repo), dir);
   }
   return async (ref) => {
-    const dir = dirs.get(ref.repo.toLowerCase().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, ""));
+    const dir = dirs.get(repoKey(ref.repo));
     return dir ? { ref, dir, packs: await loadPacks(dir) } : { ref, error: `${ref.repo} not found` };
   };
 }
@@ -343,13 +343,24 @@ describe("hedge setup --team", () => {
   });
 
   test("the flag takes a saved source whose repo is a GitHub URL of the same repo", async () => {
+    for (const repo of ["https://github.com/acme/team-pack.git", "ssh://git@ssh.github.com:443/acme/team-pack.git"]) {
+      const home = temp.make("home-");
+      expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+      const url = { ...teamRef, repo };
+      editSources(home, (source) => (source.name === "acme" ? url : source));
+      const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
+      expect(rerun.code).toBe(0);
+      expect((await pushedAnswers(home, "acme/nora-hedge")).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([url]);
+    }
+  });
+
+  test("on a fresh machine, a cached team source at another ref does not decide the picks before the fetch", async () => {
     const home = temp.make("home-");
-    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
-    const url = { ...teamRef, repo: "https://github.com/acme/team-pack.git" };
-    editSources(home, (source) => (source.name === "acme" ? url : source));
-    const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
-    expect(rerun.code).toBe(0);
-    expect((await pushedAnswers(home, "acme/nora-hedge")).sources.filter((source: SourceRef) => source.name === "acme")).toEqual([url]);
+    const oldAcme = { schema: 1, name: "acme", summary: "Old team rules.", profileOrg: "acme", requires: ["memory"] };
+    await cacheTeam(home, [oldAcme], "release");
+    const result = await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg]);
+    expect(result.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toEqual(["pull-requests", "acme"]);
   });
 
   test("a fresh machine loads the found profile's pinned team source, and stops when that pin does not load", async () => {

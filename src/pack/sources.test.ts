@@ -64,6 +64,18 @@ describe("fetchSource", () => {
     expect(other).toMatchObject({ error: expect.stringContaining("another repo") });
   });
 
+  test("marks an edited checkout whose commit is not the one the ref last fetched", async () => {
+    const cache = temp.make("cache-");
+    const repo = await packRepo("Team rules.");
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    writePack(join(cache, "team"), "Committed in the cache.");
+    await spawnGit(join(cache, "team"), "commit", "-q", "-am", "local");
+    writePack(join(cache, "team"), "Edited rules.");
+    const edited = await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    const head = await spawnGit(join(cache, "team"), "rev-parse", "HEAD");
+    expect("error" in edited ? edited.error : edited.servedRef).toBe(head);
+  });
+
   test("serves an edited checkout when the source names its repo in another form", async () => {
     const cache = temp.make("cache-");
     const repo = await packRepo("Team rules.");

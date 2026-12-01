@@ -390,7 +390,7 @@ describe("hedge setup and triage", () => {
     }
   });
 
-  test("a run that records its --team while another run writes its own keeps the values of both", async () => {
+  test("keeps the --team values of an earlier run when the line of another run is cut off", async () => {
     const home = temp.make("home-");
     const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
     const args = (team: string) => ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", team];
@@ -402,6 +402,16 @@ describe("hedge setup and triage", () => {
     const report = await triage(home, ["--print"], []);
     expect(report.output).not.toContain("acme/first-pack");
     expect(report.output).not.toContain("acme/third-pack");
+  });
+
+  test("records no transcript of a --team run when it cannot record the team values", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".local/state/hedge/logs/setup-teams.jsonl"), { recursive: true });
+    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
+    const failed = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", "acme/secret-pack"], [], fakeMachine(home), unreachable);
+    expect(failed.code).toBe(1);
+    const report = await triage(home, ["--print"], []);
+    expect(report.output.toLowerCase()).not.toContain("acme/secret-pack");
   });
 
   test("makes records that an earlier run left readable to others private", async () => {

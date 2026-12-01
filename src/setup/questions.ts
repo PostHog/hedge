@@ -31,8 +31,7 @@ type TeamState = Pick<Catalog, "sources" | "teams" | "teamsKnown">;
 
 /** Team sources still to fetch after GitHub sign-in: their packs may name more workflows and settings. */
 function pendingTeams(catalog: TeamState) {
-  const served = (ref: SourceRef) => catalog.sources.some((loaded) => sameSource(ref)(loaded.ref) && loaded.packs.length > 0 && !loaded.servedRef);
-  return catalog.teamsKnown ? [] : catalog.teams.filter((ref) => !served(ref)).map((ref) => ref.name);
+  return catalog.teamsKnown ? [] : unloadedTeams(catalog);
 }
 
 const unloadedTeams = (catalog: TeamState) => catalog.teams.filter((ref) => !catalog.sources.some((loaded) => sameSource(ref)(loaded.ref))).map((ref) => ref.name);
@@ -45,7 +44,7 @@ export function waitsForTeams(flags: SetupFlags, catalog: Catalog) {
   const manifests = catalog.packs.map((pack) => pack.manifest);
   const known = workflowDefaults(manifests);
   const keys = new Set(manifests.flatMap((manifest) => (manifest.settings ?? []).map((setting) => setting.key)));
-  return Object.keys(flags.workflows).some((id) => !Object.hasOwn(known, id) && laterWorkflow(catalog)) || Object.keys(flags.set).some((key) => laterSetting(catalog, key));
+  return Object.keys(flags.workflows).some((id) => !Object.hasOwn(known, id) && laterWorkflow(catalog)) || Object.keys(flags.set).some((key) => !keys.has(key) && laterSetting(catalog, key));
 }
 
 export type QuestionContext = {
@@ -151,8 +150,8 @@ export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs"> 
   const later = (key: string) => laterSetting({ sources: catalog.sources ?? [], teams: catalog.teams ?? [], teamsKnown: catalog.teamsKnown ?? true }, key);
   return Object.fromEntries(
     Object.entries(flags.set).flatMap(([key, raw]) => {
-      if (later(key)) return [];
       const setting = settings.find((item) => item.key === key);
+      if (!setting && later(key)) return [];
       if (!setting) throw new FlagError(`--set ${key}: no pack has this setting`);
       if (skipped(setting, raw)) return [];
       return [[key, parseSettingValue(setting, raw)]];
