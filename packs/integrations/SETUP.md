@@ -32,8 +32,8 @@ not show.
 
 ## What this pack does for you
 
-Agents work with GitHub directly. They read and change your issues and pull
-requests. With Context7 on, they look up current library docs before they
-write code, so they use today's API. With both AI plans and `codex-bridge`
-on, Claude can hand a task or a review to Codex. Each plugin signs in once
-on each machine, and `hedge doctor` says how.
+With `github` on, agents work with GitHub directly. They read and change
+your issues and pull requests. With Context7 on, they look up current
+library docs before they write code, so they use today's API. With both AI
+plans and `codex-bridge` on, Claude can hand a task or a review to Codex.
+Each plugin signs in once on each machine, and `hedge doctor` says how.

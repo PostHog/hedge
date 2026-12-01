@@ -58,6 +58,6 @@ Leave them off on a first setup.
 
 Guards are hooks. They check each shell command an agent runs. A risky one
 gets a refusal, such as code piped from the network into a shell, or a push
-to `main`. The refusal names you, so the agent stops and asks you. A
-risky command gets it also when a prompt injection slips it in. Each guard
-has its own `--workflows` switch, and a guard you turn off refuses nothing.
+to `main`. The refusal names you, so the agent stops and asks you. While
+`shell-guards` is on, a risky command gets it also when a prompt injection
+slips it in.
