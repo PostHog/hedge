@@ -52,7 +52,7 @@ function connected(home: string, settings: Record<string, unknown> = {}) {
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   mkdirSync(join(home, ".claude"), { recursive: true });
   writeFileSync(keyFile(home), `${clientKey}\n`, { mode: 0o600 });
-  writeFileSync(settingsFile(home), JSON.stringify({ model: "opus", ...settings, env: { MY_FLAG: "1", ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ...(settings.env as object) }, apiKeyHelper: keyHelper }));
+  writeFileSync(settingsFile(home), JSON.stringify({ model: "opus", ...settings, env: { MY_FLAG: "1", ANTHROPIC_BASE_URL: proxyUrl, ...(settings.env as object) }, apiKeyHelper: keyHelper }));
 }
 
 test("plan on the hub names what install would do, and changes nothing", async () => {
@@ -705,6 +705,18 @@ test("disconnect removes Hedge's Claude settings and the key, and says how to si
   expect(existsSync(keyFile(home))).toBe(false);
   expect(printed.join("\n")).toContain("run claude and enter /login");
   await expect(cliProxy("disconnect", hubMachine().machine)).rejects.toThrow("own-account-balancing=off");
+});
+
+test("disconnect leaves the Haiku model to the next hedge apply, which removes the value Hedge wrote", async () => {
+  const { machine, home, apply, connectAndApply } = connecting();
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(settingsFile(home), JSON.stringify({ model: "opus" }));
+  expect((await connectAndApply()).code).toBe(0);
+  expect(readJson(settingsFile(home))).toEqual({ model: "opus", env: { ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: keyHelper });
+  expect(await cliProxy("disconnect", machine)).toBe(0);
+  expect(readJson(settingsFile(home))).toEqual({ model: "opus", env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" } });
+  expect((await apply()).code).toBe(0);
+  expect(readJson(settingsFile(home))).toEqual({ model: "opus" });
 });
 
 test("a linked Claude settings file stops disconnect, and hedge apply after connect leaves it", async () => {

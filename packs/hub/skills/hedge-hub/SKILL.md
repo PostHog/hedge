@@ -157,7 +157,8 @@ the person's own subscriptions, never for someone else's.
   settings file. Hedge also sets `env.ANTHROPIC_DEFAULT_HAIKU_MODEL` to
   `claude-haiku-5-5`. Without it, Claude Code behind the proxy runs its
   helper calls, such as prompt hooks, on the session's main model. It leaves
-  with the route, and a Haiku model of your own replaces it.
+  with the route, and a Haiku model of your own replaces it. Disconnect
+  leaves it, and the next `hedge apply` removes it.
 - **Codex.** On the `codex` and `both` plans, Hedge sets Codex's
   `model_provider` to `hedge-proxy`, a provider that reads the same key file.
 - **Devboxes.** The hub's SSH tunnel to each devbox carries port 8317. On the
