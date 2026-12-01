@@ -88,7 +88,7 @@ const asItWas = "This machine's profile is as it was. Run hedge hub here again."
 const changedMeanwhile = (dir: string) => new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
 
 export type ProfileTip = { branch: string; tip: string; profile: Record<string, unknown> };
-export type HubPublish = "placed" | "branch moved" | "files moved";
+export type HubTaken = { here: true } | { here: false; because: string };
 type HubMachine = { name?: string; role: MachineRole; os: Os };
 
 export async function profileTip(dir: string): Promise<ProfileTip> {
@@ -102,7 +102,7 @@ export async function profileTip(dir: string): Promise<ProfileTip> {
 }
 
 export function otherHub(profile: Record<string, unknown>, name: string, machine: HubMachine) {
-  const alias = (profile.settings as Record<string, unknown> | undefined)?.["hub.alias"];
+  const alias = (profile.packs as unknown[] | undefined)?.includes("hub") ? (profile.settings as Record<string, unknown> | undefined)?.["hub.alias"] : undefined;
   const hub = typeof profile.hub === "string" ? profile.hub : machine.role === "hub" || typeof alias !== "string" ? undefined : alias;
   return hub === name || hub === machine.name ? undefined : hub;
 }
@@ -115,7 +115,7 @@ async function refuseChanged(dir: string, start: ProfileTip) {
   if (await step("read its status", {}, "status", "--porcelain", "--untracked-files=no")) throw new ProfileError(`${dir} has changes that are not committed. Commit or discard them, ${rerunHub}`);
 }
 
-export async function publishHub(dir: string, start: ProfileTip, hub: string, machine: HubMachine): Promise<HubPublish> {
+export async function publishHub(dir: string, start: ProfileTip, hub: string, machine: HubMachine): Promise<HubTaken> {
   const path = profileFile(dir);
   const step = gitStep(dir);
   const other = otherHub(start.profile, hub, machine);
@@ -125,19 +125,16 @@ export async function publishHub(dir: string, start: ProfileTip, hub: string, ma
   if (!remote || !remoteRef || !tracking) throw new ProfileError(`${dir} has no remote branch to publish the hub to. Set one with git -C ${dir} branch --set-upstream-to, ${rerunHub}`);
   if ((await step("compare it with its remote", {}, "rev-list", "--count", `${tracking}..${start.tip}`)) !== "0") throw new ProfileError(`${dir} has commits that its remote lacks. Push or drop them, ${rerunHub}`);
   const systems = start.profile.systems as ProfileFile["systems"];
-  if (start.profile.hub === hub && systems?.[hub] === machine.os) return "placed";
+  if (start.profile.hub === hub && systems?.[hub] === machine.os) return { here: true };
   const commit = await hubCommit(dir, start.tip, basename(path), withAnswers(start.profile, { hub, systems: { ...systems, [hub]: machine.os } }), `Name ${hub} the hub`);
   await refuseChanged(dir, start);
   const pushed = await run(dir, "git", "push", "-q", remote, `${commit}:${remoteRef}`);
   if (!pushed.ok) throw new ProfileError(`${dir}: could not publish the hub${because(pushed.stderr)}. ${asItWas}`);
-  if (!(await run(dir, "git", "update-ref", start.branch, commit, start.tip)).ok) return "branch moved";
-  if (!(await onBranch(dir, start.branch))) return "branch moved";
-  const files = await run(dir, "git", "read-tree", "-m", "-u", start.tip, commit);
-  if (!files.ok) throw new ProfileError(`${dir}: published the hub, but could not bring its files to it${because(files.stderr)}. Run git -C ${dir} status, settle the changes it shows, ${rerunHub}`);
-  return (await onBranch(dir, start.branch)) ? "placed" : "files moved";
+  const pulled = await run(dir, "git", "pull", "-q", "--ff-only");
+  if (!pulled.ok) return { here: false, because: gitReason(pulled.stderr) || `git pull exited ${pulled.code}` };
+  if (!(await run(dir, "git", "merge-base", "--is-ancestor", commit, "HEAD")).ok) return { here: false, because: "its checkout does not hold the new commit" };
+  return { here: true };
 }
-
-const onBranch = async (dir: string, branch: string) => (await run(dir, "git", "symbolic-ref", "-q", "HEAD")).stdout === branch;
 
 async function hubCommit(dir: string, parent: string, name: string, text: string, message: string) {
   const step = gitStep(dir);

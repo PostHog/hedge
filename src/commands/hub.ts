@@ -38,12 +38,11 @@ function refused(context: HubContext, error: unknown, hub: unknown) {
 async function placeHere(context: HubContext, name: string, start: ProfileTip) {
   const { machine } = context.plan;
   const members = (start.profile.devboxes as string[] | undefined) ?? [];
-  const probers = members.filter((member) => member !== name && member !== machine.name);
+  for (const member of members.filter((member) => !validHost(member))) context.print(`Note: skipped the member ${member}, since it is not an SSH host name.`);
+  const probers = members.filter((member) => validHost(member) && member !== name && member !== machine.name);
   if (start.profile.hub !== name || machine.name !== name) await checkLedger({ home: context.home, candidate: name, probers, ssh: context.ssh, print: context.print });
-  const published = await publishHub(context.profileDir, start, name, machine);
-  const dir = context.profileDir;
-  if (published === "branch moved") return context.print(`✓ Published the hub, ${name}, in your profile. ${dir} changed while it was pushed, so this machine takes the hub at its next pull. Run hedge hub here again.`), 1;
-  if (published === "files moved") return context.print(`✓ Published the hub, ${name}, in your profile. ${dir} changed while its files moved to the hub. Look at it with git -C ${dir} status, then run hedge hub here again.`), 1;
+  const taken = await publishHub(context.profileDir, start, name, machine);
+  if (!taken.here) return context.print(`✓ Published the hub, ${name}, in your profile, but ${context.profileDir} could not take it: ${taken.because}. Your next hedge update or git pull brings it here; then run hedge hub here again.`), 1;
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
   await saveMachine(context.home, { ...machine, name, role: "hub" });
   const code = await context.apply();

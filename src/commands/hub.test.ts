@@ -217,7 +217,7 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     expect((await hedge(["hub", "here"])).output).toBe("✗ other-hub is the hub already, and moving an existing hub is not supported yet. The hub stays other-hub, and nothing changed.");
   });
 
-  test("a branch switch in the profile checkout while the push runs leaves the other branch alone, and the next run takes the hub", async () => {
+  test("a branch switch in the profile checkout while the push runs moves nothing here, says the hub is published, and the next run takes the hub", async () => {
     const { home, remote, profile, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     otherMachine("node-2");
     hosts.up("hub-1", home);
@@ -225,10 +225,12 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     writeFileSync(join(remote, "hooks/pre-receive"), `#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\ngit -C '${profile}' checkout -q -b topic\n`);
     chmodSync(join(remote, "hooks/pre-receive"), 0o755);
     const placed = await hedge(["hub", "here"]);
-    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✓ Published the hub, hub-1, in your profile. ${profile} changed while it was pushed, so this machine takes the hub at its next pull. Run hedge hub here again.`)]);
+    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✓ Published the hub, hub-1, in your profile, but ${profile} could not take it: `)]);
+    expect(placed.output).toEndWith("Your next hedge update or git pull brings it here; then run hedge hub here again.");
     expect(await spawnGit(profile, "symbolic-ref", "--short", "HEAD")).toBe("topic");
     expect(await spawnGit(profile, "rev-parse", "topic")).toBe(start);
-    expect(await spawnGit(profile, "rev-parse", "main")).toBe(await spawnGit(home, "--git-dir", remote, "rev-parse", "main"));
+    expect(await spawnGit(profile, "rev-parse", "main")).toBe(start);
+    expect(await spawnGit(profile, "status", "--porcelain")).toBe("");
     expect((await pushed()).hub).toBe("hub-1");
     expect(machineFile().role).toBe("linux");
     rmSync(join(remote, "hooks/pre-receive"));
@@ -368,7 +370,7 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     machine.otherMachine("node-2");
     machine.hosts.up("hub-1", machine.home);
     const loaded = loadedBefore(machine, { devboxes: ["node-2"] }, {});
-    await machine.changeRemote({ settings: { "hub.alias": "old-hub" } });
+    await machine.changeRemote({ packs: ["placed", "hub"], settings: { "hub.alias": "old-hub" } });
     await spawnGit(machine.profile, "pull", "-q", "--ff-only");
     expect(await hubCommand(["here"], loaded.context)).toBe(1);
     expect(loaded.lines).toEqual(["✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub, and nothing changed."]);
@@ -387,19 +389,36 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     expect((await machine.pushed()).hub).toBeUndefined();
   });
 
-  test("a branch switch in the profile checkout while its files move to the hub says the hub is published and the checkout needs a look, and saves nothing", async () => {
-    const { home, remote, profile, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+  test("after the push, the checkout takes the hub by a fast-forward pull, with what another machine pushed right after", async () => {
+    const { home, remote, profile, hedge, hosts, otherMachine, machineFile } = await hedgeMachine({ devboxes: ["node-2"] });
     otherMachine("node-2");
     hosts.up("hub-1", home);
-    const hook = join(profile, ".git/hooks/post-index-change");
-    writeFileSync(hook, `#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE\n[ "$(git symbolic-ref -q HEAD)" = refs/heads/main ] && [ "$(git rev-parse main)" = "$(git --git-dir='${remote}' rev-parse main)" ] && git --git-dir='${remote}' show main:hedge.json | grep -q '"hub": "hub-1"' && mkdir '${home}/switched' 2>/dev/null && git checkout -q -b topic\nexit 0\n`);
-    chmodSync(hook, 0o755);
-    const placed = await hedge(["hub", "here"]);
-    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✓ Published the hub, hub-1, in your profile. ${profile} changed while its files moved to the hub. Look at it with git -C ${profile} status, then run hedge hub here again.`)]);
-    expect(placed.output).not.toContain("nothing changed");
-    expect(await spawnGit(profile, "symbolic-ref", "--short", "HEAD")).toBe("topic");
+    const later = join(home, "later");
+    writeFileSync(join(remote, "hooks/post-receive"), `#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\nmkdir '${later}' 2>/dev/null || exit 0\ngit clone -q '${remote}' '${later}/profile' && cd '${later}/profile' && echo later > later.md && git add later.md && git commit -qm Later && git push -q\n`);
+    chmodSync(join(remote, "hooks/post-receive"), 0o755);
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(await spawnGit(profile, "log", "-1", "--format=%s")).toBe("Later");
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(await spawnGit(home, "--git-dir", remote, "rev-parse", "main"));
+    expect(JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")).hub).toBe("hub-1");
+    expect(await spawnGit(profile, "status", "--porcelain")).toBe("");
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
+  test("a hub.alias that the Hub pack left behind after it was turned off holds no ledger, so the first hub is placed", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ devboxes: ["node-2"], settings: { "hub.alias": "old-hub" } });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    expect((await hedge(["hub", "here"])).code).toBe(0);
     expect((await pushed()).hub).toBe("hub-1");
-    expect(machineFile().role).toBe("linux");
+  });
+
+  test("skips a member whose name is not an SSH host name, and checks the ledger from the next member", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ devboxes: ["retired node", "node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    const named = await hedge(["hub", "here"]);
+    expect(named.output).toStartWith("Note: skipped the member retired node, since it is not an SSH host name.\n✓ node-2 read the decision ledger and wrote a probe through hub-1.");
+    expect((await pushed()).hub).toBe("hub-1");
   });
 
   test("refuses a first hub whose ledger is a link to nothing or a directory, and pushes nothing", async () => {
@@ -449,13 +468,14 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     const refused = await hedge(["hub", "here"]);
     expect([refused.code, refused.output]).toEqual([1, expect.stringContaining(`✗ ${profile}: could not commit the new profile`)]);
     expect((await pushed()).hub).toBeUndefined();
-    const signer = join(home, "sign");
-    writeFileSync(signer, "#!/bin/sh\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nstub\\n-----END PGP SIGNATURE-----\\n'\n");
-    chmodSync(signer, 0o755);
-    await spawnGit(profile, "config", "gpg.program", signer);
+    const key = join(home, "signing-key");
+    expect(Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", key]).exitCode).toBe(0);
+    writeFileSync(join(home, "allowed-signers"), `test@example.com ${readFileSync(`${key}.pub`, "utf8")}`);
+    await spawnGit(profile, "config", "gpg.format", "ssh");
+    await spawnGit(profile, "config", "user.signingKey", key);
     expect((await hedge(["hub", "here"])).code).toBe(0);
     expect((await pushed()).hub).toBe("hub-1");
-    expect(await spawnGit(home, "--git-dir", remote, "cat-file", "commit", "main")).toContain("\ngpgsig -----BEGIN PGP SIGNATURE-----");
+    await spawnGit(home, "--git-dir", remote, "-c", `gpg.ssh.allowedSignersFile=${join(home, "allowed-signers")}`, "verify-commit", "main");
   });
 
   test("a second hedge hub here that starts while the first places the hub refuses, and the first finishes", async () => {
