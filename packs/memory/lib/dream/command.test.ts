@@ -359,6 +359,13 @@ test("a failed Claude check that printed plain text keeps its redacted tail", as
   expect(claude.length).toBeLessThanOrEqual(400);
 });
 
+test("a timed-out or cut-off Claude check keeps no printed text, which can hold the model's answer", async () => {
+  const timedOut = await failureFrom("claude", { code: 137, timedOut: true, stdout: "partial answer from the note", stderr: "" });
+  expect([timedOut.reason, timedOut.detail]).toEqual(["timed out", ""]);
+  const cut = await failureFrom("claude", { code: 1, stdout: '{"type":"result","structured_output":{"verdict":"partial answer from the note', stderr: "" });
+  expect([cut.reason, cut.detail]).toEqual(["exit 1", ""]);
+});
+
 test("a failed Claude check keeps both a warning on stderr and the error it printed as plain text", async () => {
   const { detail } = await failureFrom("claude", { code: 1, stdout: "Credit balance is too low\n", stderr: "Warning: the key helper took 2 s\n" });
   expect(detail).toBe("Warning: the key helper took 2 s\nCredit balance is too low");
