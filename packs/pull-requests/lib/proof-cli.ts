@@ -521,6 +521,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       let onEnd: { onEnd?: true } = {};
       const clock = () => context.now?.() ?? new Date();
       const startedAt = clock();
+      await context.modes(head.repository).catch(() => undefined);
       const record = await startGateRun(home, head, startedAt);
       let gate: FinalGate;
       let gatedAt = startedAt;
