@@ -314,7 +314,6 @@ describe("which calls enqueue or merge", () => {
     ["echo \"gh pr comment 7 --repo example/product --body 'Ready for review.'\" | tee \"$LOG\" | sh"],
     ["echo \"gh pr comment 7 --repo example/product --body 'Costs \\$5'\" | tee -a \"$LOG\" | sh"],
     ["bash -c \"gh api graphql -H 'X-Trace: $TRACE' -f query='{ viewer { login } }'\""],
-    ["bash -c \"gh api -X GET repos/example/product/pulls/7/merge -H 'Accept: $ACCEPT'\""],
     ["timeout 380 bash -c \"until [ \\\"\\$(gh api repos/example/product/commits/$SHA/check-runs --jq .total_count)\\\" -gt 0 ]; do sleep 30; done\""],
     ["gh pr edit 7 --repo example/product --body \"$(cat body.md)\""],
     ["gh issue edit 7 --repo example/product --body-file \"$S/body.md\""],
@@ -330,8 +329,6 @@ describe("which calls enqueue or merge", () => {
     ["gh api graphql -F query=@'{repo}.graphql' -f q=\"$Q\""],
     ["gh api https://api.github.com/repos/example/product/pulls/7/comments/1/replies -f body=\"$B\""],
     ["gh api graphql -f query='mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }' -f id=X -F b=@note.md"],
-    ["gh api repos/example/product/pulls/7/merge --cache \"$TTL\""],
-    ["gh api repos/example/product/pulls/7/merge -H \"Accept: $ACCEPT\""],
     ["gh api graphql -f 'query=mutation UpdateReviewThread($t: ID!) { resolveReviewThread(input: {threadId: $t}) { thread { isResolved } } }' -f t=\"$T\""],
     ["gh api graphql -f 'query=mutation addComment($t: ID!) { resolveReviewThread(input: {threadId: $t}) { thread { isResolved } } }' -f t=\"$T\""],
     ["gh api graphql -f 'query=query($n: Int!) { addComment: repository(owner: \"example\", name: \"product\") { pullRequest(number: $n) { id } } }' -F n=\"$N\""],
@@ -1258,7 +1255,8 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
     for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
-    for (const command of ["gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    for (const command of ["gh api -X HEAD -H $H repos/example/product/pulls/9/merge", "gh api -X GET repos/example/product/pulls/9/merge -H \"Accept: $ACCEPT\"", "gh api repos/example/product/pulls/9/merge?x=1 --cache \"$TTL\"", "bash -c \"gh api -X GET repos/example/product/pulls/9/merge -H 'Accept: $ACCEPT'\"", "gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    expect(await merge({}, "gh api \"search/code?q=pulls/9/merge+repo:example/$PROJECT\"")).toBeUndefined();
     for (const command of [`gh api -H -- --method PUT repos/example/product/pulls/9/merge`, `gh api -H -- --method=PUT -f merge_method=squash repos/example/product/pulls/9/merge`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [
       `gh pr merge 9 --repo example/product --match-head-commit ${head}`,
