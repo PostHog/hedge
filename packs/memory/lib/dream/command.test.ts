@@ -359,6 +359,11 @@ test("a failed Claude check that printed plain text keeps its redacted tail", as
   expect(claude.length).toBeLessThanOrEqual(400);
 });
 
+test("a failed Claude check whose envelope names only the generic error subtype keeps its stderr", async () => {
+  const { detail, known } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }), stderr: "[claude-code:unrecognized_model]\n" });
+  expect([detail, known]).toEqual(["[claude-code:unrecognized_model]", "unknown model"]);
+});
+
 test("a timed-out or cut-off Claude check keeps no printed text, which can hold the model's answer", async () => {
   const timedOut = await failureFrom("claude", { code: 137, timedOut: true, stdout: "partial answer from the note", stderr: "" });
   expect([timedOut.reason, timedOut.detail]).toEqual(["timed out", ""]);
@@ -451,6 +456,7 @@ test("findings.md and the run name a fixed cause for a failed Claude analyst, ne
     const { io: dream, said } = io(home, { onPeer: async () => ok(), analyst: () => modelAnalyst(lookup(provider), home, {}, async () => answer) });
     expect([reason, await dreamCommand(["run"], dream)]).toEqual([reason, 1]);
     expect([reason, readFileSync(join(run, "findings.md"), "utf8")]).toEqual([reason, expect.stringContaining(`Analysts failed on:\n- a.json: ${reason}\n- b.json: ${reason}`)]);
+    expect([reason, said.at(-1)]).toEqual([reason, expect.stringMatching(new RegExp(`every analyst failed, the first on [ab]\\.json: ${reason.replace(/[()]/g, "\\$&")}\\. Findings`))]);
     const leaked = [...filesIn(join(home, ".local/state/hedge/dream")).filter((path) => readFileSync(path, "utf8").includes("AnalystError")), ...said.filter((text) => text.includes("AnalystError"))];
     expect([reason, leaked]).toEqual([reason, []]);
   }

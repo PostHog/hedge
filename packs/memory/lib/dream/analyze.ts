@@ -142,13 +142,13 @@ function errorOf(stdout: string) {
   if (!envelope || (envelope.is_error !== true && !failedSubtype(envelope))) return undefined;
   const result = typeof envelope.result === "string" ? envelope.result.trim() : "";
   const errors = Array.isArray(envelope.errors) ? envelope.errors.filter((item): item is string => typeof item === "string").join("\n").trim() : "";
-  return { message: result || errors || failedSubtype(envelope) };
+  return { message: result || errors, subtype: failedSubtype(envelope) };
 }
 
 function errorText(answer: Answer, envelope: boolean) {
-  const reported = envelope ? errorOf(answer.stdout)?.message ?? "" : "";
+  const reported = envelope ? errorOf(answer.stdout) : undefined;
   const printed = envelope && !answer.timedOut && !envelopeIn(answer.stdout) && !answer.stdout.trimStart().startsWith("{") ? answer.stdout : "";
-  return reported || [answer.stderr ?? "", printed].map((part) => part.trim()).filter(Boolean).join("\n");
+  return reported?.message || [answer.stderr ?? "", printed].map((part) => part.trim()).filter(Boolean).join("\n") || reported?.subtype || "";
 }
 
 const knownErrors: Array<[RegExp, string]> = [
