@@ -6,7 +6,7 @@ export const stateDir = (home: string) => join(home, ".local", "state", "hedge")
 const logsDir = (home: string) => join(stateDir(home), "logs");
 export const transcriptPath = (home: string) => join(logsDir(home), "setup.log");
 export const failurePath = (home: string) => join(logsDir(home), "setup-failed.json");
-const teamsPath = (home: string) => join(logsDir(home), "setup-teams.json");
+const teamsPath = (home: string) => join(logsDir(home), "setup-teams.jsonl");
 export const timingsPath = (home: string) => join(logsDir(home), "setup-timings.json");
 
 /** The last failed setup run: when, at which step, and the error it printed. */
@@ -41,7 +41,7 @@ export function recordSetup(home: string, terminal: Terminal, args: string[], no
     return true;
   });
   const named = args.flatMap((arg, index) => (arg === "--team" && index + 1 < args.length ? [args[index + 1]!] : arg.startsWith("--team=") ? [arg.slice("--team=".length)] : []));
-  if (ready && named.length) quietly(() => writeFileSync(teamsPath(home), JSON.stringify([...new Set([...readTeamValues(home), ...named])]), { mode: 0o600 }));
+  if (ready && named.length) quietly(() => appendFileSync(teamsPath(home), `\n${JSON.stringify(named)}\n`, { mode: 0o600 }));
   const write = (line: string) => void (ready && quietly(() => appendFileSync(path, `${line}\n`, { mode: 0o600 })));
   write(`=== hedge setup${args.length ? ` ${args.map((arg) => arg.replace(/\r?\n/g, " ")).join(" ")}` : ""} at ${now.toISOString()}`);
   let header: string | undefined;
@@ -120,8 +120,11 @@ export function recordedTeams(home: string): string[] {
 }
 
 function readTeamValues(home: string): string[] {
-  const values = readJson(teamsPath(home));
-  return Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
+  const lines = quietly(() => readFileSync(teamsPath(home), "utf8").split("\n")) ?? [];
+  return lines.flatMap((line) => {
+    const values = quietly(() => JSON.parse(line) as unknown);
+    return Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
+  });
 }
 
 function readJson(path: string): unknown {

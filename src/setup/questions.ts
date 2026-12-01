@@ -31,7 +31,8 @@ type TeamState = Pick<Catalog, "sources" | "teams" | "teamsKnown">;
 
 /** Team sources still to fetch after GitHub sign-in: their packs may name more workflows and settings. */
 function pendingTeams(catalog: TeamState) {
-  return catalog.teamsKnown ? [] : unloadedTeams(catalog);
+  const served = (ref: SourceRef) => catalog.sources.some((loaded) => sameSource(ref)(loaded.ref) && loaded.packs.length > 0 && !loaded.servedRef);
+  return catalog.teamsKnown ? [] : catalog.teams.filter((ref) => !served(ref)).map((ref) => ref.name);
 }
 
 const unloadedTeams = (catalog: TeamState) => catalog.teams.filter((ref) => !catalog.sources.some((loaded) => sameSource(ref)(loaded.ref))).map((ref) => ref.name);
@@ -119,9 +120,10 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
   const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...(catalog.teamsKnown ? unloadedTeams(catalog) : catalog.teams.map((ref) => ref.name))]);
-  for (const name of [...flags.add, ...flags.remove]) {
+  const removable = new Set([...names, ...(kept ? saved.packs! : [])]);
+  for (const [name, known] of [...flags.add.map((name) => [name, names] as const), ...flags.remove.map((name) => [name, removable] as const)]) {
     if (name === "base") throw new FlagError("the base pack is always on");
-    if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
+    if (!known.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
   }
   const packs = changedPacks(kept ? saved.packs! : presetPacks(preset, catalog), flags.add, flags.remove);
   const [unmet] = unmetNeeds(packs, catalog);

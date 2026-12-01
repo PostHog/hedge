@@ -7,7 +7,7 @@ import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { fetchSource } from "../pack/sources.ts";
 import { profilePath } from "./profile.ts";
 import { parseSetupFlags } from "./flags.ts";
-import { picksFrom } from "./questions.ts";
+import { picksFrom, settingsFrom, waitsForTeams } from "./questions.ts";
 import { loadCatalog } from "./setup.ts";
 import { engineRoot, fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
 
@@ -176,7 +176,7 @@ describe("hedge setup --team", () => {
   });
 
   test("refuses a team source that is no owner/repo, or whose name or repo the engine or a default source takes", async () => {
-    for (const source of ["acme", "acme/", "acme/team/pack", "engine/team-pack", "agent-skills/tools", "memory/team-pack", "mattpocock/skills", "PostHog/hedge"]) {
+    for (const source of ["acme", "acme/", "acme/team/pack", "engine/team-pack", "agent-skills/tools", "memory/team-pack", "mattpocock/skills", "PostHog/hedge", "posthog/Hedge.git", "mattpocock/skills.git"]) {
       const home = temp.make("home-");
       const result = await run(home, [...quiet, "--team", source]);
       expect(result.code).toBe(2);
@@ -404,6 +404,17 @@ describe("hedge setup --team", () => {
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toEqual(["pull-requests", "acme", "communication"]);
   });
 
+  test("a rerun with the flag removes a saved team pack that the source has renamed since", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const renamedPack = { schema: 1, name: "acme-renamed", summary: "Renamed rules.", profileOrg: "acme" };
+    const renamed = teamSource({ [teamRef.repo]: [renamedPack] });
+    const rerun = await run(home, [...quiet, ...team, "--remove", "acme"], renamed);
+    expect(rerun.output).not.toContain("no pack named acme");
+    expect(rerun.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("acme");
+  });
+
   test("before the team fetch, --remove takes the source's name even when a stale cache of the source lacks that pack", async () => {
     const home = temp.make("home-");
     const catalog = await loadCatalog(engineRoot, [teamRef], home);
@@ -413,5 +424,18 @@ describe("hedge setup --team", () => {
     catalog.add(stale);
     const flags = parseSetupFlags([...team, "--preset", "starter", "--remove", "acme"]);
     expect(picksFrom(flags, catalog).packs).toEqual(["pull-requests", "acme-renamed"]);
+  });
+
+  test("before the team fetch, team workflow and setting flags wait when the cache serves the source empty or at another ref", async () => {
+    const flags = parseSetupFlags([...team, "--preset", "starter", "--workflows", "acme-reviews=off", "--set", "acme.handle=nora"]);
+    const empty = await teamSource({ [teamRef.repo]: [] })(teamRef);
+    const otherRef = await teamSource({ [teamRef.repo]: [betaPack] })(teamRef);
+    for (const stale of [empty, "error" in otherRef ? otherRef : { ...otherRef, servedRef: "release" }]) {
+      if ("error" in stale) throw new Error(stale.error);
+      const catalog = await loadCatalog(engineRoot, [teamRef], temp.make("home-"));
+      catalog.add(stale);
+      expect(waitsForTeams(flags, catalog)).toBe(true);
+      expect(settingsFrom(flags, catalog)).toEqual({});
+    }
   });
 });

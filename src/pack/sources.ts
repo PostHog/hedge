@@ -71,8 +71,8 @@ async function cachedPin(dir: string, repo: string, ref: string, good: Good | un
 async function fetchLocked(ref: SourceRef, dir: string, loadLimitMs: number): Promise<FetchedSource> {
   const repo = repoUrl(ref.repo);
   const edits = await localEdits(dir);
-  if (edits.length) return keepEdits(ref, dir, edits, loadLimitMs);
   const good = await lastGood(dir);
+  if (edits.length) return keepEdits(ref, dir, repo, edits, good, loadLimitMs);
   const hit = await cachedPin(dir, repo, ref.ref, good);
   if (hit) {
     const head = (await git(dir, "rev-parse", "--verify", "--quiet", "HEAD")).stdout.toLowerCase();
@@ -119,11 +119,11 @@ function editsReason(ref: SourceRef, dir: string, edits: string[]) {
   return `kept your edits to ${edits.join(", ")} in ${dir}. Commit or undo them there, and Hedge updates ${ref.name} again`;
 }
 
-async function keepEdits(ref: SourceRef, dir: string, edits: string[], loadLimitMs: number): Promise<FetchedSource> {
+async function keepEdits(ref: SourceRef, dir: string, repo: string, edits: string[], good: Good | undefined, loadLimitMs: number): Promise<FetchedSource> {
   const reason = editsReason(ref, dir, edits);
+  if (good && good.repo !== repo) return { ref, error: `${reason}; that checkout is of another repo, not ${ref.repo}` };
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
-  const good = await lastGood(dir);
   return { ref, dir, packs: loaded.packs, stale: reason, ...(good && good.ref !== ref.ref ? { servedRef: good.ref } : {}) };
 }
 

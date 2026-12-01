@@ -18,6 +18,9 @@
   source that `--team` named.
 - When setup creates a profile in your own account, it says to run your
   team's setup command instead when you have one.
+- A cached source checkout with your edits loads only for the repo it was
+  fetched from. When a source's repo changes, Hedge names the checkout and
+  loads nothing from it until you commit or undo the edits.
 - The team pack that has its source's name makes its own devbox, so setup
   asks for no SSH devbox while it is picked. The source takes the name of
   its owner, in lowercase.

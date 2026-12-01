@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -388,6 +388,20 @@ describe("hedge setup and triage", () => {
       const report = await triage(home, ["--print"], []);
       expect(report.output).not.toContain("acme/hidden-pack");
     }
+  });
+
+  test("a run that records its --team while another run writes its own keeps the values of both", async () => {
+    const home = temp.make("home-");
+    const unreachable = async (ref: { name: string; repo: string; ref: string }) => ({ ref, error: `${ref.repo} not found` });
+    const args = (team: string) => ["--non-interactive", "--preset", "starter", "--plan", "claude", "--team", team];
+    expect((await hedgeSetup(home, args("acme/first-pack"), [], fakeMachine(home), unreachable)).code).toBe(1);
+    const logs = join(home, ".local/state/hedge/logs");
+    const record = readdirSync(logs).find((name) => name.startsWith("setup-teams"))!;
+    appendFileSync(join(logs, record), '["acme/half-wri');
+    expect((await hedgeSetup(home, args("acme/third-pack"), [], fakeMachine(home), unreachable)).code).toBe(1);
+    const report = await triage(home, ["--print"], []);
+    expect(report.output).not.toContain("acme/first-pack");
+    expect(report.output).not.toContain("acme/third-pack");
   });
 
   test("makes records that an earlier run left readable to others private", async () => {
