@@ -138,14 +138,23 @@ describe("the Integrations pack", () => {
   });
 
   test("swaps the Convex plugin it installed from Anthropic's marketplace, which Claude Code dropped, for Convex's own", async () => {
+    const old = "convex@claude-plugins-official";
+    let settings = "";
     const { cli, engine } = await applyPack("claude", { convex: true }, (home, cli) => {
       mkdirSync(join(home, ".config/hedge"), { recursive: true });
-      writeFileSync(join(home, ".config/hedge/provider-plugins.json"), JSON.stringify({ claude: [{ id: "convex@claude-plugins-official", enabled: true }] }));
-      cli.installed.claude.push("convex@claude-plugins-official");
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      settings = join(home, ".claude/settings.json");
+      writeFileSync(settings, JSON.stringify({ enabledPlugins: { [old]: true } }));
+      writeFileSync(join(home, ".config/hedge/provider-fields.json"), JSON.stringify({ ".claude/settings.json": [{ path: ["enabledPlugins", old], value: true, pack: "integrations" }] }));
+      writeFileSync(join(home, ".config/hedge/provider-plugins.json"), JSON.stringify({ claude: [{ id: old, enabled: true }] }));
+      cli.installed.claude.push(old);
     });
 
     expect(cli.installed.claude).toContain("convex@convex");
-    expect(cli.installed.claude).not.toContain("convex@claude-plugins-official");
+    expect(cli.installed.claude).not.toContain(old);
+    const enabled = JSON.parse(readFileSync(settings, "utf8")).enabledPlugins;
+    expect(enabled["convex@convex"]).toBe(true);
+    expect(enabled).not.toHaveProperty([old]);
     expect(engine).toEqual([]);
   });
 
