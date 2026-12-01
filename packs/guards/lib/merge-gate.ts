@@ -432,8 +432,6 @@ function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
     ? [{ passed: event.passed, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
 }
 
-export const gateFailedSince = (before: LedgerEvent[], after: LedgerEvent[], layer: Layer) => sharedResults(after, layer).slice(sharedResults(before, layer).length).some((result) => !result.passed);
-
 function latestPassed(results: GateResult[], decidesAllNow: boolean) {
   const latest = latestGateResult(results);
   return latest?.passed === true && (!latest.onEnd || decidesAllNow);

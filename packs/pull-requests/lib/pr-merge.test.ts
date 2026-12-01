@@ -174,8 +174,11 @@ describe("hedge pr merge", () => {
     await expect(heldAtGateRead.run()).rejects.toThrow('Robin chose "Keep it open" for it');
     expect(heldAtGateRead.writes).toEqual([]);
     const failedAtGateRead = setup({ ledgerFromRead: [plain.reads() - 2, [pass, { ...pass, passed: false, at: "2026-12-01T09:00:00Z" }]] });
-    await expect(failedAtGateRead.run()).rejects.toThrow(`a hedge proof gate run at ${head} failed while Hedge checked it`);
+    await expect(failedAtGateRead.run()).rejects.toThrow("`hedge proof gate` has not passed at the head of example/product#9");
     expect(failedAtGateRead.writes).toEqual([]);
+    const overrideGone = setup({ ledger: [override], ledgerFromRead: [plain.reads() - 2, []] });
+    await expect(overrideGone.run()).rejects.toThrow("`hedge proof gate` has not passed at the head of example/product#9");
+    expect(overrideGone.writes).toEqual([]);
     const heldBeforeQueue = setup({ ledger: [pass, hold], rules: [[{ type: "merge_queue" }]] });
     await expect(heldBeforeQueue.run()).rejects.toThrow('Robin chose "Keep it open" for it');
     const otherHead = setup({ ledger: [pass, hold, merge("Merge", { scope: { prs: [ref], condition: `${moved}: merge card` } })] });
@@ -270,7 +273,7 @@ describe("hedge pr merge", () => {
     const where = { github: { pull: async () => open, pullFor: async () => undefined }, threads: async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle" }] };
     const run = (resolved: string) => {
       const remote = github();
-      return { remote, done: mergeCommand(args, home, { HEDGE_SETTINGS: resolved, T3CODE_THREAD_ID: "lane" }, remote.gh, where) };
+      return { remote, done: mergeCommand(args, home, { HEDGE_SETTINGS: resolved, T3CODE_THREAD_ID: "lane" }, remote.gh, where, temp.make("merge-root-")) };
     };
     const revoked = run(JSON.stringify({ "guards.person": "Robin" }));
     await expect(revoked.done).rejects.toThrow("`hedge proof gate` has not passed at the head of example/product#9");
