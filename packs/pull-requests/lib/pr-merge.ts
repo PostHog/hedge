@@ -87,7 +87,7 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
   };
 };
 
-export function mergeCommand(args: string[], home: string, env: Env, gh: Gh = runGh, where: Pick<Where, "github" | "threads"> = {}, root = "/"): Promise<string> {
+export async function mergeCommand(args: string[], home: string, env: Env, gh: Gh = runGh, where: Pick<Where, "github" | "threads"> = {}, root = "/"): Promise<string> {
   const { repository } = parseMerge(args);
   const settings = gateSettings(home);
   const exempt = isExempt(repository, exemptList(resolvedSettings(env)["guards.merge-gate-exempt"])) ? settings.exempt : [];

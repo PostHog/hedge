@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mergeGate, type Denial } from "../../guards/hooks/merge-gate.ts";
 import { aloneReason, realGateIO, splitStringReason, type GateIO, type Pull } from "../../guards/lib/merge-gate.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { localLedger, type Decision, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
+import type { Decision, LedgerEvent, ModeGrant } from "./decision-ledger.ts";
 import type { Mode } from "./mode.ts";
 import { ghMerger, mergeCommand, mergeUsage, prMerge } from "./pr-merge.ts";
 import { checkout, cleanFixtures } from "./proof-testing.ts";
@@ -157,9 +157,20 @@ describe("hedge pr merge", () => {
     const pr = await checkout();
     pr.choose("Keep it open", `Merge [#9](https://github.com/example/product/pull/9) at ${head}?`);
     expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", ref)).code).toBe(0);
-    const ledger = await localLedger(pr.home).read();
-    const thread = (ledger.find((event) => event.type === "decide") as { decision: Decision }).decision.where.thread;
-    await expect(setup({ ledger: [pass, ...ledger], thread }).run()).rejects.toThrow('Robin chose "Keep it open" for it');
+    const remote = github();
+    const where = { github: { pull: async () => open, pullFor: async () => undefined } };
+    await expect(mergeCommand(args, pr.home, { HEDGE_SETTINGS: "{}" }, remote.gh, where, temp.make("merge-root-"))).rejects.toThrow('chose "Keep it open" for it');
+    expect(remote.writes).toEqual([]);
+  });
+
+  test("an owner setting that is not text refuses, as the shell guards refuse it", async () => {
+    const home = temp.make("merge-home-");
+    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+    const malformed = JSON.stringify({ "guards.owners": ["acme"] });
+    writeFileSync(join(home, ".local/state/hedge/settings.json"), malformed);
+    const remote = github();
+    await expect(mergeCommand(args, home, { HEDGE_SETTINGS: malformed }, remote.gh, { github: { pull: async () => open, pullFor: async () => undefined } }, temp.make("merge-root-"))).rejects.toThrow(/guards.owners in .* is not text/);
+    expect(remote.writes).toEqual([]);
   });
 
   test("a closed PR refuses", async () => {

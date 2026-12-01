@@ -21,7 +21,9 @@ export function gateSettings(home: string): GateSettings {
   const settings = JSON.parse(text) as Record<string, unknown>;
   if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error(`${file} is not a JSON object`);
   const person = settings["guards.person"];
-  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), owners: ownerList(settings["guards.owners"]), text, applied: true };
+  const owners = settings["guards.owners"];
+  if (owners !== undefined && owners !== null && typeof owners !== "string") throw new Error(`guards.owners in ${file} is not text`);
+  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), owners: ownerList(owners), text, applied: true };
 }
 
 export function hookGateIO(where: Where, settings: GateSettings): GateIO {
