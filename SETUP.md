@@ -364,11 +364,15 @@ says what to do with a template parameter that holds one.
    a preset picker, they pick **None**, so that no preset locks a field.
    They give the workspace the name from item 1, and fill in the values
    you give them. They leave a secret that has a default as it is, and
-   type a secret without a default themselves. Tell them first that Coder
-   keeps each value of the form with the workspace's build, so anyone who
-   can see the workspace can read the secret they type. Coder does this
-   for every workspace made from that template, so they decide whether to
-   type it. When they tell you the workspace name, go on with item 5.
+   type a secret without a default themselves. When a secret is
+   `git_name` or `git_email`, tell them it is only their Git commit name
+   or email: the script marks it a secret because its text says "author".
+   They type it in the form, and you never ask for it. Tell them first
+   that Coder keeps each value of the form with the workspace's build, so
+   anyone who can see the workspace can read the secret they type. Coder
+   does this for every workspace made from that template, so they decide
+   whether to type it. When they tell you the workspace name, go on with
+   item 5.
 
    When the template has no secret parameter, run `coder create`. Pass each
    parameter with its own `--parameter`, also those where the default is

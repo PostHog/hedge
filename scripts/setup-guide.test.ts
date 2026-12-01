@@ -299,6 +299,12 @@ describe("the agent setup guide", () => {
     expect(blocksIn(guide()).join("\n")).not.toContain("coder templates pull");
   });
 
+  test("tells the person that a secret git_name or git_email is only their Git commit name or email, marked for the word author, and leaves it to the Coder web form", () => {
+    const create = words(step(5));
+    expect(create).toContain("When a secret is `git_name` or `git_email`, tell them it is only their Git commit name or email: the script marks it a secret because its text says \"author\". They type it in the form, and you never ask for it.");
+    expect(create).toContain("When the template has no secret parameter, run `coder create`.");
+  });
+
   test("gives the dotfiles the private profile's SSH address, names the dotfiles branch, and says a fresh node's start script fails until hedge devbox add", () => {
     expect(words(guide())).not.toMatch(/dotfiles parameter[^.]*https:\/\/github\.com\/<|`https:\/\/github\.com\/<repo>`/);
     expect(words(step(5))).toContain("| The dotfiles | Pass the profile repo of item 3, as `git@github.com:<profile repo>.git`. |");

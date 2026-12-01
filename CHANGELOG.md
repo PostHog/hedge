@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Setup explains a secret Git name and email
+
+- Step 5 of `SETUP.md` tells the person that a `git_name` or `git_email`
+  that the template parameter script marks secret is only their Git commit
+  name or email. The script marks it for the word "author" in its text.
+  They type it in the Coder web form, as any other secret.
+
 ### Antigravity in T3 Code on a Linux machine
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's
