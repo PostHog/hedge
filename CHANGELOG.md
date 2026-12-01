@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### An add redoes every step on the machine
+
+- `hedge devbox add` now redoes every step on the machine on each run, and
+  registers the machine only after its checks pass.
+
 ### Setup asks where a team profile goes
 
 - When a team pack keeps profiles in its GitHub org and no profile exists

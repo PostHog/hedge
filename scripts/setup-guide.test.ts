@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
@@ -8,8 +8,9 @@ import { sourceCache } from "../src/setup/setup.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
+import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
-import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
+import { fakeMachine, hedgeSetup, pushedAnswers, repoTopics, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
@@ -51,13 +52,41 @@ const manifests = async () => (await loadPacks(root)).map((pack) => pack.manifes
 const words = (text: string) => text.replace(/\s+/g, " ");
 const step = (number: number) => {
   const from = guide().indexOf(`\n## ${number}. `);
-  const to = guide().indexOf(`\n## ${number + 1}. `);
+  const to = guide().indexOf("\n## ", from + 1);
   return guide().slice(from, to < 0 ? undefined : to);
 };
+const macHeading = "\n## Hedge on this Mac (preview)\n";
+const cloudPath = () => guide().slice(0, guide().indexOf(macHeading));
+const macPath = () => guide().slice(guide().indexOf(macHeading));
+const macStep = (title: string) => {
+  const from = macPath().indexOf(`\n### ${title}\n`);
+  const to = macPath().indexOf("\n### ", from + 1);
+  return macPath().slice(from, to < 0 ? undefined : to);
+};
+const macSetupArgs = () => macPath().match(/; hedge setup (--chat .+)$/m)![1]!;
 const hubStep = () => step(9);
 const beforeSteps = (heading: string) => guide().slice(guide().indexOf(heading), guide().indexOf("\n## 1. "));
 const onHubLine = (command: string) => `ssh coder.<hub> 'export PATH="${guidePath}"; ${command}'`;
 const setupArgs = () => guide().match(/; hedge setup (--chat [^']+)'/)![1]!;
+
+const profileLookup = () => words(macStep("Mac 1. Check this Mac")).match(/look for their profile[^`]*`([^`]+)`/)![1]!;
+
+function lookupGh(login: string, orgs: string[], repos: string[], topics: Record<string, string[]> = {}) {
+  const dir = temp.make("gh-");
+  const owner = login.toLowerCase();
+  writeFileSync(join(dir, "repos"), repos.map((repo) => `${repo}\n`).join(""));
+  const owned = repos.filter((repo) => repo.split("/")[0]!.toLowerCase() === owner);
+  writeFileSync(join(dir, "listed"), JSON.stringify(owned.map((nameWithOwner) => ({ nameWithOwner, repositoryTopics: topics[nameWithOwner]?.map((name) => ({ name })) ?? null }))));
+  const bin = fakeTools({ gh: `expr=""; prev=""; for arg in "$@"; do [ "$prev" = --jq ] && expr=$arg; prev=$arg; done
+case "$1 $2 $3" in
+  "api user --jq") echo '{"login":"${login}"}' ;;
+  "api --paginate user/orgs") echo '${JSON.stringify(orgs.map((org) => ({ login: org })))}' ;;
+  "repo view "*) grep -qixF "$3" "${dir}/repos" || exit 1; printf '{"nameWithOwner":"%s"}' "$(grep -ixF "$3" "${dir}/repos")" ;;
+  "repo list ${owner}") cat "${dir}/listed" ;;
+  *) exit 1 ;;
+esac | jq -r "$expr"` });
+  return (shell = "sh") => Bun.spawnSync([shell, "-c", profileLookup()], { env: { HOME: temp.make("home-"), PATH: `${bin}:/usr/bin:/bin` } }).stdout.toString().trim().split("\n").filter(Boolean);
+}
 
 function fakeTools(tools: Record<string, string>) {
   const bin = temp.make("bin-");
@@ -539,8 +568,8 @@ describe("the agent setup guide", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  test("installs nothing from Hedge on the Mac: every hedge command runs over SSH on a cloud box", () => {
-    const local = blocksIn(guide()).flatMap((code) => code.split("\n")).filter((line) => /(^|[;&|] *)(hedge|sh [^ ]*get\.sh) /.test(line) && !line.includes("ssh "));
+  test("on the cloud path, installs nothing from Hedge on the Mac: every hedge command runs over SSH on a cloud box", () => {
+    const local = blocksIn(cloudPath()).flatMap((code) => code.split("\n")).filter((line) => /(^|[;&|] *)(hedge|sh [^ ]*get\.sh) /.test(line) && !line.includes("ssh "));
     expect(local).toEqual([]);
   });
 
@@ -667,5 +696,129 @@ describe("the agent setup guide", () => {
     const paths = [...guide().matchAll(/https:\/\/raw\.githubusercontent\.com\/PostHog\/hedge\/main\/(\S+?)[`)\s]/g)].map((match) => match[1]!);
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.filter((path) => !existsSync(join(root, path)))).toEqual([]);
+  });
+});
+
+describe("the Mac path of the agent setup guide", () => {
+  test("routes the prompt line that asks for it to the Mac path, which comes after the cloud path's last step", () => {
+    const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
+    const route = top.match(/`Where Hedge runs: this Mac`, follow \[[^\]]+\]\(#([^)]+)\)/)![1];
+    const anchor = macHeading.trim().slice(3).toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-");
+    expect({ route, after: guide().indexOf(macHeading) > guide().indexOf("\n## 11. ") }).toEqual({ route: anchor, after: true });
+  });
+
+  test("its install command takes get.sh past the stop that keeps it off a Mac, with the PATH line, and runs everything here, without SSH or Coder", async () => {
+    const install = blockWith(macPath(), `export PATH="${guidePath}"; `, "get.sh --install-only");
+    const onMac = fakeTools({ uname: 'echo Darwin', launchctl: "true" });
+    const run = async (command: string) => {
+      const home = temp.make("home-");
+      cpSync(join(root, "get.sh"), join(home, ".cache/hedge-setup/get.sh"));
+      mkdirSync(join(home, ".local/share/fleet"), { recursive: true });
+      symlinkSync(join(home, "elsewhere"), join(home, ".local/share/fleet/engine"));
+      const { stdout, stderr } = await runShell(command, { HOME: home, PATH: `${onMac}:/usr/bin:/bin` });
+      return `${stdout}${stderr}`;
+    };
+    const pastTheStop = "is a link, and Hedge finds and stops only a Fleet engine";
+    const stopped = await run(install.replace("HEDGE_MAC_PREVIEW=1 ", ""));
+    expect({ preview: (await run(install)).includes(pastTheStop), stopped: stopped.includes("Hedge runs on cloud boxes, not on a Mac"), pastTheStop: stopped.includes(pastTheStop) }).toEqual({ preview: true, stopped: true, pastTheStop: false });
+    expect(codeIn(guide()).flatMap((code) => code.split("\n")).filter((line) => line.includes("HEDGE_MAC_PREVIEW"))).toEqual([install, "HEDGE_MAC_PREVIEW=1"]);
+    expect(codeIn(macPath()).filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
+  });
+
+  test("its hedge setup command sets up each preset on a Mac without a question, a devbox or a hub", async () => {
+    for (const preset of presets()) {
+      const home = temp.make("home-");
+      const args = macSetupArgs().replace("<id>", preset.id).replace("<claude|codex|both>", "claude").split(" ");
+      const result = await hedgeSetup(home, [...args, ...(preset.packs.includes("slack") ? ["--set", "slack.userId=U012ABCDEF"] : [])], [], fakeMachine(home), undefined, 0, "darwin");
+      const needs = [...result.output.matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => match[1]!.split(" for ")[0]);
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, devbox: result.output.includes("No devbox for now"), needs }).toEqual({ code: preset.packs.includes("slack") ? 2 : 0, prompts: [], packs: preset.packs, devbox: true, needs: preset.packs.includes("slack") ? ["Make your own Slack app"] : [] });
+    }
+  });
+
+  test("a Mac where Hedge is set up already reruns its setup command without what Mac 1 leaves out, and keeps its profile's packs and AI plan", async () => {
+    const home = temp.make("home-");
+    const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+    expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+    const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
+    expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
+  });
+
+  test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
+    const check = words(macStep("Mac 1. Check this Mac"));
+    const leftOut = [...(check.match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const picked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const newMac = async (withProfile: boolean) => {
+      const home = temp.make("home-");
+      if (withProfile) {
+        const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+        expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
+        rmSync(join(home, ".config/hedge"), { recursive: true });
+        rmSync(profilePath(home), { recursive: true });
+      }
+      const remotes = join(home, "github-remotes");
+      const repos = existsSync(remotes) ? readdirSync(remotes, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name: owner }) => readdirSync(join(remotes, owner)).filter((name) => name.endsWith(".git")).map((name) => `${owner}/${name.slice(0, -4)}`)) : [];
+      const found = lookupGh("Nora", [], repos, Object.fromEntries(repos.map((repo) => [repo, repoTopics(home, repo)])))();
+      const run = await hedgeSetup(home, found.length ? picked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(picked[index - 1]!)) : picked, [], fakeMachine(home), undefined, 0, "darwin");
+      return { found: [...new Set(found)], code: run.code, prompts: run.prompts, pushed: await pushedAnswers(home), saved: { packs: savedAnswers(home).packs, plan: savedAnswers(home).plan } };
+    };
+    const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
+    expect({ foundLeavesOut: check.includes("Each line it prints is a profile of theirs. Then leave out the same questions and flags as on a Mac where Hedge is set up"), found: await newMac(true), none: await newMac(false) }).toMatchObject({
+      foundLeavesOut: true,
+      found: { found: ["nora/nora-hedge"], code: 0, prompts: [], pushed: { packs: ["pull-requests"], plan: "codex" }, saved: { packs: ["pull-requests"], plan: "codex" } },
+      none: { found: [], code: 0, prompts: [], pushed: { packs: everyday, plan: "claude" }, saved: { packs: everyday, plan: "claude" } },
+    });
+  });
+
+  test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
+    const [, when = "", how = ""] = words(macStep("Mac 1. Check this Mac")).match(/When ([^.]+), ask one \*\*Profile\*\* question ([^:]+):/) ?? [];
+    expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
+  });
+
+  test("its profile lookup finds a profile of the person in their own repos and in each org they belong to, and no one else's", async () => {
+    const orgs = ["team-org", "other-org"];
+    const found = (shell: string, repos: string[], topics: Record<string, string[]> = {}) => lookupGh("Ada", orgs, repos, topics)(shell);
+    const own = ["ada/ada-hedge", "Ada/hedge-profile", "ada/fleet-profile", "Team-Org/ada-hedge", "team-org/hedge-profile-ada", "other-org/fleet-profile-ada"];
+    for (const shell of ["sh", ...(Bun.which("zsh") ? ["zsh"] : [])]) {
+      const results = own.map((repo) => found(shell, [repo, "team-org/hedge-profile", "someone/ada-hedge"]).length === 1);
+      expect({ own: results, topic: found(shell, ["ada/my-setup"], { "ada/my-setup": ["hedge-for-ada"] }), none: found(shell, ["team-org/hedge-profile", "team-org/bob-hedge", "someone/ada-hedge", "someone/my-setup"], { "someone/my-setup": ["hedge-for-ada"] }) }).toEqual({ own: own.map(() => true), topic: ["ada/my-setup"], none: [] });
+    }
+  });
+
+  test("its check for an earlier Fleet finds each Fleet folder, command and launchd job that get.sh would stop or import, and nothing on a new Mac", async () => {
+    const check = words(macStep("Mac 1. Check this Mac")).match(/Look for an earlier Fleet with `([^`]+)`/)![1]!;
+    const found = async (fleet: { path?: string; loaded?: string }) => {
+      const home = temp.make("home-");
+      mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+      writeFileSync(join(home, "Library/LaunchAgents/com.example.other.plist"), "");
+      if (fleet.path) mkdirSync(join(home, fleet.path), { recursive: true });
+      const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.example.agent\\n${fleet.loaded ? `-\\t0\\t${fleet.loaded}\\n` : ""}"` });
+      return (await runShell(check, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` })).stdout.trim() !== "";
+    };
+    const cases = { newMac: {}, command: { path: ".local/bin/fleet" }, jobFile: { path: "Library/LaunchAgents/dev.fleet.update.plist" }, loadedJob: { loaded: "com.fleet.watch" }, ...Object.fromEntries(legacyPaths.map(([path]) => [path, { path }])) };
+    const results = Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, fleet]) => [name, await found(fleet)])));
+    expect(results).toEqual({ newMac: false, command: true, jobFile: true, loadedJob: true, ...Object.fromEntries(legacyPaths.map(([path]) => [path, true])) });
+    if (Bun.which("zsh")) {
+      const launchctl = fakeTools({ launchctl: `printf "PID\\tStatus\\tLabel\\n"` });
+      const zsh = Bun.spawnSync(["zsh", "-c", check], { env: { HOME: temp.make("home-"), PATH: `${launchctl}:/usr/bin:/bin` } });
+      expect({ code: zsh.exitCode, err: zsh.stderr.toString() }).toEqual({ code: 1, err: "" });
+    }
+  });
+
+  test("lets get.sh install gh on a Mac that lacks it, as get.sh does, and sends no one to install it by hand", () => {
+    const install = words(macStep("Mac 3. Install Hedge on this Mac"));
+    expect({ getShInstallsGh: /\bhas gh \|\| mac_gh\b/.test(readFileSync(join(root, "get.sh"), "utf8")), named: /what it adds when missing: [^.]*`gh`/.test(install), byHand: [...install.matchAll(/https?:\/\/[^\s`)]+/g)].some(([url]) => new URL(url).hostname === "cli.github.com") }).toEqual({ getShInstallsGh: true, named: true, byHand: false });
+  });
+
+  test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
+    const question = words(macStep("Mac 2. Ask everything in one call"));
+    const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
+    const waits = macStep("Mac: while something runs");
+    const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
+    const order = words(waits).match(/one or two at each wait, in this order: (.+?)\. /)![1]!;
+    expect({ options, order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]) }).toEqual({ options: ["T3 Code", "Hedge", "Your profile", "Packs"], order: ["Hedge", "Packs", "Your profile", "T3 Code"] });
+    expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
+    for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 });
