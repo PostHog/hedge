@@ -254,8 +254,7 @@ describe("hedge mode", () => {
   test("set prints the recorded mode from the lineage it read before the write, so T3 going down after the write fails nothing", async () => {
     const printed: string[] = [];
     const other: ModeGrant = { type: "mode", mode: "supervised", for: "side-fix", words: '2026-11-27 "mode supervised"', thread: "side-fix", message: "other", machine: "box", at: "2026-11-27T10:00:00.000Z" };
-    let reads = 0;
-    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), threads: async () => { if (reads++) throw new Error("T3 restarted"); return threads; } };
+    const run = { ...context([card("mode full", "Which mode should thread lane run in?", "lane")], threads, printed), threads: async () => { if (readFileSync(ledgerPath(run.home), "utf8").includes('"for":"lane"')) throw new Error("T3 restarted"); return threads; } };
     mkdirSync(dirname(ledgerPath(run.home)), { recursive: true });
     writeFileSync(ledgerPath(run.home), `${JSON.stringify(other)}\n`);
     expect(await set(run, "full", "mode full", "lane", "conductor", "lane")).toBe(0);
@@ -513,7 +512,7 @@ describe("hedge mode", () => {
   });
 
   test("show reads the repository from the checkout's GitHub origin, with or without a trailing slash", async () => {
-    for (const origin of ["https://github.com/own/strict/", "git@github.com:own/strict.git", "ssh://git@github.com/own/strict.git", "https://token@github.com/own/strict", "https://GITHUB.COM/own/strict"]) {
+    for (const origin of ["https://github.com/own/strict/", "git@github.com:own/strict.git", "ssh://git@github.com/own/strict.git", "https://token@github.com/own/strict", "https://GITHUB.COM/own/strict", "https://www.github.com/own/strict.git"]) {
       const printed: string[] = [];
       const { repository: _, ...run } = context([], threads, printed);
       Bun.spawnSync(["git", "init", "-q", run.cwd]);
