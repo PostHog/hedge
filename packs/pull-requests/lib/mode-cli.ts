@@ -32,7 +32,7 @@ own, such as a side fix, takes the defaults. An older answer never replaces a ne
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
 \`<scope>\` run in? Full merges pull requests in every repository this scope covers on its own, also where a repository
 wants your approval for each one." with the same options, the scope in inline code so that it shows as written; the
-scope must be the one the question names. A Full answer counts only on a question that carries that second sentence:
+scope must be the one the question names. A Full answer counts only on this question as written, with nothing added:
 T3 keeps the question, not the option descriptions. A thread without a grant of its
 own or from the thread that started it runs in the mode of the most specific scope that covers its repository, and
 for one scope the newest answer counts.`;
@@ -120,7 +120,7 @@ async function setRepo(mode: Mode, named: string, words: string, thread: string,
   if (!isScope(named)) throw new Error(`--repo takes owner/name, owner/* or *, not ${named}`);
   const scope = named.toLowerCase();
   const { heard, ask } = await heardAnswer(mode, words, thread, repoModeQuestion(scope), (answered) => { const asked = repoAskedFor(answered); return asked !== undefined && isScope(asked) && asked.toLowerCase() === scope; }, parsed, context, repoQuestionStart(scope));
-  if (mode === "full" && !disclosesFull(heard.answered)) throw new Error(`The user chose "${heard.text}" on a question that does not say what mode full does there: "${repoFullDisclosure}" A Full repository grant is the user's merge approval there, and T3 keeps the question, not the option descriptions; ${ask}`);
+  if (mode === "full" && !disclosesFull(heard.answered, scope)) throw new Error(`The user chose "${heard.text}" on a question that does not say what mode full does there: "${repoFullDisclosure}" and nothing else. A Full repository grant is the user's merge approval there, and T3 keeps the question, not the option descriptions; ${ask}`);
   const ledger = ledgerOf(context);
   const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await readModeLedger(context.env, () => ledger.read());

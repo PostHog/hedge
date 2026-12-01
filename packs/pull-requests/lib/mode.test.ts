@@ -320,7 +320,7 @@ describe("hedge mode", () => {
   test("set --repo records the answer for the exact scope its question names, so a thread's answer or a narrower card never widens to a repository", async () => {
     const printed: string[] = [];
     const run = context([
-      card("mode full", `Which mode should repository \`own/*\` run in? Every repository of own. ${disclosure}`, "owner"),
+      card("mode full", `Which mode should repository \`own/*\` run in? ${disclosure}`, "owner"),
       card("mode full", "Which mode should thread conductor run in?", "thread-card"),
       card("mode full", `Which mode should repository \`own/tools\` run in? ${disclosure}`, "narrow"),
       typed("mode full"),
@@ -349,16 +349,18 @@ describe("hedge mode", () => {
     expect(printed.at(-1)).toStartWith("Mode: Auto\nfrom: the profile default");
   });
 
-  test("a Full repository grant needs a question that says Full merges there alone, since T3 keeps the question and not the option descriptions", async () => {
+  test("a Full repository grant needs the question that says Full merges there alone and nothing else, since T3 keeps the question and not the option descriptions", async () => {
     const printed: string[] = [];
     const run = context([
       card("mode full", "Which mode should repository `own/*` run in? Every repository of own.", "generic"),
       card("mode full", "Which mode should repository `own/*` run in? Full merges pull requests in every repository this scope covers.", "partial"),
+      card("mode full", `Which mode should repository \`own/*\` run in? Hedge used to say: ${disclosure} Now this answer is for planning only.`, "retracted"),
+      card("mode full", `Which mode should repository \`own/*\` run in? ${disclosure} Not yet: this answer is for planning only.`, "taken-back"),
       card("mode supervised", "Which mode should repository `own/*` run in?", "strict", "2026-11-27T11:00:00.000Z"),
       card("mode full", `Which mode should repository \`own/*\` run in?\n**${disclosure.replace("on its own", "on  its own")}**`, "disclosed", "2026-11-27T12:00:00.000Z"),
     ], threads, printed);
     const setRepo = (mode: string, message: string) => modeCommand(["set", mode, "--thread", "conductor", "--message", message, "--words", `2026-11-27 "mode ${mode}"`, "--repo", "own/*"], run);
-    for (const message of ["generic", "partial"]) await expect(setRepo("full", message)).rejects.toThrow(`on a question that does not say what mode full does there: "${disclosure}"`);
+    for (const message of ["generic", "partial", "retracted", "taken-back"]) await expect(setRepo("full", message)).rejects.toThrow(`on a question that does not say what mode full does there: "${disclosure}"`);
     await expect(setRepo("full", "generic")).rejects.toThrow(`ask them with your question tool: "Which mode should repository \`own/*\` run in? ${disclosure}"`);
     expect(existsSync(join(run.home, ".local/state/hedge/decisions.jsonl"))).toBe(false);
     expect(await setRepo("supervised", "strict")).toBe(0);
@@ -431,7 +433,7 @@ describe("hedge mode", () => {
   test("a repository card names its scope in inline code, so no emphasis can hide part of it", async () => {
     const printed: string[] = [];
     const setRepo = setRepoIn(context([
-      card("mode full", `Which mode should repository \`own/site\` run in? Full merges alone. ${disclosure}`, "code"),
+      card("mode full", `Which mode should repository \`own/site\` run in? ${disclosure}`, "code"),
       card("mode full", `“Which mode should repository \`own/*\` run in?” ${disclosure}`, "quoted"),
       card("mode full", `Which mode should repository \`own/_tools_\` run in? ${disclosure}`, "underscores"),
       card("mode full", `Which mode should repository own/tools run in? ${disclosure}`, "plain"),

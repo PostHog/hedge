@@ -19,7 +19,7 @@ export const repoFullDisclosure = "Full merges pull requests in every repository
 export const repoQuestionStart = (scope: string) => `Which mode should repository \`${scope}\` run in?`;
 export const repoModeQuestion = (scope: string) => `${repoQuestionStart(scope)} ${repoFullDisclosure}`;
 const plainText = (text: string) => text.replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-export const disclosesFull = (question: string) => plainText(question).includes(plainText(repoFullDisclosure));
+export const disclosesFull = (question: string, scope: string) => plainText(question) === plainText(repoModeQuestion(scope));
 export const modeChoices = modes.map((mode) => `mode ${mode}`);
 
 export function grantedBy(choice: string): Mode | undefined {
