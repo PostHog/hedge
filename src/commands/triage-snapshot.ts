@@ -52,7 +52,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     sources.every((source) => defaultSources.some((known) => known.name === source.name && known.repo === source.repo)) &&
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
-    [log, failure?.text ?? "", timings?.text ?? "", (ledger?.human ?? []).map((step) => step.undo).join("\n")].every(namesOnlyPublicRepos) &&
+    [log.replace(/\? \((?:Y\/n|y\/N)\) /g, "? "), failure?.text ?? "", timings?.text ?? "", (ledger?.human ?? []).map((step) => step.undo).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machine, profile, draft, failure?.text, timings?.text, log, ledger, enginePacks, secrets, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
@@ -61,7 +61,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
 export function namesOnlyPublicRepos(text: string) {
   if (/--team/i.test(text)) return false;
   const trim = (part: string) => part.replace(/[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
-  let rest = text.replace(/\? \((?:Y\/n|y\/N)\) /g, "? ");
+  let rest = text;
   for (const [shape, allowed] of repoShapes) {
     for (const [, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase())) return false;
     rest = rest.replace(shape, " ");
@@ -84,7 +84,7 @@ function folders(path: string): string[] {
   try {
     return readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   } catch (error) {
-    if (absent(error)) return [];
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
 }

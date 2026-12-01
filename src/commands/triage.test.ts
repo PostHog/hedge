@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
+import type { Clock } from "../runner/context.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
@@ -166,10 +167,10 @@ function github(folder: string): CommandRunner {
   };
 }
 
-async function triageOn(home: string, args: string[], replies: string[] = [], env: Record<string, string> = {}, run: () => Promise<number> = async () => 0) {
+async function triageOn(home: string, args: string[], replies: string[] = [], env: Record<string, string> = {}, run: () => Promise<number> = async () => 0, clock?: Clock) {
   const issues = temp.make("github-");
   const io = scripted(replies);
-  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run });
+  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run, ...(clock ? { clock } : {}) });
   const opened = readdirSync(issues).map((name) => readFileSync(join(issues, name), "utf8"));
   return { code, output: io.output(), prompts: io.prompts, opened, saved: savedReports(home).map((name) => readFileSync(join(home, name), "utf8")) };
 }
@@ -468,6 +469,15 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "  could not fetch (Y/n)");
     }],
+    ["a failure record that holds Hedge's yes/no prompt with a repo in it", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "Fetch failed? (Y/n) was the repo." });
+    }],
+    ["a secrets path that is a file, not a folder", (home) => {
+      defaultsMachine(home);
+      mkdirSync(join(home, ".config/hedge"), { recursive: true });
+      writeFileSync(join(home, ".config/hedge/secrets"), "not a folder");
+    }],
     ["an apply ledger whose undo text names a team repo under an engine pack's name", (home) => {
       defaultsMachine(home);
       writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "slack", id: "app", probe: ["true"], undo: "Delete the app in acme/team-pack" }] });
@@ -598,13 +608,33 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readFileSync(target, "utf8")).toBe("kept\n");
   });
 
+  test("a note that holds Hedge's yes/no prompt with a repo in it keeps the report off the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const result = await triageOn(home, ["--note", "Fetch failed? (Y/n) was the repo.", "--send"]);
+    expect(result.opened).toEqual([]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(refusal);
+  });
+
+  test("--save refuses a path that is not a regular file and leaves it alone", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const pipe = join(home, "report.pipe");
+    expect(Bun.spawnSync(["mkfifo", pipe]).exitCode).toBe(0);
+    const result = await triageOn(home, ["--save", pipe]);
+    expect(result.code).toBe(2);
+    expect(result.output).toEndWith(`hedge triage: ${pipe} is not a regular file`);
+    expect(lstatSync(pipe).isFIFO()).toBe(true);
+  });
+
   test("a report never takes over an earlier one, and --save replaces a readable file with an owner-only one", async () => {
     const home = temp.make("home-");
     defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
-    const now = Date.now();
-    const minute = (offset: number) => new Date(now + offset * 60_000).toISOString().slice(0, 16).replace(/:/g, "-");
-    for (const stamp of [minute(0), minute(1)]) for (let index = 1; index <= 100; index++) writeFileSync(join(home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`), "an earlier report\n", { mode: 0o644 });
-    const sent = await triageOn(home, ["--send"]);
+    const now = Date.parse("2026-11-11T10:05:30.000Z");
+    for (let index = 1; index <= 200; index++) writeFileSync(join(home, `hedge-triage-2026-11-11T10-05${index > 1 ? `-${index}` : ""}.md`), "an earlier report\n", { mode: 0o644 });
+    const sent = await triageOn(home, ["--send"], [], {}, async () => 0, { now: () => now, sleep: async () => {} });
+    expect(sent.output).toContain(`Saved the report to ${join(home, "hedge-triage-2026-11-11T10-05-201.md")}.`);
     expect(sent.saved).toHaveLength(201);
     expect(sent.saved.filter((report) => report === "an earlier report\n")).toHaveLength(200);
     for (const name of savedReports(home)) if (readFileSync(join(home, name), "utf8") !== "an earlier report\n") expect(statSync(join(home, name)).mode & 0o777).toBe(0o600);

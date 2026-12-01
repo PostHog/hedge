@@ -13,9 +13,9 @@
 - In every other case, and when one of these files does not read or parse,
   it says that it cannot prove the report holds no private names and saves
   the report to a file. `--send` then exits 1. A newcomer whose first setup
-  failed before it made the profile repo still gets the public issue. Setup
-  prints that repo, so a machine whose setup got past that step always saves
-  the report to a file.
+  failed before it named the profile repo still gets the public issue. Setup
+  prints that name before it makes the repo, so a machine whose setup got
+  that far always saves the report to a file.
 - Each report file is written for its owner only, and a new report never
   takes the place of an earlier one.
 

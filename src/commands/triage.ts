@@ -214,7 +214,9 @@ async function save(report: TriageReport, context: TriageContext, chosen?: strin
 async function write(report: TriageReport, context: TriageContext, chosen?: string) {
   const text = `# ${report.title}\n\n${report.body}\n`;
   if (chosen) {
-    if ((await lstat(chosen).catch(() => undefined))?.isSymbolicLink()) throw new FlagError(`${chosen} is a link; pass the file it points to`);
+    const existing = await lstat(chosen).catch(() => undefined);
+    if (existing?.isSymbolicLink()) throw new FlagError(`${chosen} is a link; pass the file it points to`);
+    if (existing && !existing.isFile()) throw new FlagError(`${chosen} is not a regular file`);
     return await writePrivateFile(chosen, text), chosen;
   }
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
