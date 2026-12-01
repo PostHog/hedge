@@ -1254,6 +1254,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       `gh pr merge 9 --repo example/product --merge --match-head-commit ${head}`, `gh pr merge 9 -R example/product -r --match-head-commit ${head}`,
       `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method PUT repos/example/product/pulls/9/merge -f merge_method=squash --field sha=${head}`,
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
+    for (const method of ["GET", "HEAD"]) expect(bash(`gh api -X ${method} repos/example/product/pulls/9/merge`)).toEqual({ targets: [] });
     for (const command of [
       `gh pr merge 9 --repo example/product --match-head-commit ${head}`,
       "gh api -X PUT repos/example/product/pulls/9/merge",
@@ -1323,8 +1324,8 @@ describe("the merge hook is the one authority for agent merges", () => {
   test("through the hook, grants come from the ledger, the settings and the T3 lineage, and the login from gh", async () => {
     const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }, { id: "conductor", title: "conductor", projectId: "product", status: "idle" }];
     const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
-    type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null; command?: string };
-    const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh", command = merging(9, "example/product") }: Machine = {}) => {
+    type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null; command?: string; tool?: [string, Record<string, unknown>] };
+    const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh", command = merging(9, "example/product"), tool }: Machine = {}) => {
       const home = homeIn({ "guards.person": "Robin", ...settings });
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
       const bin = fakeGh({
@@ -1332,7 +1333,8 @@ describe("the merge hook is the one authority for agent merges", () => {
         ...login ? { user: { login } } : {},
       });
       const where = { home, env: { T3CODE_THREAD_ID: "lane", PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads };
-      return (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
+      const call = tool ? { tool_name: tool[0], tool_input: tool[1], cwd: "/" } : { tool_name: "Bash", tool_input: { command }, cwd: "/" };
+      return (await mergeGate(call, where))?.hookSpecificOutput.permissionDecisionReason;
     };
     expect(await hook({ events: [grant("lane")], author: "someone", branch: "dream/2026-11-30" })).toBeUndefined();
     expect(await hook({ events: [grant("conductor")], author: "someone" })).toBeUndefined();
@@ -1345,6 +1347,17 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook()).toContain(askRobin);
     for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
     expect(await hook({ events: [grant("lane")], command: "hedge heavy bun run test" })).toBeUndefined();
+    const own = { events: [grant("lane")], author: "someone" };
+    for (const command of [`gh pr merge 9 --repo example/product --match-head-commit ${head}`, `${merging(9, "example/product")} --admin`, `gh api -X PUT repos/example/product/pulls/9/merge`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
+    expect(await hook({ ...own, command: `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}` })).toBeUndefined();
+    const t3 = { repository: "example/product", number: 9, expectedHeadSha: head };
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", t3] })).toBeUndefined();
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, stack: true }] })).toBe(strictMergeReason);
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, expectedHeadSha: older }] })).toContain(`the merge names the head ${older}`);
+    const github = { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head };
+    expect(await hook({ ...own, tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toBeUndefined();
+    expect(await hook({ events: [], author: "someone", tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toContain(askRobin);
+    expect(await hook({ ...own, tool: ["mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, expected_head_sha: head }] })).toBe(strictMergeReason);
   });
 
   test("a thread's own full grant merges any PR; an inherited one merges any PR but a dream PR", async () => {
@@ -1403,6 +1416,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('"Keep it open" on 2026-11-16')] })).toContain(reversed);
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('On 2026-11-16 they wrote “Keep it open (Recommended)”')] })).toContain(reversed);
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Do not" "keep it open"')] })).toBeUndefined();
+    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 keep "it open"')] })).toBeUndefined();
   });
 
   test("every direct merge path gets the grant check, exempt repositories included, and the Trunk enqueue keeps its own path", async () => {
