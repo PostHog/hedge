@@ -26,9 +26,9 @@ describe("the getting-started guide", () => {
     expect(guide).toContain("t3 up --connect");
   });
 
-  test("sets up and checks a plain machine's SSH route to the hub before it adds the machine", () => {
+  test("sets up a plain machine's SSH host for the hub before it adds the machine", () => {
     const guide = read(guidePath).replace(/\s+/g, " ");
-    const route = guide.indexOf("Then give the machine an SSH host for the hub, named as in your profile, and check it as `SETUP.md` step 9 says.");
+    const route = guide.indexOf("Then give the machine an SSH host for the hub, named as in your profile, as `SETUP.md` step 9 says.");
     const add = guide.indexOf("Then run `hedge machine add <ssh host>` on the hub.");
     expect([route >= 0, route < add]).toEqual([true, true]);
   });

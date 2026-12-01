@@ -681,17 +681,13 @@ describe("the agent setup guide", () => {
     expect(io.output()).toContain("node-2 is your devbox now.");
   });
 
-  test("the guide has the person give a plain Linux machine its SSH host for the hub and check it before the add", () => {
+  test("the guide has the person give a plain Linux machine its SSH host for the hub before the add, and leaves the check to the add", () => {
     expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`.");
+    expect(words(hubStep())).toContain("The add checks that route itself: when the machine cannot reach the hub, applying the profile there reports that it could not pull a credential from the hub, and says to run `ssh coder.<hub> true` on the machine to see why.");
     const code = codeIn(hubStep());
-    const check = code.indexOf(`ssh coder.<hub> 'ssh -o BatchMode=yes <ssh host> "timeout 60 ssh -o BatchMode=yes -W 127.0.0.1:3317 coder.<hub> </dev/null"'\n`);
-    expect(words(hubStep())).toContain("When the profile has no MCP gateway, use another port the hub serves, such as the proxy's 8317.");
-    expect(words(hubStep())).toContain("When it prints nothing or `connect failed`, the machine reached the hub and the hub opened or tried the forward: the route works.");
-    expect(words(hubStep())).toContain("When it prints `administratively prohibited`, the hub refuses that forward: allow TCP forwarding to the hub's served ports for the person's user in the hub's SSH server.");
-    const add = code.indexOf(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
-    expect([check >= 0, check < add]).toEqual([true, true]);
+    expect(code).not.toContain(" -W ");
+    expect(code).toContain(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
   });
-
   test("the guide promises no change only for the first check, and pairs a machine the Mac cannot reach through the hub", () => {
     expect(words(hubStep())).toContain("It checks the machine over SSH before it installs anything, and again right before it registers the machine. When the first check fails, it stops, changes nothing, and says what to fix. When the later check fails, it registers nothing.");
     expect(words(step(10))).toContain("When the Mac cannot reach the machine itself, add `ProxyJump coder.<hub>` to that SSH host on the Mac, with the `HostName` the hub uses.");

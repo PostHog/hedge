@@ -173,7 +173,7 @@ starts again from the start, and a step that still holds passes at once.
 
 A plain Linux machine outside Coder can be a node too. Give it an SSH host in
 the hub's `~/.ssh/config` that logs in as your own user. Then give the machine
-an SSH host for the hub, named as in your profile, and check it as `SETUP.md`
+an SSH host for the hub, named as in your profile, as `SETUP.md`
 step 9 says. The machine uses it for the hub's served ports and credentials.
 Then run `hedge machine add <ssh host>` on the hub. It skips the Coder
 sign-in, because the host does not start with `coder.`. Before it installs
