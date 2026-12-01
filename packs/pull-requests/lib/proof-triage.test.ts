@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { armOf } from "./proof-triage.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, settings, type Checkout } from "./proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -199,7 +199,7 @@ test("with triage on, a treated pull request on the standard path gets a hard bu
 
 test("on end, each read past a spent treated budget runs on the agent's own reason", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
+  inMode(pr, "auto");
   await firstLine(pr, "--single");
   expect((await readAgain(pr, "1")).code).toBe(0);
 
@@ -219,7 +219,7 @@ test("on end, each read past a spent treated budget runs on the agent's own reas
 
 test("on end, a read past the budget that finds nothing leaves the budget spent, so the next read needs --agent too", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
+  inMode(pr, "auto");
   await firstLine(pr, "--single");
   expect((await readAgain(pr, "1")).code).toBe(0);
   await answerFixed(pr, "final-1");
@@ -236,7 +236,7 @@ test("on end, a read past the budget that finds nothing leaves the budget spent,
 
 test("on end, the user's override takes over an agent read past the budget that the ledger did not record", async () => {
   const pr = await budgeted("on", graded("non-critical", "medium"));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.autonomy": "end" });
+  inMode(pr, "auto");
   await firstLine(pr, "--single");
   expect((await readAgain(pr, "1")).code).toBe(0);
   await answerFixed(pr, "final-1");

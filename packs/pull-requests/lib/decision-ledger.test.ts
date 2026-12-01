@@ -444,7 +444,7 @@ test("review-finish refuses a round whose decision is not recorded while the hub
 });
 
 const listedDecisions = async (pr: Checkout) => (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
-const hubLines = (remote: string) => readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n");
+const hubLines = (remote: string) => readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").filter((line) => !line.startsWith('{"type":"mode"'));
 
 test("a second command on a round that a running command works on stops and names that process, and runs once that command ends", async () => {
   const pr = await checkout();
@@ -754,6 +754,7 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   await expect(pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "why", "--link", "t3-thread://elsewhere")).rejects.toThrow("--link belongs to a scope decision");
   const side = idIn((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Fix the flaky clock test on the side?", "--answer", "Yes, in its own thread", "--rejected", "Leave it", "--reason", "It fails one run in ten", "--link", "t3-thread://side-fix")).output);
   pr.env.T3CODE_THREAD_ID = "other-thread";
+  inMode(pr, "auto");
   const lane = pr.t3.threads;
   pr.t3.threads = async () => [{ id: "other-thread", title: "other-thread", projectId: "product", status: "idle" }];
   await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane");

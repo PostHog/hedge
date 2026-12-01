@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Settings give no mode
+
+- `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`
+  are gone. A thread runs in the mode of its own grant, else the grant of the
+  nearest thread that started it, else the most specific repository grant,
+  else in mode supervised. `hedge set` refuses the three keys, and a value
+  that a profile still holds counts for nothing.
+- `hedge mode show`, the proof and decision commands, and the merge hook read
+  the same grants, so `hedge set`, `hedge settings-snapshot` or a settings
+  file that `HEDGE_SETTINGS` names can no longer raise a mode.
+- Record the repository grants you want with
+  `hedge mode set <mode> --repo <scope>` before this engine reaches your
+  machines. Without one, a thread without a grant runs in mode supervised.
+
 ### A grant for a repository
 
 - `hedge mode set <mode> --repo <scope>` records the user's answer to

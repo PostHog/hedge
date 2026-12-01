@@ -1,14 +1,14 @@
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
-import type { ReadThreads } from "./mode.ts";
+import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import type { Ssh, SshResult } from "./decision-ledger.ts";
+import { ledgerPath, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -472,6 +472,11 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const stalls: ((result: SshResult) => void)[] = [];
   const stall = () => { stalled(); return new Promise<SshResult>((resolve) => stalls.push(resolve)); };
   const releaseAppends = () => stalls.splice(0).forEach((resolve) => resolve(refused));
+  const grants = existsSync(ledgerPath(pr.home)) ? readFileSync(ledgerPath(pr.home), "utf8").split("\n").filter((line) => line.startsWith('{"type":"mode"')) : [];
+  if (grants.length) {
+    mkdirSync(join(ledgerPath(remote), ".."), { recursive: true });
+    appendFileSync(ledgerPath(remote), grants.map((line) => `${line}\n`).join(""));
+  }
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "hub.alias": "hedge-hub" });
   pr.hub.ssh = async (host, command, stdin) => {
     hosts.push(host);
@@ -488,7 +493,20 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   return { remote, hosts, state, appendStalled, releaseAppends };
 }
 
-export const inMode = (pr: Checkout, mode: "supervised" | "auto" | "full") => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": mode }); };
+let grantsMade = 0;
+const appendGrant = (home: string, grant: (at: string, message: string) => ModeGrant | RepoGrant) => {
+  mkdirSync(join(ledgerPath(home), ".."), { recursive: true });
+  appendFileSync(ledgerPath(home), `${JSON.stringify(grant(new Date(Date.UTC(2026, 0, 1) + ++grantsMade * 1000).toISOString(), `m-in-mode-${grantsMade}`))}\n`);
+};
+const words = (mode: Mode) => `2026-01-01 "mode ${mode}"`;
+
+export const inMode = (pr: Checkout, mode: Mode) => {
+  const thread = pr.env.T3CODE_THREAD_ID ?? "thread-1";
+  const home = JSON.parse(pr.env.HEDGE_SETTINGS!)["hub.alias"] ? join(pr.home, "hub-home") : pr.home;
+  appendGrant(home, (at, message) => ({ type: "mode", mode, for: thread, words: words(mode), thread, message, machine: "box", at }));
+};
+
+export const inRepoMode = (home: string, mode: Mode, repo = "example/product") => appendGrant(home, (at, message) => ({ type: "mode", mode, repo, words: words(mode), thread: "conductor", message, machine: "box", at }));
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 

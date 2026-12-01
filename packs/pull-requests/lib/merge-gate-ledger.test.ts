@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, heldText, layer, ledgerDecisions, missingAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, heldText, inMode, inRepoMode, layer, ledgerDecisions, missingAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
 
@@ -117,15 +118,15 @@ test("a gate run that throws after a pass at the same head is shared, so another
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
-test("a gate pass from while autonomy was end lets a merge through only while it is still end, here and on another machine", async () => {
+test("a gate pass from while the mode was auto lets a merge through only while it is still auto, here and on another machine", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS ?? "{}"), "pull-requests.autonomy": "end" });
+  inMode(pr, "auto");
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-  const mergeOn = (home: string, autonomy: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": autonomy }) }, github });
+  const mergeOn = (home: string, mode: Mode) => { inRepoMode(home, mode); return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: "{}" }, github }); };
   const other = join(tmpdir(), `merge-gate-end-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   try {
@@ -133,8 +134,8 @@ test("a gate pass from while autonomy was end lets a merge through only while it
     expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.objectContaining({ passed: true, onEnd: true }));
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
     for (const home of [pr.home, other]) {
-      expect(await mergeOn(home, "end")).toBeUndefined();
-      expect((await mergeOn(home, "ask"))?.hookSpecificOutput.permissionDecisionReason).toContain("nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again");
+      expect(await mergeOn(home, "auto")).toBeUndefined();
+      expect((await mergeOn(home, "supervised"))?.hookSpecificOutput.permissionDecisionReason).toContain("nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again");
     }
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
@@ -319,12 +320,11 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
   const modes = ["supervised", "auto", "full"] as const;
   type Mode = (typeof modes)[number];
   const product = { repository: "example/product", pr: 42 };
-  const underMode = (mode: Mode) => JSON.stringify({ ...settings, "pull-requests.mode": mode });
   const reason = "No production read access";
 
   async function startedUnder(mode: Mode, body = graded("non-critical")) {
     const pr = await checkout();
-    pr.env.HEDGE_SETTINGS = underMode(mode);
+    inMode(pr, mode);
     pr.pullRequestState({ body });
     await pr.commit("feature.txt", "new\n");
     await reviewHead(pr);
@@ -339,10 +339,11 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
   async function checkedUnder(pr: Checkout, head: string, mode: Mode) {
     const home = join(pr.home, "other-machine");
     mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-    writeFileSync(join(home, ".local/state/hedge/settings.json"), underMode(mode));
+    writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify(settings));
     writeFileSync(ledgerFile(home), readFileSync(ledgerFile(pr.home), "utf8"));
+    inRepoMode(home, mode);
     const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
-    const denied = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: underMode(mode) }, github, deadline: new Promise(() => {}) });
+    const denied = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 42 --repo example/product" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: JSON.stringify(settings) }, github, deadline: new Promise(() => {}) });
     return denied?.hookSpecificOutput.permissionDecisionReason ?? "merges";
   }
 
@@ -380,7 +381,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     await pr.hedge("require", "--kinds", "prod-shape");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
-    pr.env.HEDGE_SETTINGS = underMode("supervised");
+    inMode(pr, "supervised");
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
     const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);

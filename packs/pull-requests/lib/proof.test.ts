@@ -325,7 +325,8 @@ test("a standing rule from the user's guides accepts its kind's gaps until its d
 
 test("in mode auto at the review ceiling an agent runs one more round on its own reason with --agent on a graded PR, and the round keeps its 🤖 decision", async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": "auto" });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
+  inMode(pr, "auto");
   const head = await pr.commit("feature.txt", "new\n");
   for (const round of ["1", "2"]) {
     await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));

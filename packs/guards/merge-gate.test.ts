@@ -595,8 +595,9 @@ describe("an old standing-order row in the ledger", () => {
   const pass = gatePass(9, head);
   const github: Pick<GateIO, "pull" | "pullFor"> = { pull: async () => pulls[9], pullFor: async () => undefined };
   const mergeIn = async (mode: Mode, ledger: LedgerEvent[]) => {
-    const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": mode });
-    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), ledger.map((event) => JSON.stringify(event)).join("\n") + "\n");
+    const home = homeIn({ "guards.person": "Robin" });
+    const granted: ModeGrant = { type: "mode", mode, for: conductor, words: `2026-11-27 "mode ${mode}"`, thread: conductor, message: "m-mode", machine: "hub", at: "2026-11-27T06:00:00Z" };
+    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [granted, ...ledger].map((event) => JSON.stringify(event)).join("\n") + "\n");
     const threads = async () => [{ id: conductor, title: conductor, projectId: "product", status: "idle" }];
     return (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 9 --repo example/product" }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github, intent: io, threads }))?.hookSpecificOutput.permissionDecisionReason;
   };
@@ -949,7 +950,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     ["auto", { agentGaps: [], seenGaps: ["d-agent"] }],
   ])("a gate record an agent writes by hand on this machine never hides a gap an agent accepted from the hold, in mode %s", async (mode, gaps) => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [heldGap, pass("example/product", 9, head)]);
-    writeFileSync(join(hook.home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "Robin", "pull-requests.mode": mode }));
+    appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "mode", mode, repo: "example/product", words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message: "m-mode", machine: "hub", at: "2026-11-27T06:00:00Z" })}\n`);
     await olderEngineRecord(hook.home, 9, head, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z", ...gaps });
     const refusal = await hook("gh pr merge 9 --repo example/product");
     expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
@@ -1135,46 +1136,35 @@ test("the merge-gate risk names the deadline the hook keeps", () => {
   expect(pack.workflows.find((workflow) => workflow.id === "merge-gate")?.risk).toContain(`up to ${mergeGateDeadlineMs / 1000} seconds`);
 });
 
-test("the hook reads the mode from the applied settings, never from a mode its own process brings in", async () => {
-  const home = temp.make("gate-mode-");
-  const brought = { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.mode": "full", "pull-requests.repoModes": "own/tools=full" }) };
-  expect(await realGateIO(home, brought, JSON.stringify({ "pull-requests.autonomy": "ask" })).mode!("own/tools", [])).toBe("supervised");
-  expect(await realGateIO(home, brought, JSON.stringify({ "pull-requests.autonomy": "end" })).mode!("own/tools", [])).toBe("auto");
-  expect(await realGateIO(home, {}, JSON.stringify({ "pull-requests.autonomy": "end" }), JSON.stringify({ "pull-requests.autonomy": "ask" })).mode!("own/tools", [])).toBe("supervised");
-  expect(await realGateIO(home, {}, JSON.stringify({ "pull-requests.autonomy": "end" }), "{").mode!("own/tools", [])).toBe("supervised");
-  const full = { "pull-requests.mode": "full", "pull-requests.autonomy": "end" };
-  expect(await realGateIO(home, {}, JSON.stringify(full, null, 2), JSON.stringify(full)).mode!("own/tools", [])).toBe("full");
-});
-
 describe("the merge gate reads a thread's grant from the decision ledger alone", () => {
   const shell = (id: string, parent?: string) => ({ id, title: id, projectId: "p", status: "idle", ...parent ? { lineage: { parentThreadId: parent } } : {} });
   const threads = [shell("conductor"), shell("lane", "conductor")];
   const row = (mode: Mode, message: string, at: string, target = "conductor"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message, machine: "box", at });
   const t1 = "2026-11-27T08:00:00.000Z";
   const t2 = "2026-11-27T09:00:00.000Z";
-  const modeAt = (applied: Record<string, unknown>, events: LedgerEvent[], listed: ReadThreads = async () => threads) =>
-    realGateIO(temp.make("gate-grant-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify(applied), undefined, listed).mode!("own/tools", events);
+  const modeAt = (events: LedgerEvent[], listed: ReadThreads = async () => threads) =>
+    realGateIO(temp.make("gate-grant-"), { T3CODE_THREAD_ID: "lane" }, listed).mode!("own/tools", events);
   const lineageGone = "No mode: the T3 lineage of thread lane could not be read";
 
   test("a full grant counts with no card answer left in T3, inherited by the lane", async () => {
-    expect(await modeAt({ "pull-requests.autonomy": "ask" }, [row("full", "m1", t1)])).toBe("full");
+    expect(await modeAt([row("full", "m1", t1)])).toBe("full");
   });
 
   test("the newest grant counts", async () => {
-    expect(await modeAt({ "pull-requests.mode": "full" }, [row("full", "m1", t1), row("supervised", "m2", t2)])).toBe("supervised");
-    expect(await modeAt({ "pull-requests.mode": "supervised" }, [row("supervised", "m2", t2), row("full", "m1", t1)])).toBe("supervised");
+    expect(await modeAt([row("full", "m1", t1), row("supervised", "m2", t2)])).toBe("supervised");
+    expect(await modeAt([row("supervised", "m2", t2), row("full", "m1", t1)])).toBe("supervised");
   });
 
   test("the lane's own grant counts without its lineage, and without one a lineage T3 gives only in part gives no mode", async () => {
     const partial = async () => [shell("lane", "conductor"), shell("conductor", "gone")];
-    expect(await modeAt({ "pull-requests.autonomy": "end" }, [row("auto", "m1", t1, "lane")], partial)).toBe("auto");
-    await expect(modeAt({ "pull-requests.mode": "full" }, [row("auto", "m1", t1)], partial)).rejects.toThrow(`${lineageGone} (T3 does not list thread gone, which started thread conductor)`);
+    expect(await modeAt([row("auto", "m1", t1, "lane")], partial)).toBe("auto");
+    await expect(modeAt([row("auto", "m1", t1)], partial)).rejects.toThrow(`${lineageGone} (T3 does not list thread gone, which started thread conductor)`);
   });
 
   test("when T3 fails, the lane's own grant still counts, and without one there is no mode", async () => {
     const down = async () => { throw new Error("T3 is down"); };
-    expect(await modeAt({ "pull-requests.mode": "supervised" }, [row("full", "m1", t1, "lane")], down)).toBe("full");
-    await expect(modeAt({ "pull-requests.mode": "full" }, [], down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
+    expect(await modeAt([row("full", "m1", t1, "lane")], down)).toBe("full");
+    await expect(modeAt([], down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
   });
 
   test("one hook call reads the lineage once for every repository it merges in, so T3 failing during the call changes nothing", async () => {
@@ -1203,7 +1193,7 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     let release = () => {};
     const deadline = new Promise<void>((resolve) => { release = resolve; });
     const hanging = () => { release(); return new Promise<never>(() => {}); };
-    const io = realGateIO(temp.make("gate-hang-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, hanging);
+    const io = realGateIO(temp.make("gate-hang-"), { T3CODE_THREAD_ID: "lane" }, hanging);
     expect(await beforeDeadline(async () => `mode ${await io.mode!("own/tools", [])}`, deadline)).toContain("could not read GitHub and the decision ledger in time");
   });
 });

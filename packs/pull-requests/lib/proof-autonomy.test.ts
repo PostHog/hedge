@@ -1,17 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, recordingModel, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, inMode, recordingModel, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
 
-const decideAtEnd = (pr: Checkout) => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" }); };
+const decideAtEnd = (pr: Checkout) => inMode(pr, "auto");
 
 const oneWayDoor = () => graded("critical", "medium").replace("**Rollback cost:** low ✅", "**Rollback cost:** high ⚠️\n- one-way door: the stored senders change shape");
 
-for (const mode of ["auto", "full"]) test(`in mode ${mode}, each read past the ceiling runs on the agent's own reason, and no model weighs it`, async () => {
+for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, each read past the ceiling runs on the agent's own reason, and no model weighs it`, async () => {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": mode });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
+  inMode(pr, mode);
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   recordingModel(pr, "claude", "ESCALATE: Round 5 brings back the finding round 3 fixed.");
   let reviewed = await pr.commit("feature.txt", "new\n");
@@ -38,9 +40,10 @@ test("hedge proof review and review-start refuse --council as an unknown option"
   for (const command of ["review", "review-start"]) await expect(pr.hedge(command, "--scope", "full", "--council", "9, 9, 9: run it")).rejects.toThrow("Unknown option --council");
 });
 
-async function ungradedAtCeiling(mode: string) {
+async function ungradedAtCeiling(mode: Mode) {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2, "pull-requests.mode": mode });
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
+  inMode(pr, mode);
   pr.pullRequestState({ body: "## Problem\n\nThe greeting drops the name.\n" });
   const first = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
@@ -52,7 +55,7 @@ async function ungradedAtCeiling(mode: string) {
   return { pr, second };
 }
 
-for (const mode of ["auto", "full"]) test(`in mode ${mode}, a PR with no Tier line at the ceiling is told to add one, and the user is not asked`, async () => {
+for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a PR with no Tier line at the ceiling is told to add one, and the user is not asked`, async () => {
   const { pr, second } = await ungradedAtCeiling(mode);
 
   const refused = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);

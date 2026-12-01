@@ -331,7 +331,6 @@
   "settings memory.subtree \"\"",
   "settings orchestration.proseTitles \"\"",
   "settings orchestration.rolloutLog \"\"",
-  "settings pull-requests.autonomy \"ask\"",
   "settings pull-requests.commentApproval \"people\"",
   "settings pull-requests.panelSlots 3",
   "settings pull-requests.receiptHeading \"Testing\"",

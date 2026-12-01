@@ -535,7 +535,7 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
   catch (error) { return `Hedge blocked this merge: the merge gate failed (${(error as Error).message}).`; }
 }
 
-export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_SETTINGS, processSettings?: string, threads: ReadThreads = t3Threads(home)): GateIO {
+export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   const api = async (path: string) => {
@@ -566,7 +566,7 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
     ledger: () => hubLedger(home, env).read(),
     mode: async (repository, events) => {
       const granted = await (own ??= grantOf(events, thread, threads));
-      return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, granted, { session: processSettings, events }).of(repository).mode;
+      return threadMode(granted, { events }).of(repository).mode;
     },
     thread,
   };
