@@ -21,7 +21,6 @@ export type Catalog = {
   /** Packs from team sources: setup offers them only to the team's members, and ticks them by default. */
   teamPacks: string[];
   add(source: AvailableSource): void;
-  remove(source: AvailableSource): void;
 };
 
 export type QuestionContext = {

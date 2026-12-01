@@ -8,15 +8,13 @@
   team's repository. A team's pack comes only from a pack source that your
   profile lists.
 - To add one, put the source in `sources` and its pack in `packs` of
-  `hedge.json` in your profile, push, and run `hedge setup` again. Setup
-  fetches the new source, then asks, applies, and checks again:
+  `hedge.json` in your profile, push, and run `hedge apply`. Then run
+  `hedge setup` again for the pack's questions and sign-ins:
   `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` and
   `"<pack>"`.
-- On a new machine, setup fetches the team sources that your profile lists.
-  A profile that lives only in a team's org is not found there: clone it to
-  `~/.local/share/hedge/profile` first.
-- A `--set` or `--workflows` for a team pack counts once setup has fetched
-  the pack's source, from the second run on.
+- On a new machine, the second `hedge setup` run fetches the team sources
+  that your profile lists. A profile that lives only in a team's org is not
+  found there: clone it to `~/.local/share/hedge/profile` first.
 - `hedge setup --source=…` and any other unknown `--name=value` option is
   refused by its name only, and the setup log writes no value of `--source`.
 

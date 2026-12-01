@@ -173,28 +173,16 @@ describe("hedge setup sign-ins", () => {
     expect(box.calls.find((call) => call.command.join(" ") === "claude -p ok")?.timeoutMs).toBe(claudeProbeTimeoutMs);
   });
 
-  test("GitHub sets up Git's credentials before a team pack is fetched, and checks the active account", async () => {
+  test("GitHub sets up Git's credentials and checks the active account", async () => {
     const home = temp.make("home-");
-    const box = teamMachine(home);
-    const fetch = teamSource();
-    const credentialed = () => box.calls.some((call) => call.command.join(" ") === "gh auth setup-git");
-    const privateRepo = async (ref: SourceRef): Promise<FetchedSource> => (credentialed() ? fetch(ref) : { ref, error: "could not read Username for 'https://github.com'" });
-    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, privateRepo);
-    expect([result.code, result.output]).toEqual([0, expect.not.stringContaining("could not be fetched")]);
-    expect(savedAnswers(home).packs).toContain("posthog");
-    expect(box.calls.map((call) => call.command.join(" "))).toContain("gh auth status --active --hostname github.com");
+    const box = fakeMachine(home);
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box)).code).toBe(0);
+    const lines = box.calls.map((call) => call.command.join(" "));
+    expect(lines).toContain("gh auth status --active --hostname github.com");
+    expect(lines).toContain("gh auth setup-git");
   });
 
-  test("a team source that cannot be fetched is tried once per run, before and after the profile lookup", async () => {
-    const home = temp.make("home-");
-    const tried: string[] = [];
-    const offline = async (ref: SourceRef): Promise<FetchedSource> => (tried.push(ref.name), { ref, error: "offline" });
-    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], teamMachine(home), offline);
-    expect([result.code, tried]).toEqual([0, ["posthog"]]);
-    expect(result.output.split("\n").filter((line) => line.includes("could not be fetched"))).toEqual(["  · The posthog pack could not be fetched (offline). Setup goes on without it."]);
-  });
-
-  test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack once the sign-in has fetched it", async () => {
+  test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack the saved answers list", async () => {
     const home = temp.make("home-");
     const fetch = teamSource();
     const stopped = await hedgeSetup(home, ["--plan", "claude"], [], teamMachine(home), fetch);
@@ -207,13 +195,12 @@ describe("hedge setup sign-ins", () => {
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
 
     const removed = temp.make("home-");
-    expect((await hedgeSetup(removed, ["--plan", "claude"], [], teamMachine(removed), teamSource())).code).toBe(130);
     const result = await hedgeSetup(removed, ["--remove", "posthog", "--plan", "claude"], ["", "", ""], teamMachine(removed), teamSource());
     expect(result.code).toBe(0);
     expect(savedAnswers(removed).packs).not.toContain("posthog");
   });
 
-  test("a rerun takes --set and --workflows for a team pack once the sign-in has fetched it, and refuses them, saving nothing, when no source has them", async () => {
+  test("a run takes --set and --workflows for a team pack the saved answers list, and refuses them, saving nothing, when no source has them", async () => {
     const withChoices = {
       ...teamPack,
       workflows: [{ id: "team-reviews", name: "Reviews", sentence: "Pull requests get a team review.", default: true }],
@@ -224,7 +211,6 @@ describe("hedge setup sign-ins", () => {
     };
     const args = ["--set", "posthog.region=eu", "--set", "posthog.mirror=edge", "--set", "pull-requests.reviewCeiling=5", "--workflows", "team-reviews=off", "--plan", "claude"];
     const home = temp.make("home-");
-    expect((await hedgeSetup(home, ["--plan", "claude"], [], teamMachine(home), teamSource({}, withChoices as typeof teamPack))).code).toBe(130);
     const member = await hedgeSetup(home, args, ["", "", ""], teamMachine(home, { coder: 1 }), teamSource({}, withChoices as typeof teamPack));
     expect([member.code, member.output.split("\n").filter((line) => line.startsWith("hedge setup:"))]).toEqual([0, []]);
     expect(savedAnswers(home)).toMatchObject({

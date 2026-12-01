@@ -57,23 +57,14 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = (ref: SourceRef) => (options.fetchSource ?? fetchSource)(ref, sourceCache(options.home));
-  const tried = new Set<string>();
-  const loadTeams = async () => {
-    let added = 0;
+  if (progress.done.includes("github")) {
     for (const ref of teamRefs(progress.draft)) {
-      const loaded = catalog.sources.find((source) => source.ref.name === ref.name);
-      if (loaded && loaded.ref.repo === ref.repo && loaded.ref.ref === ref.ref) continue;
-      if (loaded) catalog.remove(loaded);
-      const asked = JSON.stringify([ref.name, ref.repo, ref.ref]);
-      if (tried.has(asked)) continue;
-      tried.add(asked);
+      if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
       if ("error" in fetched) terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
-      else catalog.add(fetched), added++;
+      else catalog.add(fetched);
     }
-    return added;
-  };
-  const sourcesSinceLastRun = progress.done.includes("github") ? await loadTeams() : 0;
+  }
   try {
     flags = parseSetupFlags(args);
     const saved = progress.draft;
@@ -83,7 +74,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       ...(hasPicks(flags) && JSON.stringify(picked) !== JSON.stringify({ packs: saved.packs, workflows: saved.workflows ?? {} }) ? ["packs"] : []),
       ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
     ];
-    if (reopened.length || sourcesSinceLastRun || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
+    if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
     progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
     if (Object.keys(fromFlags).length) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
@@ -110,10 +101,11 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     },
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
-  const addTeamSources = async () => {
-    await loadTeams();
+  const onGitHubSignIn = async () => {
     if (!machine.profileDir) await startFromExisting();
-    await loadTeams();
+    picksFrom(flags, catalog, progress.draft);
+    const fromFlags = settingsFrom(flags, catalog);
+    if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
     const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
@@ -203,7 +195,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
-  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [profile, ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  const steps = () => [...setupSteps(context, machine, options, human, onGitHubSignIn, (codexOnly) => [profile, ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
   try {
     const result = await runSteps(steps, {
@@ -317,7 +309,7 @@ function profileDraft(profile: Profile): Draft {
 }
 
 function teamRefs(draft: Draft) {
-  const skills = new Set(["engine", ...defaultSources.map((source) => source.name)]);
+  const skills = new Set(defaultSources.map((source) => source.name));
   return (draft.sources ?? []).filter((source) => !skills.has(source.name));
 }
 
@@ -365,12 +357,6 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
       catalog.sources.push(source);
       catalog.packs.push(...source.packs);
       catalog.teamPacks.push(...source.packs.map((pack) => pack.manifest.name));
-    },
-    remove(source) {
-      const names = source.packs.map((pack) => pack.manifest.name);
-      catalog.sources.splice(catalog.sources.indexOf(source), 1);
-      catalog.packs.splice(0, catalog.packs.length, ...catalog.packs.filter((pack) => !source.packs.includes(pack)));
-      catalog.teamPacks.splice(0, catalog.teamPacks.length, ...catalog.teamPacks.filter((name) => !names.includes(name)));
     },
   };
   for (const ref of team) {

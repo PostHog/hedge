@@ -768,7 +768,7 @@ export function savedTeamDraft(home: string, source = teamSourceRef, role = "lin
   const path = join(home, ".config/hedge/machine.json");
   if (existsSync(path)) return;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ schema: 1, role, setup: { done: [], draft: { sources: [...defaultSources, source] } } }, null, 2) + "\n");
+  writeFileSync(path, JSON.stringify({ schema: 1, role, setup: { done: ["github"], draft: { sources: [...defaultSources, source] } } }, null, 2) + "\n");
 }
 
 export function teamMachine(home: string, polls: Partial<Record<SignInName, number>> = {}, options: Parameters<typeof fakeMachine>[2] = {}, source = teamSourceRef) {

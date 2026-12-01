@@ -541,17 +541,20 @@ Every command in this step runs on the hub over SSH. Wait until
    picked.
 
    When the prompt the person pasted names a pack source for their team, run
-   this command first, without the source. Once it ends with code `0`, add
-   the source to the profile on the hub: in
-   `~/.local/share/hedge/profile/hedge.json`, add
+   this command first without that team's pack: leave out `--add <pack>`
+   for it. Once it ends with code `0`, add the source to the profile on the
+   hub: in `~/.local/share/hedge/profile/hedge.json`, add
    `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` to the
    `sources` list and `"<pack>"` to the `packs` list, the source and pack as
    the prompt names them. In that folder, run
    `git commit -am "Add the <name> pack source" && git push`. Then run
-   `hedge setup --chat` on the hub the same way, without `--preset`,
-   `--add` or `--remove`, so it keeps the profile's packs. It fetches
-   the source, asks what the pack needs, applies it, and runs its sign-ins.
-   When the profile already lists the source, skip this.
+   `hedge apply` on the hub, which fetches the source and installs the pack.
+   Then run `hedge setup --chat` on the hub the same way, without
+   `--preset`, `--add` or `--remove`, so it keeps the profile's packs, for
+   the pack's questions and sign-ins. When the profile already lists the
+   source, skip the edit, and run `hedge setup --chat` that same way once
+   more: on a new machine, the first run finds the profile and the second
+   fetches its team sources.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
