@@ -69,10 +69,9 @@ the tools step:
 Then it installs the engine, puts `hedge` on the login shell's `PATH`, and
 starts `hedge setup`. With `SHELL` empty, a Mac takes zsh, the Mac default,
 so the `PATH` line goes into `~/.zprofile`. It installs no `t3`, so setup
-needs a `t3` on `PATH` already, and stops without one. Setup's message then
-says to install it with `get.sh`, which does not help on a Mac until setup
-finds the T3 Code app's own `t3`. This is a preview until the Mac install
-is rehearsed.
+needs a `t3` on `PATH` already. Without one, setup stops and says to open
+the T3 Code app once, which writes its `t3` to `~/.t3/bin`, and to put
+`~/.t3/bin` on `PATH`. This is a preview until the Mac install is rehearsed.
 
 With the switch, `-- --dry-run` works as on Linux: it does the tools step,
 installs the engine and its packages, and the `PATH` line in the login
@@ -99,7 +98,7 @@ path reaches it now. The Mac install will use it again.
 | The `mac` role: `thisMachine` in `src/profile/profile.ts`, the roles in `src/pack/manifest.ts` and `src/pack/types.ts`, the `os` from the role in `src/reconciler/resolve.ts`, and the "Set up this Mac" title and devbox question in `src/setup/setup.ts` | Made a Mac its own kind of machine, with `darwin` items. |
 | `balanceThreads` in `src/setup/devbox-balance.ts` | Wrote T3 Code's load balancing weights on the Mac after `hedge devbox add`. |
 | `accountHome` with `dscacheutil` in `src/adapters/run.ts` | Looked up the account's home folder. |
-| `desktopTarget` and `desktopFields` in `src/adapters/t3/settings.ts`, `serverCli` in `src/adapters/t3/session.ts`, `darwinServerCommand` in `src/integrations/t3/server.ts` | Seeded the T3 Code app's settings, and found its server. |
+| `serverCli` in `src/adapters/t3/session.ts`, `darwinServerCommand` in `src/integrations/t3/server.ts` | Found the T3 Code app's server. |
 | The 1Password signer path in `src/adapters/identity/signers.ts` | Signed commits with 1Password's Mac app. |
 | `open` in `realMachine.openUrl` in `src/setup/commands.ts` | Opened sign-in pages in the Mac's browser. |
 | `packs/hub/lib/hub-tunnel.ts` | Kept the Mac's own tunnel to the hub as a launchd agent. |
