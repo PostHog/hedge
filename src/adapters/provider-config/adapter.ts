@@ -129,10 +129,18 @@ function merge(target: Target, text: string | undefined, previous: Field[], want
     return !same(value, field.value) && value !== undefined && !(old && same(value, old.value)) && !adopt;
   };
   const routeHeld = wanted.some((field) => anchors(field) && keeps(field));
+  const hubRider = (field: Field) => hedgeRoute(target.provider, field.path, field.value, field.pack) && !anchors(field);
   const reconcile = (fields: Field[]) => {
     const applied: Field[] = [];
     for (const field of fields) {
       const old = oldOf(field);
+      if (hubRider(field) && !keeps(field) && (routeHeld || (!old && !adopt && same(get(current, field.path), field.value)))) {
+        if (routeHeld && old && same(get(current, field.path), old.value)) {
+          remove(current, field.path);
+          removed.push(field.path.join("."));
+        }
+        continue;
+      }
       if (keeps(field) || (routeHeld && hedgeRoute(target.provider, field.path, field.value, field.pack))) {
         if (keeps(field)) kept.push(field.path.join("."));
         if (old) record.push(old);
