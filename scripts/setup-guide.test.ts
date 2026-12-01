@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
@@ -718,6 +718,16 @@ describe("the Mac path of the agent setup guide", () => {
     const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
     const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
     expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
+  });
+
+  test("its hedge setup command stops on a new Mac when the person has a profile already, and leaves that profile as it was", async () => {
+    const home = temp.make("home-");
+    const run = (preset: string, plan: string) => hedgeSetup(home, macSetupArgs().replace("<id>", preset).replace("<claude|codex|both>", plan).split(" "), [], fakeMachine(home), undefined, 0, "darwin");
+    expect((await run("starter", "codex")).code).toBe(0);
+    rmSync(join(home, ".config/hedge"), { recursive: true });
+    rmSync(profilePath(home), { recursive: true });
+    const second = await run("everyday", "claude");
+    expect({ code: second.code, stop: second.output.includes(macStep("Mac 4. Set up Hedge").match(/When it stops with `([^`]+)`/)![1]!), packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 1, stop: true, packs: ["pull-requests"], plan: "codex" });
   });
 
   test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {

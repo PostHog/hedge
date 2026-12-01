@@ -941,7 +941,7 @@ a Mac, and follow steps 1 to 11.
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
 here already. Then leave out the Packs and AI plan questions in Mac 2, and
-in Mac 4 leave out `--preset` and `--plan`: setup starts from the packs and
+in Mac 4 leave out `--preset`, `--plan` and `--new-profile`: setup starts from the packs and
 the plan in this Mac's profile, and `--add` and `--remove` name only what
 changes.
 
@@ -1014,10 +1014,12 @@ again. Use the wait (see "Mac: while something runs").
 Build the command from the answers, so setup asks nothing twice:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both> --new-profile
 ```
 
 For one by one, change the preset and the packs as item 3 of step 7 says.
+When it stops with `is your Hedge profile already`, they have a profile:
+do as Mac 1 says for one.
 Start it in the background and read its output as it comes. It waits for
 each sign-in that ends in the browser:
 

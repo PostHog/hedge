@@ -483,6 +483,19 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "communication"], workflows: { "oom-survival": true }, plan: "claude" });
   });
 
+  test("with --new-profile, stops on a new machine when it finds a profile, before it changes the profile", async () => {
+    const home = await newMachineWithProfile();
+    const before = await pushedAnswers(home);
+    const result = await hedgeSetup(home, ["--chat", "--devbox", "skip", "--preset", "everyday", "--plan", "codex", "--new-profile"]);
+    expect({ code: result.code, named: result.output.includes("nora/nora-hedge"), pushed: await pushedAnswers(home) }).toEqual({ code: 1, named: true, pushed: before });
+  });
+
+  test("with --new-profile, makes the profile on a machine that finds none", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--chat", "--devbox", "skip", "--preset", "starter", "--plan", "codex", "--new-profile"])).code).toBe(0);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests"], plan: "codex" });
+  });
+
   test("keeps the plan a run before the GitHub sign-in already set with --plan", async () => {
     const home = await newMachineWithProfile();
     const args = ["--non-interactive", "--preset", "starter", "--plan", "codex", "--devbox", "skip"];

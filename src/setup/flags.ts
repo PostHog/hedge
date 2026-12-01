@@ -13,6 +13,8 @@ export type SetupFlags = {
   nonInteractive: boolean;
   /** Run by an agent in a chat: ask nothing, as --non-interactive, but wait for each sign-in that the browser finishes. */
   chat: boolean;
+  /** Stop when setup finds a profile of the person, so a first run never changes one. */
+  newProfile: boolean;
 };
 
 export class FlagError extends Error {}
@@ -20,7 +22,7 @@ export class FlagError extends Error {}
 const plans: AiPlan[] = ["claude", "codex", "both"];
 
 export function parseSetupFlags(args: string[]): SetupFlags {
-  const flags: SetupFlags = { add: [], remove: [], workflows: {}, set: {}, nonInteractive: false, chat: false };
+  const flags: SetupFlags = { add: [], remove: [], workflows: {}, set: {}, nonInteractive: false, chat: false, newProfile: false };
   let quiet = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
@@ -48,6 +50,7 @@ export function parseSetupFlags(args: string[]): SetupFlags {
     }
     else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;
+    else if (arg === "--new-profile") flags.newProfile = true;
     else throw new FlagError(`unknown option ${arg}`);
   }
   if (quiet && flags.chat) throw new FlagError("use --chat or --non-interactive, not both: --non-interactive never waits for a sign-in, and --chat does");
