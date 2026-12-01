@@ -29,8 +29,8 @@ const merge = (answer: string, extra: Partial<Decision> = {}, at = "2026-12-01T0
 const override: LedgerEvent = merge("Override the gate", { scope: { prs: [ref], kinds: ["gate-override"], condition: `${head}: incident fix` }, where: { thread: "other", machine: "hub" } });
 
 type Request = { method: string; path: string; fields: Record<string, string> };
-type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | "directory" | Error; onRead?: (path: string) => void };
-function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk = false, onRead }: GitHub = {}) {
+type GitHub = { rules?: object[][]; repository?: object; trunk?: boolean | "directory" | Error; merged?: object; onRead?: (path: string) => void };
+function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk = false, merged, onRead }: GitHub = {}) {
   const writes: Request[] = [];
   const gh = async (call: string[]) => {
     const request: Request = { method: "GET", path: "", fields: {} };
@@ -44,7 +44,10 @@ function github({ rules = [[]], repository = { allow_merge_commit: true }, trunk
       } else if (word.startsWith("-")) throw new Error(`the fake GitHub does not know ${word}`);
       else request.path = word;
     }
-    if (request.method !== "GET") { writes.push(request); return "{}"; }
+    if (request.method !== "GET") {
+      writes.push(request);
+      return request.method === "PUT" ? JSON.stringify(merged ?? { sha: "c".repeat(40), merged: true, message: "Pull Request successfully merged" }) : JSON.stringify({ id: 1, body: request.fields.body });
+    }
     onRead?.(request.path);
     if (request.path.includes("/rules/branches/")) {
       const query = new URLSearchParams(request.path.split("?")[1]);
@@ -156,6 +159,8 @@ describe("hedge pr merge", () => {
     expect(held.writes).toEqual([]);
     const earlierMergeRecordedLate = setup({ ledger: [pass, hold, merge("Merge", {}, "2026-12-01T08:00:00Z")] });
     await expect(earlierMergeRecordedLate.run()).rejects.toThrow("Keep it open");
+    const spaced = setup({ ledger: [pass, merge("Keep it open", { scope: { prs: [ref] }, answer: '  2026-12-01 "Keep it open"' }, "2026-12-01T08:30:00Z")] });
+    await expect(spaced.run()).rejects.toThrow("Keep it open");
     const otherWords = setup({ ledger: [pass, hold, merge("Ship it", { scope: { prs: [ref] } })] });
     await expect(otherWords.run()).rejects.toThrow("Keep it open");
     const heldWhileChecking = setup({ ledger: [pass], ledgerWhileReading: [pass, hold] });
@@ -301,6 +306,8 @@ describe("the one shape it merges in", () => {
     const laterPage = setup({ rules: [fullPage, [{ type: "pull_request", parameters: { allowed_merge_methods: ["rebase"] } }]] });
     await laterPage.run();
     expect([...squashOnly.writes, ...linear.writes, ...laterPage.writes]).toEqual([putMerge("squash"), putMerge("squash"), putMerge("rebase")]);
+    const unconfirmed = setup({ merged: { merged: false, message: "Base branch was modified" } });
+    await expect(unconfirmed.run()).rejects.toThrow("GitHub did not merge example/product#9: Base branch was modified");
     const none = setup({ repository: { allow_merge_commit: false, allow_squash_merge: false, allow_rebase_merge: false } });
     await expect(none.run()).rejects.toThrow("allow no merge method");
     expect(none.writes).toEqual([]);

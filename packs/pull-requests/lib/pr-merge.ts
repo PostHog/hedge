@@ -24,7 +24,7 @@ const answered = (decision: DecisionState) => Date.parse(decision.at);
 
 function ownerHold(decisions: DecisionState[], layer: Layer) {
   const users = decisions.filter((decision) => live(decision) && decision.class === "merge" && isUsers(decision) && namesLayer(decision, layer));
-  return users.find((hold) => chose(hold, keepOpenChoice) && !users.some((word) => mergeCardAt(word, layer) && answered(word) > answered(hold)));
+  return users.find((hold) => chose({ ...hold, answer: hold.answer.trim() }, keepOpenChoice) && !users.some((word) => mergeCardAt(word, layer) && answered(word) > answered(hold)));
 }
 
 export async function prMerge(args: string[], io: GateIO, merge: Merger, { person, exempt, owners }: Settings): Promise<string> {
@@ -94,7 +94,8 @@ export const ghMerger = (gh: Gh): Merger => async ({ repository, pr, head }, pul
   }
   const method = mergeMethod(rules, JSON.parse(await gh(["api", `repos/${repository}`])) as Repository);
   return async () => {
-    await gh(["api", "-X", "PUT", `repos/${repository}/pulls/${pr}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${head}`]);
+    const result = JSON.parse(await gh(["api", "-X", "PUT", `repos/${repository}/pulls/${pr}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${head}`])) as { merged?: boolean; message?: string };
+    if (result.merged !== true) throw new Error(`GitHub did not merge ${repository}#${pr}: ${result.message ?? "no merge in its answer"}`);
     return `Merged ${repository}#${pr} at ${head} by the ${method} method`;
   };
 };
