@@ -48,6 +48,7 @@ function providers() {
     if (verb === "marketplace" && rest[0] === "add" && !claudeMarketplaces[rest[1]!]) return { code: 1, stdout: "", stderr: `✘ Failed to add marketplace: ${rest[1]} not found` };
     if (verb === "marketplace" && rest[0] === "add") marketplaces.push(rest[1]!);
     if (verb === "install" && !catalog().includes(rest[0]!)) return { code: 1, stdout: "", stderr: `✘ Plugin "${rest[0]}" not found in any configured marketplace` };
+    if (verb === "uninstall" && cli === "claude") installed.claude = installed.claude.filter((id) => id !== rest[0]);
     if (verb === "install" || verb === "add") {
       changes.push(command);
       installed[cli].push(rest[0]!);
@@ -85,9 +86,10 @@ function checkRunner(home: string, machine: Machine, plan: Plan): Runner {
 const resolve = (plan: AiPlan, workflows: Record<string, boolean>) => resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan, workflows }, devbox);
 const signInsOf = (findings: Array<{ pack: string; id: string }>) => findings.flatMap((finding) => (finding.pack === "integrations" && finding.id.startsWith("check:") ? [finding.id.slice("check:".length)] : [])).toSorted();
 
-async function applyPack(plan: AiPlan, workflows: Record<string, boolean> = {}) {
+async function applyPack(plan: AiPlan, workflows: Record<string, boolean> = {}, before?: (home: string, cli: ReturnType<typeof providers>) => void) {
   const home = temp.make("home-");
   const cli = providers();
+  before?.(home, cli);
   const resolved = resolve(plan, workflows);
   await apply(resolved, { home, adapters: [cli.adapter], run: async () => 1 });
   const codex = (existsSync(join(home, ".codex/config.toml")) ? parse(readFileSync(join(home, ".codex/config.toml"), "utf8")) : {}) as { mcp_servers?: Record<string, unknown>; plugins?: Record<string, unknown> };
@@ -132,6 +134,18 @@ describe("the Integrations pack", () => {
     expect(cli.marketplaces).toContain("get-convex/convex-backend-skill");
     expect(cli.installed.codex).toContain("convex@openai-curated-remote");
     expect(signIns).toContain("convex-login");
+    expect(engine).toEqual([]);
+  });
+
+  test("swaps the Convex plugin it installed from Anthropic's marketplace, which Claude Code dropped, for Convex's own", async () => {
+    const { cli, engine } = await applyPack("claude", { convex: true }, (home, cli) => {
+      mkdirSync(join(home, ".config/hedge"), { recursive: true });
+      writeFileSync(join(home, ".config/hedge/provider-plugins.json"), JSON.stringify({ claude: [{ id: "convex@claude-plugins-official", enabled: true }] }));
+      cli.installed.claude.push("convex@claude-plugins-official");
+    });
+
+    expect(cli.installed.claude).toContain("convex@convex");
+    expect(cli.installed.claude).not.toContain("convex@claude-plugins-official");
     expect(engine).toEqual([]);
   });
 
