@@ -179,6 +179,18 @@ describe("hedge hub here moves the decision ledger before it names the hub", () 
     expect(stateFiles(home)).toEqual([]);
   });
 
+  test("a hub whose ledger folder its account cannot search leaves the hub as it was, and never takes the ledger as empty", async () => {
+    const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
+    const old = otherMachine("old-hub", events);
+    hosts.up("new-hub", home);
+    chmodSync(join(old, ".local/state/hedge"), 0o600);
+    const moved = await hedge(["hub", "here"], "new-hub");
+    chmodSync(join(old, ".local/state/hedge"), 0o700);
+    expect(moved).toEqual({ code: 1, output: "✗ Could not read the decision ledger on old-hub: cannot search ~/.local/state/hedge. The hub stays old-hub, and nothing changed." });
+    expect((await pushed()).hub).toBe("old-hub");
+    expect(stateFiles(home)).toEqual([]);
+  });
+
   test("a hub that cannot reach this machine leaves the hub, the ledger and the saved role as they were", async () => {
     const { home, hedge, otherMachine, machineFile, pushed } = await hedgeMachine({ hub: "old-hub" }, { name: "new-hub" });
     const old = otherMachine("old-hub", events);
