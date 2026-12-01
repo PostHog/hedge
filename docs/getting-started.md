@@ -225,6 +225,13 @@ hostnames and home paths, and shows you the report. Then you pick: open a
 public issue on `PostHog/hedge` with it, save it to a file to send
 yourself, or neither.
 
+Hedge offers the public issue only when it can prove that the report names no
+private pack source. Your profile, your setup draft and your installed packs
+must use only Hedge's default sources and packs, and the setup records must
+name no `--team` value and no repository outside them. When Hedge cannot read
+one of these files or cannot prove this, it saves the report to a file, and
+`--send` saves it too.
+
 An agent can run `hedge triage --print` to show you the report in the chat,
 and `hedge triage --send` once you say yes. `--save <file>` writes it to a
 file, and `--note <text>` says what went wrong.

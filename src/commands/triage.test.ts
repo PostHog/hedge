@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
+import { defaultSources } from "../setup/defaults.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
 isolateGit();
@@ -125,6 +126,58 @@ async function triage(home: string, args: string[], replies: string[], sent: Sen
 
 const savedReports = (home: string) => readdirSync(home).filter((name) => name.startsWith("hedge-triage-"));
 
+const logs = (home: string) => join(home, ".local/state/hedge/logs");
+const defaultsProfile = { schema: 1, engine: { repo: "PostHog/hedge", ref: "v1", channel: "release" }, sources: defaultSources, packs: ["pull-requests"], plan: "both", settings: {}, workflows: {} };
+
+function writeJson(path: string, value: unknown) {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, typeof value === "string" ? value : JSON.stringify(value));
+}
+
+/** A machine whose last setup failed and that uses only Hedge's default sources and the engine's own packs. */
+function defaultsMachine(home: string, profile: Record<string, unknown> = defaultsProfile) {
+  const profileDir = join(home, "profile");
+  writeJson(join(profileDir, "hedge.json"), profile);
+  writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", profileDir, setup: { done: ["bootstrap", "github", "packs"] } });
+  writeRecords(home, "=== hedge setup --preset starter at 2026-11-11T10:00:00.000Z", "  fetched agent-skills from https://github.com/Silthus/agent-skills.git");
+  return profileDir;
+}
+
+/** A machine whose first setup failed before it saved a profile. */
+function newcomer(home: string, sources: unknown[] = defaultSources) {
+  writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources, packs: ["pull-requests"] } } });
+  writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z", "  Open https://github.com/login/device and enter the code");
+}
+
+function writeRecords(home: string, ...lines: string[]) {
+  writeJson(join(logs(home), "setup.log"), [...lines, "Hedge setup · 4 of 8 · about 6 min left", "▶ Set up this Mac: hedge apply installs your packs", "✗ hedge apply could not set up this machine."].join("\n") + "\n");
+  writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", step: "4 of 8: Set up this Mac", error: "hedge apply could not set up this machine." });
+  writeJson(join(logs(home), "setup-timings.json"), { schema: 1, started: "2026-11-11T10:00:00.000Z", steps: [{ id: "apply", title: "Set up this Mac", start: "2026-11-11T10:01:10.000Z", end: "2026-11-11T10:03:00.000Z", outcome: "failed", error: "exit 1" }] });
+}
+
+/** A fake GitHub that keeps each issue it opens as a file in its own folder. */
+function github(folder: string): CommandRunner {
+  const others = capture([]);
+  return async (command, options = {}) => {
+    if (command[0] !== "gh" || command[1] !== "issue") return others(command, options);
+    const number = readdirSync(folder).length + 1;
+    writeFileSync(join(folder, `${number}.md`), `# ${command[command.indexOf("--title") + 1]}\n\n${options.input}`);
+    return { code: 0, stdout: `https://github.com/PostHog/hedge/issues/${number}\n` };
+  };
+}
+
+/** Runs hedge triage and returns what it printed, the issues GitHub holds afterwards, and the reports it saved. */
+async function triageOn(home: string, args: string[], replies: string[] = [], env: Record<string, string> = {}) {
+  const issues = temp.make("github-");
+  const io = scripted(replies);
+  const code = await main(["triage", ...args], { home, engineRoot, platform: "darwin", env, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+  const opened = readdirSync(issues).map((name) => readFileSync(join(issues, name), "utf8"));
+  return { code, output: io.output(), prompts: io.prompts, opened, saved: savedReports(home).map((name) => readFileSync(join(home, name), "utf8")) };
+}
+
+const refusal = "Hedge cannot prove this report holds no private names, so it saves it to a file.";
+const teamSource = { name: "acme-tools", repo: "acme/acme-tools", ref: "main" };
+
 describe("hedge triage", () => {
   test("shows what went wrong, the failed step, versions, doctor and the transcript, with every secret and name removed, and saves it on ↵", async () => {
     const home = temp.make("home-");
@@ -186,14 +239,13 @@ describe("hedge triage", () => {
 
   test("with 1, opens a public issue on the engine repo, with the shown report on gh's standard input", async () => {
     const home = temp.make("home-");
-    const leaked = failedMachine(home);
+    defaultsMachine(home);
     const result = await triage(home, [], ["", "1"]);
     expect(result.code).toBe(0);
     const issue = result.sent.find((call) => call.command[1] === "issue")!;
-    expect(issue.command).toEqual(["gh", "issue", "create", "--repo", "PostHog/hedge", "--title", "hedge triage: setup failed: hedge apply could not set up this machine on <this machine> for <email>.", "--body-file", "-"]);
+    expect(issue.command).toEqual(["gh", "issue", "create", "--repo", "PostHog/hedge", "--title", "hedge triage: setup failed: hedge apply could not set up this machine.", "--body-file", "-"]);
     expect(issue.input).toStartWith("## What happened\n\nNot described.\n\n## Setup");
     expect(result.output).toContain(issue.input!.split("\n").slice(0, 12).join("\n"));
-    for (const part of secretParts(leaked)) expect(issue.input).not.toContain(part);
     expect(result.output).toEndWith("✓ Opened https://github.com/PostHog/hedge/issues/999");
     expect(savedReports(home)).toEqual([]);
   });
@@ -205,29 +257,28 @@ describe("hedge triage", () => {
     mkdirSync(join(home, ".local/state/hedge/logs"), { recursive: true });
     writeFileSync(join(home, ".local/state/hedge/logs/setup.log"), "  on ssh-silver-fox: fetched acme/private-packs, ledger acme/loop-ledger\n  ✓ Created the private repo acme/hedge-memory\n  Hedge creates the private repos acme/one and acme/two in your account\n");
     writeFileSync(join(home, ".local/state/hedge/logs/setup-failed.json"), JSON.stringify({ at: "2026-11-11T10:03:00.000Z", error: "could not push acme/private-packs from ssh-silver-fox" }));
-    const result = await triage(home, ["--send"], []);
-    const issue = result.sent.find((call) => call.command[1] === "issue")!;
-    expect(issue.command[6]).toBe("hedge triage: setup failed: could not push <acme source> from <this machine>");
-    expect(issue.input).toContain("  on <this machine>: fetched <acme source>, ledger <private repo>\n  ✓ Created the private repo <memory repo>\n  Hedge creates the private repos <private repo> in your account\n");
-    for (const name of ["silver-fox", "private-packs", "loop-ledger", "acme/"]) expect(`${issue.command[6]}\n${issue.input}`).not.toContain(name);
+    const result = await triage(home, ["--print"], []);
+    expect(result.output).toContain("# hedge triage: setup failed: could not push <acme source> from <this machine>\n");
+    expect(result.output).toContain("  on <this machine>: fetched <acme source>, ledger <private repo>\n  ✓ Created the private repo <memory repo>\n  Hedge creates the private repos <private repo> in your account\n");
+    for (const name of ["silver-fox", "private-packs", "loop-ledger", "acme/"]) expect(result.output).not.toContain(name);
   });
 
   test("a long title is cut after redaction, so no part of a secret reaches the issue", async () => {
     const home = temp.make("home-");
     const { email } = failedMachine(home);
-    const result = await triage(home, ["--send", "--note", `${"y".repeat(90)} ${email} could not sign in`], []);
-    const title = result.sent.find((call) => call.command[1] === "issue")!.command[6]!;
+    const result = await triage(home, ["--print", "--note", `${"y".repeat(90)} ${email} could not sign in`], []);
+    const title = result.output.split("\n").find((line) => line.startsWith("# "))!.slice(2);
     expect(title).toStartWith(`hedge triage: ${"y".repeat(90)} <email> could …`);
     expect(title).not.toContain(email.split("@")[0]!);
   });
 
   test("when gh cannot open the issue, saves the report and names the page to paste it into", async () => {
     const home = temp.make("home-");
-    failedMachine(home);
-    const result = await triage(home, ["--send"], [], [], { code: 4, stdout: "", stderr: `To get started with GitHub CLI, please run:  gh auth login\nnot logged in at ${home} on noras-mbp as Nora Quill for secret-org/team-packs\n` });
+    defaultsMachine(home);
+    const result = await triage(home, ["--send"], [], [], { code: 4, stdout: "", stderr: `To get started with GitHub CLI, please run:  gh auth login\nnot logged in at ${home} on noras-mbp as Nora Quill\n` });
     expect(result.code).toBe(1);
     expect(result.prompts).toEqual([]);
-    expect(result.output).toContain("Could not open the issue: not logged in at ~ on <this machine> as <name> for <team source>");
+    expect(result.output).toContain("Could not open the issue: not logged in at ~ on <this machine> as <name>");
     const [file] = savedReports(home);
     expect(result.output).toEndWith(`Saved the report to ${join(home, file!)}. Open https://github.com/PostHog/hedge/issues/new and paste it there.`);
   });
@@ -298,7 +349,7 @@ describe("hedge triage", () => {
 
   test("keeps a long transcript under GitHub's issue size by cutting its oldest lines", async () => {
     const home = temp.make("home-");
-    failedMachine(home);
+    defaultsMachine(home);
     const state = join(home, ".local/state/hedge/logs");
     writeFileSync(join(state, "setup.log"), Array.from({ length: 400 }, (_, index) => `line ${index} ${"x".repeat(200)}`).join("\n"));
     const result = await triage(home, ["--send"], []);
@@ -312,7 +363,7 @@ describe("hedge triage", () => {
 
   test("a huge dotted transcript line still gives a report that fits", async () => {
     const home = temp.make("home-");
-    failedMachine(home);
+    defaultsMachine(home);
     writeFileSync(join(home, ".local/state/hedge/logs/setup.log"), `${"a.".repeat(1_048_576)}\nthe newest line\n`);
     const result = await triage(home, ["--send"], []);
     const body = result.sent.find((call) => call.command[1] === "issue")!.input!;
@@ -342,6 +393,142 @@ describe("hedge triage", () => {
     expect(result.output).toContain("Note: The pack source <private source> is not pinned to a commit SHA.");
     expect(result.output).toContain("Note: The pack source agent-skills is not pinned to a commit SHA.");
     expect(result.output).not.toContain("acme-internal");
+  });
+});
+
+describe("hedge triage opens a public issue only when it proves the report names no private pack source", () => {
+  test("a machine with only Hedge's default sources still opens the issue with --send and with 1", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const sent = await triageOn(home, ["--send"]);
+    expect(sent.code).toBe(0);
+    expect(sent.opened).toHaveLength(1);
+    expect(sent.opened[0]).toStartWith("# hedge triage: setup failed: hedge apply could not set up this machine.\n\n## What happened");
+    expect(sent.output).toEndWith("✓ Opened https://github.com/PostHog/hedge/issues/1");
+    const picked = await triageOn(home, [], ["", "1"]);
+    expect(picked.output).toContain("  1) Open a public issue on github.com/PostHog/hedge with it");
+    expect(picked.opened).toHaveLength(1);
+    expect(picked.output).not.toContain(refusal);
+  });
+
+  test("a newcomer whose first setup failed before it saved a profile still opens the issue", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const sent = await triageOn(home, ["--send"]);
+    expect(sent.code).toBe(0);
+    expect(sent.opened).toHaveLength(1);
+    expect(sent.opened[0]).toContain("Open https://github.com/login/device and enter the code");
+  });
+
+  const escapes: Array<[string, (home: string) => Record<string, string> | void]> = [
+    ["a profile source that is not a Hedge default, whose short name Git printed alone", (home) => {
+      defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
+      writeRecords(home, "  fatal: could not read from acme-tools-x");
+    }],
+    ["a team repo saved under a default source name", (home) => void defaultsMachine(home, { ...defaultsProfile, sources: [{ ...defaultSources[0]!, repo: "acme/agent-skills" }] })],
+    ["a setup draft with a team source, before a profile exists", (home) => newcomer(home, [...defaultSources, teamSource])],
+    ["a --team header that falls out of the newest 400 transcript lines", (home) => {
+      newcomer(home);
+      writeRecords(home, "=== hedge setup --team acme at 2026-11-11T10:00:00.000Z", ...Array.from({ length: 450 }, (_, index) => `  loading step ${index}`));
+    }],
+    ["a repository moved redirect in the setup timings", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-timings.json"), { steps: [{ id: "packs", outcome: "failed", error: "remote: This repository moved. Please use the new location: https://github.com/acme/team-pack.git" }] });
+    }],
+    ["a raw Git error in the failure record", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "git clone git@github.com:acme/team-pack.git failed" });
+    }],
+    ["a repo path in the whole setup transcript", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  gh api -X POST repos/acme/team-pack/transfer");
+    }],
+    ["a Git URL on another host in the setup transcript", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fatal: unable to access 'https://git.example.org/acme/team-pack/': 403");
+    }],
+    ["a repo behind a JSON escape in the failure record", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-failed.json"), '{"at":"2026-11-11T10:03:00.000Z","error":"could not clone acme\\/team-pack"}');
+    }],
+    ["a setup transcript that cannot be read", (home) => {
+      defaultsMachine(home);
+      rmSync(join(logs(home), "setup.log"));
+      mkdirSync(join(logs(home), "setup.log"));
+    }],
+    ["a profile that does not load, whose error names a team source", (home) => void defaultsMachine(home, { ...defaultsProfile, sources: [{ name: "Acme-Tools", repo: "acme/acme-tools", ref: "main" }] })],
+    ["a saved profile dir without a profile", (home) => {
+      defaultsMachine(home);
+      rmSync(join(home, "profile/hedge.json"));
+    }],
+    ["an apply ledger with a pack of a removed source", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "acme-tools", id: "login", check: ["true"], undo: ["true"] }], human: [] });
+    }],
+    ["an apply ledger that does not parse", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".local/state/hedge/steps.json"), "{");
+    }],
+    ["a profile pack that the engine does not ship", (home) => void defaultsMachine(home, { ...defaultsProfile, packs: ["pull-requests", "acme-tools"] })],
+    ["an engine pin on a fork", (home) => void defaultsMachine(home, { ...defaultsProfile, engine: { repo: "acme/hedge", ref: "v1", channel: "release" } })],
+    ["HEDGE_PROFILE_DIR naming another profile", (home) => {
+      defaultsMachine(home);
+      const other = join(home, "other-profile");
+      writeJson(join(other, "hedge.json"), { ...defaultsProfile, sources: [...defaultSources, teamSource] });
+      return { HEDGE_PROFILE_DIR: other };
+    }],
+    ["a machine file that does not parse", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".config/hedge/machine.json"), "{ acme/acme-tools");
+    }],
+    ["a failure record that does not parse", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-failed.json"), "{");
+    }],
+    ["a failure record of the wrong shape", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-failed.json"), { failed: "acme/acme-tools" });
+    }],
+    ["setup timings that do not parse", (home) => {
+      defaultsMachine(home);
+      writeJson(join(logs(home), "setup-timings.json"), "{");
+    }],
+    ["a setup draft whose sources are not a list", (home) => newcomer(home, "acme/acme-tools" as never)],
+  ];
+
+  for (const [escape, arrange] of escapes)
+    test(`--send saves the report instead of opening an issue for ${escape}`, async () => {
+      const home = temp.make("home-");
+      const env = arrange(home) ?? {};
+      const result = await triageOn(home, ["--send"], [], env);
+      expect(result.opened).toEqual([]);
+      expect(result.code).toBe(1);
+      expect(result.saved).toHaveLength(1);
+      expect(result.output).toContain(`${refusal}\n✓ Saved the report to ${join(home, savedReports(home)[0]!)}. It may name private repos, so share it only with people who may see them.`);
+      expect(result.output).not.toContain("paste");
+    });
+
+  test("the menu offers no public issue for a machine with a team source, and ↵ saves the report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
+    const result = await triageOn(home, [], ["", "1", ""]);
+    expect(result.code).toBe(0);
+    expect(result.opened).toEqual([]);
+    expect(result.output).toContain(`${refusal}\n  2) Save it to a file that you send yourself (default)\n  3) Neither`);
+    expect(result.output).not.toContain("Open a public issue");
+    expect(result.prompts.filter((prompt) => prompt.startsWith("Press ↵"))).toHaveLength(2);
+    expect(result.saved).toHaveLength(1);
+    expect(result.output).not.toContain("paste");
+  });
+
+  test("--save of a report it cannot prove names no page to paste it into", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
+    const path = join(home, "report.md");
+    const result = await triageOn(home, ["--save", path]);
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith(`✓ Saved the report to ${path}. It may name private repos, so share it only with people who may see them.`);
+    expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
   });
 });
 
