@@ -4,11 +4,9 @@ import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { fetchSource } from "../pack/sources.ts";
+import { fetchSource, repoUrl } from "../pack/sources.ts";
 import { profilePath } from "./profile.ts";
-import { parseSetupFlags } from "./flags.ts";
-import { picksFrom, settingsFrom, waitsForTeams } from "./questions.ts";
-import { loadCatalog } from "./setup.ts";
+import { sourceCache } from "./setup.ts";
 import { engineRoot, fakeMachine, githubRepo, hedgeSetup, machineFile, pushedAnswers } from "./testing.ts";
 
 isolateGit();
@@ -58,6 +56,21 @@ function editSources(home: string, change: (source: SourceRef) => SourceRef) {
   const profile = join(profilePath(home), "hedge.json");
   const saved = JSON.parse(readFileSync(profile, "utf8"));
   writeFileSync(profile, JSON.stringify({ ...saved, sources: saved.sources.map(change) }, null, 2) + "\n");
+}
+
+async function cacheTeam(home: string, packs: Array<{ name: string }>, servedRef?: string) {
+  const dir = join(sourceCache(home), teamRef.name);
+  mkdirSync(join(dir, "packs"), { recursive: true });
+  for (const pack of packs) {
+    mkdirSync(join(dir, "packs", pack.name));
+    writeFileSync(join(dir, "packs", pack.name, "pack.json"), JSON.stringify(pack));
+  }
+  await spawnGit(dir, "init", "-q");
+  await spawnGit(dir, "add", "-A");
+  await spawnGit(dir, "commit", "-q", "--allow-empty", "-m", "cached");
+  const commit = await spawnGit(dir, "rev-parse", "HEAD");
+  const asked = servedRef ? { ref: servedRef, asked: teamRef.ref } : { ref: teamRef.ref };
+  writeFileSync(join(dir, ".git", "hedge-source.json"), JSON.stringify({ repo: repoUrl(teamRef.repo), commit, ...asked }));
 }
 
 function newMachine(home: string) {
@@ -415,27 +428,44 @@ describe("hedge setup --team", () => {
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("acme");
   });
 
-  test("before the team fetch, --remove takes the source's name even when a stale cache of the source lacks that pack", async () => {
+  test("a fresh machine with the flag removes a pack of the found profile that the source has renamed since", async () => {
     const home = temp.make("home-");
-    const catalog = await loadCatalog(engineRoot, [teamRef], home);
-    const renamedPack = { schema: 1, name: "acme-renamed", summary: "Renamed rules." };
-    const stale = await teamSource({ [teamRef.repo]: [renamedPack] })(teamRef);
-    if ("error" in stale) throw new Error(stale.error);
-    catalog.add(stale);
-    const flags = parseSetupFlags([...team, "--preset", "starter", "--remove", "acme"]);
-    expect(picksFrom(flags, catalog).packs).toEqual(["pull-requests", "acme-renamed"]);
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    newMachine(home);
+    const renamedPack = { schema: 1, name: "acme-renamed", summary: "Renamed rules.", profileOrg: "acme" };
+    const fresh = await run(home, [...quiet, ...team, "--remove", "acme"], teamSource({ [teamRef.repo]: [renamedPack] }));
+    expect(fresh.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("acme");
   });
 
-  test("before the team fetch, team workflow and setting flags wait when the cache serves the source empty or at another ref", async () => {
-    const flags = parseSetupFlags([...team, "--preset", "starter", "--workflows", "acme-reviews=off", "--set", "acme.handle=nora"]);
-    const empty = await teamSource({ [teamRef.repo]: [] })(teamRef);
-    const otherRef = await teamSource({ [teamRef.repo]: [betaPack] })(teamRef);
-    for (const stale of [empty, "error" in otherRef ? otherRef : { ...otherRef, servedRef: "release" }]) {
-      if ("error" in stale) throw new Error(stale.error);
-      const catalog = await loadCatalog(engineRoot, [teamRef], temp.make("home-"));
-      catalog.add(stale);
-      expect(waitsForTeams(flags, catalog)).toBe(true);
-      expect(settingsFrom(flags, catalog)).toEqual({});
+  test("on a fresh machine, --remove takes the source's name while a stale cache of the source lacks that pack", async () => {
+    const home = temp.make("home-");
+    const renamedPack = { schema: 1, name: "acme-renamed", summary: "Renamed rules.", profileOrg: "acme" };
+    await cacheTeam(home, [renamedPack]);
+    const result = await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg, "--remove", "acme"]);
+    expect(result.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toEqual(["pull-requests", "acme-renamed"]);
+  });
+
+  test("on a fresh machine, team workflow and setting flags wait for the fetch while the cache holds the source empty or at another ref", async () => {
+    const oldAcme = { schema: 1, name: "acme", summary: "Old team rules.", settings: [{ key: "acme.handle", question: "Use a handle?", type: "boolean", ask: "setup", optional: true }] };
+    for (const [packs, servedRef] of [[[], undefined], [[oldAcme], "release"]] as const) {
+      const home = temp.make("home-");
+      await cacheTeam(home, [...packs], servedRef);
+      const result = await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg, "--workflows", "acme-reviews=off", "--set", "acme.handle=nora"]);
+      expect(result.output).not.toContain("hedge setup: ");
+      expect(result.code).toBe(0);
+      expect(await pushedAnswers(home, "acme/nora-hedge")).toMatchObject({ workflows: { "acme-reviews": false }, settings: { "acme.handle": "nora" } });
     }
+  });
+
+  test("refuses the flag when the profile holds its name for a repo on another Git host", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const aliased = { ...teamRef, repo: "github:acme/team-pack" };
+    editSources(home, (source) => (source.name === "acme" ? aliased : source));
+    const rerun = await run(home, [...quiet, ...team, "--add", "communication"]);
+    expect(rerun.code).toBe(2);
+    expect(rerun.output).toContain("from another repo");
   });
 });

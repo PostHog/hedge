@@ -64,6 +64,15 @@ describe("fetchSource", () => {
     expect(other).toMatchObject({ error: expect.stringContaining("another repo") });
   });
 
+  test("serves an edited checkout when the source names its repo in another form", async () => {
+    const cache = temp.make("cache-");
+    const repo = await packRepo("Team rules.");
+    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    writePack(join(cache, "team"), "Edited rules.");
+    const edited = await fetchSource({ name: "team", repo: `${repo}/`, ref: "main" }, cache);
+    expect("error" in edited ? edited.error : edited.packs[0]?.manifest.summary).toBe("Edited rules.");
+  });
+
   test("checks a source out at its pinned ref", async () => {
     const repo = await packRepo("Team rules v1.");
     writePack(repo, "Team rules v2.");

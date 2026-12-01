@@ -45,7 +45,7 @@ export function waitsForTeams(flags: SetupFlags, catalog: Catalog) {
   const manifests = catalog.packs.map((pack) => pack.manifest);
   const known = workflowDefaults(manifests);
   const keys = new Set(manifests.flatMap((manifest) => (manifest.settings ?? []).map((setting) => setting.key)));
-  return Object.keys(flags.workflows).some((id) => !Object.hasOwn(known, id) && laterWorkflow(catalog)) || Object.keys(flags.set).some((key) => !keys.has(key) && laterSetting(catalog, key));
+  return Object.keys(flags.workflows).some((id) => !Object.hasOwn(known, id) && laterWorkflow(catalog)) || Object.keys(flags.set).some((key) => laterSetting(catalog, key));
 }
 
 export type QuestionContext = {
@@ -120,7 +120,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
   const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...(catalog.teamsKnown ? unloadedTeams(catalog) : catalog.teams.map((ref) => ref.name))]);
-  const removable = new Set([...names, ...(kept ? saved.packs! : [])]);
+  const removable = new Set([...names, ...catalog.teams.map((ref) => ref.name)]);
   for (const [name, known] of [...flags.add.map((name) => [name, names] as const), ...flags.remove.map((name) => [name, removable] as const)]) {
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!known.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
@@ -151,8 +151,8 @@ export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs"> 
   const later = (key: string) => laterSetting({ sources: catalog.sources ?? [], teams: catalog.teams ?? [], teamsKnown: catalog.teamsKnown ?? true }, key);
   return Object.fromEntries(
     Object.entries(flags.set).flatMap(([key, raw]) => {
+      if (later(key)) return [];
       const setting = settings.find((item) => item.key === key);
-      if (!setting && later(key)) return [];
       if (!setting) throw new FlagError(`--set ${key}: no pack has this setting`);
       if (skipped(setting, raw)) return [];
       return [[key, parseSettingValue(setting, raw)]];

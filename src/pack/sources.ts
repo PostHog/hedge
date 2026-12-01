@@ -121,7 +121,7 @@ function editsReason(ref: SourceRef, dir: string, edits: string[]) {
 
 async function keepEdits(ref: SourceRef, dir: string, repo: string, edits: string[], good: Good | undefined, loadLimitMs: number): Promise<FetchedSource> {
   const reason = editsReason(ref, dir, edits);
-  if (good && good.repo !== repo) return { ref, error: `${reason}; that checkout is of another repo, not ${ref.repo}` };
+  if (good && repoKey(good.repo) !== repoKey(repo)) return { ref, error: `${reason}; that checkout is of another repo, not ${ref.repo}` };
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
   return { ref, dir, packs: loaded.packs, stale: reason, ...(good && good.ref !== ref.ref ? { servedRef: good.ref } : {}) };
@@ -209,7 +209,7 @@ export function repoKey(value: string): string {
   const github =
     trimmed.match(/^(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)?.[1] ??
     (/^[\w.-]+\/[\w.-]+$/.test(trimmed) ? trimmed.replace(/\.git$/i, "") : undefined);
-  return github ? `github:${github.toLowerCase()}` : trimmed.replace(/\.git$/, "");
+  return github ? `github:${github.toLowerCase()}` : `git:${trimmed.replace(/\.git$/, "")}`;
 }
 
 export async function unpinnedSources(sources: SourceRef[], profileDir: string): Promise<Finding[]> {
