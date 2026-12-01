@@ -12,7 +12,10 @@ while [ "$1" != --end ]; do
   if [ -n "$option" ]; then
     case "$word" in
       BatchMode=yes|ForwardAgent=no|ExitOnForwardFailure=yes) ;;
-      ConnectTimeout=*|ServerAliveInterval=*|ServerAliveCountMax=*) case "\${word#*=}" in ''|*[!0-9]*) bad "$word" ;; esac ;;
+      ConnectTimeout=*|ServerAliveInterval=*|ServerAliveCountMax=*)
+        value=\${word#*=}
+        case "$value" in ''|*[!0-9]*) bad "$word" ;; esac
+        [ \${#value} -le 10 ] && [ "$value" -le 2147483647 ] || bad "$word" ;;
       *) bad "$word" ;;
     esac
     option=

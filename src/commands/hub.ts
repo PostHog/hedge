@@ -1,6 +1,6 @@
 import type { CommandRunner } from "../adapters/run.ts";
 import { checkLedger, HandoffRefused, oneMoveAtATime } from "../hub/ledger-handoff.ts";
-import { ProfileError, publishHub, saveMachine, validHost } from "../profile/profile.ts";
+import { ProfileError, type ProfileTip, profileTip, publishHub, saveMachine, validHost } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
 import type { ChangeContext } from "./change.ts";
 
@@ -24,10 +24,11 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
     return 0;
   }
   if (action !== "here" || !name || rest.length || !validHost(name)) throw new FlagError(usage);
-  const hub = otherHub(context, name);
-  if (hub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}, and nothing changed.`), 1;
   try {
-    return await oneMoveAtATime(context.home, () => placeHere(context, name));
+    const start = { ...(await profileTip(context.profileDir)), hub: context.profile.hub };
+    const hub = otherHub(context, name);
+    if (hub) return context.print(`✗ ${hub} is the hub already, and moving an existing hub is not supported yet. The hub stays ${hub}, and nothing changed.`), 1;
+    return await oneMoveAtATime(context.home, () => placeHere(context, name, start));
   } catch (error) {
     if (error instanceof ProfileError) return context.print(`✗ ${error.message}`), 1;
     if (!(error instanceof HandoffRefused)) throw error;
@@ -36,11 +37,11 @@ export async function hubCommand(args: string[], context: HubContext): Promise<n
   }
 }
 
-async function placeHere(context: HubContext, name: string) {
+async function placeHere(context: HubContext, name: string, start: ProfileTip) {
   const { machine } = context.plan;
   const probers = (context.profile.devboxes ?? []).filter((member) => member !== name && member !== machine.name);
   if (context.profile.hub !== name || machine.name !== name) await checkLedger({ home: context.home, candidate: name, probers, ssh: context.ssh, print: context.print });
-  await publishHub(context.profileDir, name, machine.os);
+  if (!(await publishHub(context.profileDir, start, name, machine.os))) return context.print(`✓ Published the hub, ${name}, in your profile. ${context.profileDir} changed while it was pushed, so this machine takes the hub at its next pull. Run hedge hub here again.`), 1;
   context.print(`✓ Saved the hub, ${name}, on ${machine.os === "darwin" ? "macOS" : "Linux"}, in your profile and pushed it.`);
   await saveMachine(context.home, { ...machine, name, role: "hub" });
   const code = await context.apply();

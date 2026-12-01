@@ -200,6 +200,42 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     expect((await hedge(["settings"])).output).toMatch(/hub\.alias\s.*old-hub/);
   });
 
+  test("a pull that moves the profile while a member checks the ledger refuses the publish and pushes nothing", async () => {
+    const { home, profile, hedge, hosts, before, otherMachine, changeRemote, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    before.ssh = async () => {
+      before.ssh = async () => {};
+      await changeRemote({ hub: "other-hub" });
+      await spawnGit(profile, "pull", "-q", "--ff-only");
+    };
+    const placed = await hedge(["hub", "here"]);
+    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✗ ${profile} changed while hedge hub here ran. Run hedge hub here again.`)]);
+    expect((await pushed()).hub).toBe("other-hub");
+    expect(machineFile().role).toBe("linux");
+    expect((await hedge(["hub", "here"])).output).toBe("✗ other-hub is the hub already, and moving an existing hub is not supported yet. The hub stays other-hub, and nothing changed.");
+  });
+
+  test("a branch switch in the profile checkout while the push runs leaves the other branch alone, and the next run takes the hub", async () => {
+    const { home, remote, profile, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    const start = await spawnGit(profile, "rev-parse", "HEAD");
+    writeFileSync(join(remote, "hooks/pre-receive"), `#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\ngit -C '${profile}' checkout -q -b topic\n`);
+    chmodSync(join(remote, "hooks/pre-receive"), 0o755);
+    const placed = await hedge(["hub", "here"]);
+    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✓ Published the hub, hub-1, in your profile. ${profile} changed while it was pushed, so this machine takes the hub at its next pull. Run hedge hub here again.`)]);
+    expect(await spawnGit(profile, "symbolic-ref", "--short", "HEAD")).toBe("topic");
+    expect(await spawnGit(profile, "rev-parse", "topic")).toBe(start);
+    expect(await spawnGit(profile, "rev-parse", "main")).toBe(await spawnGit(home, "--git-dir", remote, "rev-parse", "main"));
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile().role).toBe("linux");
+    rmSync(join(remote, "hooks/pre-receive"));
+    await spawnGit(profile, "checkout", "-q", "main");
+    expect((await hedge(["hub", "here"])).code).toBe(0);
+    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
+  });
+
   test("a push that the remote rejects leaves the profile's branch, the saved machine and the remote as they were, and the next run names the hub", async () => {
     const { home, remote, profile, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     otherMachine("node-2");

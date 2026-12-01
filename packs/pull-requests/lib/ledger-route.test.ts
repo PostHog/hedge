@@ -8,6 +8,8 @@ import { hubLedger, ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
+const eventsOn = (home: string) => readFileSync(ledgerPath(home), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+
 const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 42, commit: "a".repeat(40), passed: true, machine: "node-2", at: "2026-11-30T12:00:00.000Z" };
 
 function machineHome(name: string) {
@@ -28,7 +30,7 @@ test("without the Hub pack, a machine that the profile does not name as the hub 
 
   await hubLedger(node, env, hosts.ssh).append(gate);
 
-  expect(readFileSync(ledgerPath(hub), "utf8")).toBe(JSON.stringify(gate) + "\n");
+  expect(eventsOn(hub)).toEqual([gate]);
   expect(existsSync(ledgerPath(node))).toBe(false);
   expect(await hubLedger(node, env, hosts.ssh).read()).toEqual([gate]);
   expect(await hubLedger(hub, env, async () => ({ code: 255, stdout: "", stderr: "not over SSH" })).read()).toEqual([gate]);
@@ -45,7 +47,7 @@ test("without the profile folder in its environment, as in a merge hook, the led
 
   await hubLedger(node, { HEDGE_SETTINGS: "{}" }, hosts.ssh).append(gate);
 
-  expect(readFileSync(ledgerPath(hub), "utf8")).toBe(JSON.stringify(gate) + "\n");
+  expect(eventsOn(hub)).toEqual([gate]);
   expect(existsSync(ledgerPath(node))).toBe(false);
 });
 
@@ -128,7 +130,7 @@ test("without the Hub pack, a member without a ledger of its own appends to a hu
   await hubLedger(machineHome("node-2"), { HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: "{}" }, hosts.ssh).append(gate);
 
   chmodSync(ledgerPath(hub), 0o600);
-  expect(readFileSync(ledgerPath(hub), "utf8")).toBe(JSON.stringify({ ...gate, pr: 41 }) + "\n" + JSON.stringify(gate) + "\n");
+  expect(eventsOn(hub)).toEqual([{ ...gate, pr: 41 }, gate]);
 });
 
 test("without the Hub pack, a member refuses a hub that holds its own decisions in another order", async () => {

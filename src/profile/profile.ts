@@ -69,7 +69,10 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
 }
 
 async function savedProfile(path: string) {
-  const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
+  return checkedSchema(withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] }), path);
+}
+
+function checkedSchema(current: Record<string, unknown>, path: string) {
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
   return current;
 }
@@ -82,34 +85,55 @@ function withAnswers(current: Record<string, unknown>, answers: Partial<ProfileF
 const rerunHub = "then run hedge hub here again.";
 const asItWas = "This machine's profile is as it was. Run hedge hub here again.";
 
-export async function publishHub(dir: string, hub: string, os: Os) {
+const changedMeanwhile = (dir: string) => new ProfileError(`${dir} changed while hedge hub here ran. Run hedge hub here again.`);
+
+export type ProfileTip = { branch: string; tip: string; hub?: string };
+
+export async function profileTip(dir: string): Promise<ProfileTip> {
+  const step = gitStep(dir);
+  return { branch: await step("find its branch", {}, "symbolic-ref", "-q", "HEAD"), tip: await step("read its head", {}, "rev-parse", "HEAD") };
+}
+
+async function refuseChanged(dir: string, start: ProfileTip) {
+  const now = await profileTip(dir);
+  if (now.branch !== start.branch || now.tip !== start.tip) throw changedMeanwhile(dir);
+  if (await gitStep(dir)("read its status", {}, "status", "--porcelain", "--untracked-files=no")) throw new ProfileError(`${dir} has changes that are not committed. Commit or discard them, ${rerunHub}`);
+}
+
+export async function publishHub(dir: string, start: ProfileTip, hub: string, os: Os): Promise<boolean> {
   refuseLegacyPath(dir);
   const path = profileFile(dir);
   refuseLegacyPath(path);
   const step = gitStep(dir);
-  if (await step("read its status", {}, "status", "--porcelain", "--untracked-files=no")) throw new ProfileError(`${dir} has changes that are not committed. Commit or discard them, ${rerunHub}`);
-  const [remote, remoteRef] = (await step("find the remote branch to publish to", {}, "for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", await step("find its branch", {}, "symbolic-ref", "-q", "HEAD"))).split(" ");
-  if (!remote || !remoteRef) throw new ProfileError(`${dir} has no remote branch to publish the hub to. Set one with git -C ${dir} branch --set-upstream-to, ${rerunHub}`);
-  if ((await step("compare it with its remote", {}, "rev-list", "--count", "@{upstream}..HEAD")) !== "0") throw new ProfileError(`${dir} has commits that its remote lacks. Push or drop them, ${rerunHub}`);
-  const current = await savedProfile(path);
+  await refuseChanged(dir, start);
+  const [remote, remoteRef, tracking] = (await step("find the remote branch to publish to", {}, "for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref) %(upstream)", start.branch)).split(" ");
+  if (!remote || !remoteRef || !tracking) throw new ProfileError(`${dir} has no remote branch to publish the hub to. Set one with git -C ${dir} branch --set-upstream-to, ${rerunHub}`);
+  if ((await step("compare it with its remote", {}, "rev-list", "--count", `${tracking}..${start.tip}`)) !== "0") throw new ProfileError(`${dir} has commits that its remote lacks. Push or drop them, ${rerunHub}`);
+  const name = basename(path);
+  const current = checkedSchema(withPicksOn(JSON.parse(await step("read the profile", {}, "show", `${start.tip}:${name}`))), path);
+  if (current.hub !== start.hub && current.hub !== hub) throw changedMeanwhile(dir);
   const systems = current.systems as ProfileFile["systems"];
-  if (current.hub === hub && systems?.[hub] === os) return;
-  const commit = await hubCommit(dir, basename(path), withAnswers(current, { hub, systems: { ...systems, [hub]: os } }), `Name ${hub} the hub`);
+  if (current.hub === hub && systems?.[hub] === os) return true;
+  const commit = await hubCommit(dir, start.tip, name, withAnswers(current, { hub, systems: { ...systems, [hub]: os } }), `Name ${hub} the hub`);
+  await refuseChanged(dir, start);
   const pushed = await run(dir, "git", "push", "-q", remote, `${commit}:${remoteRef}`);
   if (!pushed.ok) throw new ProfileError(`${dir}: could not publish the hub${because(pushed.stderr)}. ${asItWas}`);
-  await step("move its branch onto the published hub", {}, "merge", "-q", "--ff-only", commit);
+  if (!(await run(dir, "git", "update-ref", start.branch, commit, start.tip)).ok) return false;
+  if ((await run(dir, "git", "symbolic-ref", "-q", "HEAD")).stdout !== start.branch) return false;
+  const files = await run(dir, "git", "read-tree", "-m", "-u", start.tip, commit);
+  if (!files.ok) throw new ProfileError(`${dir}: published the hub, but could not bring its files to it${because(files.stderr)}. Run git -C ${dir} status, settle the changes it shows, ${rerunHub}`);
+  return true;
 }
 
-async function hubCommit(dir: string, name: string, text: string, message: string) {
+async function hubCommit(dir: string, parent: string, name: string, text: string, message: string) {
   const step = gitStep(dir);
   const scratch = await mkdtemp(join(tmpdir(), "hedge-hub-"));
   try {
     const index = { env: { GIT_INDEX_FILE: join(scratch, "index") } };
-    const head = await step("read its head", {}, "rev-parse", "HEAD");
-    await step("read its tree", index, "read-tree", head);
+    await step("read its tree", index, "read-tree", parent);
     const blob = await step("store the new profile", { input: text }, "hash-object", "-w", "--stdin");
     await step("stage the new profile", index, "update-index", "--add", "--cacheinfo", `100644,${blob},${name}`);
-    return await step("commit the new profile", {}, "commit-tree", await step("write its tree", index, "write-tree"), "-p", head, "-m", message);
+    return await step("commit the new profile", {}, "commit-tree", await step("write its tree", index, "write-tree"), "-p", parent, "-m", message);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
