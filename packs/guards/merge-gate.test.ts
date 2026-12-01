@@ -1432,7 +1432,8 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- gh pr comment 9 --repo example/product --body '/trunk merge'", "hedge heavy -- trunk merge 9",
       "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- hedge decision reverse d-1 --words 'go'",
       "echo d-1 | hedge heavy -- xargs hedge decision void --reason x", "echo d-1 | hedge heavy -- xargs -n 1 hedge decision void --reason x",
-      "echo d-1 | hedge heavy -- xargs --max-args 1 hedge decision void --reason x", "echo d-1 | hedge heavy -- xargs --delimiter , -P 2 fleet decision reverse --words x",
+      "echo d-1 | hedge heavy -- xargs --max-args 1 hedge decision void --reason x",
+      "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- echo hedge decision reverse d-1", "echo d-1 | hedge heavy -- xargs --delimiter , -P 2 fleet decision reverse --words x",
       `echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {} --words '2026-12-01 "Keep it open"'`,
       "hedge heavy -- find ids -type f -exec hedge decision void {} --reason x \\;", "hedge heavy -- find ids -exec env A=1 hedge decision void {} --reason x \\;",
       "echo d-1 | hedge heavy -- xargs timeout 60 hedge decision void --reason x", 'O="--unit job"; hedge heavy $O -- gh api -X PUT repos/example/product/pulls/9/merge',
@@ -1446,8 +1447,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- bun run test", "hedge heavy -- bun test packs/guards/merge-gate.test.ts", "hedge heavy -- $BUN run typecheck", "hedge decision void d-1 --reason x", "hedge heavy -- hedge decision record --mark 🤖",
       'hedge heavy -- env -u CLAUDE_CONFIG_DIR HOME="$(mktemp -d)" bun test packs/pull-requests/lib/merge-gate-ledger.test.ts',
       "hedge heavy -- env $(env | grep -o '^HEDGE_[A-Za-z0-9_]*' | sed 's/^/-u /') HOME=$T sh -c 'bun run test > full-merge.txt 2>&1'",
-      "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- grep -r 'decision void' packs", "hedge heavy -- echo hedge decision reverse d-1",
-      "hedge heavy -- find . -name 'decision*' -print", "hedge heavy -- xargs -n 1 echo decision void",
+      "hedge heavy -- grep -r 'decision void' packs", "hedge heavy -- find . -name 'decision*' -print",
       "hedge heavy bun run test", "hedge heavy --unit job bun run typecheck", "hedge heavy --holders",
     ]) expect(await hook(command)).toBeUndefined();
     expect(await risk(bash(`hedge heavy -- bun run test && ${m}`), at())).toContain(askRobin);

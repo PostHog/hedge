@@ -369,22 +369,7 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   return { targets: [{ ...named, via: tool, direct: directMerge(typeof head === "string" ? head : undefined, t3 && (input.auto === true || input.stack === true)) }] };
 }
 
-function changesDecision([name = "", ...args]: string[]): boolean {
-  const program = basename(name);
-  if (/^(?:hedge|fleet)$/.test(program)) return args[0] === "decision" && /^(?:void|reverse)$/.test(args[1] ?? "");
-  if (/^(?:bun|node)$/.test(program)) return args.some((arg, index) => arg.endsWith("cli.ts") && changesDecision(["hedge", ...args.slice(index + 1)]));
-  if (program === "find") return args.some((arg, index) => /^-(?:exec|execdir|ok|okdir)$/.test(arg) && runsDecision(args.slice(index + 1, terminatorAt(args, index + 1))));
-  return program === "xargs" && args.some((arg, index) => !arg.startsWith("-") && runsDecision(args.slice(index)));
-}
-
-const terminatorAt = (args: string[], from: number) => { const at = args.findIndex((arg, index) => index >= from && (arg === ";" || arg === "+")); return at < 0 ? args.length : at; };
-
-function runsDecision(words: string[]): boolean {
-  if (!words.length) return false;
-  try { return commandsIn(words.map((word) => `'${word.replace(/'/g, "'\\''")}'`).join(" ")).some((found) => changesDecision([found.name, ...found.args])); }
-  catch { return true; }
-}
-const runsAround = (found: Command) => changesDecision([found.name, ...found.args]) || (/[$`]/.test(found.name) && [found.name, ...found.args].some((word) => /^(?:merge|void|reverse)$/.test(word)));
+const runsAround = (found: Command) => [found.name, ...found.args].some((word, index, words) => (word === "decision" && /^(?:void|reverse)$/.test(words[index + 1] ?? "")) || (/[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word)));
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 
