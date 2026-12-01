@@ -119,7 +119,7 @@ function asTimings(file: Record<string, unknown>): { value: SetupTimings; exact:
   if (!Array.isArray(file.steps)) throw new Error("not setup timings");
   const valid = (step: unknown): step is TimedStep => isRecord(step) && isText(step.id) && ["title", "start", "end", "outcome", "error"].every((key) => step[key] === undefined || isText(step[key])) && (step.blocked === undefined || typeof step.blocked === "boolean");
   const steps = file.steps.filter(valid);
-  return { value: { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps }, exact: steps.length === file.steps.length && [file.started, file.usable].every((value) => value === undefined || isText(value)) };
+  return { value: { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps }, exact: steps.length === file.steps.length && (file.started === undefined || isText(file.started)) && (file.usable === undefined || file.usable === null || isText(file.usable)) };
 }
 
 function draftOf(machine: MachineFile | undefined): Draft {

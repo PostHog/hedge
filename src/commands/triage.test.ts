@@ -151,7 +151,7 @@ function newcomer(home: string, sources: unknown[] = defaultSources) {
 function writeRecords(home: string, ...lines: string[]) {
   writeJson(join(logs(home), "setup.log"), [...lines, "Hedge setup · 4 of 8 · about 6 min left", "▶ Set up this Mac: hedge apply installs your packs", "✗ hedge apply could not set up this machine."].join("\n") + "\n");
   writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", step: "4 of 8: Set up this Mac", error: "hedge apply could not set up this machine." });
-  writeJson(join(logs(home), "setup-timings.json"), { schema: 1, started: "2026-11-11T10:00:00.000Z", steps: [{ id: "apply", title: "Set up this Mac", start: "2026-11-11T10:01:10.000Z", end: "2026-11-11T10:03:00.000Z", outcome: "failed", error: "exit 1" }] });
+  writeJson(join(logs(home), "setup-timings.json"), { schema: 1, started: "2026-11-11T10:00:00.000Z", steps: [{ id: "apply", title: "Set up this Mac", kind: "apply", start: "2026-11-11T10:01:10.000Z", end: "2026-11-11T10:03:00.000Z", seconds: 110, blocked: false, outcome: "failed", error: "exit 1" }], usable: null, usableSeconds: null, blockedSteps: 0 });
 }
 
 function github(folder: string): CommandRunner {

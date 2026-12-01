@@ -218,7 +218,7 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
     const existing = await lstat(chosen).catch(() => undefined);
     if (existing?.isSymbolicLink()) throw new FlagError(`${chosen} is a link; pass the file it points to`);
     if (existing && !existing.isFile()) throw new FlagError(`${chosen} is not a regular file`);
-    if (existing && (!(existing.mode & 0o200) || !(await access(chosen, constants.W_OK).then(() => true, () => false)))) throw new FlagError(`${chosen} is read-only`);
+    if (existing && (!(existing.mode & 0o222) || !(await access(chosen, constants.W_OK).then(() => true, () => false)))) throw new FlagError(`${chosen} is read-only`);
     return await writePrivateFile(chosen, text), chosen;
   }
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
