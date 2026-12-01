@@ -170,9 +170,12 @@ describe("hedge pr merge", () => {
     expect(heldWhileChecking.writes).toEqual([]);
     const plain = setup();
     await plain.run();
-    const heldAtLastRead = setup({ ledgerFromRead: [plain.reads() - 1, [pass, hold]] });
-    await expect(heldAtLastRead.run()).rejects.toThrow('Robin chose "Keep it open" for it');
-    expect(heldAtLastRead.writes).toEqual([]);
+    const heldAtGateRead = setup({ ledgerFromRead: [plain.reads() - 2, [pass, hold]] });
+    await expect(heldAtGateRead.run()).rejects.toThrow('Robin chose "Keep it open" for it');
+    expect(heldAtGateRead.writes).toEqual([]);
+    const failedAtGateRead = setup({ ledgerFromRead: [plain.reads() - 2, [pass, { ...pass, passed: false, at: "2026-12-01T09:00:00Z" }]] });
+    await expect(failedAtGateRead.run()).rejects.toThrow(`a hedge proof gate run at ${head} failed while Hedge checked it`);
+    expect(failedAtGateRead.writes).toEqual([]);
     const heldBeforeQueue = setup({ ledger: [pass, hold], rules: [[{ type: "merge_queue" }]] });
     await expect(heldBeforeQueue.run()).rejects.toThrow('Robin chose "Keep it open" for it');
     const otherHead = setup({ ledger: [pass, hold, merge("Merge", { scope: { prs: [ref], condition: `${moved}: merge card` } })] });
@@ -249,6 +252,11 @@ describe("hedge pr merge", () => {
     write([grant, pass]);
     await prMerge(args, io(), ghMerger(remote.gh), settings);
     expect(remote.writes).toEqual([putMerge()]);
+    const lowered: ModeGrant = { ...grant, mode: "auto", message: "m-lowered", words: '2026-12-01 "mode auto"', at: "2026-12-01T09:00:00Z" };
+    const lowering = github({ onRead: (path) => { if (path.includes("/rules/branches/")) write([grant, lowered, pass]); } });
+    write([grant, pass]);
+    await expect(prMerge(args, io(), ghMerger(lowering.gh), settings)).rejects.toThrow("no grant. The thread runs in mode auto");
+    expect(lowering.writes).toEqual([]);
   });
 
   test("a repository skips the gate only while both the applied and the resolved settings exempt it", async () => {

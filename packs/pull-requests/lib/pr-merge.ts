@@ -1,8 +1,8 @@
 import { resolvedSettings } from "../../base/lib/settings.ts";
 import { gateSettings, hookGateIO, type GateSettings, type Where } from "../../guards/hooks/merge-gate.ts";
 import { installedOwners } from "../../guards/lib/allowlist.ts";
-import { chose, exemptList, isExempt, mergeCardAt, mergeCardIn, mergeGateRisk, namesLayer, type GateIO, type Layer, type MergeTarget, type Pull } from "../../guards/lib/merge-gate.ts";
-import { fold, isUsers, keepOpenChoice, live, mergeCardChoice, type DecisionState, type Env } from "./decision-ledger.ts";
+import { chose, exemptList, gateFailedSince, isExempt, mergeCardAt, mergeCardIn, mergeGateRisk, namesLayer, type GateIO, type Layer, type MergeTarget, type Pull } from "../../guards/lib/merge-gate.ts";
+import { fold, isUsers, keepOpenChoice, live, mergeCardChoice, type DecisionState, type Env, type LedgerEvent } from "./decision-ledger.ts";
 import { runGh, type Gh } from "./gh.ts";
 
 export const mergeUsage = "hedge pr merge takes <owner/repo#number> --head <full 40-character head sha>, in that order, and nothing else";
@@ -34,7 +34,8 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
   const pull = await io.pull(layer.repository, layer.pr);
   if (!pull?.open) throw refused(layer, "it is not an open pull request on GitHub");
   if (pull.head !== layer.head) throw refused(layer, `its head moved to ${pull.head}. Check that head, then name it with --head`);
-  const granted = async () => {
+  const skipsGate = isExempt(layer.repository, exempt);
+  const granted = async (gateSaw?: LedgerEvent[]) => {
     const events = await io.ledger();
     const decisions = fold(events);
     const hold = ownerHold(decisions, layer);
@@ -44,6 +45,7 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
     if (mode !== "full" && !(thread && decisions.some((decision) => mergeCardIn(decision, layer, thread)))) {
       throw refused(layer, `no grant. The thread runs in mode ${mode} for ${layer.repository} (hedge mode show), and ${person} chose no "${mergeCardChoice}" on a merge card for it at ${layer.head} in this T3 thread. An agent merges only in mode full or on that answer`);
     }
+    if (gateSaw && !skipsGate && gateFailedSince(gateSaw, events, layer)) throw refused(layer, `a hedge proof gate run at ${layer.head} failed while Hedge checked it. Run the gate again`);
     return events;
   };
   await granted();
@@ -56,12 +58,12 @@ export async function prMerge(args: string[], io: GateIO, merge: Merger, { perso
     if (repository === layer.repository && pr === layer.pr) seen.push(read?.open ? `${read.head} ${read.base}` : "closed");
     return read;
   };
-  const risk = await mergeGateRisk(isExempt(layer.repository, exempt) ? { targets: [], exempt: [one] } : { targets: [one] }, { ...io, pull: pullSeen, ledger: async () => events }, person);
+  const risk = await mergeGateRisk(skipsGate ? { targets: [], exempt: [one] } : { targets: [one] }, { ...io, pull: pullSeen, ledger: async () => events }, person);
   if (risk) throw new Error(risk);
   if (seen.some((read) => read !== `${layer.head} ${pull.base}`)) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
+  await granted(events);
   const now = await io.pull(layer.repository, layer.pr);
   if (!now?.open || now.head !== layer.head || now.base !== pull.base) throw refused(layer, "it changed on GitHub while Hedge checked it. Check it again");
-  await granted();
   return write();
 }
 

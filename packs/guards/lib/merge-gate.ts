@@ -432,6 +432,8 @@ function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
     ? [{ passed: event.passed, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
 }
 
+export const gateFailedSince = (before: LedgerEvent[], after: LedgerEvent[], layer: Layer) => sharedResults(after, layer).slice(sharedResults(before, layer).length).some((result) => !result.passed);
+
 function latestPassed(results: GateResult[], decidesAllNow: boolean) {
   const latest = latestGateResult(results);
   return latest?.passed === true && (!latest.onEnd || decidesAllNow);
@@ -543,7 +545,7 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
 
 export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_SETTINGS, processSettings?: string, threads: ReadThreads = t3Threads(home)): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
-  let own: Promise<ResolvedMode | undefined> | undefined;
+  let own: { events: LedgerEvent[]; granted: Promise<ResolvedMode | undefined> } | undefined;
   const api = async (path: string) => {
     const child = Bun.spawn(["gh", "api", "-i", path], { stdout: "pipe", stderr: "pipe", timeout: 8_000, env: { ...process.env, ...env, GH_PAGER: "cat" } });
     const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
@@ -571,7 +573,8 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
     },
     ledger: () => hubLedger(home, env).read(),
     mode: async (repository, events) => {
-      const granted = await (own ??= grantOf(events, thread, threads));
+      if (own?.events !== events) own = { events, granted: grantOf(events, thread, threads) };
+      const granted = await own.granted;
       return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, granted, { session: processSettings, events }).of(repository).mode;
     },
     thread,
