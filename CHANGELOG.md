@@ -22,6 +22,23 @@
 - `hedge machine remove` of the hub says that moving an existing hub is not
   supported yet, instead of pointing at `hedge hub here`.
 
+### A grant for a repository
+
+- `hedge mode set <mode> --repo <scope>` records the user's answer to
+  "Which mode should repository `<scope>` run in?" as a repository grant.
+  The scope is `owner/name`, `owner/*` or `*`, and the command reads it
+  from the question, so an answer never reaches a wider scope.
+- The question also says that Full merges pull requests in every repository
+  of the scope on its own, also where a repository wants the user's
+  approval for each one. A Full grant for a repository is that approval,
+  so `hedge mode set full --repo` refuses an answer to a question without
+  that sentence.
+- A thread without a grant of its own or from a thread that started it
+  takes the most specific repository grant, the newest one of that scope,
+  before the settings. `hedge mode show` names the repository it read.
+- An engine without this change skips a repository grant row. Update
+  every machine before the first repository card.
+
 ### A thread's grant sticks
 
 - A grant is the decision ledger row that `hedge mode set` writes right after

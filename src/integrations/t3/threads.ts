@@ -112,7 +112,7 @@ export async function readTurnItems(client: Pick<T3HttpClient, "get">, threadId:
   return items;
 }
 
-const answeredCap = 1000;
+export const answeredCap = 1000;
 const typedByUser = (item: TurnItem["item"]) => item.type === "user_message" && item.createdBy === "user" && ["web", "mobile"].includes(item.creationSource ?? "");
 
 function resolveAnswerText(questions: Question[] | undefined, questionId: string, answer: string | string[]): string {
