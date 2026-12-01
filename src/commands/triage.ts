@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { access, link, lstat, rm, writeFile } from "node:fs/promises";
+import { access, link, lstat, open, rm } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -223,8 +223,9 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
   }
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
   const written = join(context.home, `.hedge-triage-${randomBytes(6).toString("hex")}`);
+  const file = await open(written, "wx", 0o600);
   try {
-    await writeFile(written, text, { flag: "wx", mode: 0o600 });
+    await file.writeFile(text).finally(() => file.close());
     for (let index = 1; ; index++) {
       const path = join(context.home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`);
       const made = await link(written, path).then(

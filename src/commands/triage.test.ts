@@ -651,6 +651,15 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readFileSync(target, "utf8")).toBe("kept\n");
   });
 
+  test("GitHub's sign-in page in brackets at the end of a sentence keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    writeRecords(home, "  Open (https://github.com/login/device).");
+    const result = await triageOn(home, ["--send"]);
+    expect(result.opened).toHaveLength(1);
+    expect(result.code).toBe(0);
+  });
+
   test("an empty teams file keeps the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
