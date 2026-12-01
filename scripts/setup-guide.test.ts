@@ -10,7 +10,7 @@ import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
 import { legacyPaths } from "../src/legacy.ts";
 import { cliFixtures } from "../src/testing/cli.ts";
-import { fakeMachine, hedgeSetup, savedAnswers, scripted } from "../src/setup/testing.ts";
+import { fakeMachine, hedgeSetup, pushedAnswers, savedAnswers, scripted } from "../src/setup/testing.ts";
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
@@ -727,7 +727,7 @@ describe("the Mac path of the agent setup guide", () => {
     rmSync(join(home, ".config/hedge"), { recursive: true });
     rmSync(profilePath(home), { recursive: true });
     const second = await run("everyday", "claude");
-    expect({ code: second.code, stop: second.output.includes(macStep("Mac 4. Set up Hedge").match(/When it stops with `([^`]+)`/)![1]!), packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 1, stop: true, packs: ["pull-requests"], plan: "codex" });
+    expect({ code: second.code, stop: second.output.includes(macStep("Mac 4. Set up Hedge").match(/When it stops with `([^`]+)`/)![1]!), pushed: await pushedAnswers(home), checkout: existsSync(profilePath(home)) }).toMatchObject({ code: 1, stop: true, pushed: { packs: ["pull-requests"], plan: "codex" }, checkout: false });
   });
 
   test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
