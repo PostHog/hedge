@@ -7,7 +7,7 @@ import type { Result } from "../../../hub/lib/coder.ts";
 import type { Digest } from "./digest.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
-import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, modelAnalyst, modelAsk, render, type Analyst, type Spawn } from "./analyze.ts";
+import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, failureOf, modelAnalyst, modelAsk, reasonOf, render, type Analyst, type Spawn } from "./analyze.ts";
 import { dreamCommand, dreamPeers, type DreamIo } from "./command.ts";
 import { remoteLauncher } from "../../../../src/hub/ssh.ts";
 
@@ -339,16 +339,12 @@ test("a Claude error result that exits 0 is a bad answer with its message", asyn
   expect([reason, detail]).toEqual(["bad answer", "API Error: 400 prompt is too long"]);
 });
 
-test("a failed Claude check without a result keeps the redacted errors of its envelope", async () => {
+test("a failed Claude check keeps no text of the errors list in its envelope, which redaction can miss, and names a known subtype only as its cause", async () => {
   const errors = [`auth ghp_${"d4".repeat(18)}`, "API Error: 529 overloaded"];
-  const { reason, detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors }), stderr: "" });
-  expect(reason).toBe("exit 1");
-  expect(detail).toEndWith("API Error: 529 overloaded");
-  expect(detail).not.toContain("ghp_");
-});
-
-test("a failed Claude check whose envelope names only an error subtype keeps that subtype", async () => {
-  expect((await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns" }), stderr: "" })).detail).toBe("error_max_turns");
+  const listed = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors }), stderr: "" });
+  expect([reasonOf(listed), listed.detail, failureOf(listed)]).toEqual(["exit 1", "", "exit 1"]);
+  const turns = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns", errors }), stderr: "Warning: the key helper took 2 s\n" });
+  expect([reasonOf(turns), turns.detail, failureOf(turns)]).toEqual(["exit 1 (error_max_turns)", "Warning: the key helper took 2 s", "exit 1 (error_max_turns): Warning: the key helper took 2 s"]);
 });
 
 test("a failed Claude check never keeps text it printed outside its envelope, which can hold the model's answer", async () => {
@@ -356,6 +352,11 @@ test("a failed Claude check never keeps text it printed outside its envelope, wh
     expect(await failureFrom("claude", { code: 1, stdout, stderr: "Warning: the key helper took 2 s\n" }).then(({ detail }) => detail)).toBe("Warning: the key helper took 2 s");
     expect(await failureFrom("claude", { code: 1, stdout, stderr: "" }).then(({ detail }) => detail)).toBe("");
   }
+});
+
+test("a failed Claude check keeps the result of an envelope only when it is an error, as the result can be the model's answer", async () => {
+  const { reason, detail } = await failureFrom("claude", { code: 1, stdout: JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: false, result: "partial answer from the note" }), stderr: "" });
+  expect([reason, detail]).toEqual(["exit 1", ""]);
 });
 
 test("a failed Claude check reads failure fields only from a result envelope", async () => {
@@ -434,6 +435,7 @@ test("findings.md and the run name a failed Claude analyst's cause only from the
     ["exit 1 (API error 400, invalid_request_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 400, api_error_type: "invalid_request_error", result: `API Error: 400 unknown provider for model claude-authentication_error ${secret}` }), stderr: "" }],
     ["exit 1 (API error 401, authentication_error)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 401, api_error_type: "authentication_error", result: `Your apiKeyHelper script is failing ${secret}` }), stderr: "" }],
     ["exit 1 (API error 429, rate_limit_error)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 429, api_error_type: "rate_limit_error", result: `You've hit your weekly limit ${secret}` }), stderr: "" }],
+    ["exit 1 (API error 504, timeout_error)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 504, api_error_type: "timeout_error", result: `Request timed out ${secret}` }), stderr: "" }],
     ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503, api_error_type: `${secret}_error` }), stderr: "key helper: Invalid API key, used the fallback\n" }],
     ["exit 1", { code: 1, stdout: envelope({ is_error: true, api_error_status: 999, result: "API Error: 999" }), stderr: "API Error: Request rejected (429)\n" }],
     ["exit 1 (error_max_turns)", { code: 1, stdout: envelope({ subtype: "error_max_turns", is_error: true, errors: [`the session hit a rate limit ${secret}`] }), stderr: "" }],

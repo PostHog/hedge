@@ -115,7 +115,7 @@ export function reasonOf(error: unknown): FailureReason | `${FailureReason} (${s
   return error.known ? `${error.reason} (${error.known})` : error.reason;
 }
 export function failureOf(error: unknown) {
-  if (error instanceof AnalystFailure) return error.detail ? `${error.reason}: ${error.detail}` : error.reason;
+  if (error instanceof AnalystFailure) return error.detail ? `${reasonOf(error)}: ${error.detail}` : reasonOf(error);
   return error instanceof Error ? error.message : "not started";
 }
 
@@ -124,7 +124,7 @@ export type Spawn = (argv: string[], options: { cwd: string; env: Env; stdin: st
 
 const errorTail = 400;
 
-type Envelope = { type?: unknown; is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown; api_error_status?: unknown; api_error_type?: unknown };
+type Envelope = { type?: unknown; is_error?: unknown; subtype?: unknown; result?: unknown; api_error_status?: unknown; api_error_type?: unknown };
 
 function envelopeIn(stdout: string): Envelope | undefined {
   try {
@@ -138,7 +138,7 @@ function envelopeIn(stdout: string): Envelope | undefined {
 const failedSubtype = (envelope: Envelope) => typeof envelope.subtype === "string" && envelope.subtype.startsWith("error") ? envelope.subtype : "";
 const knownSubtypes = ["error_max_turns", "error_max_structured_output_retries", "error_max_budget_usd"];
 const knownSubtypeOf = (subtype = "") => knownSubtypes.includes(subtype) ? subtype : "";
-const apiErrorTypes = ["invalid_request_error", "authentication_error", "billing_error", "permission_error", "not_found_error", "request_too_large", "rate_limit_error", "api_error", "overloaded_error"];
+const apiErrorTypes = ["invalid_request_error", "authentication_error", "billing_error", "permission_error", "not_found_error", "request_too_large", "rate_limit_error", "api_error", "timeout_error", "overloaded_error"];
 
 function errorOf(stdout: string) {
   const envelope = envelopeIn(stdout);
@@ -146,16 +146,15 @@ function errorOf(stdout: string) {
   const fields: Envelope = envelope.type === "result" ? envelope : {};
   const subtype = failedSubtype(fields);
   if (envelope.is_error !== true && !subtype) return undefined;
-  const result = typeof envelope.result === "string" ? envelope.result.trim() : "";
-  const errors = Array.isArray(fields.errors) ? fields.errors.filter((item): item is string => typeof item === "string").map(redactCredentials).join("\n").trim() : "";
+  const result = envelope.is_error === true && typeof envelope.result === "string" ? envelope.result.trim() : "";
   const status = Number.isInteger(fields.api_error_status) && (fields.api_error_status as number) >= 100 && (fields.api_error_status as number) <= 599 ? fields.api_error_status as number : 0;
   const type = apiErrorTypes.find((known) => known === fields.api_error_type) ?? "";
-  return { message: result || errors, subtype, status, type };
+  return { result, subtype, status, type };
 }
 
 function errorText(answer: Answer, envelope: boolean) {
   const reported = envelope ? errorOf(answer.stdout) : undefined;
-  return reported?.message || answer.stderr?.trim() || reported?.subtype || "";
+  return reported?.result || answer.stderr || "";
 }
 
 function knownClaudeError(answer: Answer) {
