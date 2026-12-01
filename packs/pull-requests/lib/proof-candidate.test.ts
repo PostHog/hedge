@@ -22,8 +22,9 @@ async function onTrial() {
   return { pr, head };
 }
 
-test("with the setting off, the gate runs on every head and nothing is marked", async () => {
+test.each([["absent", undefined], ["off", "off"]])("with the setting %s, the gate runs on every head and nothing is marked", async (_, value) => {
   const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.gateOnCandidate": value });
   await pr.commit("feature.txt", "new\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   await reviewHead(pr);
@@ -152,13 +153,13 @@ test.skipIf(asRoot)("an unreadable marks directory fails the gate on the trial a
   await reviewHead(pr);
   await pr.hedge("candidate");
   expect((await pr.hedge("gate")).code).toBe(0);
-  const shared = readFileSync(decisions(pr), "utf8");
+  const shared = gateResults(pr);
   chmodSync(marksDirectory(pr), 0);
   try {
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(1);
     expect(gate.output).toContain("EACCES");
-    expect(readFileSync(decisions(pr), "utf8")).toBe(shared);
+    expect(gateResults(pr)).toEqual(shared);
     pr.pullRequestState({ merged: true });
     expect((await pr.hedge("gate", "--landed")).code).toBe(0);
   } finally { chmodSync(marksDirectory(pr), 0o700); }
