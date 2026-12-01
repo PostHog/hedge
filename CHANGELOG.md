@@ -2,19 +2,11 @@
 
 ## Unreleased
 
-### A team's pack comes from a source your profile lists, not from your GitHub orgs
+### A team's pack comes from a team source in your profile, not from your GitHub orgs
 
 - Setup no longer asks GitHub which orgs you are in, and the engine names no
-  team's repository. A team's pack comes only from a pack source that your
-  profile lists.
-- To add one, put the source in `sources` and its pack in `packs` of
-  `hedge.json` in your profile, push, run `hedge setup --chat` with no
-  picks, answer the `--set` lines it lists, and then run `hedge apply`:
-  `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` and
-  `"<pack>"`.
-- On a new machine, run `hedge setup` without picks, then once more: the
-  second run turns on the team packs that your profile lists. A profile that lives only in a team's org is not
-  found there: clone it to `~/.local/share/hedge/profile` first.
+  team's repository. A team's packs come from a team source in your profile.
+  One command to add that source is planned.
 - `hedge setup --source=…` and any other unknown `--name=value` option is
   refused by its name only, and the setup log writes no value of `--source`.
 

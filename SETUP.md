@@ -546,25 +546,6 @@ Every command in this step runs on the hub over SSH. Wait until
    they did not pick it, and add `--add <pack>` once per other pack they
    picked.
 
-   When the prompt the person pasted names a pack source for their team, run
-   this command first without that team's pack: leave out `--add <pack>`
-   for it. Once it ends with code `0`, add the source to the profile on the
-   hub: in `~/.local/share/hedge/profile/hedge.json`, add
-   `{ "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }` to the
-   `sources` list and `"<pack>"` to the `packs` list, the source and pack as
-   the prompt names them. In that folder, run
-   `git commit -am "Add the <name> pack source" && git push`. Then run
-   `hedge setup --chat` on the hub the same way, without `--preset`,
-   `--add` or `--remove`, so it keeps the profile's packs. It fetches the
-   source. When the pack needs a setting, it ends with code `2` and lists a
-   `--set` line for it: answer it as the list below says and run it again.
-   Once it ends with code `0`, run `hedge apply` on the hub.
-
-   When the profile already lists the source, skip the edit. Run the first
-   command without `--preset` and `--add`, so it keeps the profile's packs.
-   Then run `hedge setup --chat` that same way once more, which turns on the
-   team pack and asks what it needs, and then `hedge apply`.
-
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
 
@@ -616,7 +597,7 @@ Every command in this step runs on the hub over SSH. Wait until
 
    | Sign-in | What it is for |
    | --- | --- |
-   | GitHub | Once, with every permission Hedge needs: it creates their private profile repo, adds the hub's SSH key, and reads their org's packs. A code to type at a GitHub page. |
+   | GitHub | Once, with every permission Hedge needs: it creates their private profile repo and adds the hub's SSH key. A code to type at a GitHub page. |
    | Claude | Claude Code on the hub uses their Claude plan. In a Terminal window, as above. |
    | ChatGPT | Codex on the hub uses their ChatGPT plan. A code to type at a ChatGPT page. Setup checks it with a real request. When the request fails for another reason, such as a spend cap, setup prints the reason and keeps the sign-in. When device code sign-in is off, setup says how to turn it on, or how to sign in in the browser of this machine over an SSH port forward instead. With own-account balancing on, setup does not need it, because Codex goes through the hub's proxy: setup leaves a `To do:` line instead. This sign-in is only for Codex on the box. The MCP gateway's ChatGPT sign-ins only let agents reach apps such as Slack, and the proxy keeps its own subscriptions. |
 
@@ -746,19 +727,9 @@ looks after the others. It keeps an SSH tunnel and a T3 link to every node,
 and cleans a node's disk before it fills. The node is where threads do the
 work. Each node keeps working when the hub is down.
 
-Read the setup note of each team pack on the hub first. A team pack comes
-from a source that the profile lists, such as one that step 7 added. The
-first command lists each pack and marks it, and the second lists every note
-the hub keeps:
-
-```sh
-ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs'
-ssh coder.<hub> 'ls ~/.local/share/hedge/sources/*/packs/*/SETUP.md'
-```
-
-Read only the notes of packs that are on. `hedge packs` marks a pack that is
-on with ✓, `~` when it still needs setup, or `?` when its check did not
-finish, and a pack that is off with `·`. Read each note with:
+A team's packs come from a team source in the profile. One command to add
+that source is planned. When the profile has a team pack, read that pack's
+setup note on the hub first, when it has one:
 
 ```sh
 ssh coder.<hub> 'cat ~/.local/share/hedge/sources/<source>/packs/<pack>/SETUP.md'

@@ -120,31 +120,9 @@ memory (`memory/`), dreams (`dreams/`), and the context library live there too.
 If you already have a personal profile, setup keeps it
 and prints the two commands that move it to the org. Then it applies your
 packs to the hub and checks the result with `hedge doctor`. It ends with a
-screen that lists your packs and what runs by itself.
-
-A team's pack comes from a pack source that your profile lists. To add one,
-open `hedge.json` in your profile clone, `~/.local/share/hedge/profile`.
-Add the source to `sources` and its pack to `packs`:
-
-```json
-"sources": [
-  ...,
-  { "name": "<name>", "repo": "<owner/repo>", "ref": "<ref>" }
-],
-"packs": [..., "<pack>"]
-```
-
-Commit and push the change, then run `hedge setup --chat`, without
-`--preset`, `--add` or `--remove`. It fetches the source. When the pack
-needs a setting, it ends with a `--set <key>=<value>` line: run it again
-with that flag and your answer. Then run `hedge apply`.
-
-On a new machine whose profile lists a team source, run `hedge setup`
-without `--preset` and `--add`, so it keeps your packs. Then run it once
-more: the first run can leave the team pack off, and the second turns it
-on and asks what it needs. When your profile lives in a team's org, setup
-on a new machine does not find it. Clone it first, then run `hedge setup`:
-`git clone https://github.com/<org>/<login>-hedge ~/.local/share/hedge/profile`.
+screen that lists your packs and what runs by itself. A team's packs come
+from a team source in your profile. One command to add that source is
+planned.
 
 If you stop, or a step fails, run the same line again. Every step skips what is
 done.
