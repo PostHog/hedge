@@ -557,6 +557,10 @@ Every command in this step runs on the hub over SSH. Wait until
    For one by one, use `--preset starter`, add `--remove pull-requests` when
    they did not pick it, and add `--add <pack>` once per other pack they
    picked.
+   When their team gave them a setup command with `--team <owner>/<repo>`,
+   add that flag too. When setup then stops and says the account is not an
+   active member of the org, or the repo's packs could not be fetched, tell
+   them, and run the command again once they fixed it.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:

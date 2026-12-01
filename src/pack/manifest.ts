@@ -159,6 +159,7 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
   need(raw.subcommands === undefined || (isRecord(raw.subcommands) && Object.values(raw.subcommands).every((words) => isStrings(words) && words.every((word) => /^[a-z][a-z-]{0,23}$/.test(word)))), "subcommands must map each command to its lowercase first words");
   need(raw.instructions === undefined || typeof raw.instructions === "string", "instructions must be a path");
   need(raw.profileOrg === undefined || (typeof raw.profileOrg === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(raw.profileOrg)), "profileOrg must be a GitHub org name");
+  need(raw.ownDevbox === undefined || typeof raw.ownDevbox === "boolean", "ownDevbox must be true or false");
   each("guides", (item, label) => {
     need(typeof item.guide === "string" && packName.test(item.guide), `${label}: guide must be lowercase words joined by dashes`);
     need(typeof item.path === "string", `${label}: path must be a path`);

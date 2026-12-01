@@ -1,15 +1,17 @@
-import type { AiPlan, SourceRef } from "../pack/types.ts";
+import { packAliases, packsNamed } from "../pack/aliases.ts";
+import type { AiPlan, PackManifest, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 
 export const engineRepo = "PostHog/hedge";
-
-export const ownDevboxPacks = ["posthog"];
 
 export const needsHubPacks = ["hub", "mcp-gateway", "security"];
 
 export const defaultPlan = (machine: Pick<Machine, "has">): AiPlan => (machine.has("codex") ? "both" : "claude");
 
-export const makesOwnDevbox = (packs: string[]) => packs.some((pack) => ownDevboxPacks.includes(pack));
+export function makesOwnDevbox(picked: string[], loaded: PackManifest[]) {
+  const named = packsNamed(packAliases(loaded), picked);
+  return loaded.some((manifest) => manifest.ownDevbox === true && named.includes(manifest.name));
+}
 
 export const defaultSources: SourceRef[] = [
   { name: "agent-skills", repo: "Silthus/agent-skills", ref: "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a" },

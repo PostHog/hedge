@@ -60,6 +60,18 @@ Base and Hub are in every Hedge. You pick the rest.
 - [Paging (incident.io)](https://posthog.github.io/hedge/packs/incident-io/): an agent that watches a risky change pages you, and only you, when it goes wrong.
 - [MCP gateway](https://posthog.github.io/hedge/packs/mcp-gateway/): the hub signs in to your MCP servers once, and agents on every box reach them through it.
 
+### Team packs
+
+A team keeps its own packs in a GitHub repo, and gives its members a setup
+command with `--team <owner>/<repo>`. Setup writes the team to
+`~/.config/hedge/teams.json` and offers the team's packs to active members of
+the owner's GitHub org. Two fields in a team pack's `pack.json` change setup:
+
+- `"profileOrg": "<org>"` keeps each member's profile as `<login>-hedge` in
+  that org.
+- `"ownDevbox": true` says the pack makes the member's devbox itself, so setup
+  asks for no SSH devbox while the pack is picked and loaded.
+
 Switch Quality gates, Orchestration, Communication, and Memory on
 [the Hedge site](https://posthog.github.io/hedge/), and it builds the prompt
 above with your picks in it. [The Packs page](https://posthog.github.io/hedge/packs/) builds a

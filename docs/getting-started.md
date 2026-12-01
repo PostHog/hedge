@@ -89,6 +89,13 @@ missing. Then it starts `hedge setup`. Setup asks plain-language questions.
 Where it shows a default, press ↵ to take it. On a Mac, `get.sh` installs
 nothing: it only stops the jobs of an earlier Fleet there.
 
+When your team gave you a setup command, run that instead. It ends in
+`-- --team <owner>/<repo>`, the GitHub repo of your team's packs. After the
+GitHub sign-in, setup checks that you are an active member of the owner's
+org, fetches that repo, and ticks its packs. When either fails, setup stops
+with exit 1 and names the repo. The next runs on this machine keep the team.
+Each new machine needs the team's command again.
+
 `get.sh` puts `~/.local/bin` and `~/.bun/bin` on your `PATH` in your login
 file, which this shell has already read. Before the next steps, put them on
 the `PATH` of this shell too, or open a new shell:

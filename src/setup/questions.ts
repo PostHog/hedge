@@ -3,7 +3,6 @@ import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Pr
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
-import { teamSources } from "./signins.ts";
 import type { Terminal } from "./terminal.ts";
 
 export type Draft = Partial<Pick<ProfileFile, "packs" | "plan" | "settings" | "workflows" | "sources">> & {
@@ -23,16 +22,18 @@ export type Catalog = {
   teamPacks: string[];
   /** True once GitHub sign-in has shown which team sources this person may use. */
   teamsKnown: boolean;
+  /** The names of the team sources: the teams file's, and those the draft or profile saved. */
+  teams: string[];
   add(source: AvailableSource): void;
 };
 
 /** Team sources that GitHub sign-in has yet to decide on: their packs may name more workflows and settings. */
-function pendingTeams(catalog: Pick<Catalog, "sources" | "teamsKnown">) {
-  return catalog.teamsKnown ? [] : teamSources.map(({ source }) => source.name).filter((name) => !catalog.sources.some((loaded) => loaded.ref.name === name));
+function pendingTeams(catalog: Pick<Catalog, "sources" | "teamsKnown" | "teams">) {
+  return catalog.teamsKnown ? [] : catalog.teams.filter((name) => !catalog.sources.some((loaded) => loaded.ref.name === name));
 }
 
-const laterWorkflow = (catalog: Pick<Catalog, "sources" | "teamsKnown">) => pendingTeams(catalog).length > 0;
-const laterSetting = (catalog: Pick<Catalog, "sources" | "teamsKnown">, key: string) => pendingTeams(catalog).some((name) => key.startsWith(`${name}.`));
+const laterWorkflow = (catalog: Pick<Catalog, "sources" | "teamsKnown" | "teams">) => pendingTeams(catalog).length > 0;
+const laterSetting = (catalog: Pick<Catalog, "sources" | "teamsKnown" | "teams">, key: string) => pendingTeams(catalog).some((name) => key.startsWith(`${name}.`));
 
 /** True when some flag names a workflow or setting that only a team pack, still to be fetched, can have. */
 export function waitsForTeams(flags: SetupFlags, catalog: Catalog) {
@@ -113,7 +114,7 @@ export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}
   if (!preset) throw new FlagError(`--preset ${presetId}: choose ${catalog.presets.map((item) => item.id).join(", ")}`);
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
-  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...teamSources.map((team) => team.source.name)]);
+  const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...catalog.teams]);
   for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!names.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
@@ -139,9 +140,9 @@ export function unmetNeeds(listed: string[], catalog: Pick<Catalog, "packs">) {
     .filter((item) => item.needs.length);
 }
 
-export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs"> & Partial<Pick<Catalog, "sources" | "teamsKnown">>): Record<string, SettingValue> {
+export function settingsFrom(flags: SetupFlags, catalog: Pick<Catalog, "packs"> & Partial<Pick<Catalog, "sources" | "teamsKnown" | "teams">>): Record<string, SettingValue> {
   const settings = catalog.packs.flatMap((pack) => pack.manifest.settings ?? []);
-  const later = (key: string) => laterSetting({ sources: catalog.sources ?? [], teamsKnown: catalog.teamsKnown ?? true }, key);
+  const later = (key: string) => laterSetting({ sources: catalog.sources ?? [], teamsKnown: catalog.teamsKnown ?? true, teams: catalog.teams ?? [] }, key);
   return Object.fromEntries(
     Object.entries(flags.set).flatMap(([key, raw]) => {
       const setting = settings.find((item) => item.key === key);

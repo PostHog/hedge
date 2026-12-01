@@ -225,6 +225,7 @@ async function makeProfile(context: ProfileContext) {
   const own = `${login}/${name}`;
   refuseOtherOwner(found ?? inOrg ?? own, Boolean(found), owned, login, org, dir);
   const proposed = found || inOrg ? undefined : own;
+  if (proposed && !(draft.sources ?? []).some((source) => !defaultSources.some((kept) => kept.name === source.name))) terminal.print("  If your team gave you a setup command, run that instead.");
   const others = [...(found || !inOrg ? [] : [inOrg]), ...(memory?.missing ? [memory.slug ?? memory.repo] : [])];
   const sharesAtConfirm = shareProfile || Boolean(memory && same(memory.slug, proposed ?? inOrg));
   const shareOrg = shareProfile && found && !same(owner(found), login) ? found : undefined;
