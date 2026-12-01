@@ -404,6 +404,62 @@ describe("hedge hub here places a first hub, and checks that the members reach i
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
+  test("a switch during the push to a branch that tracks the same remote branch takes nothing here, and says the hub is published", async () => {
+    const { home, remote, profile, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    const start = await spawnGit(profile, "rev-parse", "HEAD");
+    writeFileSync(join(remote, "hooks/pre-receive"), `#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\ngit -C '${profile}' checkout -q -b topic --track origin/main\n`);
+    chmodSync(join(remote, "hooks/pre-receive"), 0o755);
+    const placed = await hedge(["hub", "here"]);
+    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✓ Published the hub, hub-1, in your profile, but ${profile} could not take it: its checkout left the branch main.`)]);
+    expect(await spawnGit(profile, "rev-parse", "topic")).toBe(start);
+    expect(await spawnGit(profile, "rev-parse", "main")).toBe(start);
+    expect((await pushed()).hub).toBe("hub-1");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a push that names another hub between the publish and the pull saves nothing here, and names that hub", async () => {
+    const { home, remote, hedge, hosts, otherMachine, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    hosts.up("hub-1", home);
+    const later = join(home, "later");
+    writeFileSync(join(remote, "hooks/post-receive"), `#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\nmkdir '${later}' 2>/dev/null || exit 0\ngit clone -q '${remote}' '${later}/profile' && cd '${later}/profile' && sed -i 's/"hub": "hub-1"/"hub": "other-hub"/' hedge.json && git commit -qam Other && git push -q\n`);
+    chmodSync(join(remote, "hooks/post-receive"), 0o755);
+    const placed = await hedge(["hub", "here"]);
+    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✓ Published the hub, hub-1, in your profile, but ${join(home, "profile")} could not take it: the profile now names other-hub as its hub.`)]);
+    expect((await pushed()).hub).toBe("other-hub");
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("a remote branch reset behind the start tip during the probe refuses the push, and the dropped commit stays dropped", async () => {
+    const { home, remote, profile, hedge, hosts, before, otherMachine, changeRemote, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
+    otherMachine("node-2");
+    otherMachine("node-3");
+    hosts.up("hub-1", home);
+    const first = await spawnGit(home, "--git-dir", remote, "rev-parse", "main");
+    await changeRemote({ devboxes: ["node-2", "node-3"] });
+    await spawnGit(profile, "pull", "-q", "--ff-only");
+    const dropped = await spawnGit(profile, "rev-parse", "HEAD");
+    before.ssh = async () => {
+      before.ssh = async () => {};
+      await spawnGit(home, "--git-dir", remote, "update-ref", "refs/heads/main", first);
+    };
+    const placed = await hedge(["hub", "here"]);
+    expect([placed.code, placed.output]).toEqual([1, expect.stringContaining(`✗ ${profile}: could not publish the hub`)]);
+    expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(first);
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(dropped);
+    expect((await pushed()).hub).toBeUndefined();
+    expect(machineFile().role).toBe("linux");
+  });
+
+  test("refuses when every other member's name is not an SSH host name, so no member can check the ledger", async () => {
+    const { home, hedge, hosts, pushed } = await hedgeMachine({ devboxes: ["hub-1", "retired node"] });
+    hosts.up("hub-1", home);
+    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: "✗ No member can check the ledger: retired node is not an SSH host name. Fix devboxes in your profile, then run hedge hub here again. The profile names no hub yet, and nothing changed." });
+    expect((await pushed()).hub).toBeUndefined();
+  });
+
   test("a hub.alias that the Hub pack left behind after it was turned off holds no ledger, so the first hub is placed", async () => {
     const { home, hedge, hosts, otherMachine, pushed } = await hedgeMachine({ devboxes: ["node-2"], settings: { "hub.alias": "old-hub" } });
     otherMachine("node-2");

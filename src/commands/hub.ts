@@ -38,8 +38,10 @@ function refused(context: HubContext, error: unknown, hub: unknown) {
 async function placeHere(context: HubContext, name: string, start: ProfileTip) {
   const { machine } = context.plan;
   const members = (start.profile.devboxes as string[] | undefined) ?? [];
-  for (const member of members.filter((member) => !validHost(member))) context.print(`Note: skipped the member ${member}, since it is not an SSH host name.`);
+  const skipped = members.filter((member) => !validHost(member));
   const probers = members.filter((member) => validHost(member) && member !== name && member !== machine.name);
+  if (skipped.length && !probers.length) throw new HandoffRefused(`No member can check the ledger: ${skipped.join(", ")} ${skipped.length === 1 ? "is not an SSH host name" : "are not SSH host names"}. Fix devboxes in your profile, then run hedge hub here again`);
+  for (const member of skipped) context.print(`Note: skipped the member ${member}, since it is not an SSH host name.`);
   if (start.profile.hub !== name || machine.name !== name) await checkLedger({ home: context.home, candidate: name, probers, ssh: context.ssh, print: context.print });
   const taken = await publishHub(context.profileDir, start, name, machine);
   if (!taken.here) return context.print(`✓ Published the hub, ${name}, in your profile, but ${context.profileDir} could not take it: ${taken.because}. Your next hedge update or git pull brings it here; then run hedge hub here again.`), 1;

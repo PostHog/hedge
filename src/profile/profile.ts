@@ -128,12 +128,14 @@ export async function publishHub(dir: string, start: ProfileTip, hub: string, ma
   if (start.profile.hub === hub && systems?.[hub] === machine.os) return { here: true };
   const commit = await hubCommit(dir, start.tip, basename(path), withAnswers(start.profile, { hub, systems: { ...systems, [hub]: machine.os } }), `Name ${hub} the hub`);
   await refuseChanged(dir, start);
-  const pushed = await run(dir, "git", "push", "-q", remote, `${commit}:${remoteRef}`);
+  const pushed = await run(dir, "git", "push", "-q", `--force-with-lease=${remoteRef}:${start.tip}`, remote, `${commit}:${remoteRef}`);
   if (!pushed.ok) throw new ProfileError(`${dir}: could not publish the hub${because(pushed.stderr)}. ${asItWas}`);
+  if ((await run(dir, "git", "symbolic-ref", "-q", "HEAD")).stdout !== start.branch) return { here: false, because: `its checkout left the branch ${start.branch.replace(/^refs\/heads\//, "")}` };
   const pulled = await run(dir, "git", "pull", "-q", "--ff-only");
   if (!pulled.ok) return { here: false, because: gitReason(pulled.stderr) || `git pull exited ${pulled.code}` };
   if (!(await run(dir, "git", "merge-base", "--is-ancestor", commit, "HEAD")).ok) return { here: false, because: "its checkout does not hold the new commit" };
-  return { here: true };
+  const now = (await profileTip(dir)).profile.hub;
+  return now === hub ? { here: true } : { here: false, because: typeof now === "string" ? `the profile now names ${now} as its hub` : "the profile now names no hub" };
 }
 
 async function hubCommit(dir: string, parent: string, name: string, text: string, message: string) {
