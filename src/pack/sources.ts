@@ -126,7 +126,7 @@ async function keepEdits(ref: SourceRef, dir: string, repo: string, edits: strin
   if ("error" in loaded) return { ref, error: `${reason}; ${loaded.error}` };
   const head = (await git(dir, "rev-parse", "HEAD")).stdout;
   const atPin = isCommitPin(ref.ref) && head.toLowerCase() === ref.ref.toLowerCase();
-  const servedRef = atPin ? undefined : !good || head !== good.commit ? head : !sameRef(good.ref, ref.ref) ? good.ref : undefined;
+  const servedRef = atPin ? undefined : !good || head !== good.commit ? head : good.ref !== ref.ref ? good.ref : undefined;
   return { ref, dir, packs: loaded.packs, stale: reason, ...(servedRef ? { servedRef } : {}) };
 }
 
@@ -139,8 +139,8 @@ async function fallBack(ref: SourceRef, dir: string, repo: string, good: Good | 
   if (!(await git(dir, "checkout", "-q", "--detach", good.commit)).ok) return { ref, error: reason };
   const loaded = await load(dir, loadLimitMs);
   if ("error" in loaded) return { ref, error: reason };
-  await saveGood(dir, { repo: good.repo, ref: good.ref, commit: good.commit, ...(sameRef(good.ref, ref.ref) ? {} : { asked: ref.ref }) });
-  return sameRef(good.ref, ref.ref) ? { ref, dir, packs: loaded.packs, stale: reason } : { ref, dir, packs: loaded.packs, stale: `${reason}; using ${good.ref} instead`, servedRef: good.ref };
+  await saveGood(dir, { repo: good.repo, ref: good.ref, commit: good.commit, ...(good.ref === ref.ref ? {} : { asked: ref.ref }) });
+  return good.ref === ref.ref ? { ref, dir, packs: loaded.packs, stale: reason } : { ref, dir, packs: loaded.packs, stale: `${reason}; using ${good.ref} instead`, servedRef: good.ref };
 }
 
 const loadedModules = createRequire(import.meta.url).cache;
@@ -204,12 +204,9 @@ export function sourceCache(home: string) {
 export async function followsBranch(ref: SourceRef, cacheRoot: string) {
   if (isCommitPin(ref.ref)) return false;
   const fetched = await readFile(join(cacheRoot, ref.name, ".git", "FETCH_HEAD"), "utf8").catch(() => "");
-  const branch = branchName(ref.ref);
+  const branch = ref.ref.replace(/^refs\/heads\//, "");
   return fetched.split("\n")[0]?.includes(`\tbranch '${branch}' of `) ?? false;
 }
-
-const branchName = (ref: string) => ref.replace(/^refs\/heads\//, "");
-const sameRef = (a: string, b: string) => branchName(a) === branchName(b);
 
 export function repoKey(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
@@ -300,9 +297,9 @@ export async function cachedSource(ref: SourceRef, cacheRoot: string, clock: Clo
   try {
     const good = await lastGood(dir);
     const head = (await git(dir, "rev-parse", "HEAD")).stdout;
-    const asked = [good?.ref, good?.asked].some((name) => name !== undefined && sameRef(name, ref.ref));
+    const asked = good?.ref === ref.ref || good?.asked === ref.ref;
     if (good?.repo !== repoUrl(ref.repo) || !asked || good.commit !== head) return { ref, error: `the cached checkout is not ${ref.ref}; run hedge apply` };
-    return { ref, dir, packs: await loadPacks(dir), ...(sameRef(good.ref, ref.ref) ? {} : { servedRef: good.ref }) };
+    return { ref, dir, packs: await loadPacks(dir), ...(good.ref === ref.ref ? {} : { servedRef: good.ref }) };
   } finally {
     lock.release();
   }

@@ -7,7 +7,6 @@ import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import { profilePath } from "../setup/profile.ts";
-import { withoutUserinfo } from "../pack/sources.ts";
 import { redact } from "./triage-redact.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
@@ -437,7 +436,7 @@ describe("hedge setup and triage", () => {
   });
 
   test("hides a found team source that Git names in another URL form than the profile", async () => {
-    const report = await leftProfile("https://git@github.com:443/Acme/beta-secret.git", (ref) => ({ ref, error: `could not fetch ${ref.ref} from ${withoutUserinfo(ref.repo).replace(":443", "")}` }));
+    const report = await leftProfile("https://git@github.com:443/Acme/beta-secret.git", (ref) => ({ ref, error: `repository ${ref.repo.replace(/^.*github\.com(:443)?\//, "").replace(/\.git$/, "")} not found` }));
     expect(report.toLowerCase()).not.toContain("acme/beta-secret");
   });
 

@@ -416,6 +416,24 @@ describe("hedge setup --team", () => {
     for (const name of readdirSync(logs)) expect(readFileSync(join(logs, name), "utf8")).not.toContain(secret);
   });
 
+  test("shows and records no place that Git names in the error of a team source that does not load", async () => {
+    const home = temp.make("home-");
+    expect((await run(home, [...quiet, ...team, "--preset", "starter", ...inOrg])).code).toBe(0);
+    const profile = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(profile, "utf8"));
+    writeFileSync(profile, JSON.stringify({ ...saved, sources: [...saved.sources, { name: "beta", repo: "/export/beta-packs.git", ref: "main" }] }, null, 2) + "\n");
+    const loads = teamSource();
+    const redirected = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "fatal: unable to access 'https://example.test/hidden-target/': redirect to /srv/hidden-target.git and git@example.test:hidden-target.git" });
+    const warned = await run(home, [...quiet], (ref) => (ref.name === "beta" ? redirected(ref) : loads(ref)));
+    expect(warned.code).toBe(0);
+    expect(warned.output).toContain("The beta pack could not be fetched");
+    const stopped = await run(home, [...quiet, ...team], redirected);
+    expect(stopped.code).toBe(1);
+    for (const output of [warned.output, stopped.output]) expect(output).not.toContain("hidden-target");
+    const logs = join(home, ".local/state/hedge/logs");
+    for (const name of readdirSync(logs)) expect(readFileSync(join(logs, name), "utf8")).not.toContain("hidden-target");
+  });
+
   test("on a fresh machine, a cached team source at another ref does not decide the picks before the fetch", async () => {
     const home = temp.make("home-");
     const oldAcme = { schema: 1, name: "acme", summary: "Old team rules.", profileOrg: "acme", requires: ["memory"] };

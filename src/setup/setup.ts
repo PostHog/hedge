@@ -55,7 +55,8 @@ class SetupStop extends Error {
   }
 }
 
-const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${withoutUserinfo(ref.repo)} from --team could not be loaded (${error}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${withoutUserinfo(ref.repo)}, then run it again.`, 1);
+const withoutPlaces = (error: string) => error.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s'"]+|(?<![\w.~-])[~.]*\/[^\s'"]+|\b[\w.-]+@[\w.-]+:[^\s'"]+/gi, "<place>");
+const teamSourceFailed = (ref: SourceRef, error: string) => new SetupStop(`the team source ${withoutUserinfo(ref.repo)} from --team could not be loaded (${withoutPlaces(error)}). Setup saved and pushed nothing for it. Check the name in your team's setup command and that your GitHub account can read ${withoutUserinfo(ref.repo)}, then run it again.`, 1);
 
 const otherTeamRepo = (held: SourceRef, flag: SourceRef) => new SetupStop(`your profile takes the source ${held.name} from another repo, so setup did not switch it to ${withoutUserinfo(flag.repo)} from --team. Change that source in your profile's hedge.json first, then run hedge setup again. Setup changed nothing in your profile.`, 2);
 
@@ -103,7 +104,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         const fetched = await fetchTeam(ref);
         if ("error" in fetched && fromFlag(ref)) throw teamSourceFailed(ref, fetched.error);
         if ("error" in fetched) {
-          terminal.print(`  · The ${ref.name} pack could not be fetched (${fetched.error}). Setup goes on without it.`);
+          terminal.print(`  · The ${ref.name} pack could not be fetched (${withoutPlaces(fetched.error)}). Setup goes on without it.`);
           continue;
         }
         source = fetched;
