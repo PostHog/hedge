@@ -19,7 +19,6 @@ const tag = "rust-v9.9.9";
 const realMv = Bun.which("mv") ?? "/bin/mv";
 const realReadlink = Bun.which("readlink") ?? "/bin/readlink";
 const realFlock = Bun.which("flock") ?? "/usr/bin/flock";
-const realSleep = Bun.which("sleep") ?? "/bin/sleep";
 
 function stub(bin: string, name: string, body: string, keep?: string) {
   if (keep) copyFileSync(join(bin, name), keep);
@@ -76,10 +75,11 @@ async function machine(arch: string, targets: string[], options: { corrupt?: boo
       `seen="${bin}/seen.$(printf '%s' "$url" | cksum | cut -d' ' -f1)"`,
       'tries=$(cat "$seen" 2>/dev/null || echo 0)',
       'echo $((tries + 1)) > "$seen"',
+      `[ ! -f "${bin}/stall-lookup" ] || [ -z "$effective" ] || [ "$tries" -gt 0 ] || { echo "looking up $url" >&2; read -r _ < "${bin}/gate"; }`,
       'if [ "$tries" -lt "$fails" ]; then [ -z "$effective" ] || printf \'%s\' "$url"; echo "curl: (22) The requested URL returned error: 503" >&2; exit 22; fi',
       `latest=$(cat "${root}/latest")`,
       `[ -z "$effective" ] || { printf '%s' "https://github.com/openai/codex/releases/tag/$latest"; exit 0; }`,
-      `[ ! -f "${bin}/stall-download" ] || case "$url" in *.tar.gz) echo "downloading $url" >&2; exec ${realSleep} 60 ;; esac`,
+      `[ ! -f "${bin}/stall-download" ] || case "$url" in *.tar.gz) echo "downloading $url" >&2; read -r _ < "${bin}/gate"; exit 22 ;; esac`,
       'case "$url" in https://github.com/openai/codex/releases/download/*) ;; *) exit 22 ;; esac',
       'rest=${url#https://github.com/openai/codex/releases/download/}',
       `file="${root}/$rest"`,
@@ -102,16 +102,25 @@ async function install(box: { bin: string; home: string }, path = `${box.bin}:${
   return { code: await child.exited, stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text() };
 }
 
-async function stopMidDownload(box: { bin: string; home: string }) {
+async function stopWhenStalled(box: { bin: string; home: string }, stop: "group" | "installer") {
+  const gate = join(box.bin, "gate");
+  expect(Bun.spawnSync(["mkfifo", gate]).exitCode).toBe(0);
   const child = spawn("/bin/sh", [script], { env: { HOME: box.home, PATH: `${box.bin}:/usr/bin:/bin` }, stdio: ["ignore", "ignore", "pipe"], detached: true });
   const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
   let stopped = false;
-  for await (const chunk of child.stderr!) {
-    if (stopped || !String(chunk).includes("downloading ")) continue;
-    stopped = true;
-    process.kill(-child.pid!, "SIGTERM");
+  try {
+    for await (const chunk of child.stderr!) {
+      if (stopped || !/^(downloading|looking up) /m.test(String(chunk))) continue;
+      stopped = true;
+      process.kill(stop === "group" ? -child.pid! : child.pid!, "SIGTERM");
+      if (stop === "installer") writeFileSync(gate, "\n");
+    }
+    return await exited;
+  } finally {
+    try {
+      process.kill(-child.pid!, "SIGKILL");
+    } catch {}
   }
-  return exited;
 }
 
 async function version(home: string) {
@@ -266,10 +275,19 @@ describe("install-codex.sh", () => {
     expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
   });
 
+  onLinux("sends GitHub no further request once it is stopped during a failing release lookup", async () => {
+    const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
+    writeFileSync(join(box.bin, "github-fails"), "4");
+    writeFileSync(join(box.bin, "stall-lookup"), "");
+    expect(await stopWhenStalled(box, "installer")).toBe(143);
+    expect(box.calls().split("\n").filter((line) => line.startsWith("curl "))).toHaveLength(1);
+    expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
+  });
+
   onLinux("removes its partial download when it is stopped", async () => {
     const box = await machine("x86_64", ["x86_64-unknown-linux-musl"]);
     writeFileSync(join(box.bin, "stall-download"), "");
-    expect(await stopMidDownload(box)).toBe(143);
+    expect(await stopWhenStalled(box, "group")).toBe(143);
     expect(readdirSync(join(box.home, ".local/share/hedge"))).toEqual(["codex.lock"]);
     expect(existsSync(join(box.home, ".local/bin/codex"))).toBe(false);
   });
