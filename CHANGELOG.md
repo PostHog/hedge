@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### `hedge hub here` names only a first hub
+
+- `hedge hub here` names only a first hub. While the profile names a hub,
+  or the Hub pack's `hub.alias` names one and the profile names none, it
+  refuses and changes nothing else: moving an existing hub is not supported
+  yet. It runs again only on the machine whose own name the profile names
+  and whose machine file holds the hub role; when the role is missing, it
+  says to run `hedge apply` if this is that machine.
+- It refuses a profile branch without an upstream and names how to set
+  one, and it refuses while a profile file is untracked or not committed.
+  It pulls the profile first, checks the hub on what it pulled, and
+  refuses while the checkout holds commits its remote lacks, naming only
+  how to check and drop them. The hub is saved through the same pull,
+  commit and push as every profile change, and the machine takes the hub
+  role only after that push. When that push fails, it says the remote does
+  not name the hub yet, shows how to see the commit the remote lacks, and
+  says to run `hedge hub here` again.
+- `hedge machine remove` of the hub says that moving an existing hub is not
+  supported yet, instead of pointing at `hedge hub here`.
+
 ### A grant for a repository
 
 - `hedge mode set <mode> --repo <scope>` records the user's answer to

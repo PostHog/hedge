@@ -299,7 +299,7 @@ describe("hedge devbox add is safe to run again", () => {
     await spawnGit(profilePath(home), "push", "-q");
 
     expect(await main(["devbox", "remove", "node-2"], { home, engineRoot, platform: "linux", print: io.terminal.print, terminal: io.terminal, setup: { machine: failing.machine } })).toBe(1);
-    expect(io.output()).toContain("node-2 is your hub.");
+    expect(io.output()).toContain("node-2 is the hub, and moving an existing hub is not supported yet.");
   });
 
   test("a remove whose fetch fails exits 1 and keeps the unfinished add, also after its push was rejected and the profile was renamed to fleet.json", async () => {
