@@ -445,6 +445,8 @@ test("findings.md and the run name a fixed cause for a failed Claude analyst, ne
     ["exit 1 (API error 503)", { code: 1, stdout: envelope({ is_error: true, api_error_status: 503, result: secret }), stderr: "" }],
     ["exit 1 (no connection)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: Connection error." }), stderr: "" }],
     ["exit 1 (no connection)", { code: 1, stdout: envelope({ is_error: true, result: "API Error: Request timed out." }), stderr: "" }],
+    ["exit 1 (unknown model)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 400, result: `API Error: 400 unknown provider for model ${secret}` }), stderr: "" }],
+    ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, api_error_status: 401, result: `Your apiKeyHelper script is failing ${secret}` }), stderr: "" }],
     ["exit 1 (key helper failed)", { code: 1, stdout: envelope({ subtype: "success", is_error: true, result: `Your apiKeyHelper script is failing · This usually means you need to re-authenticate with your provider ${secret}` }), stderr: "" }],
     ["exit 1 (overloaded)", { code: 1, stdout: envelope({ subtype: "error_during_execution", is_error: true, errors: [secret, "API Error: 529 overloaded"] }), stderr: "" }],
     ["exit 1 (out of credit)", { code: 1, stdout: `${secret}\nCredit balance is too low\n`, stderr: "" }],

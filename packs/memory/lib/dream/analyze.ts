@@ -166,19 +166,17 @@ const knownErrors: Array<[RegExp, string]> = [
 
 const statusCauses: Record<number, string> = { 401: "not signed in", 429: "rate limited", 529: "overloaded" };
 
-function causeIn(text: string) {
-  const known = knownErrors.find(([pattern]) => pattern.test(text));
-  if (known) return known[1];
-  const status = /API Error: (\d{3})\b/.exec(text);
-  return status ? `API error ${status[1]}` : "";
-}
+const patternIn = (text: string) => knownErrors.find(([pattern]) => pattern.test(text))?.[1] ?? "";
+const statusIn = (text: string) => Number(/API Error: (\d{3})\b/.exec(text)?.[1] ?? 0);
+const statusCause = (status: number) => status ? statusCauses[status] ?? `API error ${status}` : "";
 
 function knownClaudeError(answer: Answer) {
   const reported = errorOf(answer.stdout);
   const subtype = /^error_[a-z_]+$/.test(reported?.subtype ?? "") ? reported!.subtype : "";
   if (subtype && subtype !== genericSubtype) return subtype;
-  if (reported?.status) return statusCauses[reported.status] ?? `API error ${reported.status}`;
-  return causeIn(errorText(answer, true)) || causeIn(answer.stderr ?? "") || subtype;
+  const text = errorText(answer, true);
+  const stderr = answer.stderr ?? "";
+  return patternIn(text) || statusCause(reported?.status || statusIn(text)) || patternIn(stderr) || statusCause(statusIn(stderr)) || subtype;
 }
 
 function failure(reason: FailureReason, answer: Answer, envelope: boolean) {
