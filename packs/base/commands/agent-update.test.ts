@@ -207,6 +207,7 @@ test("the nightly update reads T3 Code's own state, in the T3 home that t3 uses,
 test("on a Mac the nightly update leaves T3 Code to the app's own updater", async () => {
   const calls: string[] = [];
   const result = await nightlyAgentUpdate(machineRun()(calls), { home: temp.make("home-"), env: {}, wait: noWait, platform: "darwin" });
+  expect(result.ok).toBe(true);
   expect(result.lines).toContain("T3 Code: on a Mac the T3 Code app updates itself, so Hedge skips it.");
   expect(calls.filter((call) => call.startsWith("t3 "))).toEqual([]);
 });
