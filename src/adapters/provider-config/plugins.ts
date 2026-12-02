@@ -133,7 +133,7 @@ async function reconcileCodex(plan: Plan, home: string, dryRun: boolean, run: Co
   const present = (id: string) => installed.find((entry) => entry.id === id);
   const waiting: string[] = [];
   let signedOut: Promise<boolean> | undefined;
-  const loggedOut = () => (signedOut ??= needsChatGpt(listing) ? Promise.resolve(true) : run(["codex", "login", "status"], { home, clearEnv: ["CODEX_HOME"], signal: AbortSignal.timeout(statusLimitMs) }).then(notLoggedIn));
+  const loggedOut = () => (signedOut ??= revokedSignIn(listing.stderr ?? "") ? Promise.resolve(true) : run(["codex", "login", "status"], { home, clearEnv: ["CODEX_HOME"], signal: AbortSignal.timeout(statusLimitMs) }).then(notLoggedIn));
   const install = async (id: string) => {
     if (dryRun) return void ((await loggedOut()) ? waiting.push(id) : findings.push(codexFinding(id, `The Codex plugin ${id} needs to be installed.`)));
     record.set(id, { id, version: "", enabled: false, pending: true });
