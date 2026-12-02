@@ -289,7 +289,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   return file as ProfileFile;
 }
 
-function checkMachine(file: Record<string, unknown>, path: string): MachineFile {
+export function checkMachine(file: Record<string, unknown>, path: string): MachineFile {
   const fail = (message: string): never => {
     throw new ProfileError(`${path}: ${message}`);
   };

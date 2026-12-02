@@ -3,8 +3,8 @@ import { join, resolve } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
-import { loadMachine, loadProfile, machinePath } from "../profile/profile.ts";
-import { asLedger } from "../reconciler/ledger.ts";
+import { checkMachine, loadProfile, machinePath } from "../profile/profile.ts";
+import { asLedger, readLedger } from "../reconciler/ledger.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
@@ -38,16 +38,18 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   };
   const linked = () => void (unreadable = true);
   const machineText = await strictly(() => readText(machinePath(home), linked));
-  const machine = await strictly(() => loadMachine(home));
-  if (machineText !== undefined && machine === undefined) unreadable = true;
+  const machine = machineText === undefined ? undefined : await strictly(() => checkMachine(JSON.parse(machineText), machinePath(home)));
   const profileText = machine?.profileDir ? await strictly(() => readText(profileFile(machine.profileDir!), linked)) : undefined;
-  const profile = machine?.profileDir ? await strictly(() => loadProfile(machine.profileDir!)) : undefined;
+  if (machine?.profileDir && profileText === undefined) unreadable = true;
+  const profile = profileText === undefined ? undefined : await strictly(() => loadProfile(machine!.profileDir!));
+  const profileSeen = await strictly(() => JSON.stringify(profile));
   const draft = await strictly(() => draftOf(machine));
   const failure = await strictly(() => readRecord(failurePath(home), asFailure, linked));
   const timings = await strictly(() => readRecord(timingsPath(home), asTimings, linked));
   if (failure?.exact === false || timings?.exact === false) unreadable = true;
   const log = (await strictly(() => readText(transcriptPath(home), linked))) ?? "";
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
+  await strictly(() => readLedger(home));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const enginePacks = await strictly(() => packNames(engineRoot));
   const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => ["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked) ?? "")));
@@ -66,7 +68,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     noTeams === true &&
     [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const fingerprint = JSON.stringify([machineText, profileText, profile?.aboutMe, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
+  const fingerprint = JSON.stringify([machineText, profileText, profileSeen, profile?.aboutMe, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 

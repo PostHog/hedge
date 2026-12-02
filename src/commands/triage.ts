@@ -246,6 +246,7 @@ async function saveTo(chosen: string, text: string) {
     const kind = await file.stat();
     if (!kind.isFile()) throw new FlagError(`${chosen} is not a regular file`);
     if (!(kind.mode & 0o222)) throw new FlagError(`${chosen} is read-only`);
+    if (kind.nlink > 1) throw new FlagError(`${chosen} has another hard link; pass a new file`);
     await file.chmod(0o600);
     await file.truncate(0);
     await file.writeFile(text);

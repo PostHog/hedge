@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -538,6 +538,13 @@ describe("hedge triage opens a public issue only when it proves the report names
       writeRecords(home);
       writeJson(join(home, ".config/hedge/machine.json"), null);
     }],
+    ["a state folder that is a link to a folder with an empty ledger", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, "elsewhere/steps.json"), { version: 1, steps: [], human: [] });
+      rmSync(join(home, ".local/state/hedge"), { recursive: true, force: true });
+      mkdirSync(join(home, ".local/state"), { recursive: true });
+      symlinkSync(join(home, "elsewhere"), join(home, ".local/state/hedge"));
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -819,6 +826,20 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.code).toBe(2);
     expect(result.output).toEndWith(`hedge triage: ${path} is read-only`);
     expect(readFileSync(path, "utf8")).toBe("kept\n");
+  });
+
+  test("--save refuses a file with another hard link and leaves both names alone", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const earlier = join(home, "earlier.md");
+    const chosen = join(home, "chosen.md");
+    writeFileSync(earlier, "kept\n", { mode: 0o644 });
+    linkSync(earlier, chosen);
+    const result = await triageOn(home, ["--save", chosen]);
+    expect(result.code).toBe(2);
+    expect(result.output).toEndWith(`hedge triage: ${chosen} has another hard link; pass a new file`);
+    expect(readFileSync(earlier, "utf8")).toBe("kept\n");
+    expect(statSync(earlier).mode & 0o777).toBe(0o644);
   });
 
   test("a report never takes over an earlier one, and --save replaces a readable file with an owner-only one", async () => {
