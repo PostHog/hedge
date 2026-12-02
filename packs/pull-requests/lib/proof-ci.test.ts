@@ -621,13 +621,26 @@ test("a merged PR that still carries the no-ci label is judged by its checks", a
   expect(landed.code).toBe(0);
 });
 
-test("a no-ci label added to an open PR while the judge runs fails the gate", async () => {
+async function labelledWhileJudging() {
   const { pr } = await reviewed();
   pr.required("main", [{ context: "test" }]);
   pr.ci([{ name: "test", bucket: "pass" }]);
   const labels = join(dirname(pr.home), "github", "labels-42");
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; printf '%s' '[{"name":"no-ci"}]' > "${labels}"; echo '${verdict()}'`;
-  const gate = await pr.hedge("gate");
-  expect(gate.output).toContain("ci: red, the PR carries the no-ci label, so CI may skip its head");
+  return pr;
+}
+
+test("a no-ci label added to an open PR while the judge runs turns the gate's CI line red", async () => {
+  const gate = await (await labelledWhileJudging()).hedge("gate");
+  expect(ciLine(gate.output)).toStartWith("ci: red, the PR carries the no-ci label, so CI may skip its head");
+  expect(gate.output).not.toContain("ci: green");
+  expect(gate.code).toBe(1);
+});
+
+test("a no-ci label added to an open PR while the judge runs turns the gate's JSON CI state red", async () => {
+  const gate = await (await labelledWhileJudging()).hedge("gate", "--json");
+  const { ci } = JSON.parse(gate.output);
+  expect(ci.state).toBe("red");
+  expect(ci.line).toStartWith("ci: red, the PR carries the no-ci label");
   expect(gate.code).toBe(1);
 });
