@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { join } from "node:path";
-import { checkout, cleanFixtures, reviewHead, settings } from "./proof-testing.ts";
+import { dirname, join } from "node:path";
+import { checkout, cleanFixtures, reviewHead, settings, verdict } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -600,7 +600,7 @@ test("an open PR that carries the no-ci label fails CI until the label is gone, 
   pr.pullRequestState({ draft: true, labels: ["no-ci"] });
   const skipped = await pr.hedge("gate");
   expect(skipped.code).toBe(1);
-  expect(ciLine(skipped.output)).toStartWith("ci: red, the PR carries the no-ci label, so its CI skips; remove no-ci, mark the PR ready, and let CI run on the head");
+  expect(ciLine(skipped.output)).toStartWith("ci: red, the PR carries the no-ci label, so CI may skip its head; remove no-ci, then push or mark the PR ready so CI runs on the head");
 
   pr.pullRequestState({ draft: false, labels: ["No-CI"] });
   expect((await pr.hedge("gate")).code).toBe(1);
@@ -619,4 +619,15 @@ test("a merged PR that still carries the no-ci label is judged by its checks", a
   const landed = await pr.hedge("gate", "--landed");
   expect(ciLine(landed.output)).toBe("ci: green, 1 required check(s) pass");
   expect(landed.code).toBe(0);
+});
+
+test("a no-ci label added to an open PR while the judge runs fails the gate", async () => {
+  const { pr } = await reviewed();
+  pr.required("main", [{ context: "test" }]);
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const labels = join(dirname(pr.home), "github", "labels-42");
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; printf '%s' '[{"name":"no-ci"}]' > "${labels}"; echo '${verdict()}'`;
+  const gate = await pr.hedge("gate");
+  expect(gate.output).toContain("ci: red, the PR carries the no-ci label, so CI may skip its head");
+  expect(gate.code).toBe(1);
 });
