@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, graded, inMode, productionMajor, reviewHeadFixed, type Checkout } from "./proof-testing.ts";
@@ -39,6 +40,8 @@ test("after three final reads in a row that each find a production blocker or ma
   const refused = await refusal(pr, base);
   expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr example/product#42 --question 'Cut <what> after final-3 (findings `);
   const suffix = suffixIn(refused);
+  const reviewed = await pr.git("rev-parse", "HEAD~1");
+  expect(suffix).toBe(` after final-3 (findings ${createHash("sha256").update(`${reviewed}\n${productionMajor("feature.ts:1", "greet 3")}`).digest("hex").slice(0, 12)})?`);
 
   expect((await cut(pr, `Cut the greeting parser${suffix}`, "--link", "t3-thread://side-fix")).code).toBe(0);
   await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
