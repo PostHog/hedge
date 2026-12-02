@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A lost decision write says maybe
+
+- When the hub takes a decision but neither confirms it nor can be read back,
+  `hedge decision record` says "Maybe recorded" with the decision's id, not
+  "Not recorded".
+- The same agent decision recorded again within a minute prints the id the
+  ledger already holds, so a retry after a lost write adds no copy.
+
 ### Settings give no mode
 
 - `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`

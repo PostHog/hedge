@@ -116,6 +116,11 @@ function notRecorded(error: unknown): never {
   throw new Error(`Not recorded: ${error.message}. Run the same command again once the hub is back`);
 }
 
+function maybeRecorded(id: string, error: unknown): never {
+  if (!(error instanceof HubUnreachable)) throw error;
+  throw new Error(`Maybe recorded: the hub did not confirm decision ${id} and cannot be read back (${error.message}). Run the same command again within a minute once the hub is back: it prints ${id} when the ledger holds it. Later, look for ${id} with hedge decision list first`);
+}
+
 async function reachHub<T>(step: () => Promise<T>) {
   try { return await step(); }
   catch (error) { return notRecorded(error); }
@@ -289,7 +294,7 @@ const acceptQuestion = (kinds: string[]) => `Accept the ${kinds.join(" and ")} $
 
 export async function appendDecision(ledger: Ledger, decision: Decision) {
   const unacknowledged = await ledger.append({ type: "decide", decision }).then(() => undefined, unreachableOnly);
-  const events = await reachHub(() => ledger.read());
+  const events = await ledger.read().catch((error) => unacknowledged ? maybeRecorded(decision.id, error) : notRecorded(error));
   const decisions = fold(events);
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
@@ -342,6 +347,11 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   };
 }
 
+const retryWindowMs = 60_000;
+const agentDecisionKey = ({ class: kind, question, answer, rejected, reason, scope, where }: Decision) => JSON.stringify([kind, question, answer, rejected, reason, scope, where.thread, where.link]);
+const sameAgentDecision = (recorded: DecisionState, decision: Decision) =>
+  recorded.mark === "🤖" && live(recorded) && agentDecisionKey(recorded) === agentDecisionKey(decision) && Date.parse(decision.at) - Date.parse(recorded.at) <= retryWindowMs;
+
 async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   const mark = required(parsed, "--mark");
   const scope: Scope = { class: askClass(required(parsed, "--class")), prs: prsOf(parsed), kinds: parsed.lists.get("--kind"), condition: parsed.options.get("--condition") };
@@ -353,6 +363,8 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   if (mark === "🤖") {
     if (parsed.options.has("--words") || parsed.options.has("--message") || keepOwed) throw new Error("--words, --message and --keep-owed are the user's: an agent decision takes --question, --answer, --rejected and --reason");
     decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, { ...context, modes: modesOf(context) }, ledger);
+    const retried = fold(await reachHub(() => ledger.read())).find((recorded) => sameAgentDecision(recorded, decision));
+    if (retried) { context.print(decisionLine(retried)); return 0; }
   } else if (mark === "👤" || mark === "👍") {
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
