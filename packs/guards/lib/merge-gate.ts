@@ -263,7 +263,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   const offset = found.args.length - written.length;
   const markedArgs = expandAlias(written.map((arg, index) => found.argExpands[offset + index] ? `${arg}${runTimeMark}` : arg), io) ?? [];
   const marked = parseGh(inOrder(markedArgs));
-  const unfixed = found.args.some((_, index) => index >= offset && (found.argExpands[index] || found.argSubstitutions[index]?.length || /[*?[]|\{[^}]*(?:,|\.\.)/.test((found.rawArgs[index] ?? "").replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, ""))));
+  const unfixed = found.args.some((_, index) => index >= offset && (found.argExpands[index] || found.argSubstitutions[index]?.length || /[*?[{]/.test((found.rawArgs[index] ?? "").replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\.|\{(?:owner|repo|branch)\}/gs, ""))));
   const builtBody = () => values(marked, "-b", "--body", "-F", "--body-file").some(isRunTime);
   if ((gh.group === "pr" || gh.group === "issue") && gh.action === "comment") {
     const sent = sentTexts(found, cwd, io, values(gh, "-b", "--body"), values(gh, "-F", "--body-file"), builtBody());
@@ -279,7 +279,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     return sendsEnqueue(sent, raw) ? elsewhere(sent, raw) : { targets: [] };
   }
   if (gh.group === "pr" && gh.action === "merge") {
-    if (values(gh, "--disable-auto").some((value) => /^(?:|1|t|true)$/i.test(value))) return { targets: [] };
+    if (/^(?:|1|t|true)$/i.test(values(gh, "--disable-auto").at(-1) ?? "false")) return { targets: [] };
     const named = namedPr(gh, found, cwd, io);
     if (!named) return { targets: [], refusal: unnamedReason("merges a PR") };
     const byUrl = prUrl.test(gh.operands.find((operand) => !operand.startsWith("-")) ?? "");

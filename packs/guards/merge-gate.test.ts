@@ -1256,6 +1256,12 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
     for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
+    const long = `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} -f commit_title=${"{".repeat(40000)}`;
+    const started = performance.now();
+    expect(await merge({ grants: ownFull }, long)).toBe(strictMergeReason);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(await merge({ grants: ownFull }, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto --disable-auto=false`)).toBeUndefined();
+    expect(await merge({}, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto --disable-auto=false`)).toContain(askRobin);
     for (const command of [`gh pr merge 9 --repo example/product --squash --match-head-commit ${head} $X`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} *`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --{auto,squash}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --raw-field=commit_{title,message}=x`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} *.json`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [`gh pr merge 9 --repo example/product --squash=false -s --match-head-commit ${head}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --jq '{merged, sha}' -f commit_title="[x] *"`, `gh pr merge 9 --repo example/product -s=false --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of ["gh api -X HEAD repos/example/product/pulls/9/merge -H <(echo x)", "gh api -X HEAD -H $H repos/example/product/pulls/9/merge", "gh api -X GET repos/example/product/pulls/9/merge -H \"Accept: $ACCEPT\"", "gh api repos/example/product/pulls/9/merge?x=1 --cache \"$TTL\"", "bash -c \"gh api -X GET repos/example/product/pulls/9/merge -H 'Accept: $ACCEPT'\"", "gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
@@ -1370,6 +1376,8 @@ describe("the merge hook is the one authority for agent merges", () => {
     const github = { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head };
     expect(await hook({ ...own, tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toBeUndefined();
     expect(await hook({ events: [], author: "someone", tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toContain(askRobin);
+    expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head, repository_full_name: "example/other", pr_number: 8 }] })).toBeUndefined();
+    for (const input of [{ repository_full_name: "example/product", pr_number: 9, expectedHeadSha: head }, { owner: { toString: null }, repo: "product", pullNumber: 9, expectedHeadSha: head }]) expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", input] })).toContain("merges a PR without naming the PR");
     expect(await hook({ ...own, tool: ["mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, expected_head_sha: head }] })).toBe(strictMergeReason);
   });
 
