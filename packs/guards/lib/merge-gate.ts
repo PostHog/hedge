@@ -29,6 +29,7 @@ const unreadVia = " (unread body)";
 export const unreadBodyNote = "The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a `/trunk merge` enqueue. If the comment does not post `/trunk merge`, give the body by its literal file path or as literal text, and it posts without this check.";
 export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`, with `--merge` or `--rebase` in place of `--squash` where the repository needs it, or the PR URL in place of the number and `--repo`, without `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked. "
   + "The REST merge endpoint needs the full head sha as `-f sha=<full head sha>`, without `--input` and with no shell expansion in the call, and a GitHub MCP merge only as the GitHub server's `merge_pull_request` with the full head as `expectedHeadSha`. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use one of those forms.";
+export const batchReason = "Hedge blocked this command: it writes a decision with `hedge decision record`, `void` or `reverse` and merges in the same call, but the merge gate reads the ledger once, before the call runs. Write the decision in one call, then merge in a call of its own.";
 export const heavyReason = "Hedge blocked this command: `hedge heavy --` runs builds and tests. A merge, a `/trunk merge` enqueue, or `hedge decision void` or `reverse` inside it skips the checks those calls get on their own. Run it on its own.";
 const fullSha = /^[0-9a-f]{40}$/;
 const directMerge = (head: string | undefined, loose: boolean) => ({ ...head === undefined ? {} : { head }, ...loose || !fullSha.test(head ?? "") ? { refusal: strictMergeReason } : {} });
@@ -310,7 +311,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   if (comment && method === "POST" && sent.piped) return posted(false);
   const merge = endpoint.match(/^repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/merge$/);
   const sha = values(marked, "-f", "--raw-field").flatMap((field) => field.match(/^sha=(.*)$/s)?.[1] ?? []).at(-1);
-  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, values(gh, "--input").length > 0 || found.name === "xargs") }] };
+  if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, values(gh, "--input").length > 0 || found.name === "xargs" || values(gh, "-F", "--field").some((field) => /^sha(?:[=[]|$)/.test(field))) }] };
   if (!sendsEnqueue({ ...scoped, piped: false }, raw)) return { targets: [] };
   if (comment && method === "POST") return posted(readsEnqueue(scoped, raw));
   return elsewhere(scoped, raw);
@@ -375,7 +376,9 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   return { targets: [{ ...named, via: tool, direct: directMerge(typeof head === "string" ? head : undefined, t3 && (input.auto === true || input.stack === true)) }] };
 }
 
-const runsAround = (found: Command) => [found.name, ...found.args].some((word, index, words) => (word === "decision" && /^(?:void|reverse)$/.test(words[index + 1] ?? "")) || (/[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word)));
+const decides = (verbs: RegExp) => (found: Command) => [found.name, ...found.args].some((word, index, words) => /(?:^|\/)decision(?:\.[cm]?[jt]s)?$/.test(word) && verbs.test(words[index + 1] ?? ""));
+const writesDecision = decides(/^(?:record|void|reverse)$/);
+const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 
@@ -410,6 +413,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
       intent = { targets: [...intent.targets, ...one.targets], refusal: intent.refusal ?? one.refusal };
     }
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
+    if (intent.targets.some((target) => target.direct) && commands.some(writesDecision)) return { targets: [], refusal: batchReason };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
@@ -499,7 +503,7 @@ const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.pa
 function heldSince(decision: DecisionState, layer: Layer): number | undefined {
   if (decision.class !== "merge" || !namesLayer(decision, layer)) return undefined;
   const quoted = [...decision.answer.matchAll(/["“]([^"”]*)["”]/g)].map((match) => match[1]!).join(" ");
-  if (decision.reversed && decision.scope.prs.length === 1 && picked(quoted || decision.answer, keepOpenChoice)) return heldAt(decision.reversed.at);
+  if (decision.reversed && new Set(decision.scope.prs.map((ref) => ref.toLowerCase())).size === 1 && picked(quoted || decision.answer, keepOpenChoice)) return heldAt(decision.reversed.at);
   const first = decision.reversed ?? decision;
   return first.mark === "👤" && picked(first.answer, keepOpenChoice) ? heldAt(decision.at) : undefined;
 }

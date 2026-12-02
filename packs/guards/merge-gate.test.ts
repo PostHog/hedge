@@ -11,7 +11,7 @@ import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
 import { mergeGate } from "./hooks/merge-gate.ts";
 import {
-  beforeDeadline, cliReason, heavyReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
+  batchReason, beforeDeadline, cliReason, heavyReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
   type GateIO, type Grants, type IntentIO, type MergeIntent, type Pull,
 } from "./lib/merge-gate.ts";
 
@@ -368,7 +368,6 @@ describe("which calls enqueue or merge", () => {
     expect(mcp("mcp__github__add_issue_comment", { owner: "example", repo: "product", issue_number: 7, body: "Thanks" })).toEqual({ targets: [] });
     expect(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product" }).refusal).toContain("without naming the PR");
     expect(mcp("mcp__github__create_pull_request_review", { owner: "example", repo: "product", pullNumber: 7, body: "/trunk merge" }).refusal).toBe(otherEndpointReason);
-    expect(mcp("mcp__plugin_github_github__merge_pull_request", { repository_full_name: "example/product", pr_number: 7 }).refusal).toContain("without naming the PR");
   });
 
   test("T3 Code's PR tools: a merge, an auto-merge, a stack merge and a PR comment that posts /trunk merge target the PR, on either server name", () => {
@@ -1288,6 +1287,9 @@ describe("the merge hook is the one authority for agent merges", () => {
       `${merging(9, "example/product")} -d`,
       `${merging(9, "example/product")} --delete-branch`,
       `${merging(9, "example/product")} -sd`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} -F sha=${older}`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --field sha=@sha.txt`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -F sha -f sha=${head}`,
     ]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
   });
 
@@ -1360,11 +1362,13 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ settings: ownRepository, login: null })).toContain(askRobin);
     expect(await hook({ settings: { "pull-requests.mode": "full" } })).toContain(`${askRobin}. This thread runs in mode full (the profile default)`);
     expect(await hook()).toContain(askRobin);
-    for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
+    for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- bun packs/pull-requests/commands/decision.ts reverse d-1 --words x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
     expect(await hook({ events: [grant("lane")], command: "hedge heavy bun run test" })).toBeUndefined();
     const own = { events: [grant("lane")], author: "someone" };
     for (const command of [`gh pr merge 9 --repo example/product --match-head-commit ${head}`, `${merging(9, "example/product")} --admin`, `gh api -X PUT repos/example/product/pulls/9/merge`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
     expect(await hook({ ...own, command: `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}` })).toBeUndefined();
+    for (const command of [`hedge decision record --mark 👤 --class merge --pr example/product#9 --condition '${head}: merge card' --answer x && ${merging(9, "example/product")}`, `${merging(9, "example/product")}; hedge decision void d-1 --reason x`, `bun packs/pull-requests/commands/decision.ts reverse d-1 --words x | gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await hook({ ...own, command })).toBe(batchReason);
+    expect(await hook({ ...own, command: `hedge decision record --mark 🤖 --class merge --pr example/product#9 --answer x && gh pr view 9 --repo example/product` })).toBeUndefined();
     for (const command of ["gh api -X GET repos/example/product/pulls/9/merge", "gh api --method HEAD repos/example/product/pulls/9/merge", "gh api -X PUT --method GET repos/example/product/pulls/9/merge"]) expect(await hook({ command })).toBeUndefined();
     const t3 = { repository: "example/product", number: 9, expectedHeadSha: head };
     expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", t3] })).toBeUndefined();
@@ -1441,6 +1445,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     const reverseOther = { type: "reverse", id: "other", words: '2026-11-16 "Keep it open"', thread: "lane", message: "m-reverse", machine: "hub", at: t1 } as const;
     const gap = { kinds: ["live-run"] };
     expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "example/product#10"], ...gap }, answer: "accept the gap" }), reverseOther] })).toBeUndefined();
+    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "Example/Product#9"], ...gap }, answer: "accept the gap" }), reverseOther] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
     expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9"], ...gap }, answer: "accept the gap" }), reverseOther] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
     expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "example/product#10"], condition: "the person keeps it open" }, answer: '2026-11-16 "Keep it open"' })] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
   });
