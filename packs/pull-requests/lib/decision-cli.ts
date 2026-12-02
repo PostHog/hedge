@@ -166,12 +166,17 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   if (!head) return undefined;
   return (heard) => {
     if (!namesHead(heard.answered, head)) throw new Error(`The question the user answered does not name the head ${head}. A merge card covers only the head its question named; ask them again with the full head sha. The question: ${heard.answered}`);
+    if (!/\bmerge\b/i.test(heard.answered)) throw new Error(`The question the user answered does not ask whether to merge. A merge card asks "Merge <owner/repo>#<n> at <full head sha>?"; ask them again. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
 
-const heldAfter = (decisions: DecisionState[], card: Decision) => decisions.some((other) =>
-  other.scope.prs.some((ref) => card.scope.prs.some((named) => ref.toLowerCase() === named.toLowerCase())) && (keptOpenSince(other) ?? -Infinity) >= Date.parse(card.at));
+const heldOver = (decisions: DecisionState[], card: Decision, head: string) => {
+  const named = decisions.filter((other) => other.scope.prs.some((ref) => card.scope.prs.some((name) => ref.toLowerCase() === name.toLowerCase())));
+  const hold = Math.max(-Infinity, ...named.map((other) => keptOpenSince(other) ?? -Infinity));
+  const merged = named.filter((other) => live(other) && other.mark === "👤" && other.scope.condition === mergeCardCondition(head) && !keptOpen(other.answer) && sameThread(other.where.thread, card.where.thread));
+  return hold > -Infinity && !merged.some((other) => Date.parse(other.at) > hold);
+};
 
 const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string, here: string | undefined) => {
   const where = here && sameThread(asked, here) ? "this thread" : `thread ${asked}`;
@@ -356,7 +361,7 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
-  if (head) context.print(keptOpen(decision.answer) || heldAfter(decisions, decision) ? holdFor(scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
+  if (head) context.print(heldOver(decisions, decision, head) ? holdFor(scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
 

@@ -191,6 +191,12 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   expect(merged.code).toBe(0);
   expect(merged.output.split("\n").at(-1)).toStartWith("This is the user's merge word for example/product#42");
   expect(await merge()).toBeUndefined();
+  const late = await answer("Keep it open", 1.5);
+  expect(late.output.split("\n").at(-1)).toStartWith("This is the user's merge word for example/product#42");
+  expect(await merge()).toBeUndefined();
+  pr.clock.now = new Date(Date.parse("2026-10-25T12:03:00Z"));
+  pr.choose("Keep it open", `Keep the review of example/product#42 at ${head} open?`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("does not ask whether to merge");
 });
 
 test("a merge card is never reversed, and the person's Keep it open on a new card holds and cannot be voided or reversed", async () => {

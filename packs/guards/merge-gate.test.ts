@@ -1261,6 +1261,8 @@ describe("the merge hook is the one authority for agent merges", () => {
     for (const command of [`gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto $X`, `gh pr merge 9 --repo example/product --disable-auto "$(echo --disable-auto=false)"`, `${merging(9, "example/product")} --body-file ~/message.md`, `${merging(9, "example/product")} --body-file=~/message.md`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [`${merging(9, "example/product")} --body-file '~/message.md'`, `${merging(9, "example/product")} --subject "a ~ b"`, `${merging(9, "example/product")} --subject 'release'~candidate`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     expect(await merge({ grants: ownFull }, `echo --disable-auto=false | xargs gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto`)).toBe(strictMergeReason);
+    for (const command of [`gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --raw-field sha=${older}`, `gh api -X PUT repos/example/product/pulls/9/merge --raw-field sha=${older} -f sha=${head}`, `${merging(9, "example/product")} -R example/other`, `gh pr merge 9 -R example/other --repo example/product --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    expect(await merge({ grants: ownFull }, `${merging(9, "example/product")} -R example/product`)).toBeUndefined();
     for (const command of [`gh pr merge 9 --repo example/product --squash --match-head-commit ${head} $X`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} *`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --{auto,squash}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --raw-field=commit_{title,message}=x`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} *.json`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     for (const command of [`gh pr merge 9 --repo example/product --squash=false -s --match-head-commit ${head}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --jq '{merged, sha}' -f commit_title="[x] *"`, `gh pr merge 9 --repo example/product -s=false --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     for (const command of ["gh api -X HEAD repos/example/product/pulls/9/merge -H <(echo x)", "gh api -X HEAD -H $H repos/example/product/pulls/9/merge", "gh api -X GET repos/example/product/pulls/9/merge -H \"Accept: $ACCEPT\"", "gh api repos/example/product/pulls/9/merge?x=1 --cache \"$TTL\"", "bash -c \"gh api -X GET repos/example/product/pulls/9/merge -H 'Accept: $ACCEPT'\"", "gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
@@ -1365,6 +1367,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ settings: ownRepository, login: null })).toContain(askRobin);
     expect(await hook({ settings: { "pull-requests.mode": "full" } })).toContain(`${askRobin}. This thread runs in mode full (the profile default)`);
     expect(await hook()).toContain(askRobin);
+    expect(await hook({ command: `hedge heavy -- bun run test && ${merging(9, "example/product")}` })).toContain(askRobin);
     for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- bun packs/pull-requests/commands/decision.ts reverse d-1 --words x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
     expect(await hook({ events: [grant("lane")], command: "hedge heavy bun run test" })).toBeUndefined();
     const own = { events: [grant("lane")], author: "someone" };
@@ -1486,6 +1489,5 @@ describe("the merge hook is the one authority for agent merges", () => {
       "hedge heavy -- grep -r 'decision void' packs", "hedge heavy -- find . -name 'decision*' -print",
       "hedge heavy bun run test", "hedge heavy --unit job bun run typecheck", "hedge heavy --holders",
     ]) expect(await hook(command)).toBeUndefined();
-    expect(await risk(bash(`hedge heavy -- bun run test && ${m}`), at())).toContain(askRobin);
   });
 });
