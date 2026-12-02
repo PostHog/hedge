@@ -1383,15 +1383,15 @@ describe("the merge hook is the one authority for agent merges", () => {
   test("through the hook, grants come from the ledger, the settings and the T3 lineage, and the login from gh", async () => {
     const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }, { id: "conductor", title: "conductor", projectId: "product", status: "idle" }];
     const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
-    type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null; command?: string; tool?: [string, Record<string, unknown>]; aliasConfig?: string };
-    const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh", command = merging(9, "example/product"), tool, aliasConfig }: Machine = {}) => {
+    type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null; command?: string; tool?: [string, Record<string, unknown>]; ghConfigDir?: string };
+    const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh", command = merging(9, "example/product"), tool, ghConfigDir }: Machine = {}) => {
       const home = homeIn({ "guards.person": "Robin", ...settings });
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
       const bin = fakeGh({
         "repos/example/product/pulls/9": { head: { sha: head, ref: branch }, base: { ref: "main", repo: { default_branch: "main" } }, state: "open", user: { login: author }, labels: [] },
         ...login ? { user: { login } } : {},
       });
-      const where = { home, env: { T3CODE_THREAD_ID: "lane", PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => aliasConfig ? ghAliases(aliasConfig) : {} }, threads };
+      const where = { home, env: { T3CODE_THREAD_ID: "lane", PATH: `${bin}:${process.env.PATH}` }, intent: ghConfigDir ? { ...realIntentIO, ghRepo: undefined } : { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads };
       const call = tool ? { tool_name: tool[0], tool_input: tool[1], cwd: "/" } : { tool_name: "Bash", tool_input: { command }, cwd: "/" };
       return (await mergeGate(call, where))?.hookSpecificOutput.permissionDecisionReason;
     };
@@ -1408,10 +1408,17 @@ describe("the merge hook is the one authority for agent merges", () => {
     for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- bun packs/pull-requests/commands/decision.ts reverse d-1 --words x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
     expect(await hook({ events: [grant("lane")], command: "hedge heavy bun run test" })).toBeUndefined();
     const own = { events: [grant("lane")], author: "someone" };
-    const config = join(temp.make("gh-"), "config.yml");
-    writeFileSync(config, "aliases:\n    mb: pr merge --body-file message.md\n    ms: pr merge -st done\n    mm: pr merge --squash\n");
-    for (const command of [`gh mb 9 --repo example/product --squash --match-head-commit ${head}`, `gh ms 9 --repo example/product --match-head-commit ${head}`]) expect(await hook({ ...own, aliasConfig: config, command })).toBe(strictMergeReason);
-    expect(await hook({ ...own, aliasConfig: config, command: `gh mm 9 --repo example/product --match-head-commit ${head}` })).toBeUndefined();
+    const ghConfigDir = temp.make("gh-");
+    writeFileSync(join(ghConfigDir, "config.yml"), "aliases:\n    mb: pr merge --body-file message.md\n    ms: pr merge -st done\n    mm: pr merge --squash\n");
+    const configDir = process.env.GH_CONFIG_DIR;
+    process.env.GH_CONFIG_DIR = ghConfigDir;
+    try {
+      for (const command of [`gh mb 9 --repo example/product --squash --match-head-commit ${head}`, `gh ms 9 --repo example/product --match-head-commit ${head}`]) expect(await hook({ ...own, ghConfigDir, command })).toBe(strictMergeReason);
+      expect(await hook({ ...own, ghConfigDir, command: `gh mm 9 --repo example/product --match-head-commit ${head}` })).toBeUndefined();
+    } finally {
+      if (configDir === undefined) delete process.env.GH_CONFIG_DIR;
+      else process.env.GH_CONFIG_DIR = configDir;
+    }
     const denial = await hook({ ...own, command: `${merging(9, "example/product")} --body-file message.md` });
     for (const flag of ["--body", "--body-file", "--subject", "--author-email"]) expect(denial).toContain(`\`${flag}\``);
     for (const command of [`gh pr merge 9 --repo example/product --match-head-commit ${head}`, `${merging(9, "example/product")} --admin`, `gh api -X PUT repos/example/product/pulls/9/merge`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
