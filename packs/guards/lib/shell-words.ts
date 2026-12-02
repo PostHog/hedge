@@ -124,6 +124,7 @@ function parenEnd(text: string, open: number): number {
     else if (char === "'") index = quoteEnd(text, index + 1, "'");
     else if (char === '"') index = doubleQuoted(text, index + 1, true).end;
     else if (char === "`") index = quoteEnd(text, index + 1, "`");
+    else if (char === "$" && text[index + 1] === "$") index++;
     else if (char === "$" && text[quoteAfterDollar(text, index)] === "'") index = ansiQuoteEnd(text, quoteAfterDollar(text, index) + 1);
     else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false);
     else if (char === "#" && atWordStart) {
@@ -206,7 +207,7 @@ function ansiDecoded(body: string): string {
       decoded.push(control === 63 ? 127 : control & 31);
     } else decoded.push(92, escape);
   }
-  return decoded.includes(0) ? refuse(nulWordReason) : new TextDecoder().decode(Uint8Array.from(decoded));
+  return decoded.includes(0) ? refuse(nulWordReason) : new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(decoded));
 }
 
 function quoteAfterDollar(text: string, index: number): number {
@@ -306,7 +307,8 @@ function readDelimiter(text: string, start: number) {
   let literal = false;
   for (; index < text.length && !/[\s;&|()<>]/.test(text[index]); index++) {
     const char = text[index];
-    if (quoteAfterDollar(text, index) >= 0) {
+    if (char === "$" && text[index + 1] === "$") delimiter += text[index++] + text[index];
+    else if (quoteAfterDollar(text, index) >= 0) {
       const quoted = dollarQuoteEnd(text, index);
       delimiter += quoted.body;
       literal = true;
@@ -394,6 +396,9 @@ function tokenize(text: string): Token[] {
       const end = quoteEnd(text, index + 1, "'");
       append(text.slice(index + 1, end), text.slice(index, end + 1));
       index = end + 1;
+    } else if (char === "$" && next === "$") {
+      append("$$", "$$", [], "$$", [], true);
+      index += 2;
     } else if (quoteAfterDollar(text, index) >= 0) {
       const quoted = dollarQuoteEnd(text, index);
       append(quoted.body, text.slice(index, quoted.end + 1));
@@ -637,16 +642,22 @@ export function shellInput(command: Command): { program: string; index: number }
   return inline ? { program: "", index: command.args.length } : { stdin: true };
 }
 
-const conversion = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/g;
-const unescaped = (text: string) => text.replace(/\\(.)/gs, (_, letter: string) => ({ n: "\n", t: "\t" })[letter] ?? letter);
+const formatPart = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])|\\(.)/gs;
+const unescapedLetter = (letter: string) => ({ n: "\n", t: "\t" })[letter] ?? letter;
+const unescaped = (text: string) => text.replace(/\\(.)/gs, (_, letter: string) => unescapedLetter(letter));
 
 /** What `printf FORMAT ARGS` writes: the format, repeated while arguments are left, with each conversion taking one. */
 function printed([format = "", ...values]: string[]): string {
   let text = "";
   for (;;) {
     const left = values.length;
-    text += format.replace(conversion, (spec) => (spec === "%%" ? "%" : values.shift() ?? ""));
-    if (values.length === 0 || values.length === left) return unescaped(text);
+    text += format.replace(formatPart, (part, letter: string | undefined) => {
+      if (letter !== undefined) return unescapedLetter(letter);
+      if (part === "%%") return "%";
+      const value = values.shift() ?? "";
+      return part.endsWith("b") ? unescaped(value) : value;
+    });
+    if (values.length === 0 || values.length === left) return text;
   }
 }
 
