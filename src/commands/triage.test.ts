@@ -1095,6 +1095,22 @@ describe("hedge triage opens a public issue only when it proves the report names
     }
   });
 
+  test("a logs folder that is a file saves the report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    rmSync(logs(home), { recursive: true });
+    writeFileSync(logs(home), "");
+    const result = await triageOn(home, ["--send"]);
+    expect([result.opened.length, result.saved.length]).toEqual([0, 1]);
+  });
+
+  test("a devbox name that is not valid text still saves a report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home, { ...defaultsProfile, devboxes: ["box-\uD800"] });
+    const result = await triageOn(home, ["--send"]);
+    expect([result.code, result.opened.length, result.saved.length]).toEqual([1, 0, 1]);
+  });
+
   test("a setup draft whose engine repo is empty saves", async () => {
     const home = temp.make("home-");
     writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: defaultSources, packs: ["pull-requests"], engine: { repo: "" } } } });

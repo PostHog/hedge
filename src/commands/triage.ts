@@ -176,7 +176,7 @@ function knownNames(hostname: string, { machine, profile, sources }: Snapshot, g
   }
   for (const name of [hostname, machine?.name]) if (name && name !== "localhost") names.push({ text: name, as: "<this machine>" }, { text: name.split(".")[0]!, as: "<this machine>" });
   if (profile?.hub) names.push({ text: profile.hub, as: "<hub>" });
-  const devboxes = [...new Set([machine?.devboxes, profile?.devboxes].flatMap((list) => (Array.isArray(list) ? list.filter((host): host is string => typeof host === "string") : [])))].filter((host) => host !== profile?.hub);
+  const devboxes = [...new Set([machine?.devboxes, profile?.devboxes].flatMap((list) => (Array.isArray(list) ? list.filter((host): host is string => typeof host === "string" && host.isWellFormed()) : [])))].filter((host) => host !== profile?.hub);
   devboxes.forEach((host, index) => names.push({ text: host, as: `<devbox ${index + 1}>` }));
   const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)]);
   for (const source of sources) if (!publicRepos.has(source.repo)) names.push({ text: source.repo, as: `<${source.name} source>` });

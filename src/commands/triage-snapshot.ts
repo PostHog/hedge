@@ -45,7 +45,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const aboutMe = machine?.profileDir ? await strictly(() => readText(join(machine.profileDir!, "about-me.md"), linked)) : undefined;
   const profile = profileText === undefined ? undefined : await strictly(() => ({ ...profileFrom(asRecord(JSON.parse(withoutMark(profileText))), machine!.profileDir!), ...(aboutMe === undefined ? {} : { aboutMe }) }));
   const profileSeen = await strictly(() => JSON.stringify(profile));
-  if (profile?.devboxes !== undefined && !(Array.isArray(profile.devboxes) && profile.devboxes.every(isText))) unreadable = true;
+  for (const list of [profile?.devboxes, machine?.devboxes]) if (list !== undefined && !(Array.isArray(list) && list.every((name) => isText(name) && name.isWellFormed()))) unreadable = true;
   const draft = await strictly(() => draftOf(machine));
   if (draft?.whole === false) unreadable = true;
   const failure = await strictly(() => readRecord(failurePath(home), asFailure, linked));
@@ -90,7 +90,7 @@ export function namesOnlyPublicRepos(text: string) {
   return true;
 }
 
-const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+const absent = (error: unknown) => ["ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 function readText(path: string, linked: () => void): string | undefined {
   const entry = entryAt(path);
