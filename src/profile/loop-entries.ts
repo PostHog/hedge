@@ -9,6 +9,9 @@ const oldLoopFields: Record<string, string> = {
   "orchestration.signalSource": "signalSource",
 };
 
+export const oldLoopValues = (settings: Record<string, unknown>, declared: string[]) =>
+  Object.keys(oldLoopFields).flatMap((key) => (typeof settings[key] === "string" && !declared.includes(key) ? [[key, settings[key]] as const] : []));
+
 export function withLoopEntries(settings: Record<string, unknown>, declared: string[]): Record<string, unknown> {
   const old = Object.keys(oldLoopFields).filter((key) => Object.hasOwn(settings, key) && !declared.includes(key));
   if (!old.length) return settings;

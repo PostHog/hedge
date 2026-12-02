@@ -108,7 +108,7 @@ describe("the Orchestration pack", () => {
     expect(await leftOut(result)).toEqual([2, 3].map((entry) => `Hedge leaves out the job quality-loop:app: orchestration.loops entry ${entry} runs in a folder named app, as an earlier entry does; keep one entry per folder name.`));
   });
 
-  test("migrates today's single loop values into one entry with the same values, and keeps the PR digest in that project", () => {
+  test("migrates today's single loop values into one entry with the same values, keeps the PR digest in that project, and keeps the old values in the skill settings for the old tasks", () => {
     const old = { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src/api", "orchestration.criticalPaths": "src/payments", "orchestration.signalSource": "Sentry", "orchestration.ledgerRepo": "me/ledger" };
     const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: ["pull-requests", "orchestration"], plan: "both", workflows: { "quality-loop": true, "signal-loop": true, "pr-digest": true }, settings: old }, temp.make("profile-"));
     expect(profile.settings).toEqual(old);
@@ -117,6 +117,9 @@ describe("the Orchestration pack", () => {
     expect(result.settings).toMatchObject({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src/api", criticalPaths: "src/payments", signalSource: "Sentry" }], "orchestration.digestProject": "~/code/app" });
     expect(Object.keys(result.settings).filter((key) => key in old && key !== "orchestration.ledgerRepo")).toEqual([]);
     expect(result.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["quality-loop:app", "~/code/app"], ["signal-loop:app", "~/code/app"], ["pr-digest", "~/code/app"]]);
+    const guide = fileContent(result, ".agents/guides/skill-settings.md");
+    for (const [key, value] of Object.entries(old).filter(([key]) => key !== "orchestration.ledgerRepo")) expect(guide).toContain(`- \`${key}\`: \`${value}\`.`);
+    expect(fileContent(withPack({ workflows: profile.workflows, settings: oneLoop }, devbox), ".agents/guides/skill-settings.md")).not.toContain("orchestration.qualityArea");
   });
 
   test("leaves out a loop entry that misses a field a loop needs, and says why in the apply report", async () => {
@@ -193,6 +196,18 @@ describe("the Orchestration pack", () => {
     const onlyWeb = await apply([web], [...both.sent, legacy]);
     expect(onlyWeb.sent).toEqual([]);
     expect(onlyWeb.off.sort()).toEqual([...ids(api), "hedge:quality-loop"].sort());
+  });
+
+  test("changes no task for a migrated loop whose project gives no task name, and says why", async () => {
+    const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loopProject": "~/code/---", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    const legacy: HedgeTask = { id: "hedge:quality-loop", title: "Hedge: quality-loop", prompt: "old", enabled: true, schedule: { type: "fixed_time", timeOfDay: "01:00" } as HedgeTask["schedule"], project: "~/code/---", modelRole: "implementation", workspaceStrategy: "worktree", runtimeMode: "full-access" };
+    const changed: string[] = [];
+    const client: T3Tasks = { list: async () => [legacy], upsert: async (task) => void changed.push(task.id), setEnabled: async (id) => void changed.push(id) };
+    const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: join(import.meta.dir, "../.."), t3: async () => client });
+    const report = await adapter.apply({ ...result, jobs: result.jobs.filter((job) => job.task) }, { home: temp.make("home-"), dryRun: false, adopt: [] });
+    expect(changed).toEqual([]);
+    expect(report.findings.map((finding) => finding.say)).toContain("Hedge keeps the quality-loop task on, because no entry task replaces it: fix the entry that hedge apply leaves out.");
+    expect(await leftOut(result)).toEqual(["Hedge leaves out the job quality-loop:1: orchestration.loops entry 1 names no project folder."]);
   });
 
   test("keeps the task from before loop entries on until the task that replaces it in its project is in T3, even while a source is unreachable", async () => {

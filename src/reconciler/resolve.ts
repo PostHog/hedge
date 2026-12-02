@@ -28,7 +28,7 @@ import type {
 } from "../pack/types.ts";
 import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
-import { withLoopEntries } from "../profile/loop-entries.ts";
+import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
 import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
@@ -175,7 +175,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.t3ProjectScripts = plan.t3ProjectScripts?.map((script) => withProjectSetting(script, plan.settings));
   plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan, settings));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
-  plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan), ...skillFiles(whole, profile, sources, plan)]);
+  plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key))), ...skillFiles(whole, profile, sources, plan)]);
   plan.commands = packCommands(order);
   return plan;
 }
@@ -536,7 +536,7 @@ function instructionFiles(order: Candidate[], profile: Profile, models: ModelRow
   return [".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/rules/hedge.md", ".gemini/AGENTS.md"].map((target) => ({ target, content }));
 }
 
-function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: string }>, plan: Plan): DesiredFile[] {
+function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: string }>, plan: Plan, oldLoops: ReadonlyArray<readonly [string, string]>): DesiredFile[] {
   const owners = new Map<string, { pack: string; text: string }>();
   const sections = new Map<string, GuideSection[]>();
   for (const { manifest, dir } of order) {
@@ -561,7 +561,7 @@ function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: st
     target: `.agents/guides/${guide}.md`,
     content: [owner.text, ...(sections.get(guide) ?? []).map(rendered)].join("\n\n") + "\n",
   }));
-  files.push({ target: ".agents/guides/skill-settings.md", content: skillSettings(settings, plan.settings) });
+  files.push({ target: ".agents/guides/skill-settings.md", content: skillSettings(settings, plan.settings, oldLoops) });
   return files;
 }
 
@@ -588,7 +588,7 @@ function noteRepeatedHeadings(plan: Plan, guide: string, owner: { pack: string; 
   }
 }
 
-function skillSettings(settings: Array<PackSetting & { pack: string }>, values: Record<string, SettingValue>) {
+function skillSettings(settings: Array<PackSetting & { pack: string }>, values: Record<string, SettingValue>, oldLoops: ReadonlyArray<readonly [string, string]>) {
   const lines = ["# Skill settings", "", "Values that skills read. Hedge writes this file from your profile."];
   let pack = "";
   for (const setting of settings) {
@@ -600,6 +600,7 @@ function skillSettings(settings: Array<PackSetting & { pack: string }>, values: 
     }
     lines.push(`- \`${setting.key}\`: ${value === undefined ? "not set" : `\`${String(value)}\``}. ${setting.question}`);
   }
+  if (oldLoops.length) lines.push("", "## Loop values from before orchestration.loops", "", "A loop task that Hedge has not replaced with an entry task yet reads these.", "", ...oldLoops.map(([key, value]) => `- \`${key}\`: \`${value}\`.`));
   return lines.join("\n") + "\n";
 }
 

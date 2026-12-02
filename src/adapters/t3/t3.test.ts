@@ -509,11 +509,41 @@ describe("T3 adapter with a running server", () => {
     const entries = plan("linux", [], [{ ...loop, id: "quality-loop:app", task: { ...loop.task!, project: "~/app" } }]);
     const jobs = jobsAdapter({ run: commands.run, engineRoot: engine, t3: refusing });
     const enabled = () => [...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id);
-    await apply(entries, { home, adapters: [adapter, jobs] });
+    const first = await apply(entries, { home, adapters: [adapter, jobs] });
     expect(enabled()).toEqual(["hedge:quality-loop"]);
+    expect(first.ok).toBe(false);
+    expect(first.findings.map((finding) => finding.id)).toContain("task:quality-loop:app");
     refused = false;
-    await apply(entries, { home, adapters: [adapter, jobs] });
+    const retry = await apply(entries, { home, adapters: [adapter, jobs] });
     expect(enabled()).toEqual(["hedge:quality-loop:app"]);
+    expect(retry.ok).toBe(true);
+  });
+
+  test("keeps the loop task from before entries on, and says why, while its entry is left out", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    const { server, commands, adapter } = setup({ projects: [join(home, "app")] });
+    const jobs = jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks });
+    await apply(plan("linux", [], [{ ...loop, task: { ...loop.task!, project: join(home, "app") } }]), { home, adapters: [adapter, jobs] });
+    const leftOut = { ...plan("linux", []), dropped: [{ pack: "pull-requests", item: "job quality-loop:1", reason: "orchestration.loops entry 1 names no project folder", shown: true as const }] };
+    const report = await apply(leftOut, { home, adapters: [adapter, jobs] });
+    expect([...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id)).toEqual(["hedge:quality-loop"]);
+    expect(report.findings).toContainEqual({ id: "task:quality-loop", pack: "engine", say: "Hedge keeps the quality-loop task on, because no entry task replaces it: fix the entry that hedge apply leaves out." });
+  });
+
+  test("shows apply red while T3 refuses to turn off the loop task from before entries next to its replacement", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    const { server, commands, adapter } = setup({ projects: [join(home, "app")] });
+    await apply(plan("linux", [], [{ ...loop, task: { ...loop.task!, project: join(home, "app") } }]), { home, adapters: [adapter, jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks })] });
+    const refusing = async () => {
+      const client = await adapter.tasks();
+      return client && { ...client, setEnabled: async () => Promise.reject(new Error("T3 refused it")) };
+    };
+    const report = await apply(plan("linux", [], [{ ...loop, id: "quality-loop:app", task: { ...loop.task!, project: "~/app" } }]), { home, adapters: [adapter, jobsAdapter({ run: commands.run, engineRoot: engine, t3: refusing })] });
+    expect([...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id).sort()).toEqual(["hedge:quality-loop", "hedge:quality-loop:app"]);
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "task:quality-loop", say: "Could not turn off the quality-loop task in T3 Code: T3 refused it" }));
   });
 
   test("gives no task client when no server answers", async () => {
