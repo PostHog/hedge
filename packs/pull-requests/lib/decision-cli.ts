@@ -18,7 +18,7 @@ export const modesOf = (context: DecisionContext): Modes => context.modes ?? com
 
 const usage = `Usage:
   hedge decision record --mark 👤|👍 --class <class> --pr <owner/repo#n>... [--kind <kind>...] [--thread <id>] [--message <id> | --words '<date> "<the user's words>"'] [--condition <text>] [--keep-owed]
-  hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix thread>] [--retry <id>]
+  hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix thread>]
   hedge decision list [--pr <owner/repo#n>] [--class <class>] [--live]
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
@@ -52,8 +52,7 @@ refuses every one: ask the user. In mode auto or full it records every class on 
 and refuses a PR whose merge-risk callout has no Tier line at HEAD. The gate never counts a 🤖 acceptance on an
 ungraded PR, nor one over CI that ran for a ci gap, nor one under the user's keep-owed, and prints each 🤖 acceptance
 that lapsed on a kind that stays open. When the hub took the write but could not confirm it, record prints "Maybe
-recorded" with the decision's id: run the same command again with --retry <that id>. It prints the decision when the
-ledger holds it, and records it under that id when not.
+recorded" with the decision's id: look for that id with list before you record it again.
 list prints the decisions as decision lines with their ids. Run it before you ask.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -118,11 +117,10 @@ function notRecorded(error: unknown): never {
   throw new Error(`Not recorded: ${error.message}. Run the same command again once the hub is back`);
 }
 
-function maybeRecorded(id: string, error: unknown, retry: string): never {
+function maybeRecorded(id: string, error: unknown): never {
   if (!(error instanceof HubUnreachable)) throw error;
-  throw new Error(`Maybe recorded: the hub did not confirm decision ${id} and cannot be read back (${error.message}). ${retry}`);
+  throw new Error(`Maybe recorded: the hub did not confirm decision ${id} and cannot be read back (${error.message}). Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
 }
-const lookFirst = (id: string) => `Once the hub is back, look for ${id} with hedge decision list before you run the command again`;
 
 async function reachHub<T>(step: () => Promise<T>) {
   try { return await step(); }
@@ -295,9 +293,9 @@ function fits(heard: HeardAnswer, input: Hearing) {
 
 const acceptQuestion = (kinds: string[]) => `Accept the ${kinds.join(" and ")} ${kinds.length === 1 ? "gap" : "gaps"}?`;
 
-export async function appendDecision(ledger: Ledger, decision: Decision, retry = lookFirst(decision.id)) {
+export async function appendDecision(ledger: Ledger, decision: Decision) {
   const unacknowledged = await ledger.append({ type: "decide", decision }).then(() => undefined, unreachableOnly);
-  const events = await ledger.read().catch((error) => unacknowledged ? maybeRecorded(decision.id, error, retry) : notRecorded(error));
+  const events = await ledger.read().catch((error) => unacknowledged ? maybeRecorded(decision.id, error) : notRecorded(error));
   const decisions = fold(events);
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
@@ -350,15 +348,6 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   };
 }
 
-const agentDecisionKey = ({ mark, class: kind, question, answer, rejected, reason, scope, where }: Decision) => JSON.stringify([mark, kind, question, answer, rejected, reason, scope, where.thread, where.link]);
-
-async function retried(ledger: Ledger, decision: Decision, id: string) {
-  if (!/^d-[0-9a-f]{8}$/.test(id)) throw new Error(`--retry takes the id that "Maybe recorded" printed, such as d-1a2b3c4d, not ${id}`);
-  const held = fold(await reachHub(() => ledger.read())).find((recorded) => recorded.id === id);
-  if (held && agentDecisionKey(held) !== agentDecisionKey({ ...decision, id })) throw new Error(`Decision ${id} in the ledger is another decision. Check it with hedge decision list, and drop --retry`);
-  return held;
-}
-
 async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   const mark = required(parsed, "--mark");
   const scope: Scope = { class: askClass(required(parsed, "--class")), prs: prsOf(parsed), kinds: parsed.lists.get("--kind"), condition: parsed.options.get("--condition") };
@@ -370,17 +359,11 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   if (mark === "🤖") {
     if (parsed.options.has("--words") || parsed.options.has("--message") || keepOwed) throw new Error("--words, --message and --keep-owed are the user's: an agent decision takes --question, --answer, --rejected and --reason");
     decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, { ...context, modes: modesOf(context) }, ledger);
-    const retry = parsed.options.get("--retry");
-    if (retry !== undefined) {
-      decision = { ...decision, id: retry };
-      const held = await retried(ledger, decision, retry);
-      if (held) { context.print(decisionLine(held)); return 0; }
-    }
   } else if (mark === "👤" || mark === "👍") {
-    for (const option of ["--question", "--answer", "--rejected", "--reason", "--link", "--retry"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
+    for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
-  const decisions = await appendDecision(ledger, decision, mark === "🤖" ? `Run the same command again with --retry ${decision.id} once the hub is back: it prints ${decision.id} when the ledger holds it, and records it under that id when not` : undefined);
+  const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
   if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
@@ -492,7 +475,7 @@ export async function decisionCommand(args: string[], context: DecisionContext):
   const name = args.shift();
   if (name === undefined || ["help", "--help", "-h"].includes(name) || args.includes("--help")) { context.print(usage); return name === undefined ? 1 : 0; }
   const ledger = ledgerOf(context);
-  if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link", "--retry"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
+  if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);
   if (name === "void") return voidDecision(parse(args, ["--reason"], [], []), context, ledger);
   if (name === "reverse") return reverse(parse(args, ["--words", "--thread", "--message"], [], []), context, ledger);
