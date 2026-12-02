@@ -349,6 +349,7 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     "- ❌ **Restarted the worker**\u2028Lost state",
     `- ❌ **Waited${" ".repeat(50_000)}a while** Timed out`,
     `❌ ${" ".repeat(50_000)}`,
+    `❌ **No bullet**${" ".repeat(2_500)}said\u2028${" ".repeat(2_500)}more`,
   ].join("\r\n");
   const lines: string[] = [];
   await runLessons(["acme/maps#1"], {
