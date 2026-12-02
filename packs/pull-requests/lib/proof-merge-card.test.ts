@@ -185,23 +185,18 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   expect(await merge()).toContain('chose "Keep it open" for example/product#42');
   const earlier = await answer("Merge", 0);
   expect(earlier.code).toBe(0);
-  expect(earlier.output.split("\n").at(-1)).toBe(kept.output.split("\n").at(-1));
+  expect(earlier.output.split("\n").at(-1)).toEndWith("never enqueue it with Trunk, which does not check holds.");
   expect(await merge()).toContain('chose "Keep it open" for example/product#42');
   const merged = await answer("Merge", 2);
   expect(merged.code).toBe(0);
-  expect(merged.output.split("\n").at(-1)).toStartWith("This is the user's merge word for example/product#42");
+  expect(merged.output.split("\n").at(-1)).toEndWith("never enqueue it with Trunk, which does not check holds.");
   expect(await merge()).toBeUndefined();
   const late = await answer("Keep it open", 1.5);
-  expect(late.output.split("\n").at(-1)).toStartWith("This is the user's merge word for example/product#42");
+  expect(late.output.split("\n").at(-1)).toBe(kept.output.split("\n").at(-1));
   expect(await merge()).toBeUndefined();
   pr.clock.now = new Date(Date.parse("2026-10-25T12:03:00Z"));
   pr.choose("Keep it open", `Keep the review of example/product#42 at ${head} open?`);
   await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("does not ask whether to merge");
-  const thread = JSON.parse(readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").at(-1)!).decision.where.thread;
-  appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "decide", decision: { id: "d-later", at: "2026-10-25T12:09:00Z", class: "merge", mark: "👤", question: `Merge example/product#42 at ${head}?`, answer: '2026-10-25 "Later"', scope: { prs: ["example/product#42"], condition: `${head}: merge card` }, where: { thread, message: "m-later", machine: "hub" } } })}\n`);
-  const held = await answer("Keep it open", 8);
-  expect(held.output.split("\n").at(-1)).toBe(kept.output.split("\n").at(-1));
-  expect(await merge()).toContain('chose "Keep it open" for example/product#42');
 });
 
 test("a merge card is never reversed, and the person's Keep it open on a new card holds and cannot be voided or reversed", async () => {

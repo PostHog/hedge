@@ -36,8 +36,7 @@ export const overrideChoice = "Override the gate";
 export const mergeCardChoice = "Merge";
 export const keepOpenChoice = "Keep it open";
 export const normalized = (text: string) => text.toLowerCase().replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim();
-export const picks = (answer: string, choice: string) => [choice, `${choice} (Recommended)`].map(normalized).includes(normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, "")));
-export const keptOpen = (answer: string) => picks(answer, keepOpenChoice);
+export const keptOpen = (answer: string) => [keepOpenChoice, `${keepOpenChoice} (Recommended)`].map(normalized).includes(normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, "")));
 const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.parse(at);
 
 export function keptOpenSince(decision: DecisionState): number | undefined {

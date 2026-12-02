@@ -5,7 +5,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, keptOpen, keptOpenSince, mergeCardChoice, picks, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -171,12 +171,10 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   };
 }
 
-const heldOver = (decisions: DecisionState[], card: Decision, head: string) => {
-  const named = decisions.filter((other) => other.scope.prs.some((ref) => card.scope.prs.some((name) => ref.toLowerCase() === name.toLowerCase())));
-  const hold = Math.max(-Infinity, ...named.map((other) => keptOpenSince(other) ?? -Infinity));
-  const merged = named.filter((other) => live(other) && other.mark === "👤" && other.scope.condition === mergeCardCondition(head) && picks(other.answer, mergeCardChoice) && sameThread(other.where.thread, card.where.thread));
-  return hold > -Infinity && !merged.some((other) => Date.parse(other.at) > hold);
-};
+const heldAny = (decisions: DecisionState[], card: Decision) => decisions.some((other) => keptOpenSince(other) !== undefined
+  && other.scope.prs.some((ref) => card.scope.prs.some((name) => ref.toLowerCase() === name.toLowerCase())));
+const mergeOverHold = (head: string, [{ repository, pr }]: PrRef[]) => `This is the user's merge word for ${repository}#${pr} at ${head.slice(0, 12)}, but a "${keepOpenChoice}" is on record for it too. `
+  + "Merge it directly from the thread that asked, where the merge hook weighs both answers, and never enqueue it with Trunk, which does not check holds.";
 
 const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string, here: string | undefined) => {
   const where = here && sameThread(asked, here) ? "this thread" : `thread ${asked}`;
@@ -361,7 +359,7 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
-  if (head) context.print(heldOver(decisions, decision, head) ? holdFor(scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
+  if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
 
