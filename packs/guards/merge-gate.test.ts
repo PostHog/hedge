@@ -11,7 +11,7 @@ import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
 import { mergeGate } from "./hooks/merge-gate.ts";
 import {
-  batchReason, beforeDeadline, cliReason, heavyReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
+  batchReason, beforeDeadline, cliReason, heavyReason, stackMergeReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
   type GateIO, type Grants, type IntentIO, type MergeIntent, type Pull,
 } from "./lib/merge-gate.ts";
 
@@ -869,7 +869,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
 
   test("gh aliases from gh's config, quoted names with several words included, are expanded or refused", async () => {
     const config = join(temp.make("gh-"), "config.yml");
-    writeFileSync(config, "git_protocol: https\naliases:\n    m: pr merge\n    \"pr land\": 'pr merge 9 --repo example/product'\nother: 1\n");
+    writeFileSync(config, "git_protocol: https\naliases:\n    m: pr merge\n    pr land: 'pr merge 9 --repo example/product'\nother: 1\n");
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [], ghAliases(config));
     expect(await hook(`gh m 9 --repo example/product --squash --match-head-commit ${head}`)).toContain("has not passed at the head of example/product#9");
     expect(await hook("gh pr land")).toBe(shellAliasReason);
@@ -1113,7 +1113,7 @@ test("the installed hook reads gh's aliases from GH_CONFIG_DIR, and a FIFO as a 
   const fifo = temp.make("fifo-");
   expect(Bun.spawnSync(["mkfifo", join(fifo, "body")]).exitCode).toBe(0);
   const config = temp.make("gh-");
-  writeFileSync(join(config, "config.yml"), "aliases:\n    \"pr land\": 'pr merge 9 --repo example/product'\n");
+  writeFileSync(join(config, "config.yml"), "aliases:\n    pr land: 'pr merge 9 --repo example/product'\n");
   const answer = async (command: string, cwd: string) => {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "hooks/merge-gate.ts"), "claude"], {
       env: { ...process.env, HOME: temp.make("home-"), GH_CONFIG_DIR: config }, cwd, timeout: 4_000,
@@ -1312,6 +1312,23 @@ describe("the merge hook is the one authority for agent merges", () => {
     for (const input of [{ expected_head_sha: head }, { expectedHeadSha: head }, {}]) expect(await connector(input)).toBe(strictMergeReason);
   });
 
+  test("a merge names its repository with a non-empty --repo, and a stack merge or an unreadable gh alias is refused", async () => {
+    for (const command of [`gh pr merge 9 --repo '' --squash --match-head-commit ${head}`, `gh pr merge 9 --repo= --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    const aliased = (command: string, aliases: Record<string, string> | undefined) => mergeIntent({ tool_name: "Bash", tool_input: { command }, cwd: "/work" }, command, [], { ...io, aliases: () => aliases });
+    expect(aliased("gh sm", { sm: "stack merge" }).refusal).toBe(stackMergeReason);
+    const config = join(temp.make("gh-"), "config.yml");
+    for (const text of ['aliases: {m: "pr merge --admin"}\n', "aliases:\n    ? m\n    : pr merge --admin\n", 'aliases:\n    "m": pr merge --admin\n']) {
+      writeFileSync(config, text);
+      expect(ghAliases(config)).toBeUndefined();
+    }
+    writeFileSync(config, "aliases:\n    m: >-\n      pr merge --admin\n");
+    expect(ghAliases(config)).toEqual({ m: "pr merge --admin" });
+    expect(await risk(aliased(`gh m 9 --repo example/product --squash --match-head-commit ${head}`, ghAliases(config)), at({ grants: ownFull }))).toBe(strictMergeReason);
+    expect(aliased(`gh m 9 --repo example/product --squash --match-head-commit ${head}`, undefined).refusal).toBe(shellAliasReason);
+    expect(aliased("gh pr view 9 --repo example/product", undefined)).toEqual({ targets: [] });
+    expect(aliased("gh copilot suggest", {})).toEqual({ targets: [] });
+  });
+
   test("the head a merge names must be the head the gate checked", async () => {
     const moved = `the merge names the head ${older}, but example/product#9 is at ${head} on GitHub`;
     expect(await merge({ grants: ownFull }, merging(9, "example/product", older))).toContain(moved);
@@ -1386,6 +1403,16 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head, repository_full_name: "example/other", pr_number: 8 }] })).toBeUndefined();
     for (const input of [{ repository_full_name: "example/product", pr_number: 9, expectedHeadSha: head }, { owner: { toString: null }, repo: "product", pullNumber: 9, expectedHeadSha: head }, { owner: "example", repo: "product", pullNumber: { toString: null }, expectedHeadSha: head }]) expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", input] })).toContain("merges a PR without naming the PR");
     expect(await hook({ ...own, tool: ["mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, expected_head_sha: head }] })).toBe(strictMergeReason);
+    const argv = ["gh", "pr", "merge", "9", "--repo", "example/product", "--squash", "--match-head-commit", head];
+    expect(await hook({ ...own, tool: ["exec_command", { cmd: argv }] })).toBeUndefined();
+    for (const hiding of ["#", "'", "\""]) expect(await hook({ ...own, tool: ["exec_command", { cmd: [...argv, hiding, "--admin"] }] })).toBe(strictMergeReason);
+    for (const command of [`gh api -X PUT repositories/1/pulls/9/merge -f sha=${head}`, `gh api -X PUT Repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT https://api.github.com/repositories/1/pulls/9/merge -f sha=${head}`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
+    expect(await hook({ ...own, command: `curl -X PUT -H "Authorization: token $T" https://api.github.com/repositories/1/pulls/9/merge -d '{"sha":"${head}"}'` })).toBe(rawReason);
+    expect(await hook({ ...own, command: "gh api repositories/1/pulls/9/merge" })).toBeUndefined();
+    for (const input of [{ auto: "true" }, { stack: 1 }, { auto: null }, { stack: "yes" }]) expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, ...input }] })).toBe(strictMergeReason);
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, auto: false, stack: false }] })).toBeUndefined();
+    for (const command of ["gh stack merge", "gh stack -R example/product merge --all", "gh ext exec stack merge", "gh extension exec stack merge", "gh-stack merge"]) expect(await hook({ ...own, command })).toBe(stackMergeReason);
+    expect(await hook({ ...own, command: "gh stack push" })).toBeUndefined();
   });
 
   test("a thread's own full grant merges any PR; an inherited one merges any PR but a dream PR", async () => {

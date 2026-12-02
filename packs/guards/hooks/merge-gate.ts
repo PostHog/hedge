@@ -23,9 +23,11 @@ function gateSettings(home: string): GateSettings {
   return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), text, applied: true };
 }
 
+const shellWord = (word: string) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+
 function shellCommand(input: Record<string, unknown> = {}) {
   const command = input.command ?? input.cmd;
-  if (Array.isArray(command)) return /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2] ?? "") : command.join(" ");
+  if (Array.isArray(command)) return /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2] ?? "") : command.map((word) => shellWord(String(word))).join(" ");
   return typeof command === "string" ? command : "";
 }
 

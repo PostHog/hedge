@@ -1,12 +1,12 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { fold, gateOverride, sameThread, live, keepOpenChoice, keptOpenSince, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
-import { githubSlug } from "./git.ts";
+import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
 import { commandsIn, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type MergeTarget = { repository: string; pr: number; via: string; direct?: { head?: string; refusal?: string } };
@@ -15,7 +15,7 @@ export type MergeIntent = { targets: MergeTarget[]; exempt?: MergeTarget[]; refu
 const enqueueLine = /(?:^|\n)[ \t]*\/trunk[ \t]+merge\b/i;
 const mentionsEnqueue = /\/trunk\s+merge\b/i;
 const graphqlMerge = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)\b/i;
-const restMerge = /\/repos\/[^/\s]+\/[^/\s]+\/pulls\/\d+\/merge\b/i;
+const restMerge = /\/pulls\/[^/\s]+\/merge\b/i;
 
 const oneShape = "`gh pr comment <number> --repo <owner>/<repo> --body '/trunk merge'`";
 export const cliReason = `Hedge blocked this command: an agent enters the Trunk merge queue only with ${oneShape}, which the merge gate checks. Use that form.`;
@@ -30,6 +30,7 @@ export const unreadBodyNote = "The merge gate could not read the body of this co
 export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`, with `--merge` or `--rebase` in place of `--squash` where the repository needs it, or the PR URL in place of the number and `--repo`, without `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked. "
   + "The REST merge endpoint needs the full head sha as `-f sha=<full head sha>`, without `--input` and with no shell expansion in the call, and a GitHub MCP merge only as the GitHub server's `merge_pull_request` with the full head as `expectedHeadSha`. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use one of those forms.";
 export const batchReason = "Hedge blocked this command: it writes a decision with `hedge decision record`, `void` or `reverse` and merges in the same call, but the merge gate reads the ledger once, before the call runs. Write the decision in one call, then merge in a call of its own.";
+export const stackMergeReason = "Hedge blocked this command: `gh stack merge` merges a whole stack, and the merge gate checks one PR at a time. Merge each PR on its own with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`.";
 export const heavyReason = "Hedge blocked this command: `hedge heavy --` runs builds and tests. A merge, a `/trunk merge` enqueue, or `hedge decision void` or `reverse` inside it skips the checks those calls get on their own. Run it on its own.";
 const fullSha = /^[0-9a-f]{40}$/;
 const directMerge = (head: string | undefined, loose: boolean) => ({ ...head === undefined ? {} : { head }, ...loose || !fullSha.test(head ?? "") ? { refusal: strictMergeReason } : {} });
@@ -50,20 +51,18 @@ export type IntentIO = {
   readText: (path: string) => string | undefined;
   checkoutRepo: (cwd: string) => string | undefined;
   ghRepo?: string;
-  aliases?: () => Record<string, string>;
+  aliases?: () => Record<string, string> | undefined;
 };
 
-export function ghAliases(config = join(process.env.GH_CONFIG_DIR ?? join(homedir(), ".config/gh"), "config.yml")): Record<string, string> {
-  if (!existsSync(config)) return {};
-  const aliases: Record<string, string> = {};
-  let inside = false;
-  for (const line of readFileSync(config, "utf8").split("\n")) {
-    if (/^aliases:\s*$/.test(line)) { inside = true; continue; }
-    if (inside && /^\S/.test(line)) break;
-    const entry = inside ? line.match(/^\s+(?:(['"])(.+?)\1|([^:\s]+)):\s*(.+?)\s*$/) : null;
-    if (entry) aliases[entry[2] ?? entry[3]!] = entry[4]!.replace(/^(['"])(.*)\1$/, "$2");
-  }
-  return aliases;
+const ghConfig = () => join(process.env.GH_CONFIG_DIR || (process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "gh") : join(homedir(), ".config/gh")), "config.yml");
+
+export function ghAliases(config = ghConfig()): Record<string, string> | undefined {
+  if (!isAbsolute(config)) return undefined;
+  let text: string;
+  try { text = readFileSync(config, "utf8"); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined; }
+  const aliases = aliasesIn(text);
+  return aliases && Object.values(aliases).every((alias) => typeof alias === "string") ? aliases as Record<string, string> : undefined;
 }
 
 /** The repository gh picks in a checkout from its remotes: the one `gh repo set-default` resolved, or the only GitHub remote. More than one without a default is no answer, so the PR must be named with its repository. */
@@ -236,7 +235,8 @@ function ghArguments({ name, args }: Command) {
 
 function expandAlias(args: string[], io: IntentIO): string[] | undefined {
   const [first = "", ...rest] = args;
-  const aliases = io.aliases?.() ?? {};
+  const aliases = io.aliases ? io.aliases() : {};
+  if (!aliases) return ghGroups.has(first) || first.startsWith("-") ? args : undefined;
   const said = `${args.join(" ")} `;
   if (Object.keys(aliases).some((name) => /\s/.test(name) && said.startsWith(`${name.trim().split(/\s+/).join(" ")} `))) return undefined;
   if (ghGroups.has(first) || first.startsWith("-")) return args;
@@ -245,6 +245,8 @@ function expandAlias(args: string[], io: IntentIO): string[] | undefined {
   if (alias.startsWith("!") || /\$\d|\$@|['"\\]/.test(alias)) return undefined;
   return [...alias.split(/\s+/).filter(Boolean), ...rest];
 }
+
+const mergesStack = (args: string[]) => operandsOf(stackArgs("gh", args) ?? [])[1] === "merge";
 
 function commandIntent(found: Command, raw: string, cwd: string | undefined, io: IntentIO): MergeIntent {
   const name = basename(found.name);
@@ -256,10 +258,12 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const opaque = payloads.includes(undefined) && /github/i.test(raw);
     return writes && (opaque || mentionsEnqueue.test(sent) || graphqlMerge.test(sent) || restMerge.test(sent)) ? { targets: [], refusal: rawReason } : { targets: [] };
   }
+  if (mergesStack(name === "gh-stack" ? ["stack", ...found.args] : [])) return { targets: [], refusal: stackMergeReason };
   const written = ghArguments(found);
   if (!written) return { targets: [] };
   const args = expandAlias(written, io);
   if (!args) return { targets: [], refusal: shellAliasReason };
+  if (mergesStack(args)) return { targets: [], refusal: stackMergeReason };
   const gh = parseGh(inOrder(args));
   const offset = found.args.length - written.length;
   const markedArgs = expandAlias(written.map((arg, index) => found.argExpands[offset + index] ? `${arg}${runTimeMark}` : arg), io) ?? [];
@@ -286,7 +290,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const byUrl = prUrl.test(gh.operands.find((operand) => !operand.startsWith("-")) ?? "");
     const strategies = parseGh(inOrder(markedArgs.map((arg) => arg.replace(/^--(merge|squash|rebase)(?==|$)/, (_, name: string) => `-${name[0]}`))));
     const methods = ["-m", "-s", "-r"].map((name) => strategies.flags.get(name)?.at(-1)).filter((last) => last !== undefined && !/^(?:false|f|0)$/i.test(last));
-    const loose = unfixed || methods.length !== 1 || !(byUrl || values(gh, "-R", "--repo").length) || new Set(values(gh, "-R", "--repo")).size > 1 || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
+    const loose = unfixed || methods.length !== 1 || !(byUrl || values(gh, "-R", "--repo").length) || values(gh, "-R", "--repo").some((repo) => !repo.trim()) || new Set(values(gh, "-R", "--repo")).size > 1 || ["--auto", "--admin", "-d", "--delete-branch"].some((flag) => gh.flags.has(flag));
     return { targets: [{ ...named, via: "gh pr merge", direct: directMerge(values(marked, "--match-head-commit").at(-1), loose || found.name === "xargs") }] };
   }
   if (gh.group !== "api") return { targets: [] };
@@ -310,6 +314,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   const posted = (reads: boolean): MergeIntent => ({ targets: [{ repository: comment![1]!, pr: Number(comment![2]), via: `gh api issues/<n>/comments${reads ? "" : unreadVia}` }], ...reads ? {} : { unreadOnly: true as const } });
   if (comment && method === "POST" && sent.piped) return posted(false);
   const merge = endpoint.match(/^repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/merge$/);
+  if (!merge && /(?:^|\/)pulls\/[^/]+\/merge$/i.test(endpoint)) return { targets: [], refusal: strictMergeReason };
   const shas = values(marked, "-f", "--raw-field").flatMap((field) => field.match(/^sha=(.*)$/s)?.[1] ?? []);
   const sha = shas.length === 1 ? shas[0] : undefined;
   if (merge) return { targets: [{ repository: merge[1]!, pr: Number(merge[2]), via: "gh api pulls/<n>/merge", direct: directMerge(sha, values(gh, "--input").length > 0 || found.name === "xargs" || values(gh, "-F", "--field").some((field) => /^sha(?:[=[]|$)/.test(field))) }] };
@@ -374,7 +379,7 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   if (!named) return { targets: [], refusal: unnamedReason(merges ? "merges a PR" : "posts `/trunk merge`") };
   if (!merges) return { targets: [{ ...named, via: `${tool} comment` }] };
   const head = t3 || name === "merge_pull_request" ? input.expectedHeadSha : undefined;
-  return { targets: [{ ...named, via: tool, direct: directMerge(typeof head === "string" ? head : undefined, t3 && (input.auto === true || input.stack === true)) }] };
+  return { targets: [{ ...named, via: tool, direct: directMerge(typeof head === "string" ? head : undefined, t3 && ["auto", "stack"].some((key) => key in input && input[key] !== false)) }] };
 }
 
 const isDecision = (word: string) => /(?:^|\/)decision(?:\.[cm]?[jt]s)?$/.test(word);
