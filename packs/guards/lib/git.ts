@@ -40,7 +40,7 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
   + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
-export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+export const githubSlug = (url: string) => url.match(/github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
@@ -565,7 +565,14 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
 
 export type Pushed = { dir: string; selectors: string[]; repositories: string[]; destinations: string[] };
 
-const withoutTags = (specs: string[]) => specs.filter((spec, at) => spec !== "tag" && specs[at - 1] !== "tag");
+function withoutTags(specs: string[]) {
+  const kept: string[] = [];
+  for (let at = 0; at < specs.length; at++) {
+    if (specs[at] === "tag") at++;
+    else kept.push(specs[at]!);
+  }
+  return kept;
+}
 
 function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
   if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
@@ -586,7 +593,8 @@ const stackRemote = (args: string[]) => {
 function stackPush(directory: string, args: string[], read: ReadRepo): Pushed | undefined {
   const repo = read(directory, []);
   if (!repo) return undefined;
-  const named = stackRemote(args);
+  const saved = repo.branch && repo.config(`branch.${repo.branch}.remote`) ? undefined : repo.config("gh-stack.remote");
+  const named = stackRemote(args) ?? saved;
   const remote = remoteOf(parsePush(named ? [named] : []), repo);
   const branches = repo.stack ?? [];
   return { dir: directory, selectors: [], repositories: githubSlugs(remote.urls), destinations: branches };

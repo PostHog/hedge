@@ -14,7 +14,7 @@ export type Damage = { repository?: string; reason: string };
 
 const slugPart = /^[A-Za-z0-9_.-]+$/;
 const isSlug = (value: unknown): value is string => typeof value === "string" && value.split("/").length === 2 && value.split("/").every((part) => slugPart.test(part));
-const isBranch = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9._/-]+$/.test(value);
+const isBranch = (value: unknown): value is string => typeof value === "string" && /^[^\s~^:?*[\\\x00-\x1f\x7f]+$/.test(value);
 
 const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 

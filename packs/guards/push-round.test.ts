@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
 import { answerFixed, checkout, cleanFixtures, productionMajor, reviewHead, type Checkout } from "../pull-requests/lib/proof-testing.ts";
 import { guard } from "./hooks/guards.ts";
@@ -67,6 +67,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       running = await checkout();
       await reviewing(running);
       await running.git("remote", "add", "fork", "https://github.com/someone/product.git");
+      await running.git("remote", "add", "upstream", "ssh://git@ssh.github.com:443/example/product.git");
       await running.git("update-ref", "refs/remotes/origin/feature", "HEAD");
       await running.git("tag", "v1", "main");
       takesMainPushes(running.home);
@@ -86,6 +87,8 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a wildcard push", "git push origin 'refs/heads/feat*:refs/heads/feat*'"],
       ["a matching push of a branch the remote has", "git push origin :"],
       ["a gh stack push of a stack that holds the branch", "gh stack push"],
+      ["a push of a tag and the branch", "git push origin tag tag feature"],
+      ["a push through GitHub's SSH port", "git push upstream feature"],
     ])("refuses %s", (_, command) => {
       const at = command.includes("REPO") ? "/" : running.repository;
       expect(refusal(running, command.replaceAll("REPO", running.repository), at)).toContain("review round 1 of example/product#42");
@@ -144,6 +147,34 @@ describe("a push of a branch whose pull request is in a review round", () => {
     await reviewing(pr);
     expect(refusal(pr, "git push fork feature")).toContain("review round 1 of example/product#42");
     expect(refusal(pr, "git push origin feature")).toBeUndefined();
+  });
+
+  test("holds a branch whose name has characters beyond letters, digits and dashes", async () => {
+    const pr = await checkout();
+    pr.pullRequestState({ headRef: "fix+ci" });
+    await reviewing(pr);
+    expect(refusal(pr, "git push origin HEAD:fix+ci")).toContain("review round 1 of example/product#42");
+  });
+
+  test("holds the checked-out branch when GitHub cannot say the pull request's head at review start", async () => {
+    const pr = await checkout();
+    const github = join(dirname(pr.home), "github");
+    writeFileSync(join(github, "second-read"), `cp "${github}/third-read" "${github}/while-reading"`);
+    writeFileSync(join(github, "third-read"), `rm -f "${github}/pull-error-42"`);
+    pr.pullRequestState({ unreadable: "gh: HTTP 502", headRef: "elsewhere" });
+    pr.whileGithubReadsPull(`cp "${github}/second-read" "${github}/while-reading"`);
+    await reviewing(pr);
+    expect(refusal(pr, "git push origin feature")).toContain("review round 1 of example/product#42");
+  });
+
+  test("holds a gh stack push to the remote the stack saved, when the branch names none", async () => {
+    const pr = await checkout();
+    await pr.git("remote", "add", "fork", "https://github.com/someone/product.git");
+    await pr.git("config", "gh-stack.remote", "fork");
+    pr.pullRequestState({ headRepository: "someone/product" });
+    await reviewing(pr);
+    writeFileSync(join(pr.repository, ".git/gh-stack"), JSON.stringify({ stacks: [{ trunk: { branch: "main" }, branches: [{ branch: "feature", pullRequest: { merged: false } }] }] }));
+    expect(refusal(pr, "gh stack push")).toContain("review round 1 of example/product#42");
   });
 
   test("refuses a push it cannot check because the proof ledger of its repository cannot be read", async () => {
