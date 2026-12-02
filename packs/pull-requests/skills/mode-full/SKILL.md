@@ -9,7 +9,7 @@ From the moment the user grants it, you do the work completely on your own. You 
 
 ## Start
 
-1. When the user just said "mode full" or "full mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Full` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses or stops, do what its message says.
+1. When the user just said "mode full" or "full mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Full` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses or fails, do what its message says; when it names no next step, stop and report that the mode is unconfirmed.
 2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
 3. Every thread you start inherits the mode of a grant for this thread, its own or inherited: lanes, subagents, and grilling and prototype sessions. Copy the `mode:full` label onto each sub task's tracking issue, and say `mode full` in each prompt. A mode from a grant for a repository (`the repository grant for …`) is not inherited: before you start a thread, run `hedge mode show --repo <owner/name>` with its repository, and copy that mode's label and name instead. A side fix does not inherit: it takes the grant for its repository, else mode supervised.
 
