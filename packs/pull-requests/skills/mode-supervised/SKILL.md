@@ -9,7 +9,7 @@ The strictest mode. You take no decision on your own. You ask the user before ea
 
 ## Start
 
-1. When the user just said "mode supervised" or "supervised mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Supervised` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses, do what its message says, and ask any card it names as `hedge mode --help` says. When it cannot read or write the decision ledger, or names no next step, stop and report that the mode is unconfirmed, and never run it again on the same answer.
+1. When the user just said "mode supervised" or "supervised mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Supervised` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses, do what its message says, and ask any card it names as `hedge mode --help` says, with one exception: when `hedge mode set` says `Not recorded`, never run it again on the same answer, but ask the card again once the hub answers and record that new answer. When a command names no next step, stop and report that the mode is unconfirmed.
 2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
 
 ## Work
