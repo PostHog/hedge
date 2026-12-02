@@ -346,6 +346,7 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     "❌  ",
     "❌ The server said 'Permission denied.' Retrying did not help.",
     "- ❌ **Ran ``git log -1. --x``** It failed.",
+    "❌ First attempt\r❌ Second attempt",
   ].join("\r\n");
   const lines: string[] = [];
   await runLessons(["acme/maps#1"], {
@@ -362,6 +363,8 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     `| Cache in memory | Lost on restart | ${where} |`,
     `| The server said 'Permission denied.' Retrying did not help. |  | ${where} |`,
     `| Ran \`\`git log -1. --x\`\` | It failed. | ${where} |`,
+    `| First attempt |  | ${where} |`,
+    `| Second attempt |  | ${where} |`,
   ].join("\n"));
 });
 
@@ -371,5 +374,5 @@ test("hedge lessons reads a ❌ line with a long run of spaces at once", async (
     ...io(await temporaryHome(), lines),
     ...fixtureFetchers({ issues: [issueNode(repository, 1)], discussions: { "acme/maps#1": { body: `❌ a${" ".repeat(64_000)}b`, comments: [] } } }),
   });
-  expect(lines.join("\n")).toContain("| a");
+  expect(lines.join("\n")).toContain(`| a${" ".repeat(64_000)}b |  | [map #1](https://github.com/${repository}/issues/1) |`);
 });
