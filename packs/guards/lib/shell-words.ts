@@ -39,6 +39,7 @@ type Token = { word: Word } | { operator: string; at: number } | { heredoc: Here
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
 export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
+export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in it uses `\\c`, `\\u`, `\\U` or `\\x{…}`, which Bash versions and locales decode differently, so the guards cannot tell which words run. Write the text without these escapes.";
 export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";
 class ShellRefusal extends Error {}
 const refuse = (reason: string): never => { throw new ShellRefusal(reason); };
@@ -167,14 +168,7 @@ function quoteEnd(text: string, start: number, quote: string): number {
 
 const ansiEscapes: Record<string, number> = { a: 7, b: 8, e: 27, E: 27, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92, "'": 39, '"': 34, "?": 63 };
 
-const utf8Text = (bytes: number[]) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(bytes));
-
 function ansiDecoded(body: string): string {
-  const decoded = ansiBytes(body);
-  return decoded.includes(0) ? refuse(nulWordReason) : utf8Text(decoded);
-}
-
-function ansiBytes(body: string): number[] {
   const bytes = new TextEncoder().encode(body);
   const char = (index: number) => String.fromCharCode(bytes[index] ?? 0);
   const digit = (index: number, base: 8 | 16) => (base === 8 ? /[0-7]/ : /[0-9A-Fa-f]/).test(char(index)) ? parseInt(char(index), base) : -1;
@@ -189,32 +183,18 @@ function ansiBytes(body: string): number[] {
     const kind = char(at);
     const escape = bytes[at++];
     if (kind in ansiEscapes) decoded.push(ansiEscapes[kind]);
+    else if (/[cuU]/.test(kind) || (kind === "x" && char(at) === "{")) refuse(ansiEscapeReason);
     else if (digit(at - 1, 8) >= 0) {
       let value = digit(at - 1, 8);
       for (let more = 2; more > 0 && digit(at, 8) >= 0; more--) value = value * 8 + digit(at++, 8);
       decoded.push(value & 255);
-    } else if (kind === "x") {
-      const braced = char(at) === "{";
-      if (braced) at++;
-      let value = 0;
-      let digits = 0;
-      for (; (braced || digits < 2) && digit(at, 16) >= 0; digits++) value = (value * 16 + digit(at++, 16)) & 255;
-      if (braced && char(at) === "}") at++;
-      if (braced || digits > 0) decoded.push(value);
-      else decoded.push(92, escape);
-    } else if (kind === "u" || kind === "U") {
-      let value = 0;
-      let digits = 0;
-      for (; digits < (kind === "u" ? 4 : 8) && digit(at, 16) >= 0; digits++) value = value * 16 + digit(at++, 16);
-      if (digits === 0) decoded.push(92, escape);
-      else decoded.push(...new TextEncoder().encode(value <= 0x10ffff ? String.fromCodePoint(value) : "\ufffd"));
-    } else if (kind === "c" && at < bytes.length) {
-      const control = bytes[at++];
-      if (control === 92 && bytes[at] === 92) at++;
-      decoded.push(control === 63 ? 127 : control & 31);
+    } else if (kind === "x" && digit(at, 16) >= 0) {
+      let value = digit(at++, 16);
+      if (digit(at, 16) >= 0) value = value * 16 + digit(at++, 16);
+      decoded.push(value);
     } else decoded.push(92, escape);
   }
-  return decoded;
+  return decoded.includes(0) ? refuse(nulWordReason) : new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(decoded));
 }
 
 function pairedDollar(text: string, index: number): number {
@@ -659,24 +639,16 @@ export function shellInput(command: Command): { program: string; index: number }
   return inline ? { program: "", index: command.args.length } : { stdin: true };
 }
 
-const formatPart = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])|\\(?:[0-7]{1,3}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[\\'"?abeEfnrtv])/g;
-const unescaped = (text: string) =>
-  text.replace(/\\(?:0([0-7]{0,3})|x([0-9A-Fa-f]{1,2})|(.))/gs, (_, octal: string | undefined, hex: string | undefined, letter: string) =>
-    octal !== undefined ? String.fromCharCode(parseInt(octal || "0", 8) & 255) : hex !== undefined ? String.fromCharCode(parseInt(hex, 16)) : ({ n: "\n", t: "\t" })[letter] ?? letter,
-  );
+const conversion = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])/g;
+const unescaped = (text: string) => text.replace(/\\(.)/gs, (_, letter: string) => ({ n: "\n", t: "\t" })[letter] ?? letter);
 
 /** What `printf FORMAT ARGS` writes: the format, repeated while arguments are left, with each conversion taking one. */
 function printed([format = "", ...values]: string[]): string {
   let text = "";
   for (;;) {
     const left = values.length;
-    text += format.replace(formatPart, (part) => {
-      if (part.startsWith("\\")) return utf8Text(ansiBytes(part));
-      if (part === "%%") return "%";
-      const value = values.shift() ?? "";
-      return part.endsWith("b") ? unescaped(value) : value;
-    });
-    if (values.length === 0 || values.length === left) return text;
+    text += format.replace(conversion, (spec) => (spec === "%%" ? "%" : values.shift() ?? ""));
+    if (values.length === 0 || values.length === left) return unescaped(text);
   }
 }
 
@@ -710,7 +682,7 @@ function nestedPrograms(command: Command, piped?: string, pipedExpands = false):
   return [
     ...command.substitutions.map((program) => ({ program, scope: { parent: command.scope }, substituted: true as const, expands: command.fromExpansion })),
     ...(input && "program" in input ? [{ program: input.program, scope: child, expands: command.fromExpansion || command.argExpands[input.index] === true }] : []),
-    ...(input && "stdin" in input && stdin !== undefined ? [{ program: stdin.includes("\0") ? refuse(nulWordReason) : stdin, scope: child, expands: stdinExpands }] : []),
+    ...(input && "stdin" in input && stdin !== undefined ? [{ program: stdin, scope: child, expands: stdinExpands }] : []),
     ...(command.name === "eval" ? [{ program: command.args.join(" "), scope: command.scope, expands: command.fromExpansion || command.argExpands.includes(true) }] : []),
   ];
 }
