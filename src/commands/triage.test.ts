@@ -577,6 +577,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "pull-requests", id: "login", probe: ["true"], undo: "Sign out", after: { toString: null } }] });
     }],
+    ["a repo name glued to a bare scheme", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetch failed for acme/team-pack://");
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -599,7 +603,7 @@ describe("hedge triage opens a public issue only when it proves the report names
     }],
     ["an apply ledger whose step id names a team repo under an engine pack's name", (home) => {
       defaultsMachine(home);
-      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "slack", id: "acme/team-pack", probe: ["true"], undo: "Delete the app" }] });
+      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "pull-requests", id: "acme/team-pack", probe: ["true"], undo: "Delete the app" }] });
     }],
     ["a secrets path that is a file, not a folder", (home) => {
       defaultsMachine(home);
@@ -608,7 +612,7 @@ describe("hedge triage opens a public issue only when it proves the report names
     }],
     ["an apply ledger whose undo text names a team repo under an engine pack's name", (home) => {
       defaultsMachine(home);
-      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "slack", id: "app", probe: ["true"], undo: "Delete the app in acme/team-pack" }] });
+      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "pull-requests", id: "app", probe: ["true"], undo: "Delete the app in acme/team-pack" }] });
     }],
     ["a sign-in path on another host", (home) => {
       defaultsMachine(home);
@@ -814,6 +818,19 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(io.output()).toContain(refusal);
   });
 
+  test("an engine pack whose aliases are not a list refuses the public route", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    writeFileSync(join(engine, "packs/pull-requests/pack.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(engineRoot, "packs/pull-requests/pack.json"), "utf8")), aliases: {} }));
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
   test("a newcomer on a temporary engine with the packs it picked opens the issue", async () => {
     const home = temp.make("home-");
     newcomer(home);
@@ -859,7 +876,7 @@ describe("hedge triage opens a public issue only when it proves the report names
     const io = scripted([]);
     const issues = temp.make("github-");
     const send = github(issues);
-    const capture: CommandRunner = async (command, options) => (command[0] === "git" && command.includes("describe") ? { code: 0, stdout: "acme/team-pack-3-gabc1234\n" } : send(command, options));
+    const capture: CommandRunner = async (command, options) => (command[0] === "git" && command.includes("describe") && !command.includes("--exclude=*") ? { code: 0, stdout: "acme/team-pack-3-gabc1234\n" } : send(command, options));
     await main(["triage", "--send"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture, hostname: () => "noras-mbp.local", run: async () => 0 });
     expect(readdirSync(issues)).toEqual([]);
     expect(io.output()).toContain(refusal);

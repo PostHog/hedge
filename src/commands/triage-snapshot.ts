@@ -80,7 +80,7 @@ export function namesOnlyPublicRepos(text: string) {
     for (const [whole, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase(), whole)) return false;
     rest = rest.replace(shape, shape === repoShapes[2]![0] ? " " : "x");
     if (/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]*\//i.test(rest)) return false;
-    rest = rest.replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, " ");
+    rest = rest.replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, "x");
   }
   return true;
 }
@@ -134,7 +134,7 @@ function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => 
 
 const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
 
-const namesIn = (pack: string, manifest: unknown) => (isRecord(manifest) && manifest.name === pack ? [pack, ...(Array.isArray(manifest.aliases) ? manifest.aliases.map((alias: unknown) => (isRecord(alias) && isText(alias.name) ? alias.name : fail("a pack alias has no name"))) : [])] : fail(`pack ${pack} has no manifest of that name`));
+const namesIn = (pack: string, manifest: unknown) => (isRecord(manifest) && manifest.name === pack ? [pack, ...(manifest.aliases === undefined ? [] : Array.isArray(manifest.aliases) ? manifest.aliases.map((alias: unknown) => (isRecord(alias) && isText(alias.name) ? alias.name : fail("a pack alias has no name"))) : fail("pack aliases are not a list"))] : fail(`pack ${pack} has no manifest of that name`));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
