@@ -8,7 +8,7 @@ import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
 import { gitRisk, repoList } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
 import { ledgerRisk } from "../lib/ledger.ts";
-import { shellTools } from "../lib/shell-words.ts";
+import { shellRefusal, shellTools } from "../lib/shell-words.ts";
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 export type Answer = {
@@ -53,7 +53,7 @@ function check(call: ToolCall, { person, owners, mainPushRepos, allowRules, unre
   if (unreadable) return unreadableReason(unreadable, person);
   const command = shellCommand(call.tool_input);
   const cwd = call.cwd ?? "/";
-  return downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
+  return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
     ?? gitRisk(command, cwd, person, mainPushRepos) ?? ledgerRisk(command, person);
 }
 

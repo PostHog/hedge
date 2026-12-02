@@ -10,6 +10,11 @@
   `hedge apply` now show the Codex plugins that wait on it as the "Sign Codex
   in to ChatGPT" To do, as for a Codex that is signed out, so `hedge doctor`
   no longer exits 1 for it.
+### `hedge lessons` reads every ❌ line
+
+- `hedge lessons` also collects a bare `❌ text` line and a `- ❌ text`
+  bullet without a bold attempt, whole, as what was tried.
+  `- ❌ **attempt** outcome` reads as before.
 
 ### Settings give no mode
 
