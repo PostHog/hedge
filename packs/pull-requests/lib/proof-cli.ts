@@ -64,7 +64,7 @@ answer lands in the decision ledger as a 👤 review decision; one answer record
 asks the user nothing. It lands in the ledger as a 🤖 review decision, refused in mode supervised and on a PR whose
 merge-risk callout has no Tier line at HEAD. --standing is its old name. The round keeps the decision. List decisions
 with hedge decision list. After three final reads in a row that each find a blocker or major the PR introduced,
---agent waits for a scope decision that cuts the mechanism, whose question ends with the last of those reads and a digest of its findings, as the refusal prints.
+--agent waits for a scope decision that cuts the mechanism, whose question ends with the last of those reads and a digest of its commit and findings, as the refusal prints.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
 ledger is dropped when the next round starts: its decision never counted. It stays reserved while the hub is down or

@@ -8,7 +8,8 @@
   introduced, `hedge proof review --agent` refuses the next read past the
   ceiling until a scope decision cuts the mechanism that keeps drawing them.
   Its question ends with the last of those reads and a digest of its
-  findings, as the refusal prints, so no cut can be written before them.
+  commit and findings, as the refusal prints, so no cut can be written
+  before them.
 
 ### Settings give no mode
 

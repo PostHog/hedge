@@ -171,10 +171,10 @@ const cutFirst = (identity: ProofIdentity, stop: Stop, reads: string[], suffix: 
 const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 async function failingReads(reviews: string, home: string, identity: ProofIdentity) {
-  const reads: string[] = [];
-  for (const { name } of (await finishedReviews(home, identity)).reverse()) {
-    if (!name.startsWith(finalReadPrefix) || !await foundIntroducedBug(join(reviews, name))) break;
-    reads.unshift(name);
+  const reads: FinishedReview[] = [];
+  for (const review of (await finishedReviews(home, identity)).reverse()) {
+    if (!review.name.startsWith(finalReadPrefix) || !await foundIntroducedBug(join(reviews, review.name))) break;
+    reads.unshift(review);
   }
   return reads;
 }
@@ -184,10 +184,10 @@ async function requireCut(home: string, identity: ProofIdentity, stop: Stop, sco
   const reads = await failingReads(reviews, home, identity);
   if (reads.length < cutAfter) return;
   const last = reads.at(-1)!;
-  const findings = createHash("sha256").update(await readFile(join(reviews, last, "findings.md"))).digest("hex").slice(0, 12);
-  const suffix = ` after ${last} (findings ${findings})?`;
+  const findings = createHash("sha256").update(`${last.commit}\n`).update(await readFile(join(reviews, last.name, "findings.md"))).digest("hex").slice(0, 12);
+  const suffix = ` after ${last.name} (findings ${findings})?`;
   const cuts = await scopeCut?.() ?? [];
-  if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads, suffix));
+  if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), suffix));
 }
 
 async function permitReview(home: string, identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, { autonomy, scopeCut }: Permit): Promise<Permitted> {
