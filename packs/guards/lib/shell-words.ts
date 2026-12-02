@@ -38,6 +38,18 @@ type Token = { word: Word } | { operator: string; at: number } | { heredoc: Here
 
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
+export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
+export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in it uses `\\c`, `\\u`, `\\U` or `\\x{…}`, or escapes bytes that are not whole UTF-8 characters. Bash versions and locales read these differently, so the guards cannot tell which words run. Write the text without these escapes.";
+export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";
+class ShellRefusal extends Error {}
+const refuse = (reason: string): never => { throw new ShellRefusal(reason); };
+
+export function shellRefusal(program: string): string | undefined {
+  if (program.includes("\0")) return nulWordReason;
+  try { pipelinesIn(program); } catch (error) { if (error instanceof ShellRefusal) return error.message; }
+  return undefined;
+}
+
 export const shells = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const maxDepth = 8;
 const operators = ["&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n"];
@@ -113,7 +125,8 @@ function parenEnd(text: string, open: number): number {
     else if (char === "'") index = quoteEnd(text, index + 1, "'");
     else if (char === '"') index = doubleQuoted(text, index + 1, true).end;
     else if (char === "`") index = quoteEnd(text, index + 1, "`");
-    else if (char === "$" && text[index + 1] === "'") index = ansiQuoteEnd(text, index + 2);
+    else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
+    else if (char === "$" && text[quoteAfterDollar(text, index)] === "'") index = ansiQuoteEnd(text, quoteAfterDollar(text, index) + 1);
     else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false);
     else if (char === "#" && atWordStart) {
       const newline = text.indexOf("\n", index);
@@ -153,16 +166,60 @@ function quoteEnd(text: string, start: number, quote: string): number {
   throw unclosed(`a ${quote} quote`);
 }
 
-const ansiEscapes: Record<string, string> = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
+const ansiEscapes: Record<string, number> = { a: 7, b: 8, e: 27, E: 27, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92, "'": 39, '"': 34, "?": 63 };
 
-const ansiDecoded = (body: string) =>
-  body.replace(/\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|c(.)|(.))/gs, (escape, octal, hex, short, long, control, other) => {
-    if (octal) return String.fromCharCode(parseInt(octal, 8) & 255);
-    if (hex) return String.fromCharCode(parseInt(hex, 16));
-    if (short || long) return String.fromCodePoint(parseInt(short ?? long, 16));
-    if (control) return String.fromCharCode(control.charCodeAt(0) & 31);
-    return ansiEscapes[other] ?? escape;
-  });
+function ansiDecoded(body: string): string {
+  const bytes = new TextEncoder().encode(body);
+  const char = (index: number) => String.fromCharCode(bytes[index] ?? 0);
+  const digit = (index: number, base: 8 | 16) => (base === 8 ? /[0-7]/ : /[0-9A-Fa-f]/).test(char(index)) ? parseInt(char(index), base) : -1;
+  const decoded: number[] = [];
+  let at = 0;
+  while (at < bytes.length) {
+    const byte = bytes[at++];
+    if (byte !== 92 || at === bytes.length) {
+      decoded.push(byte);
+      continue;
+    }
+    const kind = char(at);
+    const escape = bytes[at++];
+    if (kind in ansiEscapes) decoded.push(ansiEscapes[kind]);
+    else if (/[cuU]/.test(kind) || (kind === "x" && char(at) === "{")) refuse(ansiEscapeReason);
+    else if (digit(at - 1, 8) >= 0) {
+      let value = digit(at - 1, 8);
+      for (let more = 2; more > 0 && digit(at, 8) >= 0; more--) value = value * 8 + digit(at++, 8);
+      decoded.push(value & 255);
+    } else if (kind === "x" && digit(at, 16) >= 0) {
+      let value = digit(at++, 16);
+      if (digit(at, 16) >= 0) value = value * 16 + digit(at++, 16);
+      decoded.push(value);
+    } else decoded.push(92, escape);
+  }
+  if (decoded.includes(0)) refuse(nulWordReason);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(decoded));
+  } catch {
+    return refuse(ansiEscapeReason);
+  }
+}
+
+function pairedDollar(text: string, index: number): number {
+  let at = index + 1;
+  while (text.startsWith("\\\n", at)) at += 2;
+  return text[index] === "$" && text[at] === "$" ? at : -1;
+}
+
+function quoteAfterDollar(text: string, index: number): number {
+  let at = index + 1;
+  while (text.startsWith("\\\n", at)) at += 2;
+  return text[index] === "$" && (text[at] === "'" || text[at] === '"') ? at : -1;
+}
+
+function dollarQuoteEnd(text: string, index: number): { body: string; end: number } {
+  const open = quoteAfterDollar(text, index);
+  if (text[open] === '"') refuse(localeQuoteReason);
+  const end = ansiQuoteEnd(text, open + 1);
+  return { body: ansiDecoded(text.slice(open + 1, end)), end };
+}
 
 function ansiQuoteEnd(text: string, start: number): number {
   for (let index = start; index < text.length; index++) {
@@ -179,6 +236,8 @@ function braceEnd(text: string, start: number, inDoubleQuotes: boolean): number 
     if (text[index] === "\\") index++;
     else if (text[index] === "}") return index;
     else if (text[index] === '"') index = doubleQuoted(text, index + 1, true).end;
+    else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
+    else if (!inDoubleQuotes && quoteAfterDollar(text, index) >= 0) index = dollarQuoteEnd(text, index).end;
     else if (text[index] === "'" && inDoubleQuotes) throw new Error("a single quote inside ${…} inside double quotes, which shells read differently");
     else if (text[index] === "'") index = quoteEnd(text, index + 1, "'");
     else index = expansion(text, index, inDoubleQuotes)?.end ?? index;
@@ -248,11 +307,14 @@ function readDelimiter(text: string, start: number) {
   let literal = false;
   for (; index < text.length && !/[\s;&|()<>]/.test(text[index]); index++) {
     const char = text[index];
-    if (char === "$" && text[index + 1] === "'") {
-      const end = ansiQuoteEnd(text, index + 2);
-      delimiter += ansiDecoded(text.slice(index + 2, end));
+    if (pairedDollar(text, index) >= 0) {
+      delimiter += "$$";
+      index = pairedDollar(text, index);
+    } else if (quoteAfterDollar(text, index) >= 0) {
+      const quoted = dollarQuoteEnd(text, index);
+      delimiter += quoted.body;
       literal = true;
-      index = end;
+      index = quoted.end;
     } else if (char === "'" || char === '"') {
       const end = quoteEnd(text, index + 1, char);
       delimiter += text.slice(index + 1, end);
@@ -336,10 +398,13 @@ function tokenize(text: string): Token[] {
       const end = quoteEnd(text, index + 1, "'");
       append(text.slice(index + 1, end), text.slice(index, end + 1));
       index = end + 1;
-    } else if (char === "$" && next === "'") {
-      const end = ansiQuoteEnd(text, index + 2);
-      append(ansiDecoded(text.slice(index + 2, end)), text.slice(index, end + 1));
-      index = end + 1;
+    } else if (pairedDollar(text, index) >= 0) {
+      append("$$", text.slice(index, pairedDollar(text, index) + 1), [], "$$", [], true);
+      index = pairedDollar(text, index) + 1;
+    } else if (quoteAfterDollar(text, index) >= 0) {
+      const quoted = dollarQuoteEnd(text, index);
+      append(quoted.body, text.slice(index, quoted.end + 1));
+      index = quoted.end + 1;
     } else if (char === '"') {
       const quoted = doubleQuoted(text, index + 1, true);
       append(quoted.value, text.slice(index, quoted.end + 1), quoted.substitutions, "_", [], quoted.expands);

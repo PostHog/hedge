@@ -175,6 +175,11 @@ async function budgeted(triage: string | undefined, body: string, ceiling = 100,
 
 const latestReviewed = async (pr: Checkout) => (await pr.git("log", "-1", "--format=%H", "HEAD~1"));
 
+async function cutTheMechanism(pr: Checkout, refused: string) {
+  const suffix = refused.match(/ after final-\d+ \(findings [0-9a-f]{12}\)\?/)![0];
+  expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting${suffix}`, "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case")).code).toBe(0);
+}
+
 async function readAgain(pr: Checkout, answered: string, ...args: string[]) {
   await answerFixed(pr, answered);
   const base = await pr.git("rev-parse", "HEAD");
@@ -210,11 +215,16 @@ test("on end, each read past a spent treated budget runs on the agent's own reas
   expect(spent).toContain("Ask the user nothing about it. When no read is worth it: Revert each commit of the PR since");
   const again = async () => pr.hedge("review", "--scope", "final", "--base", await latestReviewed(pr), "--agent", "The last fix changed the greeting.");
   expect((await again()).code).toBe(0);
-  for (const answered of ["final-2", "final-3", "final-4"]) expect((await readAgain(pr, answered, "--agent", "The last fix changed the greeting.")).code).toBe(0);
+  expect((await readAgain(pr, "final-2", "--agent", "The last fix changed the greeting.")).code).toBe(0);
+  for (const answered of ["final-3", "final-4"]) {
+    await cutTheMechanism(pr, await readAgain(pr, answered, "--agent", "The last fix changed the greeting.").then(() => "", (error: Error) => error.message));
+    expect((await again()).code).toBe(0);
+  }
 
   const babysat = (answered: string, ...args: string[]) => readAgain(pr, answered, "--phase", "babysit", ...args);
   for (const answered of ["final-5", "final-6"]) expect((await babysat(answered)).code).toBe(0);
-  await expect(babysat("final-7")).rejects.toThrow("Decide yourself whether one more read is worth it");
+  await cutTheMechanism(pr, await babysat("final-7").then(() => "", (error: Error) => error.message));
+  await expect(pr.hedge("review", "--scope", "final", "--base", await latestReviewed(pr), "--phase", "babysit")).rejects.toThrow("Decide yourself whether one more read is worth it");
 }, 15_000);
 
 test("on end, a read past the budget that finds nothing leaves the budget spent, so the next read needs --agent too", async () => {
