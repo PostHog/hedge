@@ -518,7 +518,13 @@ await Bun.write(${JSON.stringify(seenFile)}, JSON.stringify(process.argv.slice(2
 console.log(JSON.stringify({ is_error: false, structured_output: { path: "notes/a.md", text: "A note" } }));
 `, { mode: 0o755 });
     const { captureAgent } = await import("./lib/library/capture.ts");
-    expect(await captureAgent({ role: "survey", work: "", provider: "claude", model: "claude-sonnet", effort: "high" }, home, join(bin, "claude"))("Write it.")).toEqual({ path: "notes/a.md", text: "A note" });
+    const configDir = process.env.CLAUDE_CONFIG_DIR;
+    delete process.env.CLAUDE_CONFIG_DIR;
+    try {
+      expect(await captureAgent({ role: "survey", work: "", provider: "claude", model: "claude-sonnet", effort: "high" }, home, join(bin, "claude"))("Write it.")).toEqual({ path: "notes/a.md", text: "A note" });
+    } finally {
+      if (configDir !== undefined) process.env.CLAUDE_CONFIG_DIR = configDir;
+    }
     expect(JSON.parse(readFileSync(seenFile, "utf8"))).toEqual(["--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}']);
   });
 
