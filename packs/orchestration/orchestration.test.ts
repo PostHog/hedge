@@ -127,7 +127,7 @@ describe("the Orchestration pack", () => {
     const run = (loops: Array<Record<string, string>>) => withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger", "orchestration.loopLedger": "~/ledger" } }, devbox);
     const spread = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/API", qualityArea: "src", ledger: "~/ledgers/API" }, { project: "~/code/東京", qualityArea: "src", ledger: "~/ledgers/tokyo" }]);
     expect(spread.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api", "quality-loop:API", "quality-loop:東京"]);
-    const shared = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/web", qualityArea: "src", ledger: "~/ledger/" }]);
+    const shared = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/web", qualityArea: "src", ledger: " ~/ledger/./ " }]);
     expect(shared.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
     expect(await leftOut(shared)).toEqual(["Hedge leaves out the job quality-loop:web: two entries of orchestration.loops share the ledger ~/ledger; give each entry its own ledger."]);
   });

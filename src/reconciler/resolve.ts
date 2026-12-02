@@ -28,7 +28,7 @@ import type {
 } from "../pack/types.ts";
 import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
-import { entriesProblem } from "../pack/entries.ts";
+import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
 import { isMember, kindOf, placedMachine } from "../profile/profile.ts";
@@ -443,9 +443,12 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
   const slugs = new Set<string>();
   const unique = (declared?.fields ?? []).filter((field) => field.unique).map((field) => ({ field, seen: new Set<string>() }));
-  const uniqueValue = (entry: SettingEntry, field: EntryField) => (entry[field.key] ?? (field.fallback ? String(plan.settings[field.fallback] ?? "") : "")).trim().replace(/\/+$/, "");
+  const uniqueValue = (entry: SettingEntry, field: EntryField) => {
+    const value = (entryField(entry, field.key) ?? (field.fallback ? String(plan.settings[field.fallback] ?? "") : "")).trim();
+    return value && normalize(value).replace(/(.)\/+$/, "$1");
+  };
   return value.flatMap((entry, index) => {
-    const slug = folderSlug(entry.project ?? "");
+    const slug = folderSlug(entryField(entry, "project") ?? "");
     const clash = unique.find(({ field, seen }) => seen.has(uniqueValue(entry, field)))?.field;
     const reason = entriesProblem({ key: task.projectSetting, fields: declared?.fields }, [entry])?.replace("entry 1", `entry ${index + 1}`)
       ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : undefined)
@@ -454,7 +457,7 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
     if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason, shown: true }), [];
     slugs.add(slug);
     for (const { field, seen } of unique) seen.add(uniqueValue(entry, field));
-    return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entry.project!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
+    return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entryField(entry, "project")!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
   });
 }
 

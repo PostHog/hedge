@@ -935,6 +935,18 @@ describe("T3 tasks client", () => {
     }
   });
 
+  test("lists the task from before loop entries under the project of the entry that replaces it, so Jobs can hand it over", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    const server = fakeServer({ projects: [join(home, "app")] });
+    const { run } = runner(server);
+    const old = { ...loop, task: { ...loop.task!, project: join(home, "app") } };
+    await t3Tasks(server.server, home, { plan: plan("linux", [], [old]), run }).upsert({ ...wantedTask, project: join(home, "app") });
+    const entry = { ...loop, id: "quality-loop:app", task: { ...loop.task!, project: "~/app" } };
+    const listed = await t3Tasks(server.server, home, { plan: plan("linux", [], [entry]), run }).list();
+    expect(listed.map((task) => [task.id, task.project])).toEqual([["hedge:quality-loop", "~/app"]]);
+  });
+
   test("lists a task whose model or workspace drifted as different, so Jobs updates it", async () => {
     const home = temp.make("home-");
     const server = fakeServer({ projects: [project] });
