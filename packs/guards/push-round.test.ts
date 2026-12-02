@@ -73,6 +73,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("remote", "add", "elsewhere", "ssh://git@notgithub.com:443/example/product.git");
       await running.git("remote", "add", "lookalike", "https://evilgithub.com/example/product.git");
       await running.git("remote", "add", "helper", "https::https://github.com/example/product.git");
+      await running.git("remote", "add", "helper-ext", "ext::github.com/example/product.git");
       await running.git("remote", "add", "mirror", "https://git.example.org/mirrors/github.com/example/product.git");
       takesMainPushes(running.home);
     });
@@ -107,6 +108,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push to a host that only ends in github.com", "git push elsewhere feature"],
       ["a push to a host whose name ends in github.com, at the pull request's path", "git push lookalike feature"],
       ["a push to another host whose path names github.com", "git push mirror feature"],
+      ["a push through a remote helper other than https", "git push helper-ext feature"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
     });
@@ -184,11 +186,11 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin @")).toContain("review round 1 of example/product#42");
   });
 
-  test.each(["@", "HEAD"])("passes a push of %s beside a tag named HEAD, which Git pushes in place of the branch", async (name) => {
+  test.each(["@", "HEAD"])("refuses a push of %s beside a tag named HEAD, as the guard counts it as the branch", async (name) => {
     const pr = await checkout();
     await reviewing(pr);
     await pr.git("update-ref", "refs/tags/HEAD", "main");
-    expect(refusal(pr, `git push origin ${name}`)).toBeUndefined();
+    expect(refusal(pr, `git push origin ${name}`)).toContain("review round 1 of example/product#42");
   });
 
   test.each(["findings.md", "responses.md"])("skips a round whose %s cannot be read, as it skips any record it cannot read", async (file) => {

@@ -40,7 +40,7 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
   + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
-export const githubSlug = (url: string) => url.match(/^(?:[a-z][a-z0-9+.-]*::)?(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+export const githubSlug = (url: string) => url.match(/^(?:https?::)?(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
@@ -574,11 +574,8 @@ function withoutTags(specs: string[]) {
   return kept;
 }
 
-const pushesOnlyTag = (spec: string, repo: Repo) => {
-  if (spec.includes(":") || spec.startsWith("refs/")) return false;
-  const name = spec === "@" ? "HEAD" : spec;
-  return (name === "HEAD" || !repo.branches().includes(name)) && repo.refs([`refs/tags/${name}`]).includes(`refs/tags/${name}`);
-};
+const pushesOnlyTag = (spec: string, repo: Repo) => spec !== "HEAD" && spec !== "@" && !spec.includes(":") && !spec.startsWith("refs/")
+  && !repo.branches().includes(spec) && repo.refs([`refs/tags/${spec}`]).includes(`refs/tags/${spec}`);
 
 function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
   if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
