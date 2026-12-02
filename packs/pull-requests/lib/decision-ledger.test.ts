@@ -340,8 +340,19 @@ test("an agent decision the hub wrote while it went down says it may be recorded
   hub.releaseAppends();
   const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
   const maybe = await first;
-  expect(maybe).toStartWith(`Maybe recorded: the hub did not confirm decision ${id} and cannot be read back (hub hedge-hub unreachable over SSH`);
+  expect(maybe).toStartWith(`Maybe recorded: decision ${id} went to the hub but cannot be read back (hub hedge-hub unreachable over SSH`);
   expect(maybe).toEndWith(`Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
+});
+
+test("an agent decision the hub acknowledged before it went down says it may be recorded, not that it is not", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  const hub = hubAt(pr);
+  hub.state.afterAppend = () => { hub.state.hub = "down"; };
+  inMode(pr, "auto");
+  const refused = await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
+  const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
+  expect(refused).toStartWith(`Maybe recorded: decision ${id} went to the hub but cannot be read back`);
 });
 
 const overrideStart = ["review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`];

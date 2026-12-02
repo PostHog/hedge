@@ -51,7 +51,7 @@ record with 🤖 records the agent's own decision with the option it rejected. I
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
 and refuses a PR whose merge-risk callout has no Tier line at HEAD. The gate never counts a 🤖 acceptance on an
 ungraded PR, nor one over CI that ran for a ci gap, nor one under the user's keep-owed, and prints each 🤖 acceptance
-that lapsed on a kind that stays open. When the hub took the write but could not confirm it, record prints "Maybe
+that lapsed on a kind that stays open. When the ledger cannot be read back after the write, record prints "Maybe
 recorded" with the decision's id: look for that id with list before you record it again.
 list prints the decisions as decision lines with their ids. Run it before you ask.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
@@ -119,7 +119,7 @@ function notRecorded(error: unknown): never {
 
 function maybeRecorded(id: string, error: unknown): never {
   if (!(error instanceof HubUnreachable)) throw error;
-  throw new Error(`Maybe recorded: the hub did not confirm decision ${id} and cannot be read back (${error.message}). Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
+  throw new Error(`Maybe recorded: decision ${id} went to the hub but cannot be read back (${error.message}). Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
 }
 
 async function reachHub<T>(step: () => Promise<T>) {
@@ -295,7 +295,7 @@ const acceptQuestion = (kinds: string[]) => `Accept the ${kinds.join(" and ")} $
 
 export async function appendDecision(ledger: Ledger, decision: Decision) {
   const unacknowledged = await ledger.append({ type: "decide", decision }).then(() => undefined, unreachableOnly);
-  const events = await ledger.read().catch((error) => unacknowledged ? maybeRecorded(decision.id, error) : notRecorded(error));
+  const events = await ledger.read().catch((error) => maybeRecorded(decision.id, error));
   const decisions = fold(events);
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
