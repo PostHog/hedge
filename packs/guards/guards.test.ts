@@ -612,6 +612,8 @@ describe("the gh guard", () => {
     ["gh auth -h github.com status -t", "the GitHub token"],
     ["gh auth -h github.com refresh -s delete_repo", "the GitHub token"],
     ["gh -h github.com auth token", "the GitHub token"],
+    ["gh auth -h$'\\nx' token", "the GitHub token"],
+    ["gh repo -h$'\\nx' create acme/notes --public", "makes code public"],
     ["gh repo -h x create acme/notes --public", "makes code public"],
     ["gh repo -h x edit acme/app --visibility public --accept-visibility-change-consequences", "makes code public"],
     ["gh repo -h x create other-org/notes --private", "`other-org` is not one of the GitHub owners"],

@@ -99,7 +99,7 @@ function commandWordAt(args: string[], from: number, boolFlags: string[]): numbe
     if (arg === "--") return -1;
     if (!arg.startsWith("-")) {
       if (arg) return index;
-    } else if (arg !== "-" && !arg.includes("=") && !/^-[^-]./.test(arg) && !boolFlags.includes(arg)) index++;
+    } else if (arg !== "-" && !arg.includes("=") && !/^-[^-]./s.test(arg) && !boolFlags.includes(arg)) index++;
   }
   return -1;
 }
