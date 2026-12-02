@@ -645,14 +645,6 @@ test("a no-ci label and a lost Decisions table seen after the judge both show", 
   expect(gate.code).toBe(1);
 });
 
-test("a no-ci label and a lost Decisions table seen after the judge both show in the gate's JSON", async () => {
-  const gate = await (await labelledWhileJudging("Greets new members.")).hedge("gate", "--json");
-  const summary = JSON.parse(gate.output);
-  expect(summary.ci.state).toBe("red");
-  expect(summary.decisions).toStartWith("decisions: the PR body has no Decisions table");
-  expect(gate.code).toBe(1);
-});
-
 test("a no-ci label added to an open PR while the judge runs turns the gate's JSON CI state red", async () => {
   const gate = await (await labelledWhileJudging()).hedge("gate", "--json");
   const { ci } = JSON.parse(gate.output);

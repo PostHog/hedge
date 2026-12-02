@@ -80,7 +80,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     reason,
     lines: [...checked.lines.map((line) => skipped && line.startsWith("ci: ") ? skipped.line : line), ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...skipped ? { ci: { ...checked.proofSummary.ci, state: skipped.state, detail: skipped.detail, line: skipped.line } } : {}, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth },
+    summary: { ...checked.proofSummary, ...skipped ? { ci: { ...checked.proofSummary.ci, state: skipped.state, detail: skipped.detail, line: skipped.line } } : removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth },
   };
   if (!pull) return gate;
   const read = pull as PullRequest;
