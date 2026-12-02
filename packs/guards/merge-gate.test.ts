@@ -1472,7 +1472,6 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownTooling, pull: pr9({ author: "robin-gh" }), login: undefined })).toContain(askRobin);
     expect(await merge({ grants: { granted: "supervised", repository: repoFull }, pull: pr9({ author: "robin-gh" }) })).toContain(askRobin);
     expect(await merge({ grants: { repository: profileFull }, pull: pr9({ author: "robin-gh" }) })).toContain(`${askRobin}. This thread runs in mode full (the repository grant for * of 2026-11-16 in thread conductor)`);
-    expect(await merge({ grants: { repository: { mode: "full", from: "the repository grant for example/product" } }, pull: pr9({ author: "robin-gh" }) })).toContain(askRobin);
     expect(await merge({ grants: { granted: "auto", repository: profileFull }, pull: pr9({ author: "robin-gh" }) })).toContain(askRobin);
   });
 

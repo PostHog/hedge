@@ -11,8 +11,9 @@
   that a profile still holds counts for nothing.
 - `hedge mode show`, the proof and decision commands, and the merge hook read
   the same grants, so `hedge set`, `hedge settings-snapshot` or a settings
-  file that `HEDGE_SETTINGS` names can no longer set a mode. Such a file
-  still chooses which decision ledger they read, through `hub.alias`.
+  file that `HEDGE_SETTINGS` names can no longer set a mode through a mode
+  key. Such a file still chooses which decision ledger they read, through
+  `hub.alias`, and so which grants count.
 - Own tooling needs a Full grant for the repository or its owner, such as
   `owner/name` or `owner/*`; a Full grant for `*` gives none. The merge hook
   lets an agent merge on its own there only in mode auto or full, for a PR
