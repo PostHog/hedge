@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -24,6 +24,11 @@ async function reviewing(pr: Checkout) {
   return pr.git("rev-parse", "HEAD");
 }
 
+function takesMainPushes(home: string) {
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.main-push-repos": "example/product" }));
+}
+
 const major = productionMajor("feature.txt:1", "new");
 
 describe("a push of a branch whose pull request is in a review round", () => {
@@ -32,7 +37,8 @@ describe("a push of a branch whose pull request is in a review round", () => {
     const head = await reviewing(pr);
     const denied = refusal(pr, "git push origin feature");
     expect(denied).toContain(`review round 1 of example/product#42 on ${head.slice(0, 12)} has no findings yet`);
-    expect(denied).toContain("hedge proof review --wait");
+    expect(denied).toContain("hedge proof review --wait --repo example/product --pr 42 --round 1");
+    expect(denied).toContain(`hedge proof review-finish --repo example/product --pr 42 --commit ${head} --round 1`);
     expect(denied).toContain("push once");
   });
 
@@ -60,8 +66,9 @@ describe("a push of a branch whose pull request is in a review round", () => {
     beforeAll(async () => {
       running = await checkout();
       await reviewing(running);
-      await running.git("branch", "later");
-      writeFileSync(join(running.repository, ".git/gh-stack"), JSON.stringify({ stacks: [{ branches: [{ branch: "main" }, { branch: "feature", pullRequest: { merged: false } }] }] }));
+      await running.git("remote", "add", "fork", "https://github.com/someone/product.git");
+      takesMainPushes(running.home);
+      writeFileSync(join(running.repository, ".git/gh-stack"), JSON.stringify({ stacks: [{ trunk: { branch: "main" }, branches: [{ branch: "feature", pullRequest: { merged: false } }] }] }));
     });
 
     test.each([
@@ -74,8 +81,11 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push after a cd", "cd REPO && git push origin feature"],
       ["a push through --git-dir", "git --git-dir=REPO/.git push origin feature"],
       ["a wildcard push", "git push origin 'refs/heads/feat*:refs/heads/feat*'"],
-      ["a push of a branch built on the reviewed head", "git branch later && git push origin later"],
+      ["a push of a branch the same command makes from the reviewed head", "git branch later && git push origin later"],
+      ["a push to a fork", "git push fork feature"],
+      ["a matching push", "git push origin :"],
       ["a gh stack push of a stack that holds the branch", "gh stack push"],
+      ["a gh stack push to another remote", "gh stack push --remote fork"],
     ])("refuses %s", (_, command) => {
       const at = command.includes("REPO") ? "/" : running.repository;
       expect(refusal(running, command.replaceAll("REPO", running.repository), at)).toContain("review round 1 of example/product#42");
@@ -85,7 +95,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a dry run", "git push --dry-run origin feature"],
       ["a push of a branch without the reviewed commit", "git push origin main:refs/heads/other"],
       ["a delete of a remote branch", "git push origin --delete old"],
-      ["a push to a repository with no pull request in review", "git push https://github.com/example/other.git feature"],
+      ["a delete through an empty source", "git push origin :old"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
     });
@@ -95,6 +105,38 @@ describe("a push of a branch whose pull request is in a review round", () => {
       roots.push(home);
       expect(refusal(running, "git push origin feature", running.repository, home)).toBeUndefined();
     });
+  });
+
+  test("refuses a matching push from another branch, which still sends the reviewed one", async () => {
+    const pr = await checkout();
+    await reviewing(pr);
+    await pr.git("checkout", "-q", "main");
+    takesMainPushes(pr.home);
+    expect(refusal(pr, "git -c push.default=matching push origin")).toContain("review round 1 of example/product#42");
+  });
+
+  test("refuses a push of the reviewed branch after its reviewed commit was amended away", async () => {
+    const pr = await checkout();
+    await reviewing(pr);
+    await pr.git("commit", "-q", "--amend", "-m", "Amended");
+    expect(refusal(pr, "git push --force-with-lease origin feature")).toContain("review round 1 of example/product#42");
+  });
+
+  test("refuses when the reviewed commit is only on a branch other than the one the remote's HEAD names", async () => {
+    const pr = await checkout();
+    const head = await reviewing(pr);
+    await pr.git("update-ref", "refs/remotes/origin/master", head);
+    await pr.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    expect(refusal(pr, "git push origin feature")).toContain("review round 1 of example/product#42");
+  });
+
+  test("refuses a push it cannot check because the proof ledger cannot be read", async () => {
+    const pr = await checkout();
+    await reviewing(pr);
+    const ledger = join(pr.home, ".local/state/hedge/proof/example");
+    chmodSync(ledger, 0o000);
+    try { expect(refusal(pr, "git push origin feature")).toContain("could not check it (cannot read"); }
+    finally { chmodSync(ledger, 0o700); }
   });
 
   test("passes once the reviewed commit is on the default branch, so an old round never holds later work", async () => {

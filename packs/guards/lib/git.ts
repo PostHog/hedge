@@ -563,25 +563,48 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
   return forced > largestForcePush ? burstReason(forced, person) : undefined;
 }
 
-export type Pushed = { dir: string; selectors: string[]; remote?: string; repositories: string[]; revisions: string[] };
+export type Pushed = { dir: string; selectors: string[]; remote?: string; repositories: string[]; revisions: string[]; destinations: string[] };
+
+const headsOf = (names: string[]) => names.map((name) => `refs/heads/${name}`);
+
+function specRevisions(spec: string, push: Push, repo: Repo): string[] {
+  if (spec === ":") return headsOf(repo.branches());
+  const source = spec.split(":")[0]!;
+  if (!source || push.deletes) return [];
+  return source.includes("*") ? repo.refs([listedDirectory(source)]).filter((ref) => globPattern(sourceGlob(source)).test(ref)) : [source];
+}
 
 function revisionsOf(push: Push, repo: Repo, remote: string | undefined): string[] {
-  if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
-  if (push.all || mirrors(repo, remote)) return repo.branches().map((name) => `refs/heads/${name}`);
-  const sources = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, "").split(":")[0]!).filter(Boolean);
-  if (!sources.length) return repo.branch ? [`refs/heads/${repo.branch}`] : [];
-  return sources.flatMap((source) => source.includes("*") ? repo.refs([listedDirectory(source)]).filter((ref) => globPattern(sourceGlob(source)).test(ref)) : [source]);
+  if (push.all || mirrors(repo, remote)) return headsOf(repo.branches());
+  if (push.tags && push.refspecs.length === 0) return [];
+  const specs = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
+  if (specs.length) return specs.flatMap((spec) => specRevisions(spec, push, repo));
+  const pushDefault = repo.config("push.default") ?? "simple";
+  if (push.deletes || pushDefault === "nothing") return [];
+  if (pushDefault === "matching") return headsOf(repo.branches());
+  return repo.branch ? headsOf([repo.branch]) : [];
+}
+
+const stackRemote = (args: string[]) => {
+  const at = args.findIndex((arg) => arg === "--remote" || arg === "-r");
+  return at >= 0 ? args[at + 1] : args.find((arg) => arg.startsWith("--remote="))?.slice("--remote=".length);
+};
+
+function stackPush(directory: string, args: string[], read: ReadRepo): Pushed | undefined {
+  const repo = read(directory, []);
+  if (!repo) return undefined;
+  const named = stackRemote(args);
+  const remote = remoteOf(parsePush(named ? [named] : []), repo);
+  const branches = repo.stack ?? [];
+  return { dir: directory, selectors: [], remote: remote.name, repositories: githubSlugs(remote.urls), revisions: headsOf(branches), destinations: branches };
 }
 
 export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo): Pushed[] {
   const pushes: Pushed[] = [];
   for (const [call, directory] of withDirectories(commandsIn(command), cwd)) {
     const stack = stackArgs(call.name, call.args);
-    if (stack && directory !== undefined && stackPushActions.has(operandsOf(stack)[1] ?? "")) {
-      const repo = read(directory, []);
-      const remote = repo && remoteOf(parsePush([]), repo);
-      if (repo && remote) pushes.push({ dir: directory, selectors: [], remote: remote.name, repositories: githubSlugs(remote.urls), revisions: (repo.stack ?? []).map((name) => `refs/heads/${name}`) });
-    }
+    const stacked = stack && directory !== undefined && stackPushActions.has(operandsOf(stack)[1] ?? "") ? stackPush(directory, stack, read) : undefined;
+    if (stacked) pushes.push(stacked);
     if (call.name !== "git") continue;
     const { dir, selectors, settings, sub, args } = gitCall(call.args, directory, call.env);
     if (sub !== "push" || dir === undefined) continue;
@@ -590,7 +613,8 @@ export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo
     if (!found) continue;
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);
-    pushes.push({ dir, selectors, remote: remote.name, repositories: githubSlugs(remote.urls), revisions: revisionsOf(push, repo, remote.name) });
+    const destinations = push.deletes ? [] : targets(push, repo, remote.name).map((target) => target.name);
+    pushes.push({ dir, selectors, remote: remote.name, repositories: githubSlugs(remote.urls), revisions: revisionsOf(push, repo, remote.name), destinations });
   }
   return pushes;
 }
