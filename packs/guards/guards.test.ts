@@ -610,6 +610,7 @@ describe("the gh guard", () => {
     ["gh auth refresh -h github.com -s delete_repo", "the GitHub token"],
     ["gh auth -h github.com token", "the GitHub token"],
     ["gh auth -h github.com status -t", "the GitHub token"],
+    ["gh auth -h github.com status --show-token", "the GitHub token"],
     ["gh auth -h github.com refresh -s delete_repo", "the GitHub token"],
     ["gh -h github.com auth token", "the GitHub token"],
     ["gh auth -h$'\\nx' token", "the GitHub token"],
