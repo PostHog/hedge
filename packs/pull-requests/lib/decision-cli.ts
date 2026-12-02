@@ -5,7 +5,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -160,7 +160,6 @@ const mergeCardHead = ({ class: decisionClass, kinds, condition }: Scope) => {
 };
 
 const cardChoices = [mergeCardChoice, keepOpenChoice].flatMap((choice) => [choice, `${choice} (Recommended)`]);
-const keptOpen = (answer: string) => [keepOpenChoice, `${keepOpenChoice} (Recommended)`].map(normalized).includes(normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, "")));
 
 function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined {
   const head = mergeCardHead(scope);
@@ -171,8 +170,8 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   };
 }
 
-const heldAfter = (decisions: DecisionState[], card: Decision) => decisions.some((other) => other.id !== card.id && other.class === "merge" && other.mark === "👤" && keptOpen(other.answer)
-  && other.scope.prs.some((ref) => card.scope.prs.some((named) => ref.toLowerCase() === named.toLowerCase())) && Date.parse(other.reversed?.at ?? other.at) >= Date.parse(card.at));
+const heldAfter = (decisions: DecisionState[], card: Decision) => decisions.some((other) => other.id !== card.id
+  && other.scope.prs.some((ref) => card.scope.prs.some((named) => ref.toLowerCase() === named.toLowerCase())) && (keptOpenSince(other) ?? -Infinity) >= Date.parse(card.at));
 
 const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string, here: string | undefined) => {
   const where = here && sameThread(asked, here) ? "this thread" : `thread ${asked}`;
@@ -290,7 +289,7 @@ export async function appendDecision(ledger: Ledger, decision: Decision) {
   const decisions = fold(events);
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
-  if (decisions.some((recorded) => recorded.id === decision.id)) return decision.id;
+  if (decisions.some((recorded) => recorded.id === decision.id)) return decisions;
   if (unacknowledged) notRecorded(unacknowledged);
   throw new Error(`Not recorded: decision ${decision.id} is not in the decision ledger when Hedge reads it back. Run the same command again`);
 }
@@ -308,8 +307,7 @@ export const ledgerHolds = async (ledger: Ledger, id: string) => fold(await ledg
 export const inLedger = (ledger: Ledger, id: string) => reachHub(() => ledgerHolds(ledger, id));
 
 export async function appendOnce(ledger: Ledger, decision: Decision) {
-  if (await inLedger(ledger, decision.id)) return decision.id;
-  return appendDecision(ledger, decision);
+  if (!await inLedger(ledger, decision.id)) await appendDecision(ledger, decision);
 }
 
 const unreachableOnly = (error: unknown) => { if (error instanceof HubUnreachable) return error; throw error; };
@@ -355,10 +353,10 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
-  await appendDecision(ledger, decision);
+  const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
-  if (head) context.print(keptOpen(decision.answer) || heldAfter(fold(await reachHub(() => ledger.read())), decision) ? holdFor(scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
+  if (head) context.print(keptOpen(decision.answer) || heldAfter(decisions, decision) ? holdFor(scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
 

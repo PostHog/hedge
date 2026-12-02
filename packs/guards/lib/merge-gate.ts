@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { fold, gateOverride, sameThread, live, keepOpenChoice, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, gateOverride, sameThread, live, keepOpenChoice, keptOpenSince, mergeCardChoice, mergeCardCondition, namesHead, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -264,7 +264,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   const offset = found.args.length - written.length;
   const markedArgs = expandAlias(written.map((arg, index) => found.argExpands[offset + index] ? `${arg}${runTimeMark}` : arg), io) ?? [];
   const marked = parseGh(inOrder(markedArgs));
-  const unfixed = found.args.some((_, index) => index >= offset && (found.argExpands[index] || found.argSubstitutions[index]?.length || /[*?[{]/.test((found.rawArgs[index] ?? "").replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\.|\{(?:owner|repo|branch)\}/gs, ""))));
+  const unfixed = found.args.some((_, index) => index >= offset && (found.argExpands[index] || found.argSubstitutions[index]?.length || /[*?[{]|^~|=~/.test((found.rawArgs[index] ?? "").replace(/'[^']*'|"(?:[^"\\]|\\.)*"|\\.|\{(?:owner|repo|branch)\}/gs, ""))));
   const builtBody = () => values(marked, "-b", "--body", "-F", "--body-file").some(isRunTime);
   if ((gh.group === "pr" || gh.group === "issue") && gh.action === "comment") {
     const sent = sentTexts(found, cwd, io, values(gh, "-b", "--body"), values(gh, "-F", "--body-file"), builtBody());
@@ -496,17 +496,7 @@ const cardNames = (decisions: DecisionState[], id: string, question: string) => 
 const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
   : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));
 
-const picked = (answer: string, choice: string) => [choice, `${choice} (Recommended)`].map(normalized).includes(chosen(answer));
-
-const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.parse(at);
-
-function heldSince(decision: DecisionState, layer: Layer): number | undefined {
-  if (decision.class !== "merge" || !namesLayer(decision, layer)) return undefined;
-  const quoted = [...decision.answer.matchAll(/["“]([^"”]*)["”]/g)].map((match) => match[1]!).join(" ");
-  if (decision.reversed && new Set(decision.scope.prs.map((ref) => ref.toLowerCase())).size === 1 && picked(quoted || decision.answer, keepOpenChoice)) return heldAt(decision.reversed.at);
-  const first = decision.reversed ?? decision;
-  return first.mark === "👤" && picked(first.answer, keepOpenChoice) ? heldAt(decision.at) : undefined;
-}
+const heldSince = (decision: DecisionState, layer: Layer) => namesLayer(decision, layer) ? keptOpenSince(decision) : undefined;
 const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
 const profileDefault = "the profile default";
 

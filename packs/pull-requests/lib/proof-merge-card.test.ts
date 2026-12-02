@@ -221,6 +221,11 @@ test("the person's reversal of a Merge card to Keep it open, recorded with hedge
   expect(await merge()).toBeUndefined();
   const id = await reverseCard(3, "Keep it open", '"Keep it open" 2026-10-25');
   expect(await merge()).toContain(`chose "Keep it open" for example/product#42 (${id})`);
+  pr.clock.now = new Date(Date.parse("2026-10-25T12:03:30Z"));
+  pr.choose("Merge", `Merge example/product#42 at ${head}?`);
+  const earlier = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
+  expect(earlier.output.split("\n").at(-1)).toStartWith('This is the user\'s "Keep it open" for example/product#42');
+  expect(await merge()).toContain(`chose "Keep it open" for example/product#42 (${id})`);
 });
 
 test("a Merge answer is the merge word of the thread that asked: it tells that thread to enqueue now, and lifts the hold there and nowhere else", async () => {

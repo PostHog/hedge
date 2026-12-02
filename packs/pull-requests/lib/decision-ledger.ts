@@ -35,6 +35,17 @@ export const gateOverride = "gate-override";
 export const overrideChoice = "Override the gate";
 export const mergeCardChoice = "Merge";
 export const keepOpenChoice = "Keep it open";
+export const normalized = (text: string) => text.toLowerCase().replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim();
+export const keptOpen = (answer: string) => [keepOpenChoice, `${keepOpenChoice} (Recommended)`].map(normalized).includes(normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, "")));
+const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.parse(at);
+
+export function keptOpenSince(decision: DecisionState): number | undefined {
+  if (decision.class !== "merge") return undefined;
+  const quoted = [...decision.answer.matchAll(/["“]([^"”]*)["”]/g)].map((match) => match[1]!).join(" ");
+  if (decision.reversed && new Set(decision.scope.prs.map((ref) => ref.toLowerCase())).size === 1 && keptOpen(quoted || decision.answer)) return heldAt(decision.reversed.at);
+  const first = decision.reversed ?? decision;
+  return first.mark === "👤" && keptOpen(first.answer) ? heldAt(decision.at) : undefined;
+}
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
