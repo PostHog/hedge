@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ledgerRoot } from "./proof.ts";
+import { ledgerRoot } from "./proof-store.ts";
 import { appendLine, hashOf, missSources, readLines, type Miss, type MissSource } from "./proof-misses.ts";
 import type { ModelAnswer } from "./proof-models.ts";
 import type { Slot } from "./proof-panel.ts";

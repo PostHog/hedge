@@ -8,6 +8,7 @@ import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
 import { gitRisk, repoList } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
 import { ledgerRisk } from "../lib/ledger.ts";
+import { roundRisk } from "../lib/round.ts";
 import { shellRefusal, shellTools } from "../lib/shell-words.ts";
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
@@ -48,20 +49,20 @@ const unreadableReason = (problem: string, person: string) => `Hedge blocked thi
 const uncheckedReason = (error: unknown, person: string) => `Hedge blocked this call: the shell guards could not check it (${error instanceof Error ? error.message : String(error)}). `
   + `Split it into simpler commands, or stop and ask ${person}.`;
 
-function check(call: ToolCall, { person, owners, mainPushRepos, allowRules, unreadable }: Settings): string | undefined {
+function check(call: ToolCall, home: string, { person, owners, mainPushRepos, allowRules, unreadable }: Settings): string | undefined {
   if (!shellTools.has(call.tool_name ?? "")) return undefined;
   if (unreadable) return unreadableReason(unreadable, person);
   const command = shellCommand(call.tool_input);
   const cwd = call.cwd ?? "/";
   return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
-    ?? gitRisk(command, cwd, person, mainPushRepos) ?? ledgerRisk(command, person);
+    ?? gitRisk(command, cwd, person, mainPushRepos) ?? ledgerRisk(command, person) ?? roundRisk(command, cwd, person, home);
 }
 
 export function guard(call: ToolCall, home: string, root = "/"): Answer | undefined {
   const settings = guardSettings(home);
   try {
     const checked = { ...settings, owners: installedOwners(root) ?? settings.owners };
-    const risk = check(call, checked);
+    const risk = check(call, home, checked);
     return risk ? deny(risk) : undefined;
   } catch (error) {
     return deny(uncheckedReason(error, settings.person));

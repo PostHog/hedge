@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { ledgerRoot } from "./proof.ts";
+import { ledgerRoot } from "./proof-store.ts";
 
 export const missSources = ["human", "bot", "ci", "rollback", "revert"] as const;
 export type MissSource = (typeof missSources)[number];

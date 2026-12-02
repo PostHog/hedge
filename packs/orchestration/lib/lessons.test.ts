@@ -4,7 +4,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLessons, type LessonsIo } from "./lessons.ts";
 import { missesPath, type Miss } from "../../pull-requests/lib/proof-misses.ts";
-import { ledgerRoot } from "../../pull-requests/lib/proof.ts";
+import { ledgerRoot } from "../../pull-requests/lib/proof-store.ts";
 import { fakeGitHub, fixtureFetchers, issueNode, runPackCommand, type GitHubFixture } from "./testing.ts";
 
 const cleanups: string[] = [];

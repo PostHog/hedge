@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### A push waits for its review round
+
+- With the shell guards on, Hedge refuses a `git push` of a branch while its
+  pull request's `hedge proof` review round has no findings yet, or leaves a
+  finding unanswered that is not minor or nit, such as a blocker, a major, a
+  TESTS item or a finding without a severity. The refusal names the round and how to
+  finish it. Fix and answer the whole round in local commits, then push once.
+  The guard holds only the pull request's head branch on GitHub, in the
+  repository it lives in, and only for rounds started after this update. A
+  push to a remote URL it cannot place, such as a remote helper, and a
+  round's findings or answers file it cannot read, hold that branch too.
+  When the pull request's head fork was deleted, its round holds a push of
+  that branch name to any GitHub repository.
+
 ### An unread PR body names why
 
 - When GitHub does not return the PR body, such as at a rate limit, the

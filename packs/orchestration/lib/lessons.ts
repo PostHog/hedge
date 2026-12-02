@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { missesPath, missSources, type Miss } from "../../pull-requests/lib/proof-misses.ts";
-import { ledgerRoot } from "../../pull-requests/lib/proof.ts";
+import { ledgerRoot } from "../../pull-requests/lib/proof-store.ts";
 import {
   descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, isLaneRecord, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
   type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef, type Ticket,
