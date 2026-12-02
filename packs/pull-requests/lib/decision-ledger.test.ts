@@ -353,6 +353,32 @@ test("a review override the hub wrote, but whose acknowledgement SSH lost, keeps
   expect(hub).toEqual([round.decision.id]);
 });
 
+test("an agent decision the hub wrote while it went down says it may be recorded and asks to look for its id before a retry", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  const hub = hubAt(pr, "stalls after it lands an append");
+  inMode(pr, "auto");
+  const first = pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
+  await hub.appendStalled;
+  hub.state.hub = "down";
+  hub.releaseAppends();
+  const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
+  const maybe = await first;
+  expect(maybe).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it (hub hedge-hub unreachable over SSH`);
+  expect(maybe).toEndWith(`Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
+});
+
+test("an agent decision the hub acknowledged before it went down says it may be recorded, not that it is not", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical") });
+  const hub = hubAt(pr);
+  hub.state.afterAppend = () => { hub.state.hub = "down"; };
+  inMode(pr, "auto");
+  const refused = await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
+  const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
+  expect(refused).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it`);
+});
+
 const overrideStart = ["review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`];
 const finishRound = (pr: Checkout) => {
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
@@ -385,7 +411,7 @@ test("a review-start whose process is gone and whose append fails after review-f
 
   hub.state.hub = "down";
   hub.releaseAppends();
-  await expect(starting).rejects.toThrow("Not recorded");
+  await expect(starting).rejects.toThrow("Maybe recorded");
   hub.state.hub = "up";
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toBe("No findings.\n");
   const listed = (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
