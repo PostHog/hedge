@@ -67,10 +67,10 @@ function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: stri
   };
 }
 
-function profileCheckout(dir: string, origin = "https://github.com/nora/team-dotfiles.git") {
+function profileCheckout(dir: string, ...origins: string[]) {
   for (const folder of ["objects", "refs"]) mkdirSync(join(dir, ".git", folder), { recursive: true });
   writeFileSync(join(dir, ".git/HEAD"), "ref: refs/heads/main\n");
-  writeFileSync(join(dir, ".git/config"), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n\turl = ${origin}\n`);
+  writeFileSync(join(dir, ".git/config"), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n${(origins.length ? origins : ["https://github.com/nora/team-dotfiles.git"]).map((url) => `\turl = ${url}\n`).join("")}`);
 }
 
 /** A machine whose last setup failed, with secrets and private names in its transcript and errors. */
@@ -753,6 +753,9 @@ describe("hedge triage opens a public issue only when it proves the report names
     ["an answer at Hedge's yes/no prompt that is neither yes nor no", (home) => madeProfile(home, "  Turn it on? (Y/n) maybe")],
     ["a repo name typed at Hedge's profile prompt", (home) => madeProfile(home, "  Go ahead? (Y/n, or type another name for your profile repo) notes")],
     ["a private URL that sends on to the Codex token endpoint", (home) => madeProfile(home, "  open https://login.example.org?next=https://auth.openai.com/oauth/token")],
+    ["a team repo after an allowed repo, a slash and a dot", (home) => madeProfile(home, "  fetched PostHog/hedge/.acme/team-pack")],
+    ["a team repo after an allowed repo's issue number and a dot", (home) => madeProfile(home, "  see PostHog/hedge#466.acme/team-pack")],
+    ["a team repo after an allowed repo, a slash and a backslash", (home) => madeProfile(home, "  fetched PostHog/hedge/\\acme/team-pack")],
     ["a team repo after an allowed repo and a backslash", (home) => madeProfile(home, "  fetched PostHog/hedge\\acme/team-pack")],
     ["Hedge's yes/no prompt after other text on the line", (home) => madeProfile(home, "  remote:  Turn it on? (Y/n) y")],
     ["Hedge's yes/no prompt in another case", (home) => madeProfile(home, "  turn it on? (Y/n) y")],
@@ -1387,6 +1390,7 @@ describe("hedge triage opens the public issue for a newcomer on Hedge's defaults
   const otherOrigins: Array<[string, (home: string) => void]> = [
     ["a mirror whose path holds github.com", (home) => void git(join(home, "profile"), "remote", "set-url", "origin", "https://git.example.org/github.com/nora/team-dotfiles.git")],
     ["a host whose name ends in github.com", (home) => void git(join(home, "profile"), "remote", "set-url", "origin", "https://notgithub.com/nora/team-dotfiles.git")],
+    ["a checkout whose origin has a second URL", (home) => profileCheckout(join(home, "profile"), "https://github.com/acme/team-pack.git", "https://github.com/nora/team-dotfiles.git")],
     ["a profile folder inside another checkout", (home) => {
       rmSync(join(home, "profile/.git"), { recursive: true });
       profileCheckout(home);
@@ -1404,10 +1408,10 @@ describe("hedge triage opens the public issue for a newcomer on Hedge's defaults
       expect(result.opened).toEqual([]);
     });
 
-  test("a note that names the engine repo with a trailing slash or an issue path keeps the public route", async () => {
+  test("a note that names the engine repo with a trailing slash, an issue number or an issue path keeps the public route", async () => {
     const home = temp.make("home-");
     madeProfile(home);
-    expect((await triageOn(home, ["--send", "--note", "see PostHog/hedge/ and PostHog/hedge/issues/42."])).opened).toHaveLength(1);
+    expect((await triageOn(home, ["--send", "--note", "see PostHog/hedge/, PostHog/hedge#466 and (PostHog/hedge/issues/42)."])).opened).toHaveLength(1);
   });
 
   for (const [widening, lines, shown] of widenings)

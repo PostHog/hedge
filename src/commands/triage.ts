@@ -78,7 +78,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
-    checkout ? firstLine(context, ["git", "-C", checkout, "config", "--get", "remote.origin.url"]) : Promise.resolve(undefined),
+    checkout ? onlyLine(context, ["git", "-C", checkout, "config", "--get-all", "remote.origin.url"]) : Promise.resolve(undefined),
   ]);
   const profileRepo = configured && githubRepoOf(configured);
   const known = knownNames(context.hostname, snapshot, gitName, [origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1], profileRepo]);
@@ -152,6 +152,12 @@ async function engineVersion(context: TriageContext) {
   if (!release) return await firstLine(context, ["git", "-C", context.engineRoot, "describe", "--tags", "--always", "--dirty"]);
   const commit = await firstLine(context, ["git", "-C", context.engineRoot, "describe", "--always", "--dirty", "--exclude=*"]);
   return commit?.endsWith("-dirty") ? `${release}-dirty` : release;
+}
+
+async function onlyLine(context: TriageContext, command: string[]) {
+  const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
+  const lines = answer?.code === 0 ? answer.stdout.trim().split("\n") : [];
+  return lines.length === 1 ? lines[0]!.trim() || undefined : undefined;
 }
 
 async function firstLine(context: TriageContext, command: string[]) {

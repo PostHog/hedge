@@ -24,7 +24,7 @@ const publicEndpoints = /(?<![^\s(\[<"'`])https:\/\/auth\.openai\.com\/oauth\/to
 const hedgePrompts = [turnOnPrompt(true), turnOnPrompt(false), ...goAheadPrompts];
 const yesOrNo = ["", "y", "yes", "n", "no"];
 const withoutHedgePrompts = (log: string) => log.split("\n").filter((line) => !hedgePrompts.some((prompt) => line.startsWith(prompt) && yesOrNo.includes(line.slice(prompt.length).trim().toLowerCase()))).join("\n");
-const endsAtSlug = (after: string) => /^(?:\/(?:(?:issues|pull)\/\d+)?\/?)?(?![^\s.,;:!?'"`)\]}>])/.test(after);
+const endsAtSlug = (after: string) => /^(?:\/(?:(?:issues|pull)\/\d+)?\/?|#\d+)?(?=[.,;:!?'"`)\]}>]*(?:\s|$))/.test(after);
 
 type Known = (slug: string) => boolean;
 
