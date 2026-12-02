@@ -833,7 +833,18 @@ describe("Codex plugins", () => {
   const wants = (id = github) => ({ provider: "codex" as const, key: `plugins.${id}.enabled`, value: true });
   type Entry = { version: string; enabled: boolean };
 
-  function codexCli(start: Record<string, Entry> = {}, faults: { addFails?: "before" | "after" | "chatgpt"; onAdd?: () => void; listFailsAfterAdd?: boolean; status?: { code: number; stderr: string } } = {}) {
+  const revoked = `remote plugin catalog request to https://chatgpt.com/backend-api/ps/plugins/installed?scope=GLOBAL&limit=200 failed with status 401 Unauthorized: {
+  "error": {
+    "message": "Encountered invalidated oauth token for user, failing request",
+    "type": null,
+    "code": "token_revoked",
+    "param": null
+  },
+  "status": 401
+}
+`;
+
+  function codexCli(start: Record<string, Entry> = {}, faults: { addFails?: "before" | "after" | "chatgpt" | "revoked"; onAdd?: () => void; listFailsAfterAdd?: boolean; listWarns?: string; status?: { code: number; stderr: string } } = {}) {
     const installed = new Map(Object.entries(start));
     const calls: string[][] = [];
     const limited: string[][] = [];
@@ -843,12 +854,13 @@ describe("Codex plugins", () => {
       if (options?.signal) limited.push(command);
       const words = command.join(" ");
       if (words === "claude plugin list --json") return { code: 0, stdout: "[]" };
-      if (words === "codex plugin list --json") return added && faults.listFailsAfterAdd ? { code: 1, stdout: "", stderr: "Codex app server stopped\n" } : { code: 0, stdout: JSON.stringify({ installed: [...installed].map(([pluginId, entry]) => ({ pluginId, ...entry })) }) };
+      if (words === "codex plugin list --json") return added && faults.listFailsAfterAdd ? { code: 1, stdout: "", stderr: "Codex app server stopped\n" } : { code: 0, stdout: JSON.stringify({ installed: [...installed].map(([pluginId, entry]) => ({ pluginId, ...entry })) }), stderr: faults.listWarns ?? "" };
       if (command[0] === "codex" && command[2] === "add") {
         added = true;
         faults.onAdd?.();
         if (faults.addFails === "before") return { code: 1, stdout: "", stderr: "sign in to ChatGPT first\n" };
         if (faults.addFails === "chatgpt") return { code: 1, stdout: "", stderr: "Error: chatgpt authentication required for remote plugin catalog\n" };
+        if (faults.addFails === "revoked") return { code: 1, stdout: "", stderr: `Error: failed to list remote marketplace plugins\n\nCaused by:\n    ${revoked.replaceAll("\n", "\n    ")}` };
         installed.set(command[3]!, { version: "1.0.0", enabled: true });
         return { code: faults.addFails === "after" ? 1 : 0, stdout: "{}" };
       }
@@ -934,6 +946,27 @@ describe("Codex plugins", () => {
     expect([doctor.findings, doctor.ok]).toEqual([[waits], true]);
     const signedIn = await check(both, { home, adapters: [codexCli().adapter] });
     expect([signedIn.findings.map((finding) => finding.say), signedIn.ok]).toEqual([[`The Codex plugin ${github} needs to be installed.`, `The Codex plugin ${convex} needs to be installed.`], false]);
+  });
+
+  test("a revoked ChatGPT sign-in, which codex login status still calls signed in, is the same sign-in step in apply and in doctor", async () => {
+    const waits = { id: "plugins:codex:chatgpt", pack: "engine", say: `Sign Codex in to ChatGPT with codex login. Codex fetches plugins from ChatGPT with its own sign-in, also when its requests go through the hub's proxy. Hedge installs the Codex plugin ${github} at the next hedge apply.`, todo: true as const };
+    const cli = codexCli({}, { addFails: "revoked", listWarns: `Warning: failed to list remote marketplace plugins: ${revoked}` });
+    const home = temp.make("home-");
+    const applied = await apply(plan([wants()]), { home, adapters: [cli.adapter] });
+    expect(applied.findings.filter((finding) => finding.id.includes("codex"))).toEqual([waits]);
+    const doctor = await check(plan([wants()]), { home, adapters: [cli.adapter] });
+    expect([doctor.findings, doctor.ok]).toEqual([[waits], true]);
+    const compact = `${revoked.slice(0, revoked.indexOf("{"))}{"error":{"message":"revoked","code":"token_revoked"}}\n`;
+    const fresh = await check(plan([wants()]), { home: temp.make("home-"), adapters: [codexCli({}, { listWarns: `Warning: failed to list remote marketplace plugins: ${compact}` }).adapter] });
+    expect(fresh.findings.filter((finding) => finding.id.startsWith("plugin"))).toEqual([waits]);
+  });
+
+  test("a catalog answer that is not a 401 naming a revoked sign-in stays a Fix, since codex login may not fix it", async () => {
+    const gateway = (status: string, body: string) => `Warning: failed to list remote marketplace plugins: remote plugin catalog request to https://gateway.example.test/plugins failed with status ${status}: ${body}\n`;
+    for (const listWarns of [gateway("401 Unauthorized", "missing gateway key"), gateway("403 Forbidden", '{\n  "error": {\n    "code": "token_revoked"\n  }\n}'), gateway("403 Forbidden", `upstream said\n${revoked}`), gateway("401 Unauthorized", '{"error":{"code":"token_expired"}}'), gateway("4010 Unauthorized", '{"error":{"code":"token_revoked"}}'), gateway("403 Forbidden", "chatgpt authentication required"), gateway("401.5 Unauthorized", '{"error":{"code":"token_revoked"}}'), gateway("401 Unauthorized", '{"error":{"code":"token_revoked"}}').replace("remote plugin", "local plugin"), gateway("401 Unauthorized", '{"error":{"code":"token_revoked"}}\nretrying')]) {
+      const doctor = await check(plan([wants()]), { home: temp.make("home-"), adapters: [codexCli({}, { listWarns }).adapter] });
+      expect(doctor.findings.filter((finding) => finding.id.startsWith("plugin"))).toEqual([{ id: `plugin:codex:${github}`, pack: "engine", say: `The Codex plugin ${github} needs to be installed.`, repair: "apply" }]);
+    }
   });
 
   test("doctor keeps a missing plugin a Fix when codex login status fails, or Codex is signed in another way, and gives the status a time limit", async () => {
