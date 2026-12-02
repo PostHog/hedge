@@ -8,7 +8,8 @@ export const isReviewName = (name: string) => /^(\d+|final-\d+)$/.test(name);
 
 export type PullHead = { repository: string; branch: string };
 
-export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead } & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] });
+export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead }
+  & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] } | { state: "unreadable"; path: string });
 
 const slugPart = /^[A-Za-z0-9_.-]+$/;
 
@@ -34,8 +35,9 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   if (!reserved) return undefined;
   const findings = textOf(join(directory, "findings.md"));
   if (findings === null) return { ...at, ...reserved, state: "unfinished" };
+  if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };
   const responses = textOf(join(directory, "responses.md"));
-  if (findings === undefined || responses === undefined) return undefined;
+  if (responses === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "responses.md") };
   const open = unanswered(findings, responses ?? "");
   return open.length ? { ...at, ...reserved, state: "unanswered", findings: open } : undefined;
 }

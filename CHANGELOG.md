@@ -10,7 +10,9 @@
   TESTS item or a finding without a severity. The refusal names the round and how to
   finish it. Fix and answer the whole round in local commits, then push once.
   The guard holds only the pull request's head branch on GitHub, in the
-  repository it lives in, and only for rounds started after this update.
+  repository it lives in, and only for rounds started after this update. A
+  push to a remote URL it cannot place, such as a remote helper, and a round
+  record it cannot read, hold that branch too.
 
 ### An unread PR body names why
 
