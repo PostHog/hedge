@@ -5,7 +5,7 @@ export type { ThreadWord };
 export type HeardAnswer = { thread: string; message: string; words: string; answered: string; at: string; source: ThreadWord["source"] };
 export type ThreadWords = (thread: string) => Promise<ThreadWord[]>;
 
-export const normalized = (text: string) => text.toLowerCase().replace(/[`*_"“”‘’']/g, "").replace(/\s+/g, " ").trim();
+export { normalized } from "./decision-ledger.ts";
 
 export const t3ThreadWords = (home: string): ThreadWords => (thread) =>
   withT3Session((client) => readThreadWords(client, thread, t3StatePath(t3UserData(home))), { home })

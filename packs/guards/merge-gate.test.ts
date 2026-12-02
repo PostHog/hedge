@@ -2,8 +2,8 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { localLedger, type Decision, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
-import { type Mode, type ReadThreads } from "../pull-requests/lib/mode.ts";
+import { localLedger, mergeCardQuestion, type Decision, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
+import { type Mode, type ReadThreads, type ResolvedMode } from "../pull-requests/lib/mode.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
@@ -11,8 +11,8 @@ import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
 import { mergeGate } from "./hooks/merge-gate.ts";
 import {
-  beforeDeadline, cliReason, realGateIO, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
-  type GateIO, type IntentIO, type MergeIntent, type Pull,
+  batchReason, beforeDeadline, cliReason, encodedEndpointReason, ghConfigReason, heavyReason, runTimeNameReason, stackMergeReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
+  type GateIO, type Grants, type IntentIO, type MergeIntent, type Pull,
 } from "./lib/merge-gate.ts";
 
 const temp = tempDirs();
@@ -21,6 +21,7 @@ afterEach(() => temp.cleanup());
 const head = "a".repeat(40);
 const lower = "b".repeat(40);
 const older = "c".repeat(40);
+const merging = (pr: number, repository: string, at = head) => `gh pr merge ${pr} --repo ${repository} --squash --match-head-commit ${at}`;
 const olderEngineRecord = (home: string, pr: number, commit: string, record: object) => writeJson(join(home, ".local/state/hedge/proof/example/product", String(pr), "gate-record", commit, "1.json"), record);
 const exempt = exemptList("own/*, example/notes");
 const files: Record<string, string> = { "body.md": "/trunk merge\n", "note.md": "Merged after review.\n", "payload.json": '{"body":"/trunk merge"}', "query.json": '{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}', "merge.graphql": "mutation { mergePullRequest(input: {}) { clientMutationId } }", "read.graphql": "query($owner: String!) { repository(owner: $owner, name: \"product\") { id } }", "note.json": '{"body":"Ready for review."}', "read.json": '{"query":"query { viewer { login } }"}', "$F": "Ready for review.\n", "repo-read.graphql": "query($q: String!) { search(query: $q, type: ISSUE, first: 1) { issueCount } } # {repo} :owner", "{repo}.graphql": "query($q: String!) { search(query: $q, type: ISSUE, first: 1) { issueCount } }", "comment.graphql": "mutation($b: String!) { addComment(input: {subjectId: \"x\", body: $b}) { clientMutationId } }", "deep.json": `{"body":"/trunk merge","junk":${"[".repeat(200_000)}${"]".repeat(200_000)}}` };
@@ -313,7 +314,6 @@ describe("which calls enqueue or merge", () => {
     ["echo \"gh pr comment 7 --repo example/product --body 'Ready for review.'\" | tee \"$LOG\" | sh"],
     ["echo \"gh pr comment 7 --repo example/product --body 'Costs \\$5'\" | tee -a \"$LOG\" | sh"],
     ["bash -c \"gh api graphql -H 'X-Trace: $TRACE' -f query='{ viewer { login } }'\""],
-    ["bash -c \"gh api -X GET repos/example/product/pulls/7/merge -H 'Accept: $ACCEPT'\""],
     ["timeout 380 bash -c \"until [ \\\"\\$(gh api repos/example/product/commits/$SHA/check-runs --jq .total_count)\\\" -gt 0 ]; do sleep 30; done\""],
     ["gh pr edit 7 --repo example/product --body \"$(cat body.md)\""],
     ["gh issue edit 7 --repo example/product --body-file \"$S/body.md\""],
@@ -329,8 +329,6 @@ describe("which calls enqueue or merge", () => {
     ["gh api graphql -F query=@'{repo}.graphql' -f q=\"$Q\""],
     ["gh api https://api.github.com/repos/example/product/pulls/7/comments/1/replies -f body=\"$B\""],
     ["gh api graphql -f query='mutation($id: ID!, $b: String!) { addComment(input: {subjectId: $id, body: $b}) { clientMutationId } }' -f id=X -F b=@note.md"],
-    ["gh api repos/example/product/pulls/7/merge --cache \"$TTL\""],
-    ["gh api repos/example/product/pulls/7/merge -H \"Accept: $ACCEPT\""],
     ["gh api graphql -f 'query=mutation UpdateReviewThread($t: ID!) { resolveReviewThread(input: {threadId: $t}) { thread { isResolved } } }' -f t=\"$T\""],
     ["gh api graphql -f 'query=mutation addComment($t: ID!) { resolveReviewThread(input: {threadId: $t}) { thread { isResolved } } }' -f t=\"$T\""],
     ["gh api graphql -f 'query=query($n: Int!) { addComment: repository(owner: \"example\", name: \"product\") { pullRequest(number: $n) { id } } }' -F n=\"$N\""],
@@ -370,7 +368,6 @@ describe("which calls enqueue or merge", () => {
     expect(mcp("mcp__github__add_issue_comment", { owner: "example", repo: "product", issue_number: 7, body: "Thanks" })).toEqual({ targets: [] });
     expect(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product" }).refusal).toContain("without naming the PR");
     expect(mcp("mcp__github__create_pull_request_review", { owner: "example", repo: "product", pullNumber: 7, body: "/trunk merge" }).refusal).toBe(otherEndpointReason);
-    expect(mcp("mcp__plugin_github_github__merge_pull_request", { repository_full_name: "example/product", pr_number: 7 })).toEqual({ targets: [target("example/product", 7)] });
   });
 
   test("T3 Code's PR tools: a merge, an auto-merge, a stack merge and a PR comment that posts /trunk merge target the PR, on either server name", () => {
@@ -472,6 +469,8 @@ function gate({ ledger = [] as LedgerEvent[], hubDown = false, github = true } =
     pullFor: async (_repository, branch) => branch === "layer-1" ? 6 : undefined,
     isIssue: async (_repository, number) => number === 404,
     ledger: () => localLedger(home).read(),
+    thread: "t",
+    grants: async () => ({ own: "full", granted: "full", repository: { mode: "full", from: "a repository grant" } }),
   };
 }
 const one = (pr: number, via = "gh pr comment"): MergeIntent => ({ targets: [{ repository: "example/product", pr, via }] });
@@ -563,6 +562,17 @@ describe("the gate pass each layer needs", () => {
   });
 });
 
+function fakeGh(responses: Record<string, unknown>) {
+  const bin = temp.make("bin-");
+  writeFileSync(join(bin, "answers.json"), JSON.stringify(responses));
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}\nconst [group, ...rest] = process.argv.slice(2);\nconst [path, ...more] = rest.filter((arg) => !arg.startsWith("-"));\n`
+    + `if (group !== "api" || !rest.some((arg) => arg === "-i" || arg === "--include") || rest.length !== 2 || more.length) { process.stderr.write("unknown command"); process.exit(1); }\n`
+    + `const body = (await Bun.file(${JSON.stringify(join(bin, "answers.json"))}).json())[path];\n`
+    + `process.stdout.write(body === undefined ? "HTTP/2.0 404 Not Found\\r\\n\\r\\n{}" : "HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));\nprocess.exit(body === undefined ? 1 : 0);\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  return bin;
+}
+
 function homeIn(settings?: unknown) {
   const home = temp.make("home-");
   if (settings !== undefined) {
@@ -588,7 +598,7 @@ describe("an old standing-order row in the ledger", () => {
   };
   const card: LedgerEvent = {
     type: "decide", decision: {
-      id: "d-card", at: "2026-11-27T09:00:00Z", class: "merge", mark: "👤", question: `Merge example/product#9 at ${head}? An agent accepted d-agent for live-run.`, answer: '2026-11-27 "Merge"',
+      id: "d-card", at: "2026-11-27T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "example/product", pr: 9 }, head, ["d-agent for live-run"]), answer: '2026-11-27 "Merge"',
       scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread: conductor, message: "m-card", machine: "hub" },
     },
   };
@@ -598,7 +608,7 @@ describe("an old standing-order row in the ledger", () => {
     const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": mode });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), ledger.map((event) => JSON.stringify(event)).join("\n") + "\n");
     const threads = async () => [{ id: conductor, title: conductor, projectId: "product", status: "idle" }];
-    return (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 9 --repo example/product" }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github, intent: io, threads }))?.hookSpecificOutput.permissionDecisionReason;
+    return (await mergeGate({ tool_name: "Bash", tool_input: { command: merging(9, "example/product") }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github, intent: io, threads }))?.hookSpecificOutput.permissionDecisionReason;
   };
 
   test("lets the thread it was given in merge a gap an agent accepted only on the person's merge card or in mode full", async () => {
@@ -607,7 +617,9 @@ describe("an old standing-order row in the ledger", () => {
       expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
       expect(await mergeIn(mode, [gap, pass, order, card])).toBeUndefined();
     }
-    expect(await mergeIn("full", [gap, pass, order])).toBeUndefined();
+    expect(await mergeIn("full", [gap, pass, order])).toContain("needs Robin's word. This thread runs in mode full (the profile default)");
+    const granted: LedgerEvent = { type: "mode", mode: "full", for: conductor, words: '2026-11-27 "mode full"', thread: conductor, message: "m-mode", machine: "hub", at: "2026-11-27T06:00:00Z" };
+    expect(await mergeIn("auto", [gap, pass, order, granted])).toBeUndefined();
   });
 });
 
@@ -628,7 +640,7 @@ describe("the PreToolUse hook", () => {
     const home = homeWith({ "guards.person": "Robin" });
     const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
     const where = { home, env: { HEDGE_SETTINGS: undefined }, github, intent: io };
-    const merge = async () => (await mergeGate(call("gh pr merge 9 --repo example/product"), where))?.hookSpecificOutput.permissionDecisionReason;
+    const merge = async () => (await mergeGate(call("gh pr comment 9 --repo example/product --body '/trunk merge'"), where))?.hookSpecificOutput.permissionDecisionReason;
     await olderEngineRecord(home, 9, head, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z" });
     expect(await merge()).toContain("has not passed at the head of example/product#9");
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
@@ -640,15 +652,15 @@ describe("the PreToolUse hook", () => {
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
     const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
     const where = { home, env: { HEDGE_SETTINGS: undefined }, github, intent: io };
-    expect(await mergeGate(call("gh pr merge 9 --repo example/product"), where)).toBeUndefined();
+    expect(await mergeGate(call("gh pr comment 9 --repo example/product --body '/trunk merge'"), where)).toBeUndefined();
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, older)) + "\n");
-    expect(await mergeGate(call("gh pr merge 9 --repo example/product"), where)).toBeDefined();
+    expect(await mergeGate(call("gh pr comment 9 --repo example/product --body '/trunk merge'"), where)).toBeDefined();
   });
 
   test("guards.merge-gate-exempt lets the listed repositories merge without a gate pass", async () => {
     const where = (settings: unknown) => ({ home: homeWith(settings), env: {}, gate: gate(), intent: io });
-    expect(await mergeGate(call("gh pr merge 9 --repo own/tooling"), where({ "guards.merge-gate-exempt": "own/*" }))).toBeUndefined();
-    expect(await mergeGate(call("gh pr merge 9 --repo own/tooling"), where({}))).toBeDefined();
+    expect(await mergeGate(call(merging(9, "own/tooling")), where({ "guards.merge-gate-exempt": "own/*" }))).toBeUndefined();
+    expect(await mergeGate(call(merging(9, "own/tooling")), where({}))).toBeDefined();
   });
 
   test("in an exempt repository, a gap an agent accepted holds the merge until a gate pass at the head shows it gone, and a gap elsewhere reads nothing", async () => {
@@ -659,17 +671,18 @@ describe("the PreToolUse hook", () => {
       },
     });
     const where = (ledger: LedgerEvent[], github = true) => ({ home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ ledger, github }), intent: io });
-    const merge = (ledger: LedgerEvent[], github = true) => mergeGate(call("gh pr merge 9 --repo own/tooling"), where(ledger, github));
+    const merge = (ledger: LedgerEvent[], github = true) => mergeGate(call(merging(9, "own/tooling")), where(ledger, github));
     const pass = (seenGaps?: string[], agentGaps: string[] | undefined = seenGaps && []): LedgerEvent => ({ type: "gate", repository: "own/tooling", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T07:30:00Z", ...agentGaps ? { agentGaps } : {}, ...seenGaps ? { seenGaps } : {} });
     expect((await merge([agentGap("own/tooling")]))?.hookSpecificOutput.permissionDecisionReason).toContain(`an agent accepted proof gaps of own/tooling#9 at ${head.slice(0, 12)} (🤖 d-agent for live-run) itself`);
     expect(await merge([agentGap("own/tooling"), pass(["d-agent"])])).toBeUndefined();
     expect(await merge([agentGap("own/tooling"), pass([])])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), pass()])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), pass(["d-agent"], ["d-agent"])])).toBeDefined();
-    expect(await merge([agentGap("example/product")], false)).toBeUndefined();
+    expect(await merge([agentGap("example/product")])).toBeUndefined();
+    expect((await merge([agentGap("example/product")], false))?.hookSpecificOutput.permissionDecisionReason).toContain("could not check it (GitHub answered 502)");
     const word = (answer: string, gaps = "d-agent for live-run"): LedgerEvent => ({
       type: "decide", decision: {
-        id: `w-${answer}-${gaps}`, at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: `Merge own/tooling#9 at ${head}? An agent accepted ${gaps}.`, answer: `2026-11-16 "${answer}"`,
+        id: `w-${answer}-${gaps}`, at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head, [gaps]), answer: `2026-11-16 "${answer}"`,
         scope: { prs: ["own/tooling#9"], condition: `${head}: merge card` }, where: { thread: "t", message: `m-${answer}`, machine: "hub" },
       },
     });
@@ -679,7 +692,7 @@ describe("the PreToolUse hook", () => {
     expect(await merge([agentGap("own/tooling"), word("Merge", "d-other for live-run")])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", "d-agent")])).toBeDefined();
     const mistyped = word("Merge");
-    if (mistyped.type === "decide") mistyped.decision.question = `Merge own/tooling#9 at ${head}0? An agent accepted d-agent for live-run.`;
+    if (mistyped.type === "decide") mistyped.decision.question = mergeCardQuestion({ repository: "own/tooling", pr: 9 }, `${head}0`, ["d-agent for live-run"]);
     expect(await merge([agentGap("own/tooling"), mistyped])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", "d-agent2 for live-run")])).toBeDefined();
   });
@@ -687,7 +700,7 @@ describe("the PreToolUse hook", () => {
   test("the person's gate override for the head lifts the hold on a gap an agent accepted, though its card names no gap", async () => {
     const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? own/tooling#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["own/tooling#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
     const incident: LedgerEvent = { type: "decide", decision: { id: "o-incident", at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: `Override the gate for own/tooling#9 at ${head}?`, answer: '2026-11-16 "Override the gate"', scope: { prs: ["own/tooling#9"], kinds: ["gate-override"], condition: `${head}: incident fix, the judge is down` }, where: { thread: "t", message: "m-o", machine: "hub" } } };
-    const merge = (ledger: LedgerEvent[]) => mergeGate(call("gh pr merge 9 --repo own/tooling"), { home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ ledger }), intent: io });
+    const merge = (ledger: LedgerEvent[]) => mergeGate(call(merging(9, "own/tooling")), { home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ ledger }), intent: io });
     expect(await merge([gap])).toBeDefined();
     expect(await merge([gap, incident])).toBeUndefined();
   });
@@ -695,25 +708,25 @@ describe("the PreToolUse hook", () => {
   test("a thread in mode full merges a head with a gap an agent accepted on its own decision, and only in mode full", async () => {
     const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/product#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["example/product#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
     const passed: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] };
-    const merge = (mode: Mode, exempt = "") => mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({ "guards.merge-gate-exempt": exempt }), env: {}, gate: { ...gate({ ledger: [gap, passed] }), mode: async () => mode }, intent: io });
+    const merge = (mode: Mode, exempt = "") => mergeGate(call(merging(9, "example/product")), { home: homeWith({ "guards.merge-gate-exempt": exempt }), env: {}, gate: { ...gate({ ledger: [gap, passed] }), mode: async () => mode }, intent: io });
     expect(await merge("full")).toBeUndefined();
     expect(await merge("full", "example/*")).toBeUndefined();
     for (const mode of ["auto", "supervised"] as const) expect((await merge(mode))?.hookSpecificOutput.permissionDecisionReason).toContain("an agent accepted proof gaps of example/product#9");
-    expect((await mergeGate(call("gh pr merge 9 --repo example/product"), { home: homeWith({}), env: {}, gate: { ...gate(), mode: async () => "full" as const }, intent: io }))?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed");
+    expect((await mergeGate(call(merging(9, "example/product")), { home: homeWith({}), env: {}, gate: { ...gate(), mode: async () => "full" as const }, intent: io }))?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed");
   });
 
   test("in an exempt repository, a ledger the hook cannot read refuses the merge, since a gap an agent accepted may hold it", async () => {
     const where = { home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ hubDown: true }), intent: io };
-    expect((await mergeGate(call("gh pr merge 9 --repo own/tooling"), where))?.hookSpecificOutput.permissionDecisionReason).toContain("the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell");
+    expect((await mergeGate(call(merging(9, "own/tooling")), where))?.hookSpecificOutput.permissionDecisionReason).toContain("the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell");
   });
 
   test("settings it cannot read refuse a merge rather than skip the gate, and leave other calls alone", async () => {
     const broken = { home: homeWith("{not json"), env: {}, gate: gate({ ledger: [gatePass(9, head)] }), intent: io };
-    const denied = await mergeGate(call("gh pr merge 9 --repo own/tooling"), broken);
+    const denied = await mergeGate(call(merging(9, "own/tooling")), broken);
     expect(denied?.hookSpecificOutput.permissionDecisionReason).toContain("could not read its settings");
     expect(await mergeGate(call("gh pr view 9 --repo example/product"), broken)).toBeUndefined();
     expect(await mergeGate({ tool_name: "Read", tool_input: { file_path: "/work/body.md" } }, broken)).toBeUndefined();
-    expect(await mergeGate(call("gh pr merge 9 --repo own/tooling"), { home: homeWith({ "guards.merge-gate-exempt": 7 }), env: {}, gate: gate(), intent: io })).toBeDefined();
+    expect(await mergeGate(call(merging(9, "own/tooling")), { home: homeWith({ "guards.merge-gate-exempt": 7 }), env: {}, gate: gate(), intent: io })).toBeDefined();
   });
 });
 
@@ -737,15 +750,12 @@ test("the merge-gate workflow installs the hook, and the installed script refuse
 
 describe("the hook against GitHub, faked at the gh boundary, and real checkouts, gate runs and ledgers", () => {
   const pull = (sha: string, base = "main", state = "open") => ({ head: { sha }, base: { ref: base, repo: { default_branch: "main" } }, state });
-  const machine = (responses: Record<string, unknown>, passes: LedgerEvent[] = [], aliases: Record<string, string> = {}) => {
+  const laneFull: LedgerEvent = { type: "mode", mode: "full", for: "t", words: '2026-11-16 "mode full"', thread: "t", message: "m-mode", machine: "hub", at: "2026-11-16T06:00:00Z" };
+  const machine = (responses: Record<string, unknown>, passes: LedgerEvent[] = [], aliases: Record<string, string> | "unreadable" = {}) => {
     const home = homeIn({ "guards.person": "Robin" });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), passes.map((event) => JSON.stringify(event)).join("\n") + "\n");
-    const bin = temp.make("bin-");
-    writeFileSync(join(bin, "answers.json"), JSON.stringify(responses));
-    writeFileSync(join(bin, "gh"), `#!${process.execPath}\nconst body = (await Bun.file(${JSON.stringify(join(bin, "answers.json"))}).json())[process.argv[4]];\n`
-      + `process.stdout.write(body === undefined ? "HTTP/2.0 404 Not Found\\r\\n\\r\\n{}" : "HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));\nprocess.exit(body === undefined ? 1 : 0);\n`);
-    chmodSync(join(bin, "gh"), 0o755);
-    const where = { home, env: { HEDGE_SETTINGS: undefined, PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => aliases } };
+    const bin = fakeGh(responses);
+    const where = { home, env: { HEDGE_SETTINGS: undefined, T3CODE_THREAD_ID: "t", PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => aliases === "unreadable" ? undefined : aliases }, threads: async () => [{ id: "t", title: "t", projectId: "product", status: "idle" }] };
     const hook = async (command: string, cwd = "/") => (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd }, where))?.hookSpecificOutput.permissionDecisionReason;
     const tool = async (tool_name: string, tool_input: Record<string, unknown>) => (await mergeGate({ tool_name, tool_input, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
     return Object.assign(hook, { home, bin, tool });
@@ -766,13 +776,13 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const github = { "repos/example/product/pulls/9": pull(head) };
     const t3Merge = { repository: "example/product", number: 9, expectedHeadSha: head, method: "squash" };
     const unpassed = machine(github);
-    const refusal = await unpassed("gh pr merge 9 --repo example/product --squash");
+    const refusal = await unpassed(`${merging(9, "example/product")} --squash`);
     expect(refusal).toContain("has not passed at the head of example/product#9");
     expect(await unpassed.tool("mcp__t3-code__pull_request_merge", t3Merge)).toBe(refusal!);
-    expect(await unpassed.tool("mcp__t3-code__pull_request_merge", { ...t3Merge, auto: true })).toBe(refusal!);
+    expect(await unpassed.tool("mcp__t3-code__pull_request_merge", { ...t3Merge, auto: true })).toBe(strictMergeReason);
     expect(await unpassed.tool("mcp__t3-code__pull_request_respond", { repository: "example/product", number: 9, body: "/trunk merge" })).toBe(refusal!);
-    const passed = machine(github, [pass("example/product", 9, head)]);
-    expect(await passed("gh pr merge 9 --repo example/product --squash")).toBeUndefined();
+    const passed = machine(github, [laneFull, pass("example/product", 9, head)]);
+    expect(await passed(`${merging(9, "example/product")} --squash`)).toBeUndefined();
     expect(await passed.tool("mcp__t3-code__pull_request_merge", t3Merge)).toBeUndefined();
     expect(await passed.tool("mcp__t3-code__pull_request_merge", { ...t3Merge, number: 5 })).toContain("cannot read example/product#5");
   });
@@ -780,20 +790,20 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
   test("T3's merge tool is held on a gap an agent accepted, as gh pr merge is, until the person's merge card names it", async () => {
     const github = { "repos/example/product/pulls/9": pull(head) };
     const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/product#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["example/product#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
-    const card: LedgerEvent = { type: "decide", decision: { id: "w-merge", at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: `Merge example/product#9 at ${head}? An agent accepted d-agent for live-run.`, answer: '2026-11-16 "Merge"', scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread: "t", message: "m-w", machine: "hub" } } };
+    const card: LedgerEvent = { type: "decide", decision: { id: "w-merge", at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "example/product", pr: 9 }, head, ["d-agent for live-run"]), answer: '2026-11-16 "Merge"', scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread: "t", message: "m-w", machine: "hub" } } };
     const t3Merge = { repository: "example/product", number: 9, expectedHeadSha: head };
     const held = machine(github, [pass("example/product", 9, head), gap]);
-    const refusal = await held("gh pr merge 9 --repo example/product");
+    const refusal = await held(merging(9, "example/product"));
     expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
     expect(await held.tool("mcp__t3-code__pull_request_merge", t3Merge)).toBe(refusal!);
     expect(await machine(github, [pass("example/product", 9, head), gap, card]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toBeUndefined();
   });
 
-  test("T3's stack merge needs a gate pass at every open layer below the PR", async () => {
+  test("T3's stack merge is refused, and a merge of the top layer still needs a gate pass at every open layer below it", async () => {
     const github = { "repos/example/product/pulls/7": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lower), [openHead("layer-1")]: [{ number: 6 }] };
     const t3Merge = { repository: "example/product", number: 7, expectedHeadSha: head, stack: true };
-    expect(await machine(github, [pass("example/product", 7, head)]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toContain("example/product#6 (a lower layer of example/product#7)");
-    expect(await machine(github, [pass("example/product", 7, head), pass("example/product", 6, lower)]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toBeUndefined();
+    expect(await machine(github, [laneFull, pass("example/product", 7, head), pass("example/product", 6, lower)]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toBe(strictMergeReason);
+    expect(await machine(github, [laneFull, pass("example/product", 7, head)]).tool("mcp__t3-code__pull_request_merge", { ...t3Merge, stack: false })).toContain("example/product#6 (a lower layer of example/product#7)");
   });
 
   test("the installed hook script gates T3's merge tool", async () => {
@@ -818,10 +828,10 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
       [openHead("layer-1")]: [{ number: 6 }], [closedHead("layer-1")]: [{ number: 8 }],
       "repos/example/product/pulls/3": pull(head, "twice"), [openHead("twice")]: [{ number: 1 }, { number: 2 }],
     };
-    const merge = "gh pr merge 7 --repo example/product";
+    const merge = merging(7, "example/product");
     expect(await machine(github, [pass("example/product", 7, head)])(merge)).toContain("example/product#6 (a lower layer of example/product#7)");
-    expect(await machine(github, [pass("example/product", 7, head), pass("example/product", 6, lower)])(merge)).toBeUndefined();
-    expect(await machine(github, [pass("example/product", 3, head)])("gh pr merge 3 --repo example/product")).toContain("more than one open PR");
+    expect(await machine(github, [laneFull, pass("example/product", 7, head), pass("example/product", 6, lower)])(merge)).toBeUndefined();
+    expect(await machine(github, [pass("example/product", 3, head)])(merging(3, "example/product"))).toContain("more than one open PR");
   });
 
   test("a merged parent is followed to the open layer below it", async () => {
@@ -829,7 +839,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
       "repos/example/product/pulls/7": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lower, "layer-0", "closed"), "repos/example/product/pulls/5": pull(older),
       [openHead("layer-1")]: [], [closedHead("layer-1")]: [{ number: 6 }], [openHead("layer-0")]: [{ number: 5 }],
     };
-    const reason = await machine(github, [pass("example/product", 7, head)])("gh pr merge 7 --repo example/product");
+    const reason = await machine(github, [pass("example/product", 7, head)])(merging(7, "example/product"));
     expect(reason).toContain(`--pr 5 --commit ${older}`);
     expect(reason).not.toContain("product#6");
   });
@@ -848,19 +858,24 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const forkPassed = machine(github, [pass("fork/product", 9, older)]);
     const upstreamPassed = machine(github, [pass("example/product", 9, head)]);
     const resolved = checkout(["origin", "https://github.com/fork/product.git"], ["upstream", "https://github.com/example/product.git", "base"]);
-    expect(await forkPassed("gh pr merge 9", resolved)).toContain("has not passed at the head of example/product#9");
-    expect(await upstreamPassed("gh pr merge 9", resolved)).toBeUndefined();
-    expect(await upstreamPassed("gh pr merge 9", checkout(["origin", "https://github.com/fork/product.git", "example/product"]))).toBeUndefined();
-    expect(await forkPassed("gh pr merge 9", checkout(["origin", "git@github.com:fork/product.git"]))).toBeUndefined();
-    expect(await upstreamPassed("gh pr merge 9", checkout(["origin", "https://github.com/fork/product.git"], ["upstream", "https://github.com/example/product.git"]))).toContain("without naming the PR");
+    expect(await upstreamPassed("gh pr merge 9 --match-head-commit " + head, resolved)).toBe(strictMergeReason);
+    expect(await forkPassed("gh pr comment 9 --body '/trunk merge'", resolved)).toContain("has not passed at the head of example/product#9");
+    expect(await upstreamPassed("gh pr comment 9 --body '/trunk merge'", resolved)).toBeUndefined();
+    expect(await upstreamPassed("gh pr comment 9 --body '/trunk merge'", checkout(["origin", "https://github.com/fork/product.git", "example/product"]))).toBeUndefined();
+    expect(await forkPassed("gh pr comment 9 --body '/trunk merge'", checkout(["origin", "git@github.com:fork/product.git"]))).toBeUndefined();
+    expect(await upstreamPassed("gh pr comment 9 --body '/trunk merge'", checkout(["origin", "https://github.com/fork/product.git"], ["upstream", "https://github.com/example/product.git"]))).toContain("without naming the PR");
     expect(ghBaseRepo("")).toBeUndefined();
   });
 
-  test("gh aliases from gh's config, quoted names with several words included, are expanded or refused", async () => {
+  test("gh aliases from gh's config are expanded, a name with several words is refused, and a config the strict reader cannot read refuses every gh call", async () => {
     const config = join(temp.make("gh-"), "config.yml");
     writeFileSync(config, "git_protocol: https\naliases:\n    m: pr merge\n    \"pr land\": 'pr merge 9 --repo example/product'\nother: 1\n");
-    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [], ghAliases(config));
-    expect(await hook("gh m 9 --repo example/product")).toContain("has not passed at the head of example/product#9");
+    expect(ghAliases(config)).toBeUndefined();
+    const unreadable = machine({ "repos/example/product/pulls/9": pull(head) }, [], "unreadable");
+    for (const command of [`gh m 9 --repo example/product --squash --match-head-commit ${head}`, "gh pr land", "gh pr view 9 --repo example/product", "gh version"]) expect(await unreadable(command)).toBe(ghConfigReason);
+    writeFileSync(config, "git_protocol: https\naliases:\n    m: pr merge\n    pr land: 'pr merge 9 --repo example/product'\nother: 1\n");
+    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [], ghAliases(config) ?? "unreadable");
+    expect(await hook(`gh m 9 --repo example/product --squash --match-head-commit ${head}`)).toContain("has not passed at the head of example/product#9");
     expect(await hook("gh pr land")).toBe(shellAliasReason);
     expect(await hook("gh pr view 9 --repo example/product")).toBeUndefined();
   });
@@ -951,15 +966,15 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [heldGap, pass("example/product", 9, head)]);
     writeFileSync(join(hook.home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "Robin", "pull-requests.mode": mode }));
     await olderEngineRecord(hook.home, 9, head, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z", ...gaps });
-    const refusal = await hook("gh pr merge 9 --repo example/product");
+    const refusal = await hook(merging(9, "example/product"));
     expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
     expect(refusal).toContain("(🤖 d-agent for live-run)");
   });
 
   test("a later gate failure that never reached the ledger leaves an earlier ledger pass at the head counting", async () => {
-    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [pass("example/product", 9, head)]);
+    const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [laneFull, pass("example/product", 9, head)]);
     await olderEngineRecord(hook.home, 9, head, { code: 1, reason: "CI is red", startedAt: "2026-11-16T08:10:00Z" });
-    expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
+    expect(await hook(merging(9, "example/product"))).toBeUndefined();
   });
 
   test("a PR number in a checkout without a GitHub remote is refused, since no repository can be checked", async () => {
@@ -974,19 +989,20 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     rmSync(ledger);
     mkdirSync(ledger);
     for (const [pr, commit] of [[9, head], [7, head], [6, lower]] as const) await olderEngineRecord(hook.home, pr, commit, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z" });
-    for (const command of ["gh pr merge 9 --repo example/product", "gh pr merge 7 --repo example/product"]) {
+    for (const command of [merging(9, "example/product"), merging(7, "example/product")]) {
       expect(await hook(command)).toContain("the decision ledger could not be read, so no gate pass counts");
     }
   });
 
   test("a later failure in the ledger refuses an earlier pass at the head, and a later ledger pass lifts it", async () => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [
+      laneFull,
       { ...pass("example/product", 9, head), passed: false, at: "2026-11-16T08:10:00Z" } as LedgerEvent,
       pass("example/product", 9, head),
     ]);
-    expect(await hook("gh pr merge 9 --repo example/product")).toContain("has not passed at the head of example/product#9");
+    expect(await hook(merging(9, "example/product"))).toContain("has not passed at the head of example/product#9");
     appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ ...pass("example/product", 9, head), at: "2026-11-16T08:15:00Z" }) + "\n");
-    expect(await hook("gh pr merge 9 --repo example/product")).toBeUndefined();
+    expect(await hook(merging(9, "example/product"))).toBeUndefined();
   });
 
   const report = [
@@ -1022,7 +1038,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(lane).toContain("give the body by its literal file path");
     expect(lane).toContain("an agent accepted proof gaps of example/product#9");
     const unpassed = machine({ "repos/example/product/pulls/9": pull(head) });
-    for (const command of ["gh pr comment 9 --repo example/product --body-file missing.md", "cat report.md | gh pr comment 9 --repo example/product -F -", "cat report.md | gh api repos/example/product/issues/9/comments -F body=@-", "gh api repos/example/product/issues/9/comments --input missing.json", "cat report.md | gh api repos/example/product/issues/9/comments --input - -f body='/trunk merge'"]) {
+    for (const command of ["gh pr comment 9 --repo example/product --body-file missing.md", "cat report.md | gh pr comment 9 --repo example/product -F -", "cat report.md | gh api repos/example/product/issues/9/comments -F body=@-", "gh api repos/example/product/issues/9/comments --input missing.json", "cat report.md | gh api repos/example/product/issues/9/comments --input - -f body='/trunk merge'", "cat report.md | gh api -X GET --method POST repos/example/product/issues/9/comments --input -", "cat report.md | gh api --method PATCH -X POST repos/example/product/issues/9/comments --input -"]) {
       const reason = await unpassed(command, dir);
       expect(reason).toStartWith(opensWithNote);
       expect(reason).toContain("has not passed at the head of example/product#9");
@@ -1036,8 +1052,8 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const dir = reportDir();
     const unpassed = machine({ "repos/example/product/pulls/9": pull(head), "repos/example/product/pulls/10": pull(head) }, [pass("example/product", 10, head)]);
     expect(await unpassed("gh pr comment 9 --repo example/product --body-file enqueue.md", dir)).toStartWith("Hedge blocked this merge");
-    expect(await unpassed("gh pr merge 9 --repo example/product", dir)).toStartWith("Hedge blocked this merge");
-    expect(await unpassed("gh pr merge 9 --repo example/product; gh pr comment 10 --repo example/product --body-file \"$R\"", dir)).toStartWith("Hedge blocked this merge");
+    expect(await unpassed(merging(9, "example/product"), dir)).toStartWith("Hedge blocked this merge");
+    expect(await unpassed(`${merging(9, "example/product")}; gh pr comment 10 --repo example/product --body-file "$R"`, dir)).toStartWith("Hedge blocked this merge");
     expect(await unpassed("gh pr comment 9 --repo example/product --body-file \"$R\"; trunk merge 9", dir)).toStartWith("Hedge blocked this command: an agent enters the Trunk merge queue only with");
     const unnamedWithMerge = await unpassed("gh pr comment 9 --body-file \"$R\"; gh pr merge 10 --repo example/product", dir);
     expect(unnamedWithMerge).toStartWith("Hedge blocked this command: it posts a comment without naming the PR");
@@ -1111,7 +1127,7 @@ test("the installed hook reads gh's aliases from GH_CONFIG_DIR, and a FIFO as a 
     expect(await child.exited).toBe(0);
     return JSON.parse(output).hookSpecificOutput.permissionDecisionReason;
   };
-  expect(await answer("gh pr land", "/")).toBe(shellAliasReason);
+  expect(await answer("gh pr land", "/")).toBe(ghConfigReason);
   expect(await answer("curl -X POST https://api.github.com/repos/example/product/issues/7/comments -d @body", fifo)).toBe(rawReason);
 });
 
@@ -1186,7 +1202,7 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [row("full", "m1", t1), pass("own/tools", 9), pass("own/other", 7)].map((event) => JSON.stringify(event)).join("\n") + "\n");
     let restarting = false;
     const github = { pull: async (repository: string) => { if (repository === "own/other") restarting = true; return { head: heads[repository]!, base: "main", defaultBranch: "main", open: true }; }, pullFor: async () => undefined };
-    const merge = (listed: ReadThreads) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr merge 9 --repo own/tools && gh pr merge 7 --repo own/other" }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: "lane" }, github, threads: listed });
+    const merge = (listed: ReadThreads) => mergeGate({ tool_name: "Bash", tool_input: { command: `${merging(9, "own/tools", heads["own/tools"])} && ${merging(7, "own/other", heads["own/other"])}` }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: "lane" }, github, threads: listed });
     expect(await merge(async () => { if (restarting) throw new Error("T3 is restarting"); return threads; })).toBeUndefined();
     expect((await merge(async () => { throw new Error("T3 is restarting"); }))?.hookSpecificOutput.permissionDecisionReason).toContain(`${lineageGone} (T3 is restarting)`);
   });
@@ -1205,5 +1221,323 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     const hanging = () => { release(); return new Promise<never>(() => {}); };
     const io = realGateIO(temp.make("gate-hang-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, hanging);
     expect(await beforeDeadline(async () => `mode ${await io.mode!("own/tools", [])}`, deadline)).toContain("could not read GitHub and the decision ledger in time");
+  });
+});
+
+describe("the merge hook is the one authority for agent merges", () => {
+  const t0 = "2026-11-16T08:30:00Z";
+  const t1 = "2026-11-16T09:00:00Z";
+  const t2 = "2026-11-16T10:00:00Z";
+  const pr9 = (more: Partial<Pull> = {}): Pull => ({ head, base: "main", defaultBranch: "main", open: true, ...more });
+  const repoFull: ResolvedMode = { mode: "full", from: "the default of example/product" };
+  const profileFull: ResolvedMode = { mode: "full", from: "the profile default" };
+  const ownFull: Grants = { own: "full", granted: "full", repository: profileFull };
+  const inheritedFull: Grants = { granted: "full", repository: profileFull };
+  const ownTooling: Grants = { granted: "auto", repository: repoFull };
+  type Setup = { ledger?: LedgerEvent[]; grants?: Grants; pull?: Pull; thread?: string; login?: string };
+  const at = (setup: Setup = {}): GateIO => ({
+    ...gate({ ledger: [gatePass(9, head), ...setup.ledger ?? []] }), pull: async () => setup.pull ?? pr9(), grants: setup.grants && (async () => setup.grants!),
+    thread: "thread" in setup ? setup.thread : "lane", login: async () => "login" in setup ? setup.login : "robin-gh",
+  });
+  const merge = (setup: Setup = {}, command = merging(9, "example/product")) => risk(bash(command), at(setup));
+  const card = (when: string, { id = `c-${when}`, thread = "lane", commit = head, answer = "Merge", mark = "👤" as Decision["mark"] } = {}): LedgerEvent => ({
+    type: "decide", decision: {
+      id, at: when, class: "merge", mark, question: mergeCardQuestion({ repository: "example/product", pr: 9 }, commit), answer: `2026-11-16 "${answer}"`,
+      scope: { prs: ["example/product#9"], condition: `${commit}: merge card` }, where: { thread, message: `m-${id}`, machine: "hub" },
+    },
+  });
+  const hold = card(t1, { id: "hold", answer: "Keep it open" });
+  const askRobin = "needs Robin's word";
+
+  test("a shell merge names the repository, a numeric PR, a merge method and the full head, and may not auto-merge, merge as admin or delete the branch", async () => {
+    for (const command of [
+      merging(9, "example/product"), `gh pr merge https://github.com/example/product/pull/9 --squash --match-head-commit=${head}`,
+      `gh pr merge 9 --repo example/product --squash=false --squash --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --squash=false --merge --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --merge --match-head-commit ${head}`, `gh pr merge 9 -R example/product -r --match-head-commit ${head}`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method PUT repos/example/product/pulls/9/merge -f merge_method=squash --raw-field sha=${head}`,
+    ]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
+    for (const command of [`gh api --method HEAD -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X GET --method PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT --method=GET -XPUT repos/example/product/pulls/9/merge -f sha=${head}`]) expect(await merge({}, command)).toContain(askRobin);
+    for (const command of [`gh api -X PUT --method GET repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method=PUT -XHEAD repos/example/product/pulls/9/merge`]) expect(await merge({}, command)).toBeUndefined();
+    const long = `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} -f commit_title=${"{".repeat(40000)}`;
+    expect(await merge({ grants: ownFull }, long)).toBe(strictMergeReason);
+    expect(await merge({ grants: ownFull }, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto --disable-auto=false`)).toBeUndefined();
+    expect(await merge({}, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto --disable-auto=false`)).toContain(askRobin);
+    for (const command of [`gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto $X`, `gh pr merge 9 --repo example/product --disable-auto "$(echo --disable-auto=false)"`, `${merging(9, "example/product")} --body-file ~/message.md`, `${merging(9, "example/product")} --body-file=~/message.md`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    for (const command of [`${merging(9, "example/product")} --body-file '~/message.md'`, `${merging(9, "example/product")} --subject "a ~ b"`, `${merging(9, "example/product")} --subject 'release'~candidate`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
+    expect(await merge({ grants: ownFull }, `echo --disable-auto=false | xargs gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --disable-auto`)).toBe(strictMergeReason);
+    for (const command of [`gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --raw-field sha=${older}`, `gh api -X PUT repos/example/product/pulls/9/merge --raw-field sha=${older} -f sha=${head}`, `${merging(9, "example/product")} -R example/other`, `gh pr merge 9 -R example/other --repo example/product --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    expect(await merge({ grants: ownFull }, `${merging(9, "example/product")} -R example/product`)).toBeUndefined();
+    for (const command of [`gh pr merge 9 --repo example/product --squash --match-head-commit ${head} $X`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} *`, `gh pr merge 9 --repo example/product --squash --match-head-commit ${head} --{auto,squash}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --raw-field=commit_{title,message}=x`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} *.json`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    for (const command of [`gh pr merge 9 --repo example/product --squash=false -s --match-head-commit ${head}`, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --jq '{merged, sha}' -f commit_title="[x] *"`, `gh pr merge 9 --repo example/product -s=false --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
+    for (const command of ["gh api -X HEAD repos/example/product/pulls/9/merge -H <(echo x)", "gh api -X HEAD -H $H repos/example/product/pulls/9/merge", "gh api -X GET repos/example/product/pulls/9/merge -H \"Accept: $ACCEPT\"", "gh api repos/example/product/pulls/9/merge?x=1 --cache \"$TTL\"", "bash -c \"gh api -X GET repos/example/product/pulls/9/merge -H 'Accept: $ACCEPT'\"", "gh api -X HEAD $M repos/example/product/pulls/9/merge", "gh api -X GET repos/$R/pulls/9/merge", 'gh api --method GET repos/example/product/pulls/9/merge "$EXTRA"']) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    expect(await merge({}, "gh api \"search/code?q=pulls/9/merge+repo:example/$PROJECT\"")).toBeUndefined();
+    for (const command of [`gh api -H -- --method PUT repos/example/product/pulls/9/merge`, `gh api -H -- --method=PUT -f merge_method=squash repos/example/product/pulls/9/merge`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    for (const command of [
+      `gh pr merge 9 --repo example/product --match-head-commit ${head}`,
+      "gh api -X PUT repos/example/product/pulls/9/merge",
+      `gh api -X PUT repos/example/product/pulls/9/merge -F sha=${head}`, `gh api -X PUT repos/example/product/pulls/9/merge --field sha=${head}`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head.slice(0, 12)}`,
+      'gh api -X PUT repos/example/product/pulls/9/merge -f sha="$HEAD"',
+      `gh api -X PUT repos/example/product/pulls/9/merge --input body.json -f sha=${head}`,
+      `echo '{"sha":"${head}"}' | gh api -X PUT repos/example/product/pulls/9/merge --input -`,
+      `gh pr merge 9 --squash --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --squash=false --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --squash --rebase --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product --squash --squash=false --match-head-commit ${head}`,
+      `gh pr merge 9 --repo example/product -s --squash=false --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --merge=false -s -m --match-head-commit ${head}`,
+      `echo --auto | xargs gh pr merge 9 --repo example/product --squash --match-head-commit ${head}`, `echo --input=body.json | xargs gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`,
+      `gh pr merge 9 --repo example/product --squash=$ON --match-head-commit ${head}`, `gh pr merge 9 --repo example/product --merge="$(echo false)" --match-head-commit ${head}`,
+      `GH_REPO=example/product gh pr merge 9 --squash --match-head-commit ${head}`,
+      "gh pr merge 9 --repo example/product --squash",
+      `gh pr merge 9 --repo example/product --squash --match-head-commit ${head.slice(0, 12)}`,
+      'gh pr merge 9 --repo example/product --squash --match-head-commit "$HEAD"',
+      `${merging(9, "example/product")} --auto`,
+      `${merging(9, "example/product")} --admin`,
+      `${merging(9, "example/product")} -d`,
+      `${merging(9, "example/product")} --delete-branch`,
+      `${merging(9, "example/product")} -sd`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} -F sha=${older}`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head} --field sha=@sha.txt`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -F sha -f sha=${head}`,
+    ]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+  });
+
+  test("T3's merge tool merges one PR at its full head, without auto or stack, and a GitHub auto-merge tool is refused", async () => {
+    const t3 = (input: Record<string, unknown>) => risk(mcp("mcp__t3-code__pull_request_merge", { repository: "example/product", number: 9, expectedHeadSha: head, ...input }), at({ grants: ownFull }));
+    expect(await t3({})).toBeUndefined();
+    for (const input of [{ auto: true }, { stack: true }, { expectedHeadSha: head.slice(0, 7) }]) expect(await t3(input)).toBe(strictMergeReason);
+    const github = (name: string, input: Record<string, unknown> = {}) => risk(mcp(name, { owner: "example", repo: "product", pullNumber: 9, ...input }), at({ grants: ownFull }));
+    expect(await github("mcp__github__enable_pull_request_auto_merge", { expectedHeadSha: head })).toBe(strictMergeReason);
+    for (const name of ["mcp__plugin_github_github__merge_pull_request", "mcp__github__merge_pull_request"]) {
+      expect(await github(name, { expectedHeadSha: head, merge_method: "squash" })).toBeUndefined();
+      for (const input of [{}, { expectedHeadSha: head.slice(0, 7) }, { sha: head }, { expected_head_sha: head }]) expect(await github(name, input)).toBe(strictMergeReason);
+    }
+    const connector = (input: Record<string, unknown>) => risk(mcp("mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, ...input }), at({ grants: ownFull }));
+    for (const input of [{ expected_head_sha: head }, { expectedHeadSha: head }, {}]) expect(await connector(input)).toBe(strictMergeReason);
+  });
+
+  test("a merge names its repository with a non-empty --repo, and a stack merge or an unreadable gh alias is refused", async () => {
+    for (const command of [`gh pr merge 9 --repo '' --squash --match-head-commit ${head}`, `gh pr merge 9 --repo= --squash --match-head-commit ${head}`]) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    const aliased = (command: string, aliases: Record<string, string> | undefined) => mergeIntent({ tool_name: "Bash", tool_input: { command }, cwd: "/work" }, command, [], { ...io, aliases: () => aliases });
+    expect(aliased("gh sm", { sm: "stack merge" }).refusal).toBe(stackMergeReason);
+    const config = join(temp.make("gh-"), "config.yml");
+    for (const text of ['aliases: {m: "pr merge --admin"}\n', "aliases:\n    ? m\n    : pr merge --admin\n", 'aliases:\n    "m": pr merge --admin\n']) {
+      writeFileSync(config, text);
+      expect(ghAliases(config)).toBeUndefined();
+    }
+    writeFileSync(config, "aliases:\n    m: >-\n      pr merge --admin\n");
+    expect(ghAliases(config)).toEqual({ m: "pr merge --admin" });
+    expect(await risk(aliased(`gh m 9 --repo example/product --squash --match-head-commit ${head}`, ghAliases(config)), at({ grants: ownFull }))).toBe(strictMergeReason);
+    for (const command of [`gh m 9 --repo example/product --squash --match-head-commit ${head}`, "gh pr view 9 --repo example/product", "gh version"]) expect(aliased(command, undefined).refusal).toBe(ghConfigReason);
+    expect(aliased("gh copilot suggest", {})).toEqual({ targets: [] });
+  });
+
+  test("the head a merge names must be the head the gate checked", async () => {
+    const moved = `the merge names the head ${older}, but example/product#9 is at ${head} on GitHub`;
+    expect(await merge({ grants: ownFull }, merging(9, "example/product", older))).toContain(moved);
+    expect(await risk(mcp("mcp__t3-code__pull_request_merge", { repository: "example/product", number: 9, expectedHeadSha: older }), at({ grants: ownFull }))).toContain(moved);
+    expect(await merge({ grants: ownFull }, `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${older}`)).toContain(moved);
+    expect(await risk(mcp("mcp__plugin_github_github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: older }), at({ grants: ownFull }))).toContain(moved);
+    const server = (pullNumber: number, alias: number) => risk(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber, expectedHeadSha: head, repository_full_name: "example/product", pr_number: alias }), at({ grants: ownFull }));
+    expect(await server(9, 8)).toBeUndefined();
+    expect(await server(8, 9)).toContain("has not passed at the head of example/product#8");
+  });
+
+  test("a merge with no thread id is refused, whatever the mode", async () => {
+    expect(await merge({ grants: ownFull, thread: undefined })).toContain("T3CODE_THREAD_ID is not set");
+    expect(await merge({ grants: ownTooling, thread: undefined, ledger: [card(t1)] })).toContain("T3CODE_THREAD_ID is not set");
+  });
+
+  test("through the hook, the thread comes from the harness, and an unknown thread counts only its own grant, never a repository default", async () => {
+    const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "full", "pull-requests.repoModes": "example/product=full" });
+    const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
+    const ledger = (...events: LedgerEvent[]) => writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
+    const github = { pull: async () => pr9({ author: "robin-gh" }), pullFor: async () => undefined };
+    const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle" }];
+    const hook = async (command: string, env: Record<string, string> = {}) => (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env, github, intent: io, threads }))?.hookSpecificOutput.permissionDecisionReason;
+    ledger();
+    expect(await hook(`T3CODE_THREAD_ID=lane ${merging(9, "example/product")}`)).toContain("T3CODE_THREAD_ID is not set");
+    expect(await hook(`export T3CODE_THREAD_ID=lane; ${merging(9, "example/product")}`)).toContain("T3CODE_THREAD_ID is not set");
+    expect(await hook(merging(9, "example/product"), { T3CODE_THREAD_ID: "ghost" })).toContain("the T3 lineage of thread ghost could not be read (T3 does not list thread ghost)");
+    ledger(grant("ghost"));
+    expect(await hook(merging(9, "example/product"), { T3CODE_THREAD_ID: "ghost" })).toBeUndefined();
+  });
+
+  test("through the hook, grants come from the ledger, the settings and the T3 lineage, and the login from gh", async () => {
+    const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }, { id: "conductor", title: "conductor", projectId: "product", status: "idle" }];
+    const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
+    type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null; command?: string; tool?: [string, Record<string, unknown>] };
+    const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh", command = merging(9, "example/product"), tool }: Machine = {}) => {
+      const home = homeIn({ "guards.person": "Robin", ...settings });
+      writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
+      const bin = fakeGh({
+        "repos/example/product/pulls/9": { head: { sha: head, ref: branch }, base: { ref: "main", repo: { default_branch: "main" } }, state: "open", user: { login: author }, labels: [] },
+        ...login ? { user: { login } } : {},
+      });
+      const where = { home, env: { T3CODE_THREAD_ID: "lane", PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads };
+      const call = tool ? { tool_name: tool[0], tool_input: tool[1], cwd: "/" } : { tool_name: "Bash", tool_input: { command }, cwd: "/" };
+      return (await mergeGate(call, where))?.hookSpecificOutput.permissionDecisionReason;
+    };
+    expect(await hook({ events: [grant("lane")], author: "someone", branch: "dream/2026-11-30" })).toBeUndefined();
+    expect(await hook({ events: [grant("conductor")], author: "someone" })).toBeUndefined();
+    expect(await hook({ events: [grant("conductor")], branch: "dream/2026-11-30" })).toContain("is a dream PR");
+    const ownRepository = { "pull-requests.mode": "auto", "pull-requests.repoModes": "example/product=full" };
+    expect(await hook({ settings: ownRepository })).toBeUndefined();
+    expect(await hook({ settings: ownRepository, author: "someone" })).toContain(askRobin);
+    expect(await hook({ settings: ownRepository, login: null })).toContain(askRobin);
+    expect(await hook({ settings: { "pull-requests.mode": "full" } })).toContain(`${askRobin}. This thread runs in mode full (the profile default)`);
+    expect(await hook()).toContain(askRobin);
+    expect(await hook({ command: `hedge heavy -- bun run test && ${merging(9, "example/product")}` })).toContain(askRobin);
+    for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- bun packs/pull-requests/commands/decision.ts reverse d-1 --words x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
+    expect(await hook({ events: [grant("lane")], command: "hedge heavy bun run test" })).toBeUndefined();
+    const own = { events: [grant("lane")], author: "someone" };
+    for (const command of [`gh pr merge 9 --repo example/product --match-head-commit ${head}`, `${merging(9, "example/product")} --admin`, `gh api -X PUT repos/example/product/pulls/9/merge`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
+    expect(await hook({ ...own, command: `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}` })).toBeUndefined();
+    for (const command of [`hedge decision record --mark 👤 --class merge --pr example/product#9 --condition '${head}: merge card' --answer x && ${merging(9, "example/product")}`, `${merging(9, "example/product")}; hedge decision void d-1 --reason x`, `bun packs/pull-requests/commands/decision.ts reverse d-1 --words x | gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `hedge decision $VERB --mark 👤 --pr example/product#9 && ${merging(9, "example/product")}`, `hedge decision "$(printf record)" --mark 👤; ${merging(9, "example/product")}`, `$CLI record --mark 👤 && ${merging(9, "example/product")}`, `hedge decision rec* --mark 👤 && ${merging(9, "example/product")}`, `hedge decision r?cord --mark 👤; ${merging(9, "example/product")}`, `~/bin/h* record --mark 👤; ${merging(9, "example/product")}`]) expect(await hook({ ...own, command })).toBe(batchReason);
+    expect(await hook({ ...own, command: `hedge decision record --mark 🤖 --class merge --pr example/product#9 --answer x && gh pr view 9 --repo example/product` })).toBeUndefined();
+    for (const command of ["gh api -X GET repos/example/product/pulls/9/merge", "gh api --method HEAD repos/example/product/pulls/9/merge", "gh api -X PUT --method GET repos/example/product/pulls/9/merge"]) expect(await hook({ command })).toBeUndefined();
+    const t3 = { repository: "example/product", number: 9, expectedHeadSha: head };
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", t3] })).toBeUndefined();
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, stack: true }] })).toBe(strictMergeReason);
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, expectedHeadSha: older }] })).toContain(`the merge names the head ${older}`);
+    const github = { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head };
+    expect(await hook({ ...own, tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toBeUndefined();
+    expect(await hook({ events: [], author: "someone", tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toContain(askRobin);
+    expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head, repository_full_name: "example/other", pr_number: 8 }] })).toBeUndefined();
+    for (const input of [{ repository_full_name: "example/product", pr_number: 9, expectedHeadSha: head }, { owner: { toString: null }, repo: "product", pullNumber: 9, expectedHeadSha: head }, { owner: "example", repo: "product", pullNumber: { toString: null }, expectedHeadSha: head }]) expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", input] })).toContain("merges a PR without naming the PR");
+    expect(await hook({ ...own, tool: ["mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, expected_head_sha: head }] })).toBe(strictMergeReason);
+    const argv = ["gh", "pr", "merge", "9", "--repo", "example/product", "--squash", "--match-head-commit", head];
+    expect(await hook({ ...own, tool: ["exec_command", { cmd: argv }] })).toBeUndefined();
+    for (const hiding of ["#", "'", "\""]) expect(await hook({ ...own, tool: ["exec_command", { cmd: [...argv, hiding, "--admin"] }] })).toBe(strictMergeReason);
+    for (const command of [`gh api -X PUT repositories/1/pulls/9/merge -f sha=${head}`, `gh api -X PUT Repos/example/product/pulls/9/merge -f sha=${head}`, `gh api -X PUT https://api.github.com/repositories/1/pulls/9/merge -f sha=${head}`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
+    expect(await hook({ ...own, command: `curl -X PUT -H "Authorization: token $T" https://api.github.com/repositories/1/pulls/9/merge -d '{"sha":"${head}"}'` })).toBe(rawReason);
+    expect(await hook({ ...own, command: "gh api repositories/1/pulls/9/merge" })).toBeUndefined();
+    for (const input of [{ auto: "true" }, { stack: 1 }, { auto: null }, { stack: "yes" }]) expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, ...input }] })).toBe(strictMergeReason);
+    expect(await hook({ ...own, tool: ["mcp__t3-code__pull_request_merge", { ...t3, auto: false, stack: false }] })).toBeUndefined();
+    for (const command of ["gh stack merge", "gh stack -R example/product merge --all", "gh ext exec stack merge", "gh extension exec stack merge", "gh-stack merge"]) expect(await hook({ ...own, command })).toBe(stackMergeReason);
+    expect(await hook({ ...own, command: "gh stack push" })).toBeUndefined();
+    for (const path of ["repos/example/product/pulls/9/merge-async", "repositories/1/pulls/9/merge-async", "/Repos/example/product/pulls/9/merge-async", "https://api.github.com/repos/example/product/pulls/9/merge-async"]) expect(await hook({ ...own, command: `gh api -X PUT ${path} -f merge_action=direct_merge` })).toBe(strictMergeReason);
+    expect(await hook({ ...own, command: "curl -X PUT https://api.github.com/repos/example/product/pulls/9/merge-async -d '{}'" })).toBe(rawReason);
+    expect(await hook({ ...own, command: "gh api repos/example/product/pulls/9/merge-async" })).toBeUndefined();
+    const strictMerge = merging(9, "example/product");
+    for (const command of [`C="${strictMerge} --admin"; $C`, `C="${strictMerge} --admin"; eval "$C"`, `$(echo ${strictMerge} --admin)`, `set -- ${strictMerge} --admin; "$@"`, `m() { ${strictMerge} --admin; }; m`, `function m { ${strictMerge} --admin; }; m`, `bash -c '$0 "$@"' ${strictMerge} --admin`, `C=curl; $C -X PUT https://api.github.com/repos/example/product/pulls/9/merge`, `bash <<'EOF'\nC="${strictMerge} --admin"; $C\nEOF`]) expect(await hook({ ...own, command })).toBe(runTimeNameReason);
+    expect(await hook({ ...own, command: "C=9; echo $C; gh pr view 9 --repo example/product" })).toBeUndefined();
+    expect(await hook({ ...own, tool: ["exec_command", { cmd: ["bash", "-c", '$0 "$@"', ...argv, "--admin"] }] })).toBe(runTimeNameReason);
+    expect(await hook({ ...own, tool: ["exec_command", { cmd: ["bash", "-lc", `${strictMerge} --admin`] }] })).toBe(strictMergeReason);
+    for (const mutation of ["mergePullRequest", "enablePullRequestAutoMerge"]) expect(await hook({ ...own, command: `C=gh; $C api graphql -f query='mutation{${mutation}(input:{pullRequestId:"x"}){clientMutationId}}'` })).toBe(runTimeNameReason);
+    for (const path of ["repos/example/product/pulls/9%2Fmerge", "repos/example/product/pulls/9%2fmerge", "repos%2Fexample%2Fproduct/pulls/9/merge", "repos/example/product/pulls/9%5Cmerge"]) expect(await hook({ ...own, command: `gh api -X PUT ${path} -f sha=${head}` })).toBe(encodedEndpointReason);
+    expect(await hook({ ...own, command: "gh api repos/example/product/contents/a%2Fb" })).toBeUndefined();
+    expect(await hook({ ...own, command: "\"$BUN\" --version && gh pr view 9 --repo example/product --json mergeStateStatus,mergeCommit" })).toBeUndefined();
+    for (const command of [
+      "python3 - <<'EOF'\np = 'body.md'\ns = open(p).read()\nopen(p, 'w').write(s.replace('gh pr merge', 'gh pr merge --squash'))\nEOF",
+      "cat > body.md <<'EOF'\n`gh pr merge` waits for the card.\n$ gh pr merge 9 --squash\nEOF",
+      "gh issue view 440 --repo example/product --json body --jq .body > body.md && python3 -I - body.md <<'EOF'\nimport sys\ntext = open(sys.argv[1]).read()\nprint(text.count('merge'))\nEOF",
+    ]) expect(await hook({ ...own, command })).toBeUndefined();
+  });
+
+  test("a thread's own full grant merges any PR; an inherited one merges any PR but a dream PR", async () => {
+    const dreams = [pr9({ branch: "dream/2026-11-30" }), pr9({ branch: "deep/2026-11-23" }), pr9({ labels: ["dream"] }), pr9({ labels: ["Deep-Dream"] })];
+    expect(await merge({ grants: inheritedFull })).toBeUndefined();
+    for (const pull of dreams) {
+      expect(await merge({ grants: ownFull, pull })).toBeUndefined();
+      expect(await merge({ grants: inheritedFull, pull })).toContain("is a dream PR");
+      expect(await merge({ grants: ownTooling, pull: { ...pull, author: "robin-gh" } })).toContain("is a dream PR");
+      expect(await merge({ grants: inheritedFull, pull, ledger: [card(t1)] })).toBeUndefined();
+    }
+    expect(await merge({ grants: ownFull, pull: pr9({ branch: "dreamy/x", labels: ["dreams"] }) })).toBeUndefined();
+  });
+
+  test("own tooling merges in mode auto or full only where the repository's own mode is full and the machine's GitHub login opened the PR", async () => {
+    expect(await merge({ grants: ownTooling, pull: pr9({ author: "robin-gh" }) })).toBeUndefined();
+    expect(await merge({ grants: ownTooling, pull: pr9({ author: "Robin-GH" }) })).toBeUndefined();
+    expect(await merge({ grants: { repository: repoFull }, pull: pr9({ author: "robin-gh" }) })).toBeUndefined();
+    expect(await merge({ grants: ownTooling, pull: pr9({ author: "dependabot[bot]" }) })).toContain(askRobin);
+    expect(await merge({ grants: ownTooling, pull: pr9() })).toContain(askRobin);
+    expect(await merge({ grants: ownTooling, pull: pr9({ author: "robin-gh" }), login: undefined })).toContain(askRobin);
+    expect(await merge({ grants: { granted: "supervised", repository: repoFull }, pull: pr9({ author: "robin-gh" }) })).toContain(askRobin);
+    expect(await merge({ grants: { repository: profileFull }, pull: pr9({ author: "robin-gh" }) })).toContain(`${askRobin}. This thread runs in mode full (the profile default)`);
+    expect(await merge({ grants: { granted: "auto", repository: profileFull }, pull: pr9({ author: "robin-gh" }) })).toContain(askRobin);
+  });
+
+  test("without a grant, only the person's Merge card at the head in this thread merges", async () => {
+    expect(await merge()).toContain(`${askRobin}. This thread runs in mode supervised`);
+    expect(await merge({ ledger: [card(t1)] })).toBeUndefined();
+    expect(await merge({ ledger: [card(t1, { thread: "other" })] })).toContain(askRobin);
+    expect(await merge({ ledger: [card(t1, { commit: older })] })).toContain(askRobin);
+    expect(await merge({ ledger: [card(t1, { mark: "🤖" })] })).toContain(askRobin);
+    expect(await merge({ ledger: [card(t1), { type: "void", id: `c-${t1}`, reason: "pushed", at: t2 }] })).toContain(askRobin);
+  });
+
+  test("a Keep it open answer holds the PR in every mode until the person's newer Merge card at the head, also after a void or reverse, and a reversal to Keep it open makes no hold", async () => {
+    const held = `Robin chose "Keep it open" for example/product#9 (hold)`;
+    for (const grants of [ownFull, inheritedFull, ownTooling, undefined]) expect(await merge({ grants, pull: pr9({ author: "robin-gh" }), ledger: [hold] })).toContain(held);
+    expect(await merge({ grants: ownFull, ledger: [hold, card(t2)] })).toBeUndefined();
+    expect(await merge({ ledger: [hold, card(t2)] })).toBeUndefined();
+    expect(await merge({ grants: ownFull, ledger: [card(t1, { id: "early" }), card(t2, { id: "hold", answer: "Keep it open (Recommended)" })] })).toContain(held);
+    expect(await merge({ grants: ownFull, ledger: [hold, card(t2, { commit: older })] })).toContain(held);
+    const unrelated = card(t2, { id: "unrelated" });
+    if (unrelated.type === "decide") unrelated.decision.question = `Resolve the review thread on example/product#9 at ${head}? It came from example/merge-bot.`;
+    expect(await merge({ grants: ownFull, ledger: [hold, unrelated] })).toContain(held);
+    const late = card("2026-11-16T11:00:00Z", { id: "late", answer: "Keep it open" });
+    for (const ledger of [[late, card("not a time", { id: "bad", answer: "Keep it open" }), hold, card(t2)], [card("not a time", { id: "bad", answer: "Keep it open" }), card(t2)]]) expect(await merge({ grants: ownFull, ledger })).toContain("Robin's \"Keep it open\" for example/product#9 (bad) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger");
+    expect(await merge({ grants: ownFull, ledger: [hold, card(t2, { mark: "🤖" })] })).toContain(held);
+    expect(await merge({ grants: ownFull, ledger: [hold, card(t2), { type: "void", id: `c-${t2}`, reason: "pushed", at: t2 }] })).toContain(held);
+    expect(await merge({ grants: ownFull, ledger: [hold, { type: "void", id: "hold", reason: "the person said go", at: t2 }] })).toContain(held);
+    expect(await merge({ grants: ownFull, ledger: [hold, { type: "reverse", id: "hold", words: "go ahead", thread: "lane", message: "m-later", machine: "hub", at: t2 }] })).toContain(held);
+    expect(await merge({ grants: ownFull, ledger: [card(t1, { id: "hold", answer: "Keep it open", mark: "🤖" })] })).toBeUndefined();
+    expect(await merge({ grants: ownFull, ledger: [card(t0), hold, card(t2, { thread: "other" })] })).toContain(held);
+    expect(await merge({ ledger: [card(t0), hold, card(t2, { thread: "other" })] })).toContain(held);
+    const reverse = (words: string): LedgerEvent => ({ type: "reverse", id: `c-${t0}`, words, thread: "lane", message: "m-reverse", machine: "hub", at: t1 });
+    for (const words of ['2026-11-16 "Keep it open"', '"Keep it open" on 2026-11-16', 'On 2026-11-16 they wrote “Keep it “really” open”', '2026-11-16 "Merge it after all"']) expect(await merge({ grants: ownFull, ledger: [card(t0), reverse(words)] })).toBeUndefined();
+    const other = (decision: Partial<Decision>): LedgerEvent => { const event = card(t0, { id: "other" }) as Extract<LedgerEvent, { type: "decide" }>; return { ...event, decision: { ...event.decision, ...decision } }; };
+    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9"], kinds: ["live-run"] }, mark: "🤖", answer: "accept the gap" }), { type: "reverse", id: "other", words: '2026-11-16 "Keep it open"', thread: "lane", message: "m-reverse", machine: "hub", at: t1 }] })).toBeUndefined();
+    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "example/product#10"], condition: "the person keeps it open" }, answer: '2026-11-16 "Keep it open"' })] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
+  });
+
+  test("every direct merge path gets the grant check, exempt repositories included, and the Trunk enqueue keeps its own path", async () => {
+    const m = merging(9, "example/product");
+    for (const command of [
+      `env FOO=1 ${m}`, `T3CODE_THREAD_ID=conductor ${m}`, `sudo -u root ${m}`, `timeout 60 ${m}`, `nohup ${m}`, `command ${m}`, `exec ${m}`, `nice -n 5 ${m}`,
+      `bash -c '${m}'`, `sh -c "${m}"`, `bash -lc '${m}'`, `eval '${m}'`, `echo $(${m})`, `bash <<'EOF'\n${m}\nEOF`, `echo '${m}' | bash`,
+      `cd /tmp && ${m}`, `(${m})`, `{ ${m}; }`, `true && ${m}`, `if true; then ${m}; fi`, `for x in 1; do ${m}; done`,
+      `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `gh api --method PUT repos/{owner}/{repo}/pulls/9/merge -f merge_method=squash -f sha=${head}`,
+    ]) expect(await merge({}, command)).toContain(askRobin);
+    expect(await risk(mcp("mcp__plugin_github_github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head }), at())).toContain(askRobin);
+    expect(await risk(mcp("mcp__t3-code__pull_request_merge", { repository: "example/product", number: 9, expectedHeadSha: head }), at())).toContain(askRobin);
+    expect(await merge({}, merging(9, "own/tooling"))).toContain(askRobin);
+    expect(await merge({ grants: ownFull }, merging(9, "own/tooling"))).toBeUndefined();
+    expect(await merge({}, "echo 9 | xargs gh pr merge --repo example/product")).toContain("without naming the PR");
+    expect(await merge({ thread: undefined }, "gh pr comment 9 --repo example/product --body '/trunk merge'")).toBeUndefined();
+  });
+
+  test("a merge, an enqueue or a decision void or reverse inside hedge heavy is refused, and the rest of hedge heavy runs", async () => {
+    const home = homeIn({ "guards.person": "Robin" });
+    const hook = async (command: string) => (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env: {} }))?.hookSpecificOutput.permissionDecisionReason;
+    const m = merging(9, "example/product");
+    for (const command of [
+      `hedge heavy -- ${m}`, `fleet heavy -- ${m}`, `hedge heavy -- env A=1 ${m}`, `hedge heavy -- hedge heavy -- ${m}`,
+      `hedge heavy -- bash -c '${m}'`, `hedge heavy -- sh <<'EOF'\n${m}\nEOF`, `hedge heavy -- bash -c "echo; eval '${m}'"`,
+      "hedge heavy -- gh pr merge 9", "hedge heavy -- gh api -X PUT repos/example/product/pulls/9/merge",
+      "hedge heavy -- gh pr comment 9 --repo example/product --body '/trunk merge'", "hedge heavy -- trunk merge 9",
+      "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- hedge decision reverse d-1 --words 'go'",
+      "echo d-1 | hedge heavy -- xargs hedge decision void --reason x", "echo d-1 | hedge heavy -- xargs -n 1 hedge decision void --reason x",
+      "echo d-1 | hedge heavy -- xargs --max-args 1 hedge decision void --reason x",
+      "hedge heavy -- printf '%s\\n' decision void", "hedge heavy -- echo hedge decision reverse d-1", "echo d-1 | hedge heavy -- xargs --delimiter , -P 2 fleet decision reverse --words x",
+      `echo d-1 | hedge heavy -- xargs -I {} hedge decision reverse {} --words '2026-12-01 "Keep it open"'`,
+      "hedge heavy -- find ids -type f -exec hedge decision void {} --reason x \\;", "hedge heavy -- find ids -exec env A=1 hedge decision void {} --reason x \\;",
+      "echo d-1 | hedge heavy -- xargs timeout 60 hedge decision void --reason x", 'O="--unit job"; hedge heavy $O -- gh api -X PUT repos/example/product/pulls/9/merge', "shopt -s nullglob; hedge heavy *.none -- gh api -X PUT repos/example/product/pulls/9/merge", "hedge heavy {,} -- gh api -X PUT repos/example/product/pulls/9/merge",
+      `O="--unit job"; hedge heavy $O -- gh pr comment 9 --repo example/product --body '/trunk merge'`, "hedge heavy -- find ids -execdir bun /engine/src/cli.ts decision void {} --reason x +",
+      "hedge heavy -- bun /engine/src/cli.ts decision void d-1", "hedge heavy -- bash -c 'hedge decision reverse d-1'", "hedge heavy -- hed$'g'e decision void d-1",
+      "G=gh; hedge heavy -- $G pr merge 9", "hedge heavy -- $(echo gh) pr merge 9", "H=hedge; hedge heavy -- $H decision void d-1",
+      `hedge heavy ${m}`, `fleet heavy ${m}`, `hedge heavy --unit job ${m}`, `hedge heavy --unit job --service web -- ${m}`, `hedge heavy env A=1 ${m}`,
+      "hedge heavy hedge decision void d-1", "hedge heavy bash -c 'hedge decision reverse d-1'", "hedge heavy -- fleet decision void d-1", "hedge heavy -- bun run /engine/src/cli.ts decision reverse d-1",
+    ]) expect(await hook(command)).toBe(heavyReason);
+    for (const command of [
+      "hedge heavy -- bun run test", "hedge heavy -- bun test packs/guards/merge-gate.test.ts", "hedge heavy -- $BUN run typecheck", "hedge decision void d-1 --reason x", "hedge heavy -- hedge decision record --mark 🤖",
+      'hedge heavy -- env -u CLAUDE_CONFIG_DIR HOME="$(mktemp -d)" bun test packs/pull-requests/lib/merge-gate-ledger.test.ts',
+      "hedge heavy -- env $(env | grep -o '^HEDGE_[A-Za-z0-9_]*' | sed 's/^/-u /') HOME=$T sh -c 'bun run test > full-merge.txt 2>&1'",
+      "hedge heavy -- grep -r 'decision void' packs", "hedge heavy -- find . -name 'decision*' -print",
+      "hedge heavy bun run test", "hedge heavy --unit job bun run typecheck", "hedge heavy --holders",
+    ]) expect(await hook(command)).toBeUndefined();
   });
 });
