@@ -167,7 +167,8 @@ const askUser = (identity: ProofIdentity, stop: Stop) => `${stop.lead} Ask the u
 type Permitted = { pastBudget?: true };
 
 const cutAfter = 3;
-const cutFirst = (identity: ProofIdentity, stop: Stop, reads: string[]) => `${stop.lead} Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question '<what to cut>' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
+const cutFirst = (identity: ProofIdentity, stop: Stop, reads: string[], last: FinishedReview) => `${stop.lead} Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what> after ${last.name} at ${last.commit}?' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
+const namesRead = (question: string, { name, commit }: FinishedReview) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(question) && question.includes(commit.slice(0, 7));
 const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 async function failingReads(home: string, identity: ProofIdentity) {
@@ -183,8 +184,9 @@ async function failingReads(home: string, identity: ProofIdentity) {
 async function requireCut(home: string, identity: ProofIdentity, stop: Stop, scopeCut: ScopeCut | undefined) {
   const reads = await failingReads(home, identity);
   if (reads.length < cutAfter) return;
-  const finished = new Date(Number(reads.at(-1)!.finishedAt / 1_000_000n)).toISOString();
-  if (!await scopeCut?.(finished)) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name)));
+  const last = reads.at(-1)!;
+  const cuts = await scopeCut?.() ?? [];
+  if (!cuts.some((question) => namesRead(question, last))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), last));
 }
 
 async function permitReview(home: string, identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, { autonomy, scopeCut }: Permit): Promise<Permitted> {
@@ -207,7 +209,7 @@ export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ScopeCut = (since: string) => Promise<boolean>;
+export type ScopeCut = () => Promise<string[]>;
 export type ReviewRequest = { dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReviewLimits; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean; triage?: TriageMark; budget?: ReadBudget };
 export type Reserved = { round: number | "final"; id: string; directory: string };
 type Permit = { limits: ReviewLimits; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut };

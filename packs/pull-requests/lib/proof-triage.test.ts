@@ -175,9 +175,8 @@ async function budgeted(triage: string | undefined, body: string, ceiling = 100,
 
 const latestReviewed = async (pr: Checkout) => (await pr.git("log", "-1", "--format=%H", "HEAD~1"));
 
-async function cutTheMechanism(pr: Checkout) {
-  pr.clock.now = new Date();
-  expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the greeting?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case")).code).toBe(0);
+async function cutTheMechanism(pr: Checkout, read: string) {
+  expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting after ${read} at ${roundRecord(pr, read).commit}?`, "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case")).code).toBe(0);
 }
 
 async function readAgain(pr: Checkout, answered: string, ...args: string[]) {
@@ -217,13 +216,13 @@ test("on end, each read past a spent treated budget runs on the agent's own reas
   expect((await again()).code).toBe(0);
   expect((await readAgain(pr, "final-2", "--agent", "The last fix changed the greeting.")).code).toBe(0);
   for (const answered of ["final-3", "final-4"]) {
-    await cutTheMechanism(pr);
+    await cutTheMechanism(pr, answered);
     expect((await readAgain(pr, answered, "--agent", "The last fix changed the greeting.")).code).toBe(0);
   }
 
   const babysat = (answered: string, ...args: string[]) => readAgain(pr, answered, "--phase", "babysit", ...args);
   for (const answered of ["final-5", "final-6"]) expect((await babysat(answered)).code).toBe(0);
-  await cutTheMechanism(pr);
+  await cutTheMechanism(pr, "final-7");
   await expect(babysat("final-7")).rejects.toThrow("Decide yourself whether one more read is worth it");
 }, 15_000);
 

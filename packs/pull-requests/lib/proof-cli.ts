@@ -64,7 +64,7 @@ answer lands in the decision ledger as a 👤 review decision; one answer record
 asks the user nothing. It lands in the ledger as a 🤖 review decision, refused in mode supervised and on a PR whose
 merge-risk callout has no Tier line at HEAD. --standing is its old name. The round keeps the decision. List decisions
 with hedge decision list. After three final reads in a row that each find a blocker or major the PR introduced,
---agent waits for a scope decision recorded after the last of them that cuts the mechanism.
+--agent waits for a scope decision whose question names the commit of the last of them and cuts the mechanism.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
 ledger is dropped when the next round starts: its decision never counted. It stays reserved while the hub is down or
@@ -1147,7 +1147,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
   let decides: Promise<ReviewAutonomy> | undefined;
   const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => pullOf(head, context.run)?.body));
-  const scopeCut = async (since: string) => fold(await ledgerOf(context).read()).some((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && covers(recorded, head) && Date.parse(recorded.at) > Date.parse(since));
+  const scopeCut = async () => fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && covers(recorded, head)).map(({ question }) => question);
   const rest = { autonomy, scopeCut, limits: { ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
