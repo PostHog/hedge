@@ -68,51 +68,6 @@
       ]
     },
     {
-      "key": "pull-requests.mode",
-      "question": "Which autonomy mode should a thread start in? Supervised: the agent decides nothing alone and asks you. Auto: it decides review rounds, proof gaps and routine asks alone, and brings each pull request to your merge card. Full: it decides everything, merges, and reports once at the end. You switch a thread's mode yourself: the words \"mode supervised\", \"mode auto\" or \"mode full\" make the agent ask you on a card, and your choice there switches it. Leave it empty to follow pull-requests.autonomy.",
-      "type": "choice",
-      "optional": true,
-      "ask": "never",
-      "choices": [
-        {
-          "value": "supervised",
-          "label": "Supervised"
-        },
-        {
-          "value": "auto",
-          "label": "Auto"
-        },
-        {
-          "value": "full",
-          "label": "Full"
-        }
-      ]
-    },
-    {
-      "key": "pull-requests.repoModes",
-      "question": "Which repositories start their threads in another mode than pull-requests.mode, as owner/name=mode pairs separated by commas, such as you/tools=full? owner/* covers an owner's repositories. A mode you grant in a thread still wins.",
-      "type": "string",
-      "optional": true,
-      "ask": "never"
-    },
-    {
-      "key": "pull-requests.autonomy",
-      "question": "The older form of pull-requests.mode: ask is mode supervised and end is mode auto. When an agent may decide a review round or a skipped proof alone, should it ask you each time, or decide and show you one table at the end?",
-      "type": "choice",
-      "default": "ask",
-      "ask": "never",
-      "choices": [
-        {
-          "value": "ask",
-          "label": "Ask me each time"
-        },
-        {
-          "value": "end",
-          "label": "Decide, and show me one table at the end"
-        }
-      ]
-    },
-    {
       "key": "pull-requests.gateOnCandidate",
       "question": "Should the proof gate run only on a head the author marked as a candidate, after fixing every finding of a review round and pushing once?",
       "type": "choice",
@@ -265,8 +220,6 @@
         "gh"
       ],
       "settings": [
-        "pull-requests.mode",
-        "pull-requests.repoModes",
         "pull-requests.reviewCeiling",
         "pull-requests.reviewTimeoutMinutes",
         "pull-requests.panelSlots",

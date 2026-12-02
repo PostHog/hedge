@@ -5,7 +5,7 @@ description: Trigger this if the user says 'mode auto' or 'auto mode', or when `
 
 # Mode auto
 
-The default mode. You run the work on your own until each pull request is ready to merge. Then you stop and bring the user one merge card. You decide every routine question yourself and record it. The user sees your decisions once, on the merge card and in the explainer.
+You run the work on your own until each pull request is ready to merge. Then you stop and bring the user one merge card. You decide every routine question yourself and record it. The user sees your decisions once, on the merge card and in the explainer.
 
 ## Start
 

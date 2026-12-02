@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { mergeCardQuestion } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inMode, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inRepoMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -14,7 +14,7 @@ const cardQuestion = (head: string, held: string[] = []) => mergeCardQuestion({ 
 
 async function agentAcceptedGap(body = graded("non-critical", "medium")) {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
+  inRepoMode(pr.home, "auto");
   pr.pullRequestState({ body: `Adds the greeting.\n\n${body}${knownIssues}` });
   pr.timeline("2026-10-25T09:00:00Z", ["2026-10-25T10:00:00Z", "2026-10-25T11:00:00Z"]);
   await pr.commit("feature.txt", "new\n");
@@ -120,9 +120,9 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeOn = (exempt: string) => {
-    writeFileSync(join(other, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": exempt, "pull-requests.autonomy": "end" }));
+    writeFileSync(join(other, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": exempt }));
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": "end" }) }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: "{}" }, github });
   };
   const mergeWord = async (at: string, choice = "Merge", question = cardQuestion(at, [`${id} for prod-shape`])) => {
     pr.choose(choice, question);
@@ -134,14 +134,10 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
       expect(refusal).toMatch(new RegExp(`an agent accepted proof gaps of example/product#42 at ${head.slice(0, 12)} \\(🤖 d-[0-9a-f]+ for prod-shape\\) itself`));
       expect(refusal).toContain("hedge decision record --mark 👤 --class merge --pr <owner/repo#n>");
     }
-    const full = { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.mode": "full", "pull-requests.repoModes": "example/product=full" }) };
-    const mergeWith = (home: string) => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: full, github });
-    expect((await mergeWith(other))?.hookSpecificOutput.permissionDecisionReason).toContain("an agent accepted proof gaps of example/product#42");
     const bare = join(tmpdir(), `merge-card-bare-${process.pid}-${Date.now()}`);
     mkdirSync(join(bare, ".local/state/hedge"), { recursive: true });
     writeFileSync(join(bare, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
     try {
-      expect((await mergeWith(bare))?.hookSpecificOutput.permissionDecisionReason).toContain("an agent accepted proof gaps of example/product#42");
       const unreadable = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: bare, env: { HEDGE_SETTINGS: "{" }, github });
       expect(unreadable?.hookSpecificOutput.permissionDecision).toBe("deny");
     }
@@ -270,7 +266,7 @@ test("a Merge answer is the merge word of the thread that asked: it tells that t
 
 test("a merge word lifts an agent's gap decision only when its card named every proof kind that decision accepts", async () => {
   const pr: Checkout = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
+  inRepoMode(pr.home, "auto");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
@@ -302,7 +298,7 @@ test("a merge word lifts an agent's gap decision only when its card named every 
 
 test("a gate pass that read a gap the agent accepted, and did not rely on it, merges without the user's word", async () => {
   const pr: Checkout = await checkout();
-  inMode(pr, "auto");
+  inRepoMode(pr.home, "auto");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);

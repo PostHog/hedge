@@ -605,8 +605,9 @@ describe("an old standing-order row in the ledger", () => {
   const pass = gatePass(9, head);
   const github: Pick<GateIO, "pull" | "pullFor"> = { pull: async () => pulls[9], pullFor: async () => undefined };
   const mergeIn = async (mode: Mode, ledger: LedgerEvent[]) => {
-    const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": mode });
-    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), ledger.map((event) => JSON.stringify(event)).join("\n") + "\n");
+    const home = homeIn({ "guards.person": "Robin" });
+    const granted: ModeGrant = { type: "mode", mode, for: conductor, words: `2026-11-27 "mode ${mode}"`, thread: conductor, message: "m-mode", machine: "hub", at: "2026-11-27T06:00:00Z" };
+    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [granted, ...ledger].map((event) => JSON.stringify(event)).join("\n") + "\n");
     const threads = async () => [{ id: conductor, title: conductor, projectId: "product", status: "idle" }];
     return (await mergeGate({ tool_name: "Bash", tool_input: { command: merging(9, "example/product") }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: conductor }, github, intent: io, threads }))?.hookSpecificOutput.permissionDecisionReason;
   };
@@ -617,8 +618,9 @@ describe("an old standing-order row in the ledger", () => {
       expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
       expect(await mergeIn(mode, [gap, pass, order, card])).toBeUndefined();
     }
-    expect(await mergeIn("full", [gap, pass, order])).toContain("needs Robin's word. This thread runs in mode full (the profile default)");
-    const granted: LedgerEvent = { type: "mode", mode: "full", for: conductor, words: '2026-11-27 "mode full"', thread: conductor, message: "m-mode", machine: "hub", at: "2026-11-27T06:00:00Z" };
+    const everyRepository: LedgerEvent = { type: "mode", mode: "full", repo: "*", words: '2026-11-27 "mode full"', thread: conductor, message: "m-every", machine: "hub", at: "2026-11-27T06:30:00Z" };
+    expect(await mergeIn("supervised", [gap, pass, order, everyRepository])).toContain("an agent accepted proof gaps of example/product#9");
+    const granted: LedgerEvent = { type: "mode", mode: "full", for: conductor, words: '2026-11-27 "mode full"', thread: conductor, message: "m-mode", machine: "hub", at: "2026-11-27T06:30:00Z" };
     expect(await mergeIn("auto", [gap, pass, order, granted])).toBeUndefined();
   });
 });
@@ -964,7 +966,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     ["auto", { agentGaps: [], seenGaps: ["d-agent"] }],
   ])("a gate record an agent writes by hand on this machine never hides a gap an agent accepted from the hold, in mode %s", async (mode, gaps) => {
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [heldGap, pass("example/product", 9, head)]);
-    writeFileSync(join(hook.home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "Robin", "pull-requests.mode": mode }));
+    appendFileSync(join(hook.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "mode", mode, repo: "example/product", words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message: "m-mode", machine: "hub", at: "2026-11-27T06:00:00Z" })}\n`);
     await olderEngineRecord(hook.home, 9, head, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z", ...gaps });
     const refusal = await hook(merging(9, "example/product"));
     expect(refusal).toContain("an agent accepted proof gaps of example/product#9");
@@ -1151,46 +1153,35 @@ test("the merge-gate risk names the deadline the hook keeps", () => {
   expect(pack.workflows.find((workflow) => workflow.id === "merge-gate")?.risk).toContain(`up to ${mergeGateDeadlineMs / 1000} seconds`);
 });
 
-test("the hook reads the mode from the applied settings, never from a mode its own process brings in", async () => {
-  const home = temp.make("gate-mode-");
-  const brought = { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.mode": "full", "pull-requests.repoModes": "own/tools=full" }) };
-  expect(await realGateIO(home, brought, JSON.stringify({ "pull-requests.autonomy": "ask" })).mode!("own/tools", [])).toBe("supervised");
-  expect(await realGateIO(home, brought, JSON.stringify({ "pull-requests.autonomy": "end" })).mode!("own/tools", [])).toBe("auto");
-  expect(await realGateIO(home, {}, JSON.stringify({ "pull-requests.autonomy": "end" }), JSON.stringify({ "pull-requests.autonomy": "ask" })).mode!("own/tools", [])).toBe("supervised");
-  expect(await realGateIO(home, {}, JSON.stringify({ "pull-requests.autonomy": "end" }), "{").mode!("own/tools", [])).toBe("supervised");
-  const full = { "pull-requests.mode": "full", "pull-requests.autonomy": "end" };
-  expect(await realGateIO(home, {}, JSON.stringify(full, null, 2), JSON.stringify(full)).mode!("own/tools", [])).toBe("full");
-});
-
 describe("the merge gate reads a thread's grant from the decision ledger alone", () => {
   const shell = (id: string, parent?: string) => ({ id, title: id, projectId: "p", status: "idle", ...parent ? { lineage: { parentThreadId: parent } } : {} });
   const threads = [shell("conductor"), shell("lane", "conductor")];
   const row = (mode: Mode, message: string, at: string, target = "conductor"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread: "conductor", message, machine: "box", at });
   const t1 = "2026-11-27T08:00:00.000Z";
   const t2 = "2026-11-27T09:00:00.000Z";
-  const modeAt = (applied: Record<string, unknown>, events: LedgerEvent[], listed: ReadThreads = async () => threads) =>
-    realGateIO(temp.make("gate-grant-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify(applied), undefined, listed).mode!("own/tools", events);
+  const modeAt = (events: LedgerEvent[], listed: ReadThreads = async () => threads) =>
+    realGateIO(temp.make("gate-grant-"), { T3CODE_THREAD_ID: "lane" }, listed).mode!("own/tools", events);
   const lineageGone = "No mode: the T3 lineage of thread lane could not be read";
 
   test("a full grant counts with no card answer left in T3, inherited by the lane", async () => {
-    expect(await modeAt({ "pull-requests.autonomy": "ask" }, [row("full", "m1", t1)])).toBe("full");
+    expect(await modeAt([row("full", "m1", t1)])).toBe("full");
   });
 
   test("the newest grant counts", async () => {
-    expect(await modeAt({ "pull-requests.mode": "full" }, [row("full", "m1", t1), row("supervised", "m2", t2)])).toBe("supervised");
-    expect(await modeAt({ "pull-requests.mode": "supervised" }, [row("supervised", "m2", t2), row("full", "m1", t1)])).toBe("supervised");
+    expect(await modeAt([row("full", "m1", t1), row("supervised", "m2", t2)])).toBe("supervised");
+    expect(await modeAt([row("supervised", "m2", t2), row("full", "m1", t1)])).toBe("supervised");
   });
 
   test("the lane's own grant counts without its lineage, and without one a lineage T3 gives only in part gives no mode", async () => {
     const partial = async () => [shell("lane", "conductor"), shell("conductor", "gone")];
-    expect(await modeAt({ "pull-requests.autonomy": "end" }, [row("auto", "m1", t1, "lane")], partial)).toBe("auto");
-    await expect(modeAt({ "pull-requests.mode": "full" }, [row("auto", "m1", t1)], partial)).rejects.toThrow(`${lineageGone} (T3 does not list thread gone, which started thread conductor)`);
+    expect(await modeAt([row("auto", "m1", t1, "lane")], partial)).toBe("auto");
+    await expect(modeAt([row("auto", "m1", t1)], partial)).rejects.toThrow(`${lineageGone} (T3 does not list thread gone, which started thread conductor)`);
   });
 
   test("when T3 fails, the lane's own grant still counts, and without one there is no mode", async () => {
     const down = async () => { throw new Error("T3 is down"); };
-    expect(await modeAt({ "pull-requests.mode": "supervised" }, [row("full", "m1", t1, "lane")], down)).toBe("full");
-    await expect(modeAt({ "pull-requests.mode": "full" }, [], down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
+    expect(await modeAt([row("full", "m1", t1, "lane")], down)).toBe("full");
+    await expect(modeAt([], down)).rejects.toThrow(`${lineageGone} (T3 is down)`);
   });
 
   test("one hook call reads the lineage once for every repository it merges in, so T3 failing during the call changes nothing", async () => {
@@ -1219,7 +1210,7 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     let release = () => {};
     const deadline = new Promise<void>((resolve) => { release = resolve; });
     const hanging = () => { release(); return new Promise<never>(() => {}); };
-    const io = realGateIO(temp.make("gate-hang-"), { T3CODE_THREAD_ID: "lane" }, JSON.stringify({ "pull-requests.autonomy": "end" }), undefined, hanging);
+    const io = realGateIO(temp.make("gate-hang-"), { T3CODE_THREAD_ID: "lane" }, hanging);
     expect(await beforeDeadline(async () => `mode ${await io.mode!("own/tools", [])}`, deadline)).toContain("could not read GitHub and the decision ledger in time");
   });
 });
@@ -1229,8 +1220,8 @@ describe("the merge hook is the one authority for agent merges", () => {
   const t1 = "2026-11-16T09:00:00Z";
   const t2 = "2026-11-16T10:00:00Z";
   const pr9 = (more: Partial<Pull> = {}): Pull => ({ head, base: "main", defaultBranch: "main", open: true, ...more });
-  const repoFull: ResolvedMode = { mode: "full", from: "the default of example/product" };
-  const profileFull: ResolvedMode = { mode: "full", from: "the profile default" };
+  const repoFull: ResolvedMode = { mode: "full", from: "the repository grant for example/* of 2026-11-16 in thread conductor", repo: "example/*" };
+  const profileFull: ResolvedMode = { mode: "full", from: "the repository grant for * of 2026-11-16 in thread conductor", repo: "*" };
   const ownFull: Grants = { own: "full", granted: "full", repository: profileFull };
   const inheritedFull: Grants = { granted: "full", repository: profileFull };
   const ownTooling: Grants = { granted: "auto", repository: repoFull };
@@ -1349,7 +1340,7 @@ describe("the merge hook is the one authority for agent merges", () => {
   });
 
   test("through the hook, the thread comes from the harness, and an unknown thread counts only its own grant, never a repository default", async () => {
-    const home = homeIn({ "guards.person": "Robin", "pull-requests.mode": "full", "pull-requests.repoModes": "example/product=full" });
+    const home = homeIn({ "guards.person": "Robin" });
     const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
     const ledger = (...events: LedgerEvent[]) => writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
     const github = { pull: async () => pr9({ author: "robin-gh" }), pullFor: async () => undefined };
@@ -1363,9 +1354,10 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook(merging(9, "example/product"), { T3CODE_THREAD_ID: "ghost" })).toBeUndefined();
   });
 
-  test("through the hook, grants come from the ledger, the settings and the T3 lineage, and the login from gh", async () => {
+  test("through the hook, grants come from the ledger and the T3 lineage, never the settings, and the login from gh", async () => {
     const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }, { id: "conductor", title: "conductor", projectId: "product", status: "idle" }];
     const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
+    const repoGrant = (mode: Mode, repo: string): LedgerEvent => ({ type: "mode", mode, repo, words: `2026-11-16 "mode ${mode}"`, thread: "conductor", message: `m-${repo}`, machine: "hub", at: t1 });
     type Machine = { settings?: Record<string, string>; events?: LedgerEvent[]; author?: string; branch?: string; login?: string | null; command?: string; tool?: [string, Record<string, unknown>] };
     const hook = async ({ settings = {}, events = [], author = "robin-gh", branch = "feature", login = "robin-gh", command = merging(9, "example/product"), tool }: Machine = {}) => {
       const home = homeIn({ "guards.person": "Robin", ...settings });
@@ -1381,11 +1373,12 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ events: [grant("lane")], author: "someone", branch: "dream/2026-11-30" })).toBeUndefined();
     expect(await hook({ events: [grant("conductor")], author: "someone" })).toBeUndefined();
     expect(await hook({ events: [grant("conductor")], branch: "dream/2026-11-30" })).toContain("is a dream PR");
-    const ownRepository = { "pull-requests.mode": "auto", "pull-requests.repoModes": "example/product=full" };
-    expect(await hook({ settings: ownRepository })).toBeUndefined();
-    expect(await hook({ settings: ownRepository, author: "someone" })).toContain(askRobin);
-    expect(await hook({ settings: ownRepository, login: null })).toContain(askRobin);
-    expect(await hook({ settings: { "pull-requests.mode": "full" } })).toContain(`${askRobin}. This thread runs in mode full (the profile default)`);
+    const ownRepository = [repoGrant("auto", "*"), repoGrant("full", "example/product")];
+    expect(await hook({ events: ownRepository })).toBeUndefined();
+    expect(await hook({ events: ownRepository, author: "someone" })).toContain(askRobin);
+    expect(await hook({ events: ownRepository, login: null })).toContain(askRobin);
+    expect(await hook({ events: [repoGrant("full", "*")] })).toContain(`${askRobin}. This thread runs in mode full (the repository grant for * of 2026-11-16 in thread conductor)`);
+    expect(await hook({ settings: { "pull-requests.mode": "full", "pull-requests.repoModes": "example/product=full", "pull-requests.autonomy": "end" } })).toContain(`${askRobin}. This thread runs in mode supervised (no grant for this thread or its repository)`);
     expect(await hook()).toContain(askRobin);
     expect(await hook({ command: `hedge heavy -- bun run test && ${merging(9, "example/product")}` })).toContain(askRobin);
     for (const command of [`hedge heavy ${merging(9, "example/product")}`, "hedge heavy -- hedge decision void d-1 --reason x", "hedge heavy -- bun packs/pull-requests/commands/decision.ts reverse d-1 --words x"]) expect(await hook({ events: [grant("lane")], command })).toBe(heavyReason);
@@ -1435,6 +1428,29 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await hook({ ...own, command })).toBeUndefined();
   });
 
+  test("through the hook, with the repository grants a machine holds and every mode setting at full, own tooling holds only for the login's PR in a repository with its own full grant", async () => {
+    const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle" }];
+    const repoGrant = (mode: Mode, repo: string): LedgerEvent => ({ type: "mode", mode, repo, words: `2026-11-16 "mode ${mode}"`, thread: "conductor", message: `m-${repo}`, machine: "hub", at: t1 });
+    const recorded = [repoGrant("auto", "*"), repoGrant("full", "robin-gh/*"), repoGrant("full", "PostHog/hedge"), repoGrant("full", "example/notes"), repoGrant("full", "example/engine"), repoGrant("full", "example/packs")];
+    const everyFull = { "guards.person": "Robin", "pull-requests.mode": "full", "pull-requests.repoModes": "posthog/posthog=full, other/tools=full", "pull-requests.autonomy": "end", "pull-requests.threadMode": "full" };
+    const hook = async (repository: string, author: string) => {
+      const home = homeIn(everyFull);
+      const pass: LedgerEvent = { type: "gate", repository, pr: 9, commit: head, passed: true, machine: "box-2", at: t0 };
+      writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [pass, ...recorded].map((event) => JSON.stringify(event)).join("\n") + "\n");
+      const bin = fakeGh({
+        [`repos/${repository}/pulls/9`]: { head: { sha: head, ref: "feature" }, base: { ref: "main", repo: { default_branch: "main" } }, state: "open", user: { login: author }, labels: [] },
+        user: { login: "robin-gh" },
+      });
+      const where = { home, env: { T3CODE_THREAD_ID: "lane", HEDGE_SETTINGS: JSON.stringify(everyFull), PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads };
+      return (await mergeGate({ tool_name: "Bash", tool_input: { command: merging(9, repository) }, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
+    };
+    expect(await hook("PostHog/hedge", "robin-gh")).toBeUndefined();
+    expect(await hook("robin-gh/tools", "robin-gh")).toBeUndefined();
+    expect(await hook("PostHog/hedge", "someone")).toContain(`${askRobin}. This thread runs in mode full (the repository grant for posthog/hedge of 2026-11-16 in thread conductor)`);
+    expect(await hook("PostHog/posthog", "robin-gh")).toContain(`${askRobin}. This thread runs in mode auto (the repository grant for * of 2026-11-16 in thread conductor)`);
+    expect(await hook("other/tools", "robin-gh")).toContain(`${askRobin}. This thread runs in mode auto (the repository grant for * of 2026-11-16 in thread conductor)`);
+  });
+
   test("a thread's own full grant merges any PR; an inherited one merges any PR but a dream PR", async () => {
     const dreams = [pr9({ branch: "dream/2026-11-30" }), pr9({ branch: "deep/2026-11-23" }), pr9({ labels: ["dream"] }), pr9({ labels: ["Deep-Dream"] })];
     expect(await merge({ grants: inheritedFull })).toBeUndefined();
@@ -1447,7 +1463,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, pull: pr9({ branch: "dreamy/x", labels: ["dreams"] }) })).toBeUndefined();
   });
 
-  test("own tooling merges in mode auto or full only where the repository's own mode is full and the machine's GitHub login opened the PR", async () => {
+  test("own tooling merges in mode auto or full only where the repository's own grant, not the grant for *, is full and the machine's GitHub login opened the PR", async () => {
     expect(await merge({ grants: ownTooling, pull: pr9({ author: "robin-gh" }) })).toBeUndefined();
     expect(await merge({ grants: ownTooling, pull: pr9({ author: "Robin-GH" }) })).toBeUndefined();
     expect(await merge({ grants: { repository: repoFull }, pull: pr9({ author: "robin-gh" }) })).toBeUndefined();
@@ -1455,7 +1471,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownTooling, pull: pr9() })).toContain(askRobin);
     expect(await merge({ grants: ownTooling, pull: pr9({ author: "robin-gh" }), login: undefined })).toContain(askRobin);
     expect(await merge({ grants: { granted: "supervised", repository: repoFull }, pull: pr9({ author: "robin-gh" }) })).toContain(askRobin);
-    expect(await merge({ grants: { repository: profileFull }, pull: pr9({ author: "robin-gh" }) })).toContain(`${askRobin}. This thread runs in mode full (the profile default)`);
+    expect(await merge({ grants: { repository: profileFull }, pull: pr9({ author: "robin-gh" }) })).toContain(`${askRobin}. This thread runs in mode full (the repository grant for * of 2026-11-16 in thread conductor)`);
     expect(await merge({ grants: { granted: "auto", repository: profileFull }, pull: pr9({ author: "robin-gh" }) })).toContain(askRobin);
   });
 
