@@ -600,7 +600,7 @@ test("an open PR that carries the no-ci label fails CI until the label is gone, 
   pr.pullRequestState({ draft: true, labels: ["no-ci"] });
   const skipped = await pr.hedge("gate");
   expect(skipped.code).toBe(1);
-  expect(ciLine(skipped.output)).toStartWith("ci: red, the PR carries the no-ci label, so CI may skip its head; remove no-ci, then push or mark the PR ready so CI runs on the head");
+  expect(ciLine(skipped.output)).toStartWith("ci: red, the PR carries the no-ci label, so CI may skip its head; remove no-ci and push a commit so CI runs on the head");
 
   pr.pullRequestState({ draft: false, labels: ["No-CI"] });
   expect((await pr.hedge("gate")).code).toBe(1);
@@ -621,12 +621,13 @@ test("a merged PR that still carries the no-ci label is judged by its checks", a
   expect(landed.code).toBe(0);
 });
 
-async function labelledWhileJudging() {
+async function labelledWhileJudging(alsoBody?: string) {
   const { pr } = await reviewed();
   pr.required("main", [{ context: "test" }]);
   pr.ci([{ name: "test", bucket: "pass" }]);
-  const labels = join(dirname(pr.home), "github", "labels-42");
-  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; printf '%s' '[{"name":"no-ci"}]' > "${labels}"; echo '${verdict()}'`;
+  const github = join(dirname(pr.home), "github");
+  const body = alsoBody === undefined ? "" : `printf '%s' '${JSON.stringify(alsoBody)}' > "${join(github, "body")}"; `;
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; printf '%s' '[{"name":"no-ci"}]' > "${join(github, "labels-42")}"; ${body}echo '${verdict()}'`;
   return pr;
 }
 
@@ -634,6 +635,13 @@ test("a no-ci label added to an open PR while the judge runs turns the gate's CI
   const gate = await (await labelledWhileJudging()).hedge("gate");
   expect(ciLine(gate.output)).toStartWith("ci: red, the PR carries the no-ci label, so CI may skip its head");
   expect(gate.output).not.toContain("ci: green");
+  expect(gate.code).toBe(1);
+});
+
+test("a no-ci label and a lost Decisions table seen after the judge both show", async () => {
+  const gate = await (await labelledWhileJudging("Greets new members.")).hedge("gate");
+  expect(ciLine(gate.output)).toStartWith("ci: red, the PR carries the no-ci label");
+  expect(gate.output).toContain("decisions: the PR body has no Decisions table");
   expect(gate.code).toBe(1);
 });
 
