@@ -30,7 +30,8 @@ async function threeFailingReads() {
 }
 
 const readCommit = (pr: Checkout, read: string) => JSON.parse(readFileSync(join(pr.pullRequest, "reviews", read, "round.json"), "utf8")).commit as string;
-const cut = (pr: Checkout, read: string, ...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting parser after ${read} at ${readCommit(pr, read)}?`, "--answer", "Cut it to the plain name", "--rejected", "Fix the parser again", "--reason", "Three reads each found a new case", ...more);
+const cut = (pr: Checkout, read: string, ...more: string[]) => cutNaming(pr, read, readCommit(pr, read), ...more);
+const cutNaming = (pr: Checkout, read: string, commit: string, ...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting parser after ${read} at ${commit}?`, "--answer", "Cut it to the plain name", "--rejected", "Fix the parser again", "--reason", "Three reads each found a new case", ...more);
 const fourthRead = (pr: Checkout, base: string) => pr.hedge("review-start", "--scope", "final", "--base", base, "--agent", "read 4 checks the fix");
 
 test("after three final reads in a row that each find a production blocker or major, the agent's fourth read waits for a scope decision that names the third read and its commit", async () => {
@@ -44,9 +45,13 @@ test("after three final reads in a row that each find a production blocker or ma
   expect((await fourthRead(pr, base)).code).toBe(0);
 });
 
-test("a cut that names an earlier read lifts nothing", async () => {
+test("a cut that names an earlier read, or the last read with another commit, lifts nothing", async () => {
   const { pr, base } = await threeFailingReads();
+  const last = readCommit(pr, "final-3");
   expect((await cut(pr, "final-2")).code).toBe(0);
+  expect((await cutNaming(pr, "final-2", last)).code).toBe(0);
+  expect((await cutNaming(pr, "final-3", `${last.slice(0, 7)}${"0".repeat(33)}`)).code).toBe(0);
+  expect((await cutNaming(pr, "final-3", last.slice(0, 12))).code).toBe(0);
 
   await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
 });

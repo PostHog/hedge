@@ -168,7 +168,7 @@ type Permitted = { pastBudget?: true };
 
 const cutAfter = 3;
 const cutFirst = (identity: ProofIdentity, stop: Stop, reads: string[], last: FinishedReview) => `${stop.lead} Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what> after ${last.name} at ${last.commit}?' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
-const namesRead = (question: string, { name, commit }: FinishedReview) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(question) && question.includes(commit.slice(0, 7));
+const namesRead = (question: string, { name, commit }: FinishedReview) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(question) && new RegExp(`(?<![0-9a-f])${commit}(?![0-9a-f])`).test(question);
 const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 async function failingReads(home: string, identity: ProofIdentity) {
