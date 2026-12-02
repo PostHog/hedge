@@ -220,6 +220,16 @@ describe("the Orchestration pack", () => {
     expect(off).toEqual(["hedge:quality-loop:api"]);
   });
 
+  test("turns off the task from before entries once another entry has a task, even while a further entry is left out", async () => {
+    const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": [{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/docs" }], "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    const legacy: HedgeTask = { id: "hedge:quality-loop", title: "Hedge: quality-loop", prompt: "old", enabled: true, schedule: { type: "fixed_time", timeOfDay: "01:00" } as HedgeTask["schedule"], project: "~/code/web", modelRole: "implementation", workspaceStrategy: "worktree", runtimeMode: "full-access" };
+    const off: string[] = [];
+    const client: T3Tasks = { list: async () => [legacy], upsert: async () => {}, setEnabled: async (id, enabled) => void (enabled || off.push(id)) };
+    const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: join(import.meta.dir, "../.."), t3: async () => client });
+    await adapter.apply({ ...result, jobs: result.jobs.filter((job) => job.task) }, { home: temp.make("home-"), dryRun: false, adopt: [] });
+    expect(off).toEqual(["hedge:quality-loop"]);
+  });
+
   test("keeps the task from before loop entries on until the task that replaces it in its project is in T3, even while a source is unreachable", async () => {
     const [web, api] = [temp.make("web-"), temp.make("api-")];
     const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": [web, api].map((project) => ({ project, qualityArea: "src", ledger: project })), "orchestration.ledgerRepo": "me/ledger" } }, devbox);
