@@ -220,14 +220,18 @@ describe("the Orchestration pack", () => {
     expect(off).toEqual(["hedge:quality-loop:api"]);
   });
 
-  test("turns off the task from before entries once another entry has a task, even while a further entry is left out", async () => {
+  test("turns off the task from before entries once another entry's task is in T3, even while a further entry is left out, and keeps it on while T3 refuses that task", async () => {
     const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": [{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/docs" }], "orchestration.ledgerRepo": "me/ledger" } }, devbox);
     const legacy: HedgeTask = { id: "hedge:quality-loop", title: "Hedge: quality-loop", prompt: "old", enabled: true, schedule: { type: "fixed_time", timeOfDay: "01:00" } as HedgeTask["schedule"], project: "~/code/web", modelRole: "implementation", workspaceStrategy: "worktree", runtimeMode: "full-access" };
-    const off: string[] = [];
-    const client: T3Tasks = { list: async () => [legacy], upsert: async () => {}, setEnabled: async (id, enabled) => void (enabled || off.push(id)) };
-    const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: join(import.meta.dir, "../.."), t3: async () => client });
-    await adapter.apply({ ...result, jobs: result.jobs.filter((job) => job.task) }, { home: temp.make("home-"), dryRun: false, adopt: [] });
-    expect(off).toEqual(["hedge:quality-loop"]);
+    const tasks = new Map([[legacy.id, legacy]]);
+    const apply = async (refused: boolean) => {
+      const client: T3Tasks = { list: async () => [...tasks.values()].map((task) => ({ ...task })), upsert: async (task) => { if (refused) throw new Error("T3 refused it"); tasks.set(task.id, task); }, setEnabled: async (id, on) => void (tasks.get(id)!.enabled = on) };
+      const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: join(import.meta.dir, "../.."), t3: async () => client });
+      await adapter.apply({ ...result, jobs: result.jobs.filter((job) => job.task) }, { home: temp.make("home-"), dryRun: false, adopt: [] });
+      return [...tasks.values()].filter((task) => task.enabled).map((task) => task.id);
+    };
+    expect(await apply(true)).toEqual(["hedge:quality-loop"]);
+    expect(await apply(false)).toEqual(["hedge:quality-loop:api"]);
   });
 
   test("keeps the task from before loop entries on until the task that replaces it in its project is in T3, even while a source is unreachable", async () => {
