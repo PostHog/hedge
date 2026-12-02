@@ -620,3 +620,11 @@ test("a merged PR that still carries the no-ci label is judged by its checks", a
   expect(ciLine(landed.output)).toBe("ci: green, 1 required check(s) pass");
   expect(landed.code).toBe(0);
 });
+
+test("a closed PR that still carries the no-ci label is judged by its checks", async () => {
+  const { pr } = await reviewed();
+  pr.required("main", [{ context: "test" }]);
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  pr.pullRequestState({ closed: true, labels: ["no-ci"] });
+  expect(ciLine((await pr.hedge("gate")).output)).toBe("ci: green, 1 required check(s) pass");
+});
