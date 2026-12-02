@@ -368,7 +368,7 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
     if (!task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
     const successor = jobs.find((job) => job.id.startsWith(`${task.id.slice(taskPrefix.length)}:`) && job.task!.project === task.project);
     const id = task.id.slice(taskPrefix.length);
-    if (!successor && plan.dropped.some((item) => item.shown && (item.item === `job ${id}` || item.item.startsWith(`job ${id}:`)))) {
+    if (!successor && !id.includes(":") && plan.dropped.some((item) => item.shown && (item.item === `job ${id}` || item.item.startsWith(`job ${id}:`)))) {
       result.findings.push({ id: `task:${id}`, pack: "engine", say: `Hedge keeps the ${id} task on, because no entry task replaces it: fix the entry that hedge apply leaves out.` });
       continue;
     }
