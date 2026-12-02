@@ -28,6 +28,7 @@ import type {
 } from "../pack/types.ts";
 import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
+import { withLoopEntries } from "../profile/loop-entries.ts";
 import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
@@ -167,7 +168,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const settings = machineDefaults(activeSettings(order, active), machine);
   plan.settings = settingValues(settings, answersOf(profile, settings));
   plan.unanswered = settings.filter((setting) => plan.settings[setting.key] === undefined && !setting.optional && setting.ask !== "never");
-  plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, profile.settings).map(({ pack: _, ...setting }) => setting);
+  plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, answersOf(profile, settings)).map(({ pack: _, ...setting }) => setting);
   for (const job of plan.models.length ? plan.jobs : []) {
     if (job.task && !plan.models.some((row) => row.role === job.task!.modelRole)) throw new ResolveError(`job ${job.id} asks for model role ${job.task.modelRole}, which the model table lacks`);
   }
@@ -256,7 +257,8 @@ function refuseProxySetting(pack: string, entry: { provider: Provider; key: stri
 }
 
 function answersOf(profile: Profile, settings: PackSetting[]) {
-  return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...profile.settings, [hubAlias]: profile.hub } : profile.settings;
+  const answers = withLoopEntries(profile.settings, settings.map((setting) => setting.key)) as Record<string, SettingValue>;
+  return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...answers, [hubAlias]: profile.hub } : answers;
 }
 
 function choosePacks(profile: Profile, sources: FetchedSource[]) {
@@ -439,6 +441,7 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   const value = task && plan.settings[task.projectSetting];
   const declared = task && settings.find((setting) => setting.key === task.projectSetting);
   if (!task || value === undefined) return [job];
+  if (!Array.isArray(value) && declared?.type === "entries") return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: entriesProblem({ key: task.projectSetting, fields: declared.fields }, value)!, shown: true }), [];
   if (!Array.isArray(value)) return [{ ...job, task: { ...task, project: String(value) } }];
   if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
   const slugs = new Set<string>();

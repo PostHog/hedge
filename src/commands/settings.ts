@@ -1,5 +1,6 @@
 import type { PackManifest, PackSetting, SettingValue } from "../pack/types.ts";
 import { settingText } from "../pack/entries.ts";
+import { withLoopEntries } from "../profile/loop-entries.ts";
 import { contextValue } from "../reconciler/resolve.ts";
 import { FlagError, parseSettingValue } from "../setup/flags.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
@@ -32,7 +33,7 @@ function listedSettings(manifests: PackManifest[]) {
 function shown(setting: PackSetting, context: Pick<ChangeContext, "plan" | "packs" | "profile" | "print">) {
   const value = context.plan.settings[setting.key];
   if (value === undefined) return context.plan.unanswered.some((item) => item.key === setting.key) ? "not set yet, Hedge needs it" : "not set";
-  if (setting.key in context.profile.settings) return settingText(value);
+  if (setting.key in withLoopEntries(context.profile.settings, [setting.key])) return settingText(value);
   if (contextValue(setting, context.profile.settings, context.plan.settings["context.path"]) !== undefined) return `${settingText(value)} (from context.repo)`;
   return `${settingText(value)} (default)`;
 }

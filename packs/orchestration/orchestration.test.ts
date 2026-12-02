@@ -110,9 +110,11 @@ describe("the Orchestration pack", () => {
   test("migrates today's single loop values into one entry with the same values, and keeps the PR digest in that project", () => {
     const old = { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src/api", "orchestration.criticalPaths": "src/payments", "orchestration.signalSource": "Sentry", "orchestration.ledgerRepo": "me/ledger" };
     const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: ["pull-requests", "orchestration"], plan: "both", workflows: { "quality-loop": true, "signal-loop": true, "pr-digest": true }, settings: old }, temp.make("profile-"));
-    expect(profile.settings).toEqual({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src/api", criticalPaths: "src/payments", signalSource: "Sentry" }], "orchestration.digestProject": "~/code/app", "orchestration.ledgerRepo": "me/ledger" });
+    expect(profile.settings).toEqual(old);
     const result = withPack({ workflows: profile.workflows, settings: profile.settings }, devbox);
     expect(result.unanswered).toEqual([]);
+    expect(result.settings).toMatchObject({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src/api", criticalPaths: "src/payments", signalSource: "Sentry" }], "orchestration.digestProject": "~/code/app" });
+    expect(Object.keys(result.settings).filter((key) => key in old && key !== "orchestration.ledgerRepo")).toEqual([]);
     expect(result.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["quality-loop:app", "~/code/app"], ["signal-loop:app", "~/code/app"], ["pr-digest", "~/code/app"]]);
   });
 
@@ -135,17 +137,22 @@ describe("the Orchestration pack", () => {
   });
 
   test("keeps a project set only for the PR digest out of the loops, so turning a loop on asks for its entry", () => {
-    const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: ["pull-requests", "orchestration"], plan: "both", workflows: { "pr-digest": true }, settings: { "orchestration.loopProject": "~/code/app" } }, temp.make("profile-"));
-    expect(profile.settings).toEqual({ "orchestration.digestProject": "~/code/app" });
-    const result = withPack({ workflows: { "pr-digest": true, "quality-loop": true }, settings: profile.settings }, devbox);
+    const result = withPack({ workflows: { "pr-digest": true, "quality-loop": true }, settings: { "orchestration.loopProject": "~/code/app" } }, devbox);
+    expect(result.settings["orchestration.loops"]).toBeUndefined();
     expect(result.unanswered.map((setting) => setting.key)).toEqual(["orchestration.loops", "orchestration.ledgerRepo"]);
     expect(result.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["quality-loop", undefined], ["pr-digest", "~/code/app"]]);
   });
 
   test("keeps an entries setting the profile already holds over the single values it still lists", () => {
     const loops = [{ project: "~/code/web", qualityArea: "src" }];
-    const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: [], plan: "both", settings: { "orchestration.loops": loops, "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "lib" } }, temp.make("profile-"));
-    expect(profile.settings).toEqual({ "orchestration.loops": loops, "orchestration.digestProject": "~/code/app" });
+    const result = withPack({ workflows: { "quality-loop": true, "pr-digest": true }, settings: { "orchestration.loops": loops, "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "lib", "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    expect(result.settings).toMatchObject({ "orchestration.loops": loops, "orchestration.digestProject": "~/code/app" });
+  });
+
+  test("starts no loop task from a profile file that gives orchestration.loops as text, and says why", async () => {
+    const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": "~/code/app", "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    expect(result.jobs.filter((job) => job.task).map((job) => job.id)).toEqual([]);
+    expect(await leftOut(result)).toEqual(['Hedge leaves out the job quality-loop: orchestration.loops takes a JSON list of entries with text fields, such as [{"project":"<project>","qualityArea":"<qualityArea>"}].']);
   });
 
   test("sends T3 one task per loop entry with a prompt that keeps every lane a draft and never waits on a question, and turns off the tasks of a removed entry", async () => {

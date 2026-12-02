@@ -12,7 +12,6 @@ import { isKeptForBoxes } from "../hub/names.ts";
 import { legacyProfileFileName, profileFile, profileFileName, refuseLegacyPath } from "../legacy.ts";
 import { followCurrentDefaults } from "../setup/defaults.ts";
 import { withoutRepoEnv } from "../repo-env.ts";
-import { withLoopEntries, withoutDerivedLoopEntries } from "./loop-entries.ts";
 
 export class ProfileError extends Error {}
 
@@ -26,8 +25,7 @@ export async function loadProfile(dir: string): Promise<Profile> {
 }
 
 export function profileFrom(file: Record<string, unknown>, dir: string): Profile {
-  const settings = file.settings ?? {};
-  const profile = checkProfile(withPicksOn({ ...file, workflows: file.workflows ?? {}, settings: isRecord(settings) ? withLoopEntries(settings) : settings, sources: file.sources ?? [] }), profileFile(dir));
+  const profile = checkProfile(withPicksOn({ ...file, workflows: file.workflows ?? {}, settings: file.settings ?? {}, sources: file.sources ?? [] }), profileFile(dir));
   return { ...profile, sources: followCurrentDefaults(profile.sources), dir };
 }
 
@@ -56,7 +54,7 @@ async function rebasing(dir: string) {
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; dropDerived?: true } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
   refuseLegacyPath(dir);
   const path = profileFile(dir);
   const name = basename(path);
@@ -65,8 +63,7 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   refuseLegacyPath(path);
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
-  const saved = isRecord(current.settings) ? current.settings : {};
-  const settings = { ...saved, ...(options.dropDerived ? withoutDerivedLoopEntries(answers.settings ?? {}, saved) : answers.settings) };
+  const settings = { ...(current.settings as Record<string, unknown> | undefined), ...answers.settings };
   await writeFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);

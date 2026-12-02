@@ -279,7 +279,7 @@ async function makeProfile(context: ProfileContext) {
     await git(machine, dir, "add", "--", ...started);
     await git(machine, dir, "commit", "-q", "-m", "Start my Hedge profile", "--", ...started);
   }
-  const answered = await saveAnswers(dir, answers, { dropDerived: true });
+  const answered = await saveAnswers(dir, answers);
   await pushAnswers(machine, dir, target, answered || started.length > 0);
   terminal.print(`  ✓ Saved your answers in ${profileRepo}. Every machine of yours reads it.`);
   await context.saved(dir);
@@ -288,7 +288,7 @@ async function makeProfile(context: ProfileContext) {
 export async function saveSettings(machine: Machine, dir: string, settings: Record<string, SettingValue>) {
   const target = await saveTarget(machine, dir);
   await pullProfile(dir);
-  await pushAnswers(machine, dir, target, await saveAnswers(dir, { settings }, { dropDerived: true }));
+  await pushAnswers(machine, dir, target, await saveAnswers(dir, { settings }));
 }
 
 export type PushTarget = { args: string[]; remoteRef: string };
