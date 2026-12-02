@@ -4,13 +4,12 @@
 
 ### A push waits for its review round
 
-- With the shell guards on, Hedge refuses a `git push` or `gh stack push` of
-  a branch while its pull request's `hedge proof` review round has no
-  findings yet, or leaves a blocker or major finding unanswered. The refusal
-  names the round and how to finish it. Fix and answer the whole round in
-  local commits, then push once. The guard holds only the pull request's
-  head branch on GitHub, in the repository it lives in, and only for rounds
-  started after this update.
+- With the shell guards on, Hedge refuses a `git push` of a branch while its
+  pull request's `hedge proof` review round has no findings yet, or leaves a
+  blocker or major finding unanswered. The refusal names the round and how to
+  finish it. Fix and answer the whole round in local commits, then push once.
+  The guard holds only the pull request's head branch on GitHub, in the
+  repository it lives in, and only for rounds started after this update.
 
 ### An unread PR body names why
 

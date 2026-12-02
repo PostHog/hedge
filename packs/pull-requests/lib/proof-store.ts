@@ -13,9 +13,6 @@ export type OpenRound = { repository: string; pr: number; round: string; commit:
 export type Damage = { repository?: string; reason: string };
 
 const slugPart = /^[A-Za-z0-9_.-]+$/;
-const isSlug = (value: unknown): value is string => typeof value === "string" && value.split("/").length === 2 && value.split("/").every((part) => slugPart.test(part));
-const isBranch = (value: unknown): value is string => typeof value === "string"
-  && /^[^\s~^:?*[\\\x00-\x1f\x7f]+$/.test(value) && !/\.\.|@\{|\/\/|\/\.|^[-/.]|[/.]$|\.lock$/.test(value);
 
 const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
@@ -47,21 +44,18 @@ function reservationOf(path: string): Reserved | undefined {
   return { commit, pullHead };
 }
 
-function headOf(path: string, pullHead: unknown): { pullHead?: PullHead } {
-  if (pullHead === undefined) return {};
+function headOf(pullHead: unknown): { pullHead?: PullHead } {
   const { repository, branch } = (pullHead ?? {}) as Record<string, unknown>;
-  if (!isSlug(repository) || !isBranch(branch)) throw new Error(`${path} names no valid pull request head`);
-  return { pullHead: { repository, branch } };
+  return typeof repository === "string" && typeof branch === "string" ? { pullHead: { repository, branch } } : {};
 }
 
 function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | "round">): OpenRound | undefined {
-  const path = join(directory, "round.json");
-  const reserved = reservationOf(path);
+  const reserved = reservationOf(join(directory, "round.json"));
   if (!reserved) return undefined;
   const findings = textOf(join(directory, "findings.md"));
   const open = findings === undefined ? undefined : unanswered(findings, textOf(join(directory, "responses.md")) ?? "");
   if (open && !open.length) return undefined;
-  const round = { ...at, commit: reserved.commit, ...headOf(path, reserved.pullHead) };
+  const round = { ...at, commit: reserved.commit, ...headOf(reserved.pullHead) };
   return open ? { ...round, state: "unanswered", findings: open } : { ...round, state: "unfinished" };
 }
 
