@@ -44,7 +44,7 @@ When every pull request of a stack is ready, bring them together: one merge card
 
 Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question.
 
-Each pull request gets its own merge question, exactly as `hedge decision --help` gives it, with each decision that the gate's `merge card:` line names after `held:`; record the answer, "Merge" or "Keep it open", as it says. On "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card. Own tooling, per **Merging** in the PR workflow guide, needs no card.
+Each pull request gets its own merge question, exactly as `hedge decision --help` gives it, with each decision that the gate's `merge card:` line names after `held:`; record the answer, "Merge" or "Keep it open", as it says. On "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card.
 
 ## Last line
 
