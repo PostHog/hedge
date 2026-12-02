@@ -898,7 +898,7 @@ describe("hedge triage opens a public issue only when it proves the report names
     const io = scripted([]);
     const issues = temp.make("github-");
     const send = github(issues);
-    const capture: CommandRunner = async (command, options) => (command[0] === "git" && command.includes("describe") && !command.includes("--exclude=*") ? { code: 0, stdout: "acme/team-pack-3-gabc1234\n" } : send(command, options));
+    const capture: CommandRunner = async (command, options) => (command.join(" ") === `git -C ${engineRoot} describe --tags --always --dirty` ? { code: 0, stdout: "acme/team-pack-3-gabc1234\n" } : send(command, options));
     await main(["triage", "--send"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture, hostname: () => "noras-mbp.local", run: async () => 0 });
     expect(readdirSync(issues)).toEqual([]);
     expect(io.output()).toContain(refusal);
@@ -945,6 +945,13 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.code).toBe(0);
     expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
     expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  test("a note that links an issue or pull request of the engine repo keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const result = await triageOn(home, ["--send", "--note", "like https://github.com/PostHog/hedge/issues/466 and https://github.com/PostHog/hedge/pull/12"]);
+    expect(result.opened).toHaveLength(1);
   });
 
   test("an empty teams file keeps the public route", async () => {

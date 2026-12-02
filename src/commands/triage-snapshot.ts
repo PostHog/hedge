@@ -21,7 +21,7 @@ const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(h
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
 const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string) => boolean]> = [
-  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
+  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+(?:\/(?:issues|pull)\/\d+)?\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
   [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, "")],
   [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug)],
 ];
