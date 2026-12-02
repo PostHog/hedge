@@ -555,6 +555,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       const machine = JSON.parse(readFileSync(path, "utf8"));
       writeJson(path, { ...machine, setup: { done: ["bootstrap", "acme/team-pack"] } });
     }],
+    ["an absolute scp remote after a slash", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  remote /git@git.example.org:/acme/team-pack");
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -775,6 +779,18 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readdirSync(issues)).toEqual([]);
     expect(io.output()).toContain(refusal);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  test("an engine version that names a team repo keeps the report off the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    const send = github(issues);
+    const capture: CommandRunner = async (command, options) => (command[0] === "git" && command.includes("describe") ? { code: 0, stdout: "acme/team-pack-3-gabc1234\n" } : send(command, options));
+    await main(["triage", "--send"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture, hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
   });
 
   test("an engine pack file that changes on disk between triage's two reads keeps the report off the public route", async () => {

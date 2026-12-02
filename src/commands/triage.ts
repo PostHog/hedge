@@ -96,7 +96,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
   const tail = [`## Setup transcript${cut ? ` (newest ${shown.length} lines)` : ""}`, "", shown.length ? fence(shown) : lines.length ? "The setup transcript is too long to include." : "No setup transcript on this machine."].join("\n");
   const title = shortenTo(clean(`hedge triage: ${note?.trim() || (failure ? `setup failed: ${failure.error}` : "setup report")}`).split("\n")[0]!, 120);
   const unchanged = (await readSnapshot(context.home, context.engineRoot, context.env)).fingerprint === snapshot.fingerprint;
-  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && namesOnlyPublicRepos(note ?? "") };
+  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && namesOnlyPublicRepos(note ?? "") && namesOnlyPublicRepos(versions[0] ?? "") };
 }
 
 function setupLines(machine: MachineFile | undefined, failure: SetupFailure | undefined, timings: SetupTimings | undefined) {
