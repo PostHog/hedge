@@ -7,8 +7,8 @@
 - After three final reads in a row that each find a blocker or major the PR
   introduced, `hedge proof review --agent` refuses the next read past the
   ceiling until a scope decision cuts the mechanism that keeps drawing them.
-  Its question names the last of those reads and its commit, as the refusal
-  prints.
+  Its question ends with the last of those reads and its full commit, as
+  the refusal prints.
 
 ### Settings give no mode
 
