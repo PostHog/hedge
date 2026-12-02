@@ -585,6 +585,11 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeFileSync(join(home, "profile/hedge.json"), JSON.stringify(defaultsProfile).replace(/}$/, `,"aboutMe":${"[".repeat(60_000)}${"]".repeat(60_000)}}`));
     }],
+    ["a sign-in URL with backslashes before an allowed host", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  open https://github.com\\acme\\team-pack\\download@github.com:443/PostHog/hedge");
+    }],
+    ["a profile whose devboxes are not a list", (home) => void defaultsMachine(home, { ...defaultsProfile, devboxes: {} })],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -919,12 +924,17 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(io.output()).toContain(refusal);
   });
 
-  test("--save writes a name near the file system's limit and a writable file in a folder it cannot write", async () => {
+  test("--save writes a name near the file system's limit", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
     const long = join(home, `${"r".repeat(250)}.md`);
     expect((await triageOn(home, ["--save", long])).code).toBe(0);
     expect(readFileSync(long, "utf8")).toContain("## Setup transcript");
+  });
+
+  test("--save writes a writable file in a folder it cannot write", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
     const locked = join(home, "locked");
     mkdirSync(locked);
     const path = join(locked, "report.md");
@@ -1002,7 +1012,7 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(statSync(earlier).mode & 0o777).toBe(0o644);
   });
 
-  test("a report never takes over an earlier one, and --save replaces a readable file with an owner-only one", async () => {
+  test("a report never takes over an earlier one", async () => {
     const home = temp.make("home-");
     defaultsMachine(home, { ...defaultsProfile, sources: [...defaultSources, teamSource] });
     const now = Date.parse("2026-11-11T10:05:30.000Z");
@@ -1012,6 +1022,11 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(sent.saved).toHaveLength(201);
     expect(sent.saved.filter((report) => report === "an earlier report\n")).toHaveLength(200);
     for (const name of savedReports(home)) if (readFileSync(join(home, name), "utf8") !== "an earlier report\n") expect(statSync(join(home, name)).mode & 0o777).toBe(0o600);
+  });
+
+  test("--save replaces a readable file with an owner-only one", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
     const path = join(home, "report.md");
     writeFileSync(path, "old\n", { mode: 0o644 });
     await triageOn(home, ["--save", path]);

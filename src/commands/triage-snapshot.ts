@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { MachineFile, PackManifest, Profile } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
@@ -21,7 +21,7 @@ const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(h
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
 const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string) => boolean]> = [
-  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
+  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
   [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, "")],
   [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug)],
 ];
@@ -43,6 +43,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   if (machine?.profileDir && profileText === undefined) unreadable = true;
   const profile = profileText === undefined ? undefined : await strictly(() => loadProfile(machine!.profileDir!));
   const profileSeen = await strictly(() => JSON.stringify(profile));
+  if (profile?.devboxes !== undefined && !(Array.isArray(profile.devboxes) && profile.devboxes.every(isText))) unreadable = true;
   const draft = await strictly(() => draftOf(machine));
   const failure = await strictly(() => readRecord(failurePath(home), asFailure, linked));
   const timings = await strictly(() => readRecord(timingsPath(home), asTimings, linked));
@@ -91,11 +92,14 @@ const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as Node
 function readText(path: string, linked: () => void): string | undefined {
   const entry = entryAt(path);
   if (!entry) return undefined;
-  if (!entry.isFile()) {
-    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) fail(`${path} is not a regular file`);
-    linked();
+  if (!entry.isFile()) linked();
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(file).isFile()) fail(`${path} is not a regular file`);
+    return readFileSync(file, "utf8");
+  } finally {
+    closeSync(file);
   }
-  return readFileSync(path, "utf8");
 }
 
 function entryAt(path: string) {
