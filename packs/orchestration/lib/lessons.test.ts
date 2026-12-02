@@ -343,6 +343,9 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     "❌ Comparing the old task's project by string missed T3's absolute workspace root. Only a test through the T3 client against the fake RPC server showed it.",
     "- ❌ **Cache in memory** Lost on restart",
     "❌",
+    "❌  ",
+    "❌ The server returned “Permission denied.” Retrying did not help.",
+    "❌ `git log -1. --x` failed. It needed a ref.",
   ].join("\n");
   const lines: string[] = [];
   await runLessons(["acme/maps#1"], {
@@ -357,5 +360,18 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     `| \`hedge heavy\` leaks HEDGE_* env into tests; run the suite with \`env -i\`. |  | ${where} |`,
     `| Comparing the old task's project by string missed T3's absolute workspace root. | Only a test through the T3 client against the fake RPC server showed it. | ${where} |`,
     `| Cache in memory | Lost on restart | ${where} |`,
+    `| The server returned “Permission denied.” | Retrying did not help. | ${where} |`,
+    `| \`git log -1. --x\` failed. | It needed a ref. | ${where} |`,
   ].join("\n"));
+});
+
+test("hedge lessons reads a ❌ line with a long run of spaces at once", async () => {
+  const lines: string[] = [];
+  const started = performance.now();
+  await runLessons(["acme/maps#1"], {
+    ...io(await temporaryHome(), lines),
+    ...fixtureFetchers({ issues: [issueNode(repository, 1)], discussions: { "acme/maps#1": { body: `❌ a${" ".repeat(64_000)}b`, comments: [] } } }),
+  });
+  expect(performance.now() - started).toBeLessThan(500);
+  expect(lines.join("\n")).toContain("| a");
 });
