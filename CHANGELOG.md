@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Three failing reads ask for a cut
+
+- After three final reads in a row that each find a blocker or major the PR
+  introduced, `hedge proof review --agent` refuses the next read past the
+  ceiling until a scope decision, recorded after the last of those reads,
+  cuts the mechanism that keeps drawing them.
+
 ### Settings give no mode
 
 - `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`
