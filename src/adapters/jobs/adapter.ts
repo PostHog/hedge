@@ -366,8 +366,8 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
   }
   for (const task of existing) {
     if (!task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
-    const replacements = jobs.filter((job) => job.id.startsWith(`${task.id.slice(taskPrefix.length)}:`));
-    if (replacements.length ? !replacements.every((job) => placed.has(job.id)) : outage && !gated.has(task.id.slice(taskPrefix.length))) continue;
+    const successor = jobs.find((job) => job.id.startsWith(`${task.id.slice(taskPrefix.length)}:`) && job.task!.project === task.project);
+    if (successor ? !placed.has(successor.id) : outage && !gated.has(task.id.slice(taskPrefix.length))) continue;
     if (dryRun) {
       result.findings.push(needs(task.id.slice(taskPrefix.length), "turned off", "task"));
       continue;

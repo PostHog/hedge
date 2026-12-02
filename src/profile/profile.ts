@@ -56,7 +56,7 @@ async function rebasing(dir: string) {
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; dropDerived?: true } = {}) {
   refuseLegacyPath(dir);
   const path = profileFile(dir);
   const name = basename(path);
@@ -66,7 +66,7 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
   const saved = isRecord(current.settings) ? current.settings : {};
-  const settings = { ...saved, ...withoutDerivedLoopEntries(answers.settings ?? {}, saved) };
+  const settings = { ...saved, ...(options.dropDerived ? withoutDerivedLoopEntries(answers.settings ?? {}, saved) : answers.settings) };
   await writeFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);

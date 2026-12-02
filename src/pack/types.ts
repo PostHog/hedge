@@ -26,7 +26,7 @@ export type PackSetting = {
   fromContext?: { value: string; unlessSet?: string };
 };
 
-export type EntryField = { key: string; question: string; optional?: true };
+export type EntryField = { key: string; question: string; optional?: true; unique?: true; fallback?: string };
 
 export type Workflow = {
   id: string;

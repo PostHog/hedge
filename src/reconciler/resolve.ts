@@ -4,6 +4,7 @@ import type {
   AiPlan,
   AvailableSource,
   DesiredFile,
+  EntryField,
   FetchedSource,
   KnownMachine,
   LoadedPack,
@@ -21,6 +22,7 @@ import type {
   Owned,
   ResolvedPack,
   Scope,
+  SettingEntry,
   SettingValue,
   T3ProjectScript,
 } from "../pack/types.ts";
@@ -440,17 +442,18 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   if (!Array.isArray(value)) return [{ ...job, task: { ...task, project: String(value) } }];
   if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
   const slugs = new Set<string>();
-  const ledgers = new Set<string>();
+  const unique = (declared?.fields ?? []).filter((field) => field.unique).map((field) => ({ field, seen: new Set<string>() }));
+  const uniqueValue = (entry: SettingEntry, field: EntryField) => (entry[field.key] ?? (field.fallback ? String(plan.settings[field.fallback] ?? "") : "")).trim().replace(/\/+$/, "");
   return value.flatMap((entry, index) => {
     const slug = folderSlug(entry.project ?? "");
-    const ledger = entry.ledger?.trim() ?? "";
+    const clash = unique.find(({ field, seen }) => seen.has(uniqueValue(entry, field)))?.field;
     const reason = entriesProblem({ key: task.projectSetting, fields: declared?.fields }, [entry])?.replace("entry 1", `entry ${index + 1}`)
       ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : undefined)
       ?? (slugs.has(slug) ? `two entries of ${task.projectSetting} run in a folder named ${slug}; keep one entry per folder name` : undefined)
-      ?? (ledgers.has(ledger) ? `two entries of ${task.projectSetting} share ${ledger ? `the ledger ${ledger}` : "the ledger of orchestration.loopLedger"}; give each entry its own ledger` : undefined);
+      ?? (clash ? `two entries of ${task.projectSetting} ${uniqueValue(entry, clash) ? `share the ${clash.key} ${uniqueValue(entry, clash)}` : `have no ${clash.key}`}; give each entry its own ${clash.key}` : undefined);
     if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason, shown: true }), [];
     slugs.add(slug);
-    ledgers.add(ledger);
+    for (const { field, seen } of unique) seen.add(uniqueValue(entry, field));
     return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entry.project!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
   });
 }

@@ -458,4 +458,10 @@ describe("hedge settings and hedge set", () => {
     }
     expect((await pushed()).settings["orchestration.loops"]).toHaveLength(2);
   });
+
+  test("saves a digest project that hedge set names, also when it is the one the single loop values already give", async () => {
+    const { home, pushed } = await machineWithProfile({ "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src" });
+    expect((await hedge(home, ["set", "orchestration.digestProject=~/code/app"])).code).toBe(0);
+    expect((await pushed()).settings).toEqual({ "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src", "orchestration.digestProject": "~/code/app" });
+  });
 });

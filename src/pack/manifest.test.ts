@@ -315,6 +315,7 @@ describe("loadPacks", () => {
     const entries = { ...setting, default: undefined, type: "entries", fields: [{ key: "project", question: "Which folder?" }] };
     await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, default: [] }] } }))).resolves.toHaveLength(1);
     await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, ask: "setup", defaultByTimeZone: { Europe: [{ project: "~/code/app" }] } }] } }))).resolves.toHaveLength(1);
-    await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, default: [{ project: 3 }] }] } }))).rejects.toThrow("settings base.heavySlots: default does not fit type entries");
+    for (const bad of [[{ project: 3 }], [{}], [{ project: "~/code/app", area: "src" }]]) await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, default: bad }] } }))).rejects.toThrow("settings base.heavySlots: default does not fit type entries");
+    for (const field of [{ key: "ledger", question: "Where?", unique: "yes" }, { key: "ledger", question: "Where?", fallback: "" }]) await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, fields: [field] }] } }))).rejects.toThrow("an entries setting needs fields, each with a key and a question, and optional, unique and fallback only as true, true and a setting key");
   });
 });

@@ -26,7 +26,8 @@ Each entry gets its own nightly tasks, `hedge:quality-loop:<folder>` and
 two entries need two folder names. `hedge apply` leaves out an entry that
 lacks a field, repeats a folder name or shares a ledger, and says why. Hedge
 turns off the tasks of an entry that leaves the list, and turns off the single
-task from before entries once every task that replaces it is in T3 Code. A profile that still sets `orchestration.loopProject`,
+task from before entries once the task of the entry in its project is in T3
+Code. A profile that still sets `orchestration.loopProject`,
 `orchestration.qualityArea`, `orchestration.criticalPaths` and
 `orchestration.signalSource` reads them as one entry, and the PR digest runs
 in that `loopProject`.

@@ -1,9 +1,9 @@
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { isEntryList } from "./entries.ts";
+import { entriesProblem } from "./entries.ts";
 import { recordPack } from "./register.ts";
 import { isRowProvider, isT3Slug } from "./t3-slug.ts";
-import { handlerSeams, needValues, type LoadedPack, type ModelRow, type PackManifest, type Workflow } from "./types.ts";
+import { handlerSeams, needValues, type EntryField, type LoadedPack, type ModelRow, type PackManifest, type Workflow } from "./types.ts";
 
 export class PackError extends Error {}
 
@@ -180,14 +180,14 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     need(typeof item.key === "string" && typeof item.question === "string", `${label}: needs a key and a question`);
     const choices = item.choices;
     need(choices === undefined || (Array.isArray(choices) && choices.every((choice) => isRecord(choice) && isValue(choice.value) && typeof choice.label === "string")), `${label}: choices must list a value and a label each`);
-    const fits = (value: unknown) => (item.type === "choice" ? ((choices as Array<{ value: unknown }> | undefined) ?? []).some((choice) => choice.value === value) : item.type === "entries" ? isEntryList(value) : typeof value === item.type);
+    const fields = item.fields;
+    need(item.type !== "entries" || (Array.isArray(fields) && fields.length > 0 && fields.every((field) => isRecord(field) && filled(field.key) && typeof field.question === "string" && [undefined, true].includes(field.optional as true) && [undefined, true].includes(field.unique as true) && (field.fallback === undefined || filled(field.fallback)))), `${label}: an entries setting needs fields, each with a key and a question, and optional, unique and fallback only as true, true and a setting key`);
+    need(fields === undefined || item.type === "entries", `${label}: only an entries setting has fields`);
+    const fits = (value: unknown) => (item.type === "choice" ? ((choices as Array<{ value: unknown }> | undefined) ?? []).some((choice) => choice.value === value) : item.type === "entries" ? !entriesProblem({ key: String(item.key), fields: fields as EntryField[] }, value) : typeof value === item.type);
     need(item.default === undefined || fits(item.default), `${label}: default does not fit type ${String(item.type)}`);
     const zones = item.defaultByTimeZone;
     need(zones === undefined || (isRecord(zones) && Object.values(zones).every(fits)), `${label}: defaultByTimeZone must map time-zone prefixes to values that fit type ${String(item.type)}`);
     need(zones === undefined || item.ask === "setup", `${label}: defaultByTimeZone needs ask setup, because only setup reads it`);
-    const fields = item.fields;
-    need(item.type !== "entries" || (Array.isArray(fields) && fields.length > 0 && fields.every((field) => isRecord(field) && filled(field.key) && typeof field.question === "string" && (field.optional === undefined || field.optional === true))), `${label}: an entries setting needs fields, each with a key and a question`);
-    need(fields === undefined || item.type === "entries", `${label}: only an entries setting has fields`);
     const context = item.fromContext;
     need(context === undefined || (item.type === "string" && isRecord(context) && typeof context.value === "string" && (context.unlessSet === undefined || filled(context.unlessSet))), `${label}: fromContext needs type string, a value, and an optional unlessSet key`);
   });
