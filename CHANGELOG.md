@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### A lost decision write says maybe
+
+- When the hub cannot be reached to read a decision back after a write,
+  `hedge decision record` says "Maybe recorded" with the decision's id, not
+  "Not recorded", and asks you to look for that id before you record it
+  again.
+
 ### Three failing reads ask for a cut
 
 - After three final reads in a row that each find a blocker or major the PR
