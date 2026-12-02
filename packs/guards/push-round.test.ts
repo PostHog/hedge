@@ -93,6 +93,9 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("remote", "add", "mirror", "https://git.example.org/mirrors/github.com/example/product.git");
       await running.git("remote", "add", "unknown-scheme", "gitx://github.com/example/product.git");
       await running.git("remote", "add", "triple-slash", "https://github.com///example/product.git");
+      await running.git("remote", "add", "scp-short", "git@github.com:product.git");
+      await running.git("remote", "add", "upper-file", "FILE://github.com/example/product.git");
+      await running.git("remote", "add", "helper-other", "https::https://github.com/someone-else/product.git");
       takesMainPushes(running.home);
     });
 
@@ -117,6 +120,10 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push through a remote helper the guard cannot place", "git push helper-ext feature"],
       ["a push through a remote helper whose address has a user", "git push helper-user feature"],
       ["a push over a transport the guard cannot place", "git push unknown-scheme feature"],
+      ["a wildcard push of every ref", "git push origin 'refs/*:refs/*'"],
+      ["a push to a GitHub path with three slashes, which the guard cannot read", "git push triple-slash feature"],
+      ["a push to a GitHub address in scp form whose path names no owner", "git push scp-short feature"],
+      ["a push to an upper-case FILE:// URL, which Git sends to a helper", "git push upper-file feature"],
     ])("refuses %s", (_, command) => {
       const at = command.includes("REPO") ? "/" : running.repository;
       expect(refusal(running, command.replaceAll("REPO", running.repository), at)).toContain("review round 1 of example/product#42");
@@ -135,7 +142,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push to another host whose path names github.com", "git push mirror feature"],
       ["a push in scp form to another host whose path names github.com", "git push scp-mirror feature"],
       ["a push to a file:// URL, whose host Git ignores", "git push file-url feature"],
-      ["a push to a GitHub path with three slashes, which GitHub refuses", "git push triple-slash feature"],
+      ["a push through Git's https:: helper form to another GitHub repository", "git push helper-other feature"],
       ["a push of the branch to a tag ref", "git push origin feature:refs/tags/v2"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
@@ -234,6 +241,8 @@ describe("a push of a branch whose pull request is in a review round", () => {
     await reviewing(pr);
     expect(refusal(pr, "git push origin HEAD:refs/tags/release")).toBeUndefined();
     expect(refusal(pr, "git push origin HEAD:refs/heads/refs/tags/release")).toContain("review round 1 of example/product#42");
+    await pr.git("update-ref", "refs/heads/refs/tags/release", "HEAD");
+    expect(refusal(pr, "git push origin refs/tags/release")).toContain("review round 1 of example/product#42");
   });
 
   test.each(["findings.md", "responses.md"])("refuses while the round's %s cannot be read, and names the file", async (file) => {

@@ -43,10 +43,12 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
 export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
 function remoteHost(url: string): { host: string; path: string } | "local" | undefined {
-  if (/^[a-z][a-z0-9+.-]*::/i.test(url)) return undefined;
-  if (/^file:\/\//i.test(url)) return "local";
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
-    if (!/^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\//i.test(url)) return undefined;
+  const helped = url.match(/^https?::(https?:\/\/.*)$/);
+  if (helped) return remoteHost(helped[1]!);
+  if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(url)) return undefined;
+  if (url.startsWith("file://")) return "local";
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url)) {
+    if (!/^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\//.test(url)) return undefined;
     try { const { hostname, pathname } = new URL(url); return { host: hostname, path: pathname }; } catch { return undefined; }
   }
   const colon = url.indexOf(":"), slash = url.indexOf("/");
@@ -56,10 +58,10 @@ function remoteHost(url: string): { host: string; path: string } | "local" | und
 
 function pushedRepositories(urls: string[]) {
   const remotes = urls.map(remoteHost);
-  const repositories = remotes.flatMap((remote) => typeof remote === "object" && /^(?:www\.)?github\.com$/i.test(remote.host)
-    ? remote.path.match(/^\/{0,2}([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)?.slice(1, 3).join("/") ?? []
+  const slugs = remotes.flatMap((remote) => typeof remote === "object" && /^(?:www\.)?github\.com$/i.test(remote.host)
+    ? [remote.path.match(/^\/{0,2}([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)?.slice(1, 3).join("/")]
     : []);
-  return { repositories, unplaced: remotes.includes(undefined) };
+  return { repositories: slugs.filter((slug): slug is string => slug !== undefined), unplaced: remotes.includes(undefined) || slugs.includes(undefined) };
 }
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
@@ -595,6 +597,7 @@ function expandTags(specs: string[]) {
 }
 
 function updatesOnlyOtherRefs(spec: string) {
+  if (!spec.includes(":") || spec.includes("*")) return false;
   const destination = spec.slice(spec.indexOf(":") + 1);
   return destination.startsWith("refs/") && !destination.startsWith("refs/heads/");
 }
