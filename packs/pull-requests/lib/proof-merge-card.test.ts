@@ -193,7 +193,7 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   expect(await merge()).toBeUndefined();
 });
 
-test("a reversal of a Merge card to Keep it open makes no hold, and the person's Keep it open cannot be voided or reversed", async () => {
+test("a merge card is never reversed, and the person's Keep it open on a new card holds and cannot be voided or reversed", async () => {
   const pr: Checkout = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
   pr.pullRequestState({ body: graded("non-critical", "medium") });
@@ -207,17 +207,13 @@ test("a reversal of a Merge card to Keep it open makes no hold, and the person's
   const threads = async () => [{ id: "mcp:thread-1", title: "thread-1", projectId: "p", status: "idle" }];
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --squash --match-head-commit ${head}` }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: "mcp:thread-1" }, github, threads }))?.hookSpecificOutput.permissionDecisionReason;
-  const reverseCard = async (minutes: number, said: string, words: string) => {
-    pr.clock.now = new Date(Date.parse("2026-10-25T12:00:00Z") + minutes * 60_000);
-    pr.choose("Merge", `Merge example/product#42 at ${head}?`);
-    const card = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
-    const id = /\[(d-[0-9a-f]+)\]/.exec(card.output)?.[1] ?? "";
-    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
-    pr.say(said);
-    expect((await pr.decide("reverse", id, "--thread", "mcp:thread-1", "--words", words)).code).toBe(0);
-    return id;
-  };
-  await reverseCard(1, "Keep it open", '"Keep it open" 2026-10-25');
+  pr.clock.now = new Date(Date.parse("2026-10-25T12:01:00Z"));
+  pr.choose("Merge", `Merge example/product#42 at ${head}?`);
+  const card = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
+  const cardId = /\[(d-[0-9a-f]+)\]/.exec(card.output)?.[1] ?? "";
+  pr.clock.now = new Date(Date.parse("2026-10-25T12:02:00Z"));
+  pr.say("Keep it open");
+  await expect(pr.decide("reverse", cardId, "--thread", "mcp:thread-1", "--words", '"Keep it open" 2026-10-25')).rejects.toThrow(`Decision ${cardId} is a merge card, and a merge card is never reversed`);
   expect(await merge()).toBeUndefined();
   pr.clock.now = new Date(Date.parse("2026-10-25T12:05:00Z"));
   pr.choose("Keep it open", `Merge example/product#42 at ${head}?`);

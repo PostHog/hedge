@@ -420,6 +420,7 @@ async function reverse(parsed: Parsed, context: DecisionContext, ledger: Ledger)
   if (decision.reversed) return repairVoid(decision, decision.reversed.at, events, context, ledger);
   if (decision.voided) throw new Error(`Decision ${id} is voided: ${decision.voided.reason}. It counts no more, so there is nothing to reverse`);
   refuseKeptOwed(decision);
+  if (mergeCardHead({ class: decision.class, prs: [], kinds: decision.scope.kinds, condition: decision.scope.condition })) throw new Error(`Decision ${id} is a merge card, and a merge card is never reversed: ask the user on a new merge card at the head, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer with --mark 👤`);
   const word = await heardInThread(thread, words, parsed.options.get("--message"), context);
   const heard = { thread: word.thread, message: word.id, at: answeredAt(word) };
   if (Date.parse(heard.at) < Date.parse(decision.at)) throw new Error(`The user wrote that on ${heard.at.slice(0, 10)}, before decision ${id} was recorded on ${decision.at.slice(0, 10)}. Only their words after it reverse it`);
