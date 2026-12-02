@@ -436,7 +436,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
     }
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if (intent.targets.some((target) => target.direct) && commands.some(writesDecision)) return { targets: [], refusal: batchReason };
-    if (!intent.refusal && namesMergeIn(commands.flatMap(wordsOf).join(" ")) && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command))) return { targets: [], refusal: runTimeNameReason };
+    if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
