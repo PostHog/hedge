@@ -439,4 +439,23 @@ describe("hedge settings and hedge set", () => {
     }
     expect((await pushed()).settings).toEqual({ "pull-requests.reviewCeiling": 4, "memory.repo": "me/notes" });
   });
+
+  test("saves a list of loop entries as JSON, and refuses an entry that misses a field or has one no entry takes", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const loops = [{ project: " ~/code/web ", qualityArea: "src", ledger: "" }, { project: "~/code/api", qualityArea: "lib", signalSource: "Sentry" }];
+    const result = await hedge(home, ["set", `orchestration.loops=${JSON.stringify(loops)}`]);
+    expect(result.code).toBe(0);
+    expect((await pushed()).settings).toEqual({ "orchestration.loops": [{ project: "~/code/web", qualityArea: "src" }, { project: "~/code/api", qualityArea: "lib", signalSource: "Sentry" }] });
+    for (const [value, message] of [
+      ["~/code/web", 'hedge set: orchestration.loops takes a JSON list of entries with text fields, such as [{"project":"<project>","qualityArea":"<qualityArea>"}]'],
+      ['[{"project":"~/code/web"}]', "hedge set: orchestration.loops entry 1 needs qualityArea: Which paths of the repo may the loops change"],
+      ['[{"project":"~/code/web","qualityArea":"src","area":"lib"}]', "hedge set: orchestration.loops entry 1 has the field area, which is not one of project, qualityArea, criticalPaths, signalSource, ledger"],
+      ['[{"project":"~/code/web","qualityArea":3}]', "hedge set: orchestration.loops takes a JSON list of entries with text fields"],
+    ]) {
+      const refused = await hedge(home, ["set", `orchestration.loops=${value}`]);
+      expect(refused.code).toBe(2);
+      expect(refused.output).toStartWith(message!);
+    }
+    expect((await pushed()).settings["orchestration.loops"]).toHaveLength(2);
+  });
 });

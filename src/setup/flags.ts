@@ -1,5 +1,6 @@
 import { isKeptForBoxes, isNodeName } from "../hub/names.ts";
-import type { AiPlan, PackSetting, SettingValue } from "../pack/types.ts";
+import { entriesProblem, trimmedEntries } from "../pack/entries.ts";
+import type { AiPlan, PackSetting, SettingEntry, SettingValue } from "../pack/types.ts";
 
 export type SetupFlags = {
   preset?: string;
@@ -95,8 +96,24 @@ export function parseSettingValue(setting: PackSetting, raw: string): SettingVal
     if (!choice) throw new FlagError(`${setting.key} takes one of ${(setting.choices ?? []).map((item) => String(item.value)).join(", ")}`);
     return choice.value;
   }
+  if (setting.type === "entries") return parsedEntries(setting, text);
   if (text === "") throw new FlagError(`${setting.key} needs a value`);
   return text;
+}
+
+function parsedEntries(setting: PackSetting, text: string): SettingEntry[] {
+  const value = jsonOrText(text);
+  const problem = entriesProblem(setting, value);
+  if (problem) throw new FlagError(problem);
+  return trimmedEntries(value as SettingEntry[]);
+}
+
+function jsonOrText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
 }
 
 export function refuseUnusableDevbox(host: string) {

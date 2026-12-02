@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { jobsAdapter, type HedgeTask, type T3Tasks } from "../../src/adapters/jobs/adapter.ts";
 import type { AvailableSource } from "../../src/pack/types.ts";
+import { profileFrom } from "../../src/profile/profile.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, skillSources, engineSource, fileContent, mac, resolveEngine } from "../../src/testing/packs.ts";
 
@@ -11,6 +12,7 @@ let engine: AvailableSource;
 beforeAll(async () => (engine = await engineSource()));
 
 const loops = ["quality-loop", "signal-loop", "pr-digest"];
+const oneLoop = { "orchestration.loops": [{ project: "my-repo", qualityArea: "src" }], "orchestration.digestProject": "my-repo", "orchestration.ledgerRepo": "me/ledger" };
 const withPack = (fields = {}, machine = mac) =>
   resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["pull-requests", "orchestration"], ...fields }, machine);
 
@@ -51,19 +53,17 @@ describe("the Orchestration pack", () => {
     const onMac = withPack({ workflows: { "quality-loop": true } });
     expect(onMac.workflows.find((workflow) => workflow.id === "quality-loop")).toMatchObject({ active: false, reason: "needs always-on devbox" });
     expect(onMac.unanswered).toEqual([]);
-    const settings = { "orchestration.loopProject": "my-repo", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" };
-    const macWithDevbox = withPack({ devboxes: ["box"], workflows: { "quality-loop": true }, settings });
+    const macWithDevbox = withPack({ devboxes: ["box"], workflows: { "quality-loop": true }, settings: oneLoop });
     expect(macWithDevbox.workflows.find((workflow) => workflow.id === "quality-loop")).toMatchObject({ active: true });
-    expect(macWithDevbox.jobs.map((job) => job.id)).not.toContain("quality-loop");
-    expect(withPack({ workflows: { "quality-loop": true }, settings }, devbox).jobs.map((job) => job.id)).toContain("quality-loop");
+    expect(macWithDevbox.jobs.map((job) => job.id)).not.toContain("quality-loop:my-repo");
+    expect(withPack({ workflows: { "quality-loop": true }, settings: oneLoop }, devbox).jobs.map((job) => job.id)).toContain("quality-loop:my-repo");
   });
 
   test("runs each loop and the digest on one machine only: on the first node the profile lists, else on the hub", () => {
     const workflows = { "quality-loop": true, "signal-loop": true, "pr-digest": true };
-    const settings = { "orchestration.loopProject": "my-repo", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" };
     const jobsOn = (profile: { hub?: string; devboxes?: string[] }, name: string, role: "devbox" | "hub" | "linux" = "devbox") =>
-      withPack({ workflows, settings, ...profile }, { ...devbox, role, name }).jobs.map((job) => job.id).filter((id) => id in workflows).sort();
-    const all = ["pr-digest", "quality-loop", "signal-loop"];
+      withPack({ workflows, settings: oneLoop, ...profile }, { ...devbox, role, name }).jobs.map((job) => job.id).filter((id) => id.split(":")[0]! in workflows).sort();
+    const all = ["pr-digest", "quality-loop:my-repo", "signal-loop:my-repo"];
     const hedge = { hub: "hub-box", devboxes: ["hub-box", "node-1", "node-2"] };
     expect([jobsOn(hedge, "hub-box", "hub"), jobsOn(hedge, "node-1"), jobsOn(hedge, "node-2")]).toEqual([[], all, []]);
     expect([jobsOn({ devboxes: ["node-1", "node-2"] }, "node-1"), jobsOn({ devboxes: ["node-1", "node-2"] }, "node-2")]).toEqual([all, []]);
@@ -72,36 +72,76 @@ describe("the Orchestration pack", () => {
     expect([jobsOn(hedge, "node-1", "linux"), jobsOn({}, "box", "linux")]).toEqual([all, []]);
   });
 
-  test("asks for the loop settings once, and passes the project to every turned-on loop's T3 task", () => {
-    const workflows = { "quality-loop": true, "pr-digest": true };
-    expect(withPack({ workflows }, devbox).unanswered.map((setting) => setting.key)).toEqual(["orchestration.loopProject", "orchestration.qualityArea", "orchestration.ledgerRepo"]);
-    const result = withPack({ workflows, settings: { "orchestration.loopProject": "my-repo", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" } }, devbox);
-    const jobs = result.jobs.filter((job) => loops.includes(job.id));
-    expect(jobs.map((job) => [job.id, job.runner, job.task?.project, job.task?.modelRole])).toEqual([
-      ["quality-loop", "t3", "my-repo", "implementation"],
-      ["pr-digest", "t3", "my-repo", "lookup"],
+  test("asks for the loop entries and the digest project, and starts no loop task without an entry", () => {
+    const workflows = { "quality-loop": true, "signal-loop": true, "pr-digest": true };
+    const unset = withPack({ workflows }, devbox);
+    expect(unset.unanswered.map((setting) => setting.key)).toEqual(["orchestration.loops", "orchestration.digestProject", "orchestration.ledgerRepo"]);
+    expect(unset.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["quality-loop", undefined], ["signal-loop", undefined], ["pr-digest", undefined]]);
+    const empty = withPack({ workflows, settings: { "orchestration.loops": [], "orchestration.digestProject": "~/code/app", "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    expect(empty.unanswered).toEqual([]);
+    expect(empty.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["pr-digest", "~/code/app"]]);
+  });
+
+  test("gives each loop entry its own task in its own project, and names the entry at the end of the task's prompt", () => {
+    const loops = [{ project: "~/code/web", qualityArea: "src/ui", criticalPaths: "src/auth", ledger: "~/ledgers/web" }, { project: "/srv/API Server/", qualityArea: "lib", signalSource: "Sentry" }];
+    const result = withPack({ workflows: { "quality-loop": true, "signal-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    const tasks = result.jobs.filter((job) => job.task);
+    expect(tasks.map((job) => [job.id, job.task!.project, job.task!.modelRole])).toEqual([
+      ["quality-loop:web", "~/code/web", "implementation"],
+      ["quality-loop:api-server", "/srv/API Server/", "implementation"],
+      ["signal-loop:web", "~/code/web", "implementation"],
+      ["signal-loop:api-server", "/srv/API Server/", "implementation"],
     ]);
-    expect(result.models.map((row) => row.role)).toEqual(expect.arrayContaining(jobs.map((job) => job.task!.modelRole)));
+    expect(tasks.map((job) => job.task!.prompt.split("\n").at(-1))).toEqual([...loops, ...loops].map((entry) => `Your orchestration.loops entry: ${JSON.stringify(entry)}`));
+    expect(fileContent(result, ".agents/guides/skill-settings.md")).toContain(`- \`orchestration.loops\`: 2 entries.`);
+    expect(fileContent(result, ".agents/guides/skill-settings.md")).toContain(`  - \`${JSON.stringify(loops[1])}\``);
   });
 
-  test("asks for the scope and ledger when only the signal loop is on, and falls back to an analytics MCP", () => {
-    expect(withPack({ workflows: { "signal-loop": true } }, devbox).unanswered.map((setting) => setting.key)).toEqual(["orchestration.loopProject", "orchestration.qualityArea", "orchestration.ledgerRepo"]);
-    const result = withPack({ workflows: { "signal-loop": true }, settings: { "orchestration.loopProject": "my-repo", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" } }, devbox);
-    expect(result.jobs.find((job) => job.id === "signal-loop")?.task?.prompt).toContain("from an analytics MCP, such as PostHog's, when one is connected");
+  test("leaves out a loop entry whose folder name another entry already has, and says why", () => {
+    const loops = [{ project: "~/code/app", qualityArea: "src" }, { project: "~/other/app", qualityArea: "lib" }];
+    const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    expect(result.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:app"]);
+    expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "job quality-loop:app", reason: "two entries of orchestration.loops run in a folder named app; keep one entry per folder name" });
   });
 
-  test("sends T3 each loop's task with a prompt that keeps every lane a draft and never waits on a question", async () => {
-    const settings = { "orchestration.loopProject": temp.make("repo-"), "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" };
-    const result = withPack({ workflows: { "quality-loop": true, "signal-loop": true }, settings }, devbox);
-    const sent: HedgeTask[] = [];
-    const client: T3Tasks = { list: async () => [], upsert: async (task) => void sent.push(task), setEnabled: async () => {} };
-    const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: join(import.meta.dir, "../.."), t3: async () => client });
-    await adapter.apply({ ...result, jobs: result.jobs.filter((job) => job.task) }, { home: temp.make("home-"), dryRun: false, adopt: [] });
-    for (const id of ["quality-loop", "signal-loop"]) {
-      const prompt = sent.find((task) => task.id === `hedge:${id}`)!.prompt;
+  test("migrates today's single loop values into one entry with the same values, and keeps the PR digest in that project", () => {
+    const old = { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src/api", "orchestration.criticalPaths": "src/payments", "orchestration.signalSource": "Sentry", "orchestration.ledgerRepo": "me/ledger" };
+    const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: ["pull-requests", "orchestration"], plan: "both", workflows: { "quality-loop": true, "signal-loop": true, "pr-digest": true }, settings: old }, temp.make("profile-"));
+    expect(profile.settings).toEqual({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src/api", criticalPaths: "src/payments", signalSource: "Sentry" }], "orchestration.digestProject": "~/code/app", "orchestration.ledgerRepo": "me/ledger" });
+    const result = withPack({ workflows: profile.workflows, settings: profile.settings }, devbox);
+    expect(result.unanswered).toEqual([]);
+    expect(result.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["quality-loop:app", "~/code/app"], ["signal-loop:app", "~/code/app"], ["pr-digest", "~/code/app"]]);
+  });
+
+  test("keeps an entries setting the profile already holds over the single values it still lists", () => {
+    const loops = [{ project: "~/code/web", qualityArea: "src" }];
+    const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: [], plan: "both", settings: { "orchestration.loops": loops, "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "lib" } }, temp.make("profile-"));
+    expect(profile.settings).toEqual({ "orchestration.loops": loops, "orchestration.digestProject": "~/code/app" });
+  });
+
+  test("sends T3 one task per loop entry with a prompt that keeps every lane a draft and never waits on a question, and turns off the tasks of a removed entry", async () => {
+    const [web, api] = [temp.make("web-"), temp.make("api-")];
+    const settings = (projects: string[]) => ({ "orchestration.loops": projects.map((project) => ({ project, qualityArea: "src" })), "orchestration.ledgerRepo": "me/ledger" });
+    const apply = async (projects: string[], existing: HedgeTask[]) => {
+      const result = withPack({ workflows: { "quality-loop": true, "signal-loop": true }, settings: settings(projects) }, devbox);
+      const sent: HedgeTask[] = [];
+      const off: string[] = [];
+      const client: T3Tasks = { list: async () => existing, upsert: async (task) => void sent.push(task), setEnabled: async (id, enabled) => void (enabled || off.push(id)) };
+      const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: join(import.meta.dir, "../.."), t3: async () => client });
+      await adapter.apply({ ...result, jobs: result.jobs.filter((job) => job.task) }, { home: temp.make("home-"), dryRun: false, adopt: [] });
+      return { sent, off };
+    };
+    const both = await apply([web, api], []);
+    const ids = (folder: string) => ["quality-loop", "signal-loop"].map((loop) => `hedge:${loop}:${basename(folder).toLowerCase()}`);
+    expect(both.sent.map((task) => [task.id, task.project]).sort()).toEqual([...ids(web).map((id) => [id, web]), ...ids(api).map((id) => [id, api])].sort());
+    for (const { prompt } of both.sent) {
       expect(prompt).toContain("Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys");
       expect(prompt).toContain("Never ask a question");
       expect(prompt).toContain("NEEDS_HUMAN:");
     }
+    const legacy = { ...both.sent[0]!, id: "hedge:quality-loop" };
+    const onlyWeb = await apply([web], [...both.sent, legacy]);
+    expect(onlyWeb.sent).toEqual([]);
+    expect(onlyWeb.off.sort()).toEqual([...ids(api), "hedge:quality-loop"].sort());
   });
 });

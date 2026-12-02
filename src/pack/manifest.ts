@@ -6,7 +6,7 @@ import { handlerSeams, needValues, type LoadedPack, type ModelRow, type PackMani
 
 export class PackError extends Error {}
 
-const settingTypes = ["string", "number", "boolean", "choice"];
+const settingTypes = ["string", "number", "boolean", "choice", "entries"];
 export const packName = /^[a-z][a-z0-9-]*$/;
 
 /** Settings the engine reads, which any pack may declare to set their default. */
@@ -184,6 +184,9 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     const zones = item.defaultByTimeZone;
     need(zones === undefined || (isRecord(zones) && Object.values(zones).every(fits)), `${label}: defaultByTimeZone must map time-zone prefixes to values that fit type ${String(item.type)}`);
     need(zones === undefined || item.ask === "setup", `${label}: defaultByTimeZone needs ask setup, because only setup reads it`);
+    const fields = item.fields;
+    need(item.type !== "entries" || (Array.isArray(fields) && fields.length > 0 && fields.every((field) => isRecord(field) && filled(field.key) && typeof field.question === "string" && (field.optional === undefined || field.optional === true))), `${label}: an entries setting needs fields, each with a key and a question`);
+    need(fields === undefined || item.type === "entries", `${label}: only an entries setting has fields`);
     const context = item.fromContext;
     need(context === undefined || (item.type === "string" && isRecord(context) && typeof context.value === "string" && (context.unlessSet === undefined || filled(context.unlessSet))), `${label}: fromContext needs type string, a value, and an optional unlessSet key`);
   });

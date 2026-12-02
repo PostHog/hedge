@@ -17,9 +17,17 @@ answers:
 
 | Setting | What to ask | Used by |
 | --- | --- | --- |
-| `orchestration.loopProject` | The folder of a repo they already opened in T3 Code on that machine, where the loops and the digest start threads. | All three |
-| `orchestration.qualityArea` | The paths in that repo the loops may change, such as `src/api`. | The two loops |
+| `orchestration.loops` | One entry for each repo the loops improve, as a JSON list. Each entry names the `project`, the folder of a repo they already opened in T3 Code on that machine, and the `qualityArea`, the paths in that repo the loops may change, such as `src/api`. An entry can also name its `criticalPaths`, its `signalSource`, and its `ledger` directory. | The two loops |
+| `orchestration.digestProject` | The folder of a repo they already opened in T3 Code on that machine, where the digest starts its thread. | The PR digest |
 | `orchestration.ledgerRepo` | A private repo for the loops' ledger. It records production numbers, so it stays private. | The two loops |
+
+Each entry gets its own nightly tasks, `hedge:quality-loop:<folder>` and
+`hedge:signal-loop:<folder>`, named after the last folder of its project, so
+two entries need two folder names. Hedge turns off the tasks of an entry that
+leaves the list. A profile that still sets `orchestration.loopProject`,
+`orchestration.qualityArea`, `orchestration.criticalPaths` and
+`orchestration.signalSource` reads them as one entry, and the PR digest runs
+in that `loopProject`.
 
 On a first setup, recommend them off: they run at night without a person,
 and they need a node and a repo the person works in. A preset can turn them
@@ -27,11 +35,11 @@ on, such as `everything`. With such a preset, `hedge setup --chat` on the hub
 ends with code `2` and one `--set` line for each answer it needs, and
 applies nothing until it has them. So add
 `--workflows quality-loop=off,signal-loop=off,pr-digest=off` to the setup
-command, or, when they want the loops now, ask the three answers before step
+command, or, when they want the loops now, ask the answers before step
 7 and add them as `--set` lines. Once a node runs, turn one on with its answers:
 
 ```sh
-hedge packs --workflows quality-loop=on --set orchestration.loopProject=<folder> --set orchestration.qualityArea=<paths> --set orchestration.ledgerRepo=<owner/name>
+hedge packs --workflows quality-loop=on --set orchestration.loops='[{"project":"<folder>","qualityArea":"<paths>"}]' --set orchestration.ledgerRepo=<owner/name>
 ```
 
 ## Question guard
@@ -118,7 +126,8 @@ for PreToolUse in Claude and Codex so a quality-loop or signal-loop coordinator
 cannot launch a subthread while paused. The setting
 `orchestration.loopLedger` names the loops' ledger directory, which holds
 `limits.md`, `lanes.md` and `signals.md`. With a context library, it defaults
-to its `quality-loop` directory. Two commands also read it, and `--ledger <dir>`
+to its `quality-loop` directory. A coordinator that a loop entry's nightly task
+starts reads the `ledger` of its entry instead, when the entry has one. Two commands also read it, and `--ledger <dir>`
 names another one:
 
 - `hedge loop check-pause [--ledger <dir>]` exits 0 while the loops run, 1

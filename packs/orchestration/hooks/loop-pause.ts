@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { expandHome } from "../lib/lessons.ts";
-import { loopLedgerSetting, pausedReason, pauseState } from "../lib/loop.ts";
+import { loopLedgerSetting, loopsSetting, pausedReason, pauseState } from "../lib/loop.ts";
 import { readSettings } from "../lib/prose-question.ts";
 
 export type DelegateEvent = { tool_name?: string; transcript_path?: string };
@@ -54,12 +54,24 @@ function firstPrompt(transcript: string): string | undefined {
   return undefined;
 }
 
-async function isLoopCoordinator(transcriptPath: string | undefined): Promise<boolean> {
-  if (!transcriptPath) return false;
+async function coordinatorPrompt(transcriptPath: string | undefined): Promise<string | undefined> {
+  if (!transcriptPath) return undefined;
   try {
-    return opensCoordinatorRun(firstPrompt(await readFile(transcriptPath, "utf8")) ?? "");
+    const prompt = firstPrompt(await readFile(transcriptPath, "utf8")) ?? "";
+    return opensCoordinatorRun(prompt) ? prompt : undefined;
   } catch {
-    return false;
+    return undefined;
+  }
+}
+
+const entryLine = new RegExp(`^Your ${loopsSetting.replaceAll(".", "\\.")} entry: (\\{.*\\})$`, "m");
+
+function entryLedger(prompt: string): string | undefined {
+  try {
+    const ledger = JSON.parse(entryLine.exec(prompt)?.[1] ?? "{}").ledger;
+    return typeof ledger === "string" && ledger.trim() ? ledger.trim() : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -72,15 +84,16 @@ function missing(path: string): boolean {
   }
 }
 
-function loopLedger(home: string): string | undefined {
-  const value = readSettings(home)[loopLedgerSetting];
+function loopLedger(home: string, prompt: string): string | undefined {
+  const value = entryLedger(prompt) ?? readSettings(home)[loopLedgerSetting];
   return typeof value === "string" && value.trim() ? expandHome(value.trim(), home) : undefined;
 }
 
 export async function guardLoopPause(event: DelegateEvent, home: string): Promise<LaneDenial | undefined> {
   if (!startsSubthread.test(event.tool_name ?? "")) return undefined;
-  const ledger = loopLedger(home);
-  if (!ledger || missing(ledger) || !(await isLoopCoordinator(event.transcript_path))) return undefined;
+  const prompt = await coordinatorPrompt(event.transcript_path);
+  const ledger = prompt === undefined ? undefined : loopLedger(home, prompt);
+  if (!ledger || missing(ledger)) return undefined;
   const pause = pauseState(ledger);
   if (pause.state === "runs") return undefined;
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Hedge blocked this lane. ${pausedReason(pause.why)}` } };

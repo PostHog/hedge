@@ -398,7 +398,7 @@ describe("a second hedge setup", () => {
   });
 
   test("re-picking Everything, by flag or in the picker, keeps every workflow the profile turned off", async () => {
-    const sets = ["--set", "orchestration.loopProject=~/code/app", "--set", "orchestration.qualityArea=src/api", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
+    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
     const kept = { "shell-guards": true, "package-age": true, "context-library": true, "quality-loop": false, "signal-loop": false, "pr-digest": false };
     const home = temp.make("home-");
     const fewer = ["--remove", "slack", "--remove", "incident-io"];

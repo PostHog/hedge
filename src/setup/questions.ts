@@ -1,6 +1,7 @@
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
+import { settingText } from "../pack/entries.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
 import { teamSources } from "./signins.ts";
@@ -238,7 +239,7 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
     if (index < 0) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
     return save(setting.choices[index]!.value);
   }
-  const hint = fallback !== undefined ? `Press ↵ for ${String(fallback)}, or type a value: ` : setting.optional ? `Press ↵ to skip, or type a value: ` : "Type a value: ";
+  const hint = fallback !== undefined ? `Press ↵ for ${settingText(fallback)}, or type a value: ` : setting.optional ? `Press ↵ to skip, or type a value: ` : "Type a value: ";
   const value = await askUntil(terminal, hint, (text) => {
     if (text === "") return fallback ?? (setting.optional ? null : undefined);
     try {
@@ -282,7 +283,7 @@ function acknowledged(setting: PackSetting, value: SettingValue) {
 
 function label(setting: PackSetting, value: SettingValue) {
   const choice = setting.choices?.find((item) => item.value === value);
-  return choice ? choice.label : String(value);
+  return choice ? choice.label : settingText(value);
 }
 
 export function packList(names: string[], catalog: Catalog) {

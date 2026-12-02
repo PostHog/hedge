@@ -47,7 +47,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
     async apply(plan, { home, dryRun }) {
       const result: AdapterResult = { actions: [], findings: [] };
       const osJobs = plan.jobs.filter((job) => job.runner !== "t3");
-      for (const job of plan.jobs) if (!jobId.test(job.id)) throw new Error(`job id ${job.id} of the ${job.pack} pack may hold only letters, digits, dots, dashes, and underscores`);
+      for (const job of osJobs) if (!jobId.test(job.id)) throw new Error(`job id ${job.id} of the ${job.pack} pack may hold only letters, digits, dots, dashes, and underscores`);
       const skipped = await skipOtherHome("jobs", "your scheduled jobs", home, options);
       if (skipped) return skipped;
       const command = (job: PackJob) => engineCommand(job.command, engineRoot);

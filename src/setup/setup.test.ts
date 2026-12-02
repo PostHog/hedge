@@ -130,20 +130,20 @@ describe("hedge setup questions", () => {
     expect(missing.code).toBe(2);
     expect(missing.prompts).toEqual([]);
     expect(missing.output).toContain("hedge setup --non-interactive needs these answers and sign-ins. Add the answers to the command and run it again:");
-    expect(missing.output).toContain("  --set orchestration.loopProject=<value>");
-    expect(missing.output).toContain("  --set orchestration.qualityArea=<value>");
+    expect(missing.output).toContain("  --set orchestration.loops=<value>");
+    expect(missing.output).toContain("  --set orchestration.digestProject=<value>");
     expect(missing.output).toContain("  --set orchestration.ledgerRepo=<value>");
     expect(missing.output).toContain("  --set slack.userId=<value>");
     expect(missing.output).not.toContain("memory.repo");
-    expect(machine(home).setup.done).toEqual(["bootstrap", "github", "packs", "plans", "setting:orchestration.criticalPaths"]);
+    expect(machine(home).setup.done).toEqual(["bootstrap", "github", "packs", "plans"]);
     expect(machine(home).profileDir).toBeUndefined();
 
-    const sets = ["--set", "orchestration.loopProject=~/code/app", "--set", "orchestration.qualityArea=src/api", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
+    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
     const answered = await hedgeSetup(home, ["--non-interactive", "--preset", "everything", ...sets]);
     expect(answered.code).toBe(0);
     expect(answered.prompts).toEqual([]);
     expect(answered.output).toContain("Set up this machine");
-    expect(savedAnswers(home).settings).toEqual({ "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src/api", "orchestration.ledgerRepo": "me/ledger", "slack.userId": "U012ABCDEF", "context.repo": "nora/nora-hedge" });
+    expect(savedAnswers(home).settings).toEqual({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src/api" }], "orchestration.digestProject": "~/code/app", "orchestration.ledgerRepo": "me/ledger", "slack.userId": "U012ABCDEF", "context.repo": "nora/nora-hedge" });
   });
 
   test("--non-interactive names the command that starts each sign-in it cannot wait for, so an agent can run it", async () => {
@@ -162,7 +162,7 @@ describe("hedge setup questions", () => {
   test("a rerun keeps answers saved before Ctrl-C marked their step done", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
-    const draft = { packs: ["pull-requests", "orchestration"], workflows: {}, plan: "claude", settings: { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" } };
+    const draft = { packs: ["pull-requests", "orchestration"], workflows: {}, plan: "claude", settings: { "orchestration.loops": [{ project: "~/code/app", qualityArea: "src" }], "orchestration.ledgerRepo": "me/ledger" } };
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", setup: { done: ["bootstrap"], draft } }));
     const resumed = await hedgeSetup(home, ["--non-interactive"]);
     expect(resumed.code).toBe(0);

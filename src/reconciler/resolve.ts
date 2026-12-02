@@ -12,6 +12,7 @@ import type {
   ModelRow,
   Need,
   Os,
+  PackJob,
   PackManifest,
   PackSetting,
   Plan,
@@ -168,10 +169,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     if (job.task && !plan.models.some((row) => row.role === job.task!.modelRole)) throw new ResolveError(`job ${job.id} asks for model role ${job.task.modelRole}, which the model table lacks`);
   }
   plan.t3ProjectScripts = plan.t3ProjectScripts?.map((script) => withProjectSetting(script, plan.settings));
-  plan.jobs = plan.jobs.map((job) => {
-    const project = job.task && plan.settings[job.task.projectSetting];
-    return job.task && project !== undefined ? { ...job, task: { ...job.task, project: String(project) } } : job;
-  });
+  plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
   plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan), ...skillFiles(whole, profile, sources, plan)]);
   plan.commands = packCommands(order);
@@ -433,6 +431,24 @@ function withProjectSetting(script: Owned<T3ProjectScript>, settings: Record<str
   return script.projects.includes(value) ? script : { ...script, projects: [...script.projects, value] };
 }
 
+function withProject(job: Owned<PackJob>, plan: Plan): Array<Owned<PackJob>> {
+  const value = job.task && plan.settings[job.task.projectSetting];
+  if (!job.task || value === undefined) return [job];
+  if (!Array.isArray(value)) return [{ ...job, task: { ...job.task, project: String(value) } }];
+  const task = job.task;
+  const slugs = new Set<string>();
+  return value.flatMap((entry) => {
+    const slug = folderSlug(entry.project ?? "");
+    const item = `job ${job.id}:${slug || "?"}`;
+    const reason = !slug ? `an entry of ${task.projectSetting} names no project folder` : slugs.has(slug) ? `two entries of ${task.projectSetting} run in a folder named ${slug}; keep one entry per folder name` : undefined;
+    if (reason) return plan.dropped.push({ pack: job.pack, item, reason }), [];
+    slugs.add(slug);
+    return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entry.project!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
+  });
+}
+
+const folderSlug = (project: string) => basename(project.trim().replace(/\/+$/, "")).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|-+$/g, "");
+
 function machineDefaults(settings: Array<PackSetting & { pack: string }>, machine: MachineFile) {
   const last = new Map(settings.map((setting) => [setting.key, setting]));
   return settings
@@ -558,6 +574,10 @@ function skillSettings(settings: Array<PackSetting & { pack: string }>, values: 
   for (const setting of settings) {
     if (setting.pack !== pack) lines.push("", `## ${(pack = setting.pack)}`, "");
     const value = values[setting.key];
+    if (Array.isArray(value)) {
+      lines.push(`- \`${setting.key}\`: ${value.length === 1 ? "1 entry" : `${value.length} entries`}. ${setting.question}`, ...value.map((entry) => `  - \`${JSON.stringify(entry)}\``));
+      continue;
+    }
     lines.push(`- \`${setting.key}\`: ${value === undefined ? "not set" : `\`${String(value)}\``}. ${setting.question}`);
   }
   return lines.join("\n") + "\n";

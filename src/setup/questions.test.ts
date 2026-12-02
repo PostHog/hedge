@@ -136,12 +136,12 @@ describe("a time-zone default that setup saved before it stopped", () => {
   test("gives way there too when a devbox setting is pushed after the profile is saved", async () => {
     const home = temp.make("home-");
     const team = { settings: [{ ...region, key: "acme.region" }, { ...teamName, key: "acme.team" }], pack: "acme", picks: ["--preset", "everyday", "--workflows", "pr-digest=on", "--devbox", "node-1"] };
-    expect(await unattendedSetup(home, "Asia/Tokyo", { ...team, settings: [], set: ["orchestration.loopProject=~/code/app"] })).toBe(0);
+    expect(await unattendedSetup(home, "Asia/Tokyo", { ...team, settings: [], set: ["orchestration.digestProject=~/code/app"] })).toBe(0);
     forget(home);
     expect(await unattendedSetup(home, "Europe/Lisbon", team)).toBe(2);
     await pushFromAnotherMachine(home, { "acme.region": "us" });
-    expect(await unattendedSetup(home, "Europe/Lisbon", { ...team, set: ["acme.team=web", "orchestration.loopProject=~/code/web"] })).toBe(0);
-    expect((await pushedAnswers(home)).settings).toEqual({ "acme.region": "us", "acme.team": "web", "context.repo": "nora/nora-hedge", "orchestration.loopProject": "~/code/web" });
+    expect(await unattendedSetup(home, "Europe/Lisbon", { ...team, set: ["acme.team=web", "orchestration.digestProject=~/code/web"] })).toBe(0);
+    expect((await pushedAnswers(home)).settings).toEqual({ "acme.region": "us", "acme.team": "web", "context.repo": "nora/nora-hedge", "orchestration.digestProject": "~/code/web" });
   });
 
   test("stays out of the draft an older engine would resume as answers", async () => {
