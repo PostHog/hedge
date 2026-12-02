@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -291,10 +291,10 @@ test("record without --message takes the latest answer that names each PR and ea
 
 for (const where of ["this machine", "the hub"]) test(`a record after a torn last line on ${where} still lands on its own line, and the torn line costs only itself`, async () => {
   const pr = await checkout();
-  inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   const home = where === "the hub" ? hubAt(pr).remote : pr.home;
+  inMode(pr, "auto");
   const agents = idIn((await agent(pr, "prod-shape")).output);
   appendFileSync(join(home, ".local/state/hedge/decisions.jsonl"), `{"type":"decide","decision":{"id":"d-70`);
 
@@ -311,6 +311,7 @@ test("a record fails unless its decision is in the ledger when it re-reads it", 
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
   hubAt(pr, "drops appends");
+  inMode(pr, "auto");
   await expect(agent(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
   pr.chooseGap("prod-shape", "No sandbox");
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
@@ -444,7 +445,7 @@ test("review-finish refuses a round whose decision is not recorded while the hub
 });
 
 const listedDecisions = async (pr: Checkout) => (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
-const hubLines = (remote: string) => readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n");
+const hubLines = (remote: string) => readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").filter((line) => JSON.parse(line).type !== "mode");
 
 test("a second command on a round that a running command works on stops and names that process, and runs once that command ends", async () => {
   const pr = await checkout();
@@ -754,6 +755,7 @@ test("the end-of-run report prints its six sections in order: still yours, narro
   await expect(pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", "q", "--answer", "a", "--rejected", "r", "--reason", "why", "--link", "t3-thread://elsewhere")).rejects.toThrow("--link belongs to a scope decision");
   const side = idIn((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Fix the flaky clock test on the side?", "--answer", "Yes, in its own thread", "--rejected", "Leave it", "--reason", "It fails one run in ten", "--link", "t3-thread://side-fix")).output);
   pr.env.T3CODE_THREAD_ID = "other-thread";
+  inMode(pr, "auto");
   const lane = pr.t3.threads;
   pr.t3.threads = async () => [{ id: "other-thread", title: "other-thread", projectId: "product", status: "idle" }];
   await pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/other#5", "--question", "Another lane's choice?", "--answer", "Theirs", "--rejected", "Ours", "--reason", "Not this lane");
@@ -852,6 +854,7 @@ test("a reversal fails unless it is in the ledger when Hedge reads it back", asy
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
   const { state } = hubAt(pr);
+  inMode(pr, "auto");
   const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");
   const ids = [idIn((await design("Where does the parser go?")).output), idIn((await design("Where does the printer go?")).output), idIn((await design("Where does the report go?")).output)];
   pr.say("Wrong call");
@@ -899,6 +902,7 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "drops appends");
+  inMode(pr, "auto");
   const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
   await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
   const round = join(pr.pullRequest, "reviews/final-1");
@@ -916,13 +920,14 @@ test("a review round an agent decided in mode auto while the hub dropped it is n
 
 test("an agent's round whose decision the hub already holds is taken as recorded while T3 cannot give the thread's lineage", async () => {
   const pr = await checkout();
-  inMode(pr, "auto");
+  inRepoMode(pr.home, "auto");
   await pr.commit("feature.txt", "new\n");
   pr.pullRequestState({ body: graded("non-critical") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "stalls after it lands an append");
+  inRepoMode(hub.remote, "auto");
   void pr.hedgeAs(await exitedPid(), "review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read");
   await hub.appendStalled;
   hub.state.hub = "up";
@@ -944,6 +949,7 @@ test("in mode supervised, an agent's round whose decision the hub already holds 
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
   const hub = hubAt(pr, "stalls after it lands an append");
+  inMode(pr, "auto");
   const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
   void pr.hedgeAs(await exitedPid(), ...agentRead);
   await hub.appendStalled;

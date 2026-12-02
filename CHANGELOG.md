@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Settings give no mode
+
+- `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`
+  are gone. A thread runs in the mode of its own grant, else the grant of the
+  nearest thread that started it, else the most specific repository grant,
+  else in mode supervised. `hedge set` refuses the three keys, and a value
+  that a profile still holds counts for nothing.
+- `hedge mode show`, the proof and decision commands, and the merge hook read
+  the same grants, so `hedge set`, `hedge settings-snapshot` or a settings
+  file that `HEDGE_SETTINGS` names can no longer set a mode through a mode
+  key. Such a file still chooses which decision ledger they read, through
+  `hub.alias`, and so which grants count.
+- Own tooling needs a Full grant for the repository or its owner, such as
+  `owner/name` or `owner/*`; a Full grant for `*` gives none. The merge hook
+  lets an agent merge on its own there only in mode auto or full, for a PR
+  that this machine's GitHub login opened and that is no dream PR.
+- Record the repository grants you want with
+  `hedge mode set <mode> --repo <scope>` before this engine reaches your
+  machines. Without one, a thread without a grant runs in mode supervised.
+
 ### `hedge triage` opens a public issue only when it can prove the report is safe
 
 - `hedge triage` offers the public issue, with option 1 or `--send`, only

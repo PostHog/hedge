@@ -15,8 +15,8 @@ agent decides review rounds, proof gaps and routine asks alone, and brings each 
 the agent decides everything, merges, and reports once at the end.
 
 show prints the thread's mode, where it comes from, and the repository it answered for: the thread's own grant, a
-grant it inherits from the thread that started it, the most specific grant for the repository, the default of --repo
-in pull-requests.repoModes, or the profile default in pull-requests.mode.
+grant it inherits from the thread that started it, or the most specific grant for the repository. Without a grant,
+the thread runs in mode supervised. Settings give no mode.
 --thread defaults to this thread, and --repo to the GitHub repository of this checkout's origin. A thread without a
 grant of its own needs its lineage from T3. While the decision ledger or that lineage cannot be read, the thread has
 no mode: show stops and names the source.
@@ -27,7 +27,7 @@ is the thread the mode is for. Then quote their choice with the date they gave i
 Words they type, such as "mode full", start the mode's skill, which asks this question; they switch nothing alone.
 --for applies the answer to a thread that thread --thread started, such as a lane, and the question must name that
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
-own, such as a side fix, takes the defaults. An older answer never replaces a newer grant.
+own, such as a side fix, takes the repository grant. An older answer never replaces a newer grant.
 
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
 \`<scope>\` run in? Full merges pull requests in every repository this scope covers on its own, also where a repository
@@ -74,7 +74,7 @@ async function show(parsed: Parsed, context: ModeContext) {
   const named = parsed.options.get("--repo");
   if (named !== undefined && (!isScope(named) || named.includes("*"))) throw new Error(`--repo takes owner/name, not ${named}. Run hedge mode --help`);
   const repository = named ?? checkoutRepository(context);
-  const resolved = threadMode(context.env, own, { events }).of(repository);
+  const resolved = threadMode(own, { events }).of(repository);
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}`);
   return 0;
 }
@@ -110,7 +110,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   if (newer && lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} in mode ${newer.mode}, as new as this answer or newer. Without the lineage hedge cannot tell an ancestor's grant from another, so only an answer newer than every grant switches it; ${ask}`);
   if (newer) throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one or as new and stricter. Only a newer answer switches it; ${ask}`);
   const recorded = same ? events : await appendHeard(ledger, grant);
-  const now = grantFor(recorded, chain)?.mode ?? threadMode(context.env, await grantOf(recorded, target, threadsOf(context))).of().mode;
+  const now = grantFor(recorded, chain)?.mode ?? threadMode(await grantOf(recorded, target, threadsOf(context))).of().mode;
   context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded while this answer was written decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
 }

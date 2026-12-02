@@ -1,18 +1,16 @@
-import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
+import { resolvedSettings } from "../../base/lib/settings.ts";
 import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
 
 export const modes = ["supervised", "auto", "full"] as const;
 export type Mode = (typeof modes)[number];
-export type ResolvedMode = { mode: Mode; from: string };
+export type ResolvedMode = { mode: Mode; from: string; repo?: string };
 
 export const isMode = (value: unknown): value is Mode => (modes as readonly unknown[]).includes(value);
 export const modeName = (mode: Mode) => `${mode[0]!.toUpperCase()}${mode.slice(1)}`;
 export const modeLine = (mode: Mode) => `Mode: ${modeName(mode)}`;
 export const modeLabel = (mode: Mode) => `mode:${mode}`;
-
-const legacyAutonomy = "pull-requests.autonomy";
 
 export const modeQuestion = (thread: string) => `Which mode should thread ${thread} run in?`;
 export const repoFullDisclosure = "Full merges pull requests in every repository this scope covers on its own, also where a repository wants your approval for each one.";
@@ -27,30 +25,7 @@ export function grantedBy(choice: string): Mode | undefined {
   return match ? match[1] as Mode : undefined;
 }
 
-function parsedMode(value: string, from: string): Mode {
-  const mode = value.trim().toLowerCase();
-  if (!isMode(mode)) throw new Error(`${from} is ${value}, not one of ${modes.join(", ")}`);
-  return mode;
-}
-
-export function repositoryModes(env: Env): [string, Mode][] {
-  const pairs = (optionalStringSetting("pull-requests.repoModes", env) ?? "").split(/[\s,]+/).filter(Boolean);
-  return pairs.map((pair) => {
-    const split = pair.indexOf("=");
-    if (split <= 0) throw new Error(`pull-requests.repoModes takes owner/name=mode pairs, not ${pair}`);
-    return [pair.slice(0, split).toLowerCase(), parsedMode(pair.slice(split + 1), `the mode of ${pair.slice(0, split)} in pull-requests.repoModes`)];
-  });
-}
-
 export const covers = (entry: string, repository: string) => entry === repository.toLowerCase() || (entry.endsWith("/*") && repository.toLowerCase().startsWith(entry.slice(0, -1)));
-
-export function configuredMode(env: Env, repository?: string): ResolvedMode {
-  const repo = repository ? repositoryModes(env).find(([entry]) => covers(entry, repository)) : undefined;
-  if (repo) return { mode: repo[1], from: `the default of ${repository}` };
-  const mode = optionalStringSetting("pull-requests.mode", env);
-  if (mode) return { mode: parsedMode(mode, "pull-requests.mode"), from: "the profile default" };
-  return { mode: optionalStringSetting(legacyAutonomy, env) === "end" ? "auto" : "supervised", from: "the profile default" };
-}
 
 export class NoMode extends Error {}
 
@@ -113,7 +88,7 @@ const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 
 
 export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.filter(isRepoGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || strictness(b.mode) - strictness(a.mode)).map((grant) => [grant.repo.toLowerCase(), { ...grant, repo: grant.repo.toLowerCase() }])).values()];
 
-const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `the repository grant for ${grant.repo} of ${grant.at.slice(0, 10)} in thread ${grant.thread}` });
+const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `the repository grant for ${grant.repo} of ${grant.at.slice(0, 10)} in thread ${grant.thread}`, repo: grant.repo });
 
 export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
   const grant = newestRepoGrants(events).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo, repository)))
@@ -146,22 +121,10 @@ export async function grantOf(events: LedgerEvent[], thread: string | undefined,
 
 export type ThreadMode = { of: (repository?: string) => ResolvedMode };
 
-const unreadSession: ResolvedMode = { mode: "supervised", from: "the session's settings could not be read" };
+export const noGrant: ResolvedMode = { mode: "supervised", from: "no grant for this thread or its repository" };
 
-export function threadMode(env: Env, own: ResolvedMode | undefined, { session, events = [] }: { session?: string; events?: LedgerEvent[] } = {}): ThreadMode {
-  const of = (repository?: string) => {
-    const granted = own ?? repoGrantOf(events, repository);
-    const everywhere = own || repository !== undefined ? undefined : newestRepoGrants(events).find((grant) => grant.repo === "*");
-    const capped = (mode: ResolvedMode) => everywhere && stricter(everywhere.mode, mode.mode) !== mode.mode ? resolvedGrant(everywhere) : mode;
-    const configured = (settings: string | undefined) => granted ?? capped(configuredMode({ ...env, HEDGE_SETTINGS: settings }, repository));
-    const applied = configured(env.HEDGE_SETTINGS);
-    if (session === undefined) return applied;
-    const held = (settings: string) => { try { return configured(settings); } catch { return unreadSession; } };
-    if (held(session).mode === applied.mode) return applied;
-    const lowered = held(fullHeldAtAuto(session));
-    return stricter(applied.mode, lowered.mode) === applied.mode ? applied : lowered;
-  };
-  return { of };
+export function threadMode(own: ResolvedMode | undefined, { events = [] }: { events?: LedgerEvent[] } = {}): ThreadMode {
+  return { of: (repository?: string) => own ?? repoGrantOf(events, repository) ?? noGrant };
 }
 
 export type Modes = (repository?: string) => Promise<ResolvedMode>;
@@ -170,14 +133,7 @@ export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, thr
   const thread = env.T3CODE_THREAD_ID || undefined;
   let read: Promise<{ events: LedgerEvent[]; own?: ResolvedMode }> | undefined;
   const grants = () => read ??= readModeLedger(env, ledger).then(async (events) => ({ events, own: await grantOf(events, thread, threads) }));
-  return async (repository) => { const { events, own } = await grants(); return threadMode(env, own, { events }).of(repository); };
-}
-
-export function fullHeldAtAuto(text: string | undefined): string {
-  try {
-    const settings: unknown = JSON.parse(text ?? "{}");
-    return typeof settings === "object" && settings !== null && !Array.isArray(settings) ? JSON.stringify(heldAtAuto(settings as Record<string, unknown>)) : "{}";
-  } catch { return "{}"; }
+  return async (repository) => { const { events, own } = await grants(); return threadMode(own, { events }).of(repository); };
 }
 
 const strictness = (mode: Mode) => modes.indexOf(mode);
@@ -186,9 +142,3 @@ export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a
 const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
 export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));
 export const repoAskedFor = (question: string) => /^which mode should repository `([^`\s]+)` run in\?/i.exec(question.replace(/^[\s"“”‘’']+/, ""))?.[1];
-
-const heldAtAuto = (settings: Record<string, unknown>) => ({
-  ...settings,
-  ...String(settings["pull-requests.mode"]).trim().toLowerCase() === "full" ? { "pull-requests.mode": "auto" } : {},
-  ...typeof settings["pull-requests.repoModes"] === "string" ? { "pull-requests.repoModes": settings["pull-requests.repoModes"].replace(/=\s*full\b/gi, "=auto") } : {},
-});

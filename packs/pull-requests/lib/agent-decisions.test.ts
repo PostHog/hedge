@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { askClasses, ledgerPath, type AskClass, type ModeGrant } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, finishRound, graded, inMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, finishRound, graded, inMode, inRepoMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
 import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
@@ -70,7 +70,7 @@ test.each<[Mode, string]>([["supervised", supervisedRefusal], ["auto", ungradedR
   expect(ledgerDecisions(pr)).toEqual([]);
 });
 
-test("the thread's own supervised grant refuses the agent's own decision and review round over a full default, and records nothing", async () => {
+test("the thread's own newer supervised grant refuses the agent's own decision and review round over its older full grant, and records nothing", async () => {
   const pr = await startedIn("full", graded("non-critical", "medium"));
   grantIn(pr, "supervised");
   const head = (await pr.git("rev-parse", "HEAD")).trim();
@@ -91,6 +91,7 @@ test("an agent decision for another thread than the one it runs in, or from no T
 
   await expect(decideAlone(pr, "design", "--thread", "thread-2")).rejects.toThrow("--thread thread-2 is not this thread, thread-1: an agent decides only in the thread it runs in, by that thread's mode. Drop --thread");
   delete pr.env.T3CODE_THREAD_ID;
+  inRepoMode(pr.home, "full");
   await expect(decideAlone(pr, "design", "--thread", "thread-1")).rejects.toThrow("An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset");
   expect(ledgerDecisions(pr)).toEqual([]);
 });

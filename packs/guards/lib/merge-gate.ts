@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fold, gateOverride, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
-import { grantFor, grantOf, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
+import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
@@ -522,7 +522,6 @@ const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Laye
 
 const heldSince = (decision: DecisionState, layer: Layer) => namesLayer(decision, layer) ? keptOpenSince(decision) : undefined;
 const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
-const profileDefault = "the profile default";
 
 async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
   const layer = { repository: target.repository, pr: target.pr, head: pull.head };
@@ -535,15 +534,15 @@ async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: L
   if (decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return undefined;
   if (hold?.since === Infinity) return `Hedge blocked this merge: ${person}'s "${keepOpenChoice}" for ${ref} (${hold.id}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again. ${card}`;
   if (hold) return `Hedge blocked this merge: ${person} chose "${keepOpenChoice}" for ${ref} (${hold.id}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that. ${card}`;
-  const grants = await io.grants?.(target.repository, events) ?? { repository: { mode: "supervised", from: profileDefault } };
+  const grants = await io.grants?.(target.repository, events) ?? { repository: noGrant };
   if (grants.own === "full") return undefined;
   if (isDream(pull)) return `Hedge blocked this merge: ${ref} is a dream PR, with a dream/ or deep/ branch or a dream or deep-dream label. It merges only on ${person}'s "${mergeCardChoice}" at its head in this thread, or in a thread ${person} granted mode full itself, not by inheritance or a default. ${card}`;
   if (grants.granted === "full") return undefined;
   const mode = grants.granted ?? grants.repository.mode;
-  const ownTooling = grants.repository.mode === "full" && grants.repository.from !== profileDefault && mode !== "supervised";
+  const ownTooling = grants.repository.mode === "full" && grants.repository.repo !== undefined && grants.repository.repo !== "*" && mode !== "supervised";
   const login = ownTooling ? await io.login?.() : undefined;
   if (login && pull.author?.toLowerCase() === login.toLowerCase()) return undefined;
-  return `Hedge blocked this merge: ${ref} needs ${person}'s word. This thread runs in mode ${mode}${grants.granted ? "" : ` (${grants.repository.from})`}. An agent merges on its own only in a thread granted mode full, or in mode auto or full in a repository whose own mode is full, when the GitHub login of this machine opened the PR and it is no dream PR. ${card}`;
+  return `Hedge blocked this merge: ${ref} needs ${person}'s word. This thread runs in mode ${mode}${grants.granted ? "" : ` (${grants.repository.from})`}. An agent merges on its own only in a thread granted mode full, or in mode auto or full in a repository with its own grant at mode full, not the grant for *, when the GitHub login of this machine opened the PR and it is no dream PR. ${card}`;
 }
 
 const heldLayer = (decisions: DecisionState[], layer: Layer, gaps: string[]) => gaps.length ? [`${layer.repository}#${layer.pr} at ${layer.head.slice(0, 12)} (🤖 ${gaps.map((id) => heldName(decisions, id)).join(", ")})`] : [];
@@ -638,7 +637,7 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
   catch (error) { return `Hedge blocked this merge: the merge gate failed (${(error as Error).message}).`; }
 }
 
-export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_SETTINGS, processSettings?: string, threads: ReadThreads = t3Threads(home)): GateIO {
+export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   let login: Promise<unknown> | undefined;
@@ -670,12 +669,12 @@ export function realGateIO(home: string, env: Env, appliedSettings = env.HEDGE_S
     ledger: () => hubLedger(home, env).read(),
     mode: async (repository, events) => {
       const granted = await (own ??= grantOf(events, thread, threads));
-      return threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, granted, { session: processSettings, events }).of(repository).mode;
+      return threadMode(granted, { events }).of(repository).mode;
     },
     grants: async (repository, events) => ({
       own: thread ? grantFor(events, [thread])?.mode : undefined,
       granted: (await (own ??= grantOf(events, thread, threads)))?.mode,
-      repository: threadMode({ ...env, HEDGE_SETTINGS: appliedSettings }, undefined, { session: processSettings, events }).of(repository),
+      repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
     thread,

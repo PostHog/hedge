@@ -1,14 +1,14 @@
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
-import type { ReadThreads } from "./mode.ts";
+import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import type { Ssh, SshResult } from "./decision-ledger.ts";
+import { ledgerPath, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
 
 const fixtures: string[] = [];
 export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
@@ -488,7 +488,20 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   return { remote, hosts, state, appendStalled, releaseAppends };
 }
 
-export const inMode = (pr: Checkout, mode: "supervised" | "auto" | "full") => { pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.mode": mode }); };
+let grantsMade = 0;
+const appendGrant = (home: string, mode: Mode, target: { for: string } | { repo: string }, thread: string) => {
+  grantsMade += 1;
+  const grant = { type: "mode", mode, ...target, words: `2026-01-01 "mode ${mode}"`, thread, message: `m-in-mode-${grantsMade}`, machine: "box", at: new Date(Date.UTC(2026, 0, 1) + grantsMade * 1000).toISOString() } as ModeGrant | RepoGrant;
+  mkdirSync(join(ledgerPath(home), ".."), { recursive: true });
+  appendFileSync(ledgerPath(home), `${JSON.stringify(grant)}\n`);
+};
+
+export const inMode = (pr: Checkout, mode: Mode) => {
+  const thread = pr.env.T3CODE_THREAD_ID ?? "thread-1";
+  appendGrant(JSON.parse(pr.env.HEDGE_SETTINGS!)["hub.alias"] ? join(pr.home, "hub-home") : pr.home, mode, { for: thread }, thread);
+};
+
+export const inRepoMode = (home: string, mode: Mode) => appendGrant(home, mode, { repo: "example/product" }, "conductor");
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 
