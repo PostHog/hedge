@@ -167,26 +167,27 @@ const askUser = (identity: ProofIdentity, stop: Stop) => `${stop.lead} Ask the u
 type Permitted = { pastBudget?: true };
 
 const cutAfter = 3;
-const cutFirst = (identity: ProofIdentity, stop: Stop, reads: string[], last: FinishedReview) => `${stop.lead} Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what> after ${last.name} at ${last.commit}?' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
-const namesRead = (question: string, { name, commit }: FinishedReview) => question.endsWith(` after ${name} at ${commit}?`);
+const cutFirst = (identity: ProofIdentity, stop: Stop, reads: string[], suffix: string) => `${stop.lead} Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again with --agent '<your reason>'. Ask the user nothing about it. When no read is worth it: ${stop.next}`;
 const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
-async function failingReads(home: string, identity: ProofIdentity) {
-  const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const reads: FinishedReview[] = [];
-  for (const review of (await finishedReviews(home, identity)).reverse()) {
-    if (!review.name.startsWith(finalReadPrefix) || !await foundIntroducedBug(join(reviews, review.name))) break;
-    reads.unshift(review);
+async function failingReads(reviews: string, home: string, identity: ProofIdentity) {
+  const reads: string[] = [];
+  for (const { name } of (await finishedReviews(home, identity)).reverse()) {
+    if (!name.startsWith(finalReadPrefix) || !await foundIntroducedBug(join(reviews, name))) break;
+    reads.unshift(name);
   }
   return reads;
 }
 
 async function requireCut(home: string, identity: ProofIdentity, stop: Stop, scopeCut: ScopeCut | undefined) {
-  const reads = await failingReads(home, identity);
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  const reads = await failingReads(reviews, home, identity);
   if (reads.length < cutAfter) return;
   const last = reads.at(-1)!;
+  const findings = createHash("sha256").update(await readFile(join(reviews, last, "findings.md"))).digest("hex").slice(0, 12);
+  const suffix = ` after ${last} (findings ${findings})?`;
   const cuts = await scopeCut?.() ?? [];
-  if (!cuts.some((question) => namesRead(question, last))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), last));
+  if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads, suffix));
 }
 
 async function permitReview(home: string, identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, { autonomy, scopeCut }: Permit): Promise<Permitted> {

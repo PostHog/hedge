@@ -24,35 +24,38 @@ async function threeFailingReads() {
   pr.pullRequestState({ body: graded("non-critical") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
-  const commits: string[] = [];
-  for (const read of [1, 2, 3]) commits.push(base = await readWithBlocker(pr, read, base));
+  for (const read of [1, 2, 3]) base = await readWithBlocker(pr, read, base);
   await pr.commit("feature.ts", "greet 4\n");
-  return { pr, base, commits };
+  return { pr, base };
 }
 
 const cut = (pr: Checkout, question: string, ...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", question, "--answer", "Cut it to the plain name", "--rejected", "Fix the parser again", "--reason", "Three reads each found a new case", ...more);
 const fourthRead = (pr: Checkout, base: string) => pr.hedge("review-start", "--scope", "final", "--base", base, "--agent", "read 4 checks the fix");
+const refusal = (pr: Checkout, base: string) => fourthRead(pr, base).then(() => "", (error: Error) => error.message);
+const suffixIn = (refused: string) => refused.match(/ after final-\d+ \(findings [0-9a-f]{12}\)\?/)![0];
 
-test("after three final reads in a row that each find a production blocker or major, the agent's fourth read waits for a scope decision that ends with the third read and its commit", async () => {
-  const { pr, base, commits } = await threeFailingReads();
-  await expect(fourthRead(pr, base)).rejects.toThrow(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr example/product#42 --question 'Cut <what> after final-3 at ${commits[2]}?'`);
+test("after three final reads in a row that each find a production blocker or major, the agent's fourth read waits for a scope decision that ends with the third read and a digest of its findings", async () => {
+  const { pr, base } = await threeFailingReads();
+  const refused = await refusal(pr, base);
+  expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr example/product#42 --question 'Cut <what> after final-3 (findings `);
+  const suffix = suffixIn(refused);
 
-  expect((await cut(pr, `Cut the greeting parser after final-3 at ${commits[2]}?`, "--link", "t3-thread://side-fix")).code).toBe(0);
+  expect((await cut(pr, `Cut the greeting parser${suffix}`, "--link", "t3-thread://side-fix")).code).toBe(0);
   await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
 
-  expect((await cut(pr, `Cut the greeting parser after final-3 at ${commits[2]}?`)).code).toBe(0);
+  expect((await cut(pr, `Cut the greeting parser${suffix}`)).code).toBe(0);
   expect((await fourthRead(pr, base)).code).toBe(0);
 });
 
-test("a cut that ends with an earlier read, another commit, or the pair split apart lifts nothing", async () => {
-  const { pr, base, commits } = await threeFailingReads();
-  const last = commits[2]!;
+test("a cut recorded before the third read's findings exist, or that names another read or puts its digest elsewhere, lifts nothing", async () => {
+  const { pr, base } = await threeFailingReads();
+  const suffix = suffixIn(await refusal(pr, base));
+  const digest = suffix.match(/[0-9a-f]{12}/)![0];
   for (const question of [
-    `Cut the parser after final-2 at ${commits[1]}?`,
-    `Cut the parser after final-2 at ${last}?`,
-    `Cut the parser after final-3 at ${last.slice(0, 7)}${"0".repeat(33)}?`,
-    `Cut the parser after final-3 at ${last.slice(0, 12)}?`,
-    `Cut the parser after final-3 at ${commits[1]}? Keep ${last} unchanged.`,
+    "Cut the parser after final-3 (findings 000000000000)?",
+    `Cut the parser${suffix.replace("final-3", "final-2")}`,
+    `Cut the parser${suffix} Keep the rest.`,
+    `Cut the parser after final-3? Its findings are ${digest}.`,
   ]) expect((await cut(pr, question)).code).toBe(0);
 
   await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
