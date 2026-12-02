@@ -4,7 +4,7 @@
 
 ### A lost decision write says maybe
 
-- When hedge cannot confirm a decision write on the hub,
+- When the hub cannot be reached to read a decision back after a write,
   `hedge decision record` says "Maybe recorded" with the decision's id, not
   "Not recorded", and asks you to look for that id before you record it
   again.

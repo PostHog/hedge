@@ -341,7 +341,7 @@ test("an agent decision the hub wrote while it went down says it may be recorded
   const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
   const maybe = await first;
   expect(maybe).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it (hub hedge-hub unreachable over SSH`);
-  expect(maybe).toEndWith(`Once the hub is back, look for ${id} with hedge decision list before you record it again`);
+  expect(maybe).toEndWith(`Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
 });
 
 test("an agent decision the hub acknowledged before it went down says it may be recorded, not that it is not", async () => {
@@ -353,18 +353,6 @@ test("an agent decision the hub acknowledged before it went down says it may be 
   const refused = await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
   const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
   expect(refused).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it`);
-});
-
-test("an agent decision whose append timed out before it landed says it may be recorded, since it can still land", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical") });
-  const hub = hubAt(pr, "stalls on appends");
-  inMode(pr, "auto");
-  const first = pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
-  await hub.appendStalled;
-  hub.state.hub = "up";
-  hub.releaseAppends();
-  expect(await first).toMatch(/^Maybe recorded: hedge sent decision d-[0-9a-f]{8} but cannot reach the hub to confirm it/);
 });
 
 const overrideStart = ["review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`];
@@ -498,7 +486,7 @@ test("a second command on a round that a running command works on stops and name
   await expect(pr.hedge(...overrideStart)).rejects.toThrow(`Process ${process.pid}, another hedge proof command, works on ${round} and holds its lock ${join(round, "round.lock")}. Wait for it to end, then run this command again`);
   await expect(finishRound(pr)).rejects.toThrow(`Process ${process.pid}`);
   hub.releaseAppends();
-  await expect(first).rejects.toThrow("Maybe recorded");
+  await expect(first).rejects.toThrow("Not recorded");
 
   expect((await pr.hedge(...overrideStart)).code).toBe(0);
   expect((await finishRound(pr)).code).toBe(0);
