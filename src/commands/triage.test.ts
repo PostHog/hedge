@@ -581,6 +581,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "  fetch failed for acme/team-pack://");
     }],
+    ["a profile whose about-me field is deeply nested", (home) => {
+      defaultsMachine(home);
+      writeFileSync(join(home, "profile/hedge.json"), JSON.stringify(defaultsProfile).replace(/}$/, `,"aboutMe":${"[".repeat(60_000)}${"]".repeat(60_000)}}`));
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -811,6 +815,19 @@ describe("hedge triage opens a public issue only when it proves the report names
     const engine = temp.make("engine-");
     mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
     writeFileSync(join(engine, "packs/pull-requests/pack.json"), "null");
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
+  test("an engine pack whose manifest only names it refuses the public route", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    writeFileSync(join(engine, "packs/pull-requests/pack.json"), JSON.stringify({ name: "pull-requests" }));
     const io = scripted([]);
     const issues = temp.make("github-");
     await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });

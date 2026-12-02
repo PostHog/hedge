@@ -1,10 +1,11 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { MachineFile, Profile } from "../pack/types.ts";
+import type { MachineFile, PackManifest, Profile } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
 import { checkMachine, loadProfile, machinePath } from "../profile/profile.ts";
 import { asLedger, readLedger } from "../reconciler/ledger.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
+import { parseManifest } from "../pack/manifest.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
 export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; teamFree: boolean; fingerprint: string };
@@ -51,7 +52,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   await strictly(() => readLedger(home));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => [pack, ...["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked))] as const));
-  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json]) => (json !== undefined ? namesIn(pack, JSON.parse(json)) : [])));
+  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json]) => (json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
   const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
   const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).join("\n") : ""));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
@@ -69,7 +70,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     noTeams === true &&
     [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profile ? `${profile.engine.ref} ${profile.engine.channel}` : "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const fingerprint = JSON.stringify([machineText, profileText, profileSeen, profile?.aboutMe, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
+  const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
@@ -134,7 +135,7 @@ function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => 
 
 const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
 
-const namesIn = (pack: string, manifest: unknown) => (isRecord(manifest) && manifest.name === pack ? [pack, ...(manifest.aliases === undefined ? [] : Array.isArray(manifest.aliases) ? manifest.aliases.map((alias: unknown) => (isRecord(alias) && isText(alias.name) ? alias.name : fail("a pack alias has no name"))) : fail("pack aliases are not a list"))] : fail(`pack ${pack} has no manifest of that name`));
+const namesIn = (pack: string, manifest: PackManifest) => (manifest.name === pack ? [pack, ...(manifest.aliases ?? []).map((alias) => alias.name)] : fail(`pack ${pack} has no manifest of that name`));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
