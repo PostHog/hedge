@@ -19,7 +19,7 @@ export type Gh = { group: string; action: string; operands: string[]; flags: Map
 
 const valuedFlags: Record<string, string> = {
   other: "-b --body -t --title -B --base -H --head -F --body-file -l --label -a --assignee -m --milestone -r --reviewer --json -q --jq --template -L --limit "
-    + "-s --state -A --author -e --env --app -n --notes --notes-file --target -p --pattern -D --dir -O --output --search -S --branch -h --hostname --visibility -o --org --owner --repo-owner --source-owner --target-owner",
+    + "-s --state -A --author -e --env --app -n --notes --notes-file --target -p --pattern -D --dir -O --output --search -S --branch -h --hostname --visibility -o --org --owner --repo-owner --source-owner --target-owner --subject --author-email --match-head-commit",
   "pr create": "-a --assignee -B --base -b --body -F --body-file -H --head -l --label -m --milestone -p --project -r --reviewer -T --template -t --title --recover",
   "pr merge": "-b --body -F --body-file -t --subject --match-head-commit -A --author-email",
   "pr review": "-b --body -F --body-file",

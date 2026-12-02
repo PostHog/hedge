@@ -1311,6 +1311,8 @@ describe("the merge hook is the one authority for agent merges", () => {
       shortEquals: [`${strict} -b=done`, `${strict} -F=message.md`, `${strict} -t=done`, `${strict} -A=robin`],
       combined: [`gh pr merge 9 --repo example/product -sb done --match-head-commit ${head}`, `gh pr merge 9 --repo example/product -sF message.md --match-head-commit ${head}`, `gh pr merge 9 --repo example/product -stdone --match-head-commit ${head}`, `gh pr merge 9 --repo example/product -sA robin --match-head-commit ${head}`],
       quoted: [`${strict} --body-file '~/message.md'`, `${strict} --subject "a ~ b"`, `${strict} --subject 'release'~candidate`],
+      beforeAction: [`gh pr --subject release merge 9 --repo example/product --squash --match-head-commit ${head}`, `gh pr --author-email robin merge 9 --repo example/product --squash --match-head-commit ${head}`, `gh pr --body-file message.md merge 9 --repo example/product --squash --match-head-commit ${head}`, `gh pr --match-head-commit ${head} merge 9 --repo example/product --squash -F message.md`],
+      shellHidden: [`${strict} $'--body-file\\0ignored' message.md`, `${strict} $'--body-file\\x00' message.md`, `${strict} $\\\n'--body-file' message.md`, `${strict} $"--body-file" message.md`, `${strict} $"-F" message.md`, `${strict} $"--admin"`, `${strict} 10`],
     };
     for (const commands of Object.values(spellings)) for (const command of commands) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     const aliased = (aliases: Record<string, string>, command: string) => risk(mergeIntent({ tool_name: "Bash", tool_input: { command }, cwd: "/work" }, command, [], { ...io, aliases: () => aliases }), at({ grants: ownFull }));
