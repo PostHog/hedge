@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { isEntryList } from "./entries.ts";
 import { recordPack } from "./register.ts";
 import { isRowProvider, isT3Slug } from "./t3-slug.ts";
 import { handlerSeams, needValues, type LoadedPack, type ModelRow, type PackManifest, type Workflow } from "./types.ts";
@@ -179,7 +180,7 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     need(typeof item.key === "string" && typeof item.question === "string", `${label}: needs a key and a question`);
     const choices = item.choices;
     need(choices === undefined || (Array.isArray(choices) && choices.every((choice) => isRecord(choice) && isValue(choice.value) && typeof choice.label === "string")), `${label}: choices must list a value and a label each`);
-    const fits = (value: unknown) => (item.type === "choice" ? ((choices as Array<{ value: unknown }> | undefined) ?? []).some((choice) => choice.value === value) : typeof value === item.type);
+    const fits = (value: unknown) => (item.type === "choice" ? ((choices as Array<{ value: unknown }> | undefined) ?? []).some((choice) => choice.value === value) : item.type === "entries" ? isEntryList(value) : typeof value === item.type);
     need(item.default === undefined || fits(item.default), `${label}: default does not fit type ${String(item.type)}`);
     const zones = item.defaultByTimeZone;
     need(zones === undefined || (isRecord(zones) && Object.values(zones).every(fits)), `${label}: defaultByTimeZone must map time-zone prefixes to values that fit type ${String(item.type)}`);

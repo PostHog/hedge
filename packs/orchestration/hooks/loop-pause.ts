@@ -64,11 +64,11 @@ async function coordinatorPrompt(transcriptPath: string | undefined): Promise<st
   }
 }
 
-const entryLine = new RegExp(`^Your ${loopsSetting.replaceAll(".", "\\.")} entry: (\\{.*\\})$`, "m");
+const entryPrefix = `Your ${loopsSetting} entry: `;
 
 function entryLedger(prompt: string): string | undefined {
   try {
-    const ledger = JSON.parse(entryLine.exec(prompt)?.[1] ?? "{}").ledger;
+    const ledger = JSON.parse(prompt.split("\n").findLast((line) => line.startsWith(entryPrefix))?.slice(entryPrefix.length) ?? "{}").ledger;
     return typeof ledger === "string" && ledger.trim() ? ledger.trim() : undefined;
   } catch {
     return undefined;

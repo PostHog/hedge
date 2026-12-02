@@ -337,6 +337,7 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
   const old = fleetEngineInstalled(home) ? existing.filter((task) => task.id.startsWith(fleetTaskPrefix) && task.enabled) : [];
   for (const task of old) failed(result, { id: "tasks:fleet", pack: "engine", say: `The T3 Code task ${task.id} from before the rename is still on, so Hedge added no task. Run hedge retire-fleet, then hedge apply.`, repair: "human" });
   if (old.length) return;
+  const placed = new Set<string>();
   for (const job of jobs) {
     const task = job.task!;
     if (task.project === undefined) {
@@ -345,8 +346,12 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
     }
     const wanted: HedgeTask = { id: `${taskPrefix}${job.id}`, title: `Hedge: ${job.id}`, prompt: task.prompt, enabled: true, schedule: t3Schedule(job.schedule), project: task.project, modelRole: task.modelRole, workspaceStrategy: task.workspaceStrategy, runtimeMode: task.runtimeMode };
     const current = existing.find((item) => item.id === wanted.id);
-    if (current && Bun.deepEquals(current, wanted)) continue;
+    if (current && Bun.deepEquals(current, wanted)) {
+      placed.add(job.id);
+      continue;
+    }
     if (dryRun) {
+      placed.add(job.id);
       result.findings.push(needs(job, current ? "updated" : "added", "task"));
       continue;
     }
@@ -356,10 +361,13 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
       failed(result, { id: `task:${job.id}`, pack: job.pack, say: `Could not add the ${job.id} task to T3 Code: ${(error as Error).message}`, repair: "apply" });
       continue;
     }
+    placed.add(job.id);
     result.actions.push({ target: `t3 task ${wanted.id}`, operation: current ? "replace" : "create" });
   }
   for (const task of existing) {
-    if ((outage && !gated.has(task.id.slice(taskPrefix.length))) || !task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
+    if (!task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
+    const replacements = jobs.filter((job) => job.id.startsWith(`${task.id.slice(taskPrefix.length)}:`));
+    if (replacements.length ? !replacements.every((job) => placed.has(job.id)) : outage && !gated.has(task.id.slice(taskPrefix.length))) continue;
     if (dryRun) {
       result.findings.push(needs(task.id.slice(taskPrefix.length), "turned off", "task"));
       continue;

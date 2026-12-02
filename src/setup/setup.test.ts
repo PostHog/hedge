@@ -176,6 +176,16 @@ describe("hedge setup questions", () => {
     expect(savedAnswers(asked).packs).toEqual(["pull-requests"]);
   });
 
+  test("resumes a draft that an older engine saved with the single loop values, and saves them as one loop entry", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    const draft = { packs: ["pull-requests", "orchestration"], workflows: { "quality-loop": true }, plan: "claude", settings: { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" } };
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", setup: { done: ["bootstrap"], draft } }));
+    const resumed = await hedgeSetup(home, ["--non-interactive"]);
+    expect(resumed.output).not.toContain("--set orchestration.loops");
+    expect(savedAnswers(home).settings).toMatchObject({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src" }], "orchestration.digestProject": "~/code/app" });
+  });
+
   test("picks from the command change answers a finished setup already has", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter"])).code).toBe(0);

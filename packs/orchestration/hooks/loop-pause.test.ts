@@ -112,7 +112,7 @@ describe("the loop pause guard", () => {
 
   test("keys the pause on the ledger of the loop entry that Hedge's nightly task names, else on the loop ledger setting", async () => {
     const engine = await engineSource();
-    const loops: Array<Record<string, string>> = [{ project: "~/code/web", qualityArea: "src", ledger: "~/web-ledger" }, { project: "~/code/api", qualityArea: "src" }];
+    const loops: Array<Record<string, string>> = [{ project: "~/code/web", qualityArea: "src\u2028lib", ledger: "~/web-ledger" }, { project: "~/code/api", qualityArea: "src" }];
     const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["pull-requests", "orchestration"], workflows: { "quality-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger" } }, devbox);
     const prompt = (id: string) => plan.jobs.find((job) => job.id === id)!.task!.prompt;
     const home = machine("Paused: no\n");

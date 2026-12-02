@@ -440,17 +440,22 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   if (!Array.isArray(value)) return [{ ...job, task: { ...task, project: String(value) } }];
   if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
   const slugs = new Set<string>();
+  const ledgers = new Set<string>();
   return value.flatMap((entry, index) => {
     const slug = folderSlug(entry.project ?? "");
+    const ledger = entry.ledger?.trim() ?? "";
     const reason = entriesProblem({ key: task.projectSetting, fields: declared?.fields }, [entry])?.replace("entry 1", `entry ${index + 1}`)
-      ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : slugs.has(slug) ? `two entries of ${task.projectSetting} run in a folder named ${slug}; keep one entry per folder name` : undefined);
-    if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason }), [];
+      ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : undefined)
+      ?? (slugs.has(slug) ? `two entries of ${task.projectSetting} run in a folder named ${slug}; keep one entry per folder name` : undefined)
+      ?? (ledgers.has(ledger) ? `two entries of ${task.projectSetting} share ${ledger ? `the ledger ${ledger}` : "the ledger of orchestration.loopLedger"}; give each entry its own ledger` : undefined);
+    if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason, shown: true }), [];
     slugs.add(slug);
+    ledgers.add(ledger);
     return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entry.project!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
   });
 }
 
-const folderSlug = (project: string) => basename(project.trim().replace(/\/+$/, "")).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|-+$/g, "");
+const folderSlug = (project: string) => basename(project.trim().replace(/\/+$/, "")).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");
 
 function machineDefaults(settings: Array<PackSetting & { pack: string }>, machine: MachineFile) {
   const last = new Map(settings.map((setting) => [setting.key, setting]));

@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import { cachedSource, fetchSource } from "../pack/sources.ts";
-import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SetupProgress, SourceRef } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, SettingValue, SetupProgress, SourceRef } from "../pack/types.ts";
+import { withLoopEntries } from "../profile/loop-entries.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
@@ -310,8 +311,9 @@ async function fastForward(box: Machine, home: string, dir: string, print: (line
 }
 
 function withInferred({ draft, inferred }: SetupProgress): Draft {
-  if (!inferred) return { ...draft } as Draft;
-  return { ...draft, settings: { ...inferred, ...draft?.settings }, inferred: Object.keys(inferred) };
+  const migrated = { ...draft, ...(draft?.settings ? { settings: withLoopEntries(draft.settings) as Record<string, SettingValue> } : {}) } as Draft;
+  if (!inferred) return migrated;
+  return { ...migrated, settings: { ...inferred, ...migrated.settings }, inferred: Object.keys(inferred) };
 }
 
 function withoutInferred({ inferred, ...draft }: Draft): Pick<SetupProgress, "draft" | "inferred"> {

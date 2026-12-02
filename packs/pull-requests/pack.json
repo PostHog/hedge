@@ -207,7 +207,7 @@
         },
         {
           "key": "ledger",
-          "question": "Which directory holds the entry's loop ledger, with limits.md, lanes.md and signals.md? Leave it out to use orchestration.loopLedger.",
+          "question": "Which directory holds the entry's loop ledger, with limits.md, lanes.md and signals.md? Each entry needs a ledger of its own; one entry may leave it out to use orchestration.loopLedger.",
           "optional": true
         }
       ]

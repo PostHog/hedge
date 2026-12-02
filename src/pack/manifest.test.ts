@@ -312,5 +312,9 @@ describe("loadPacks", () => {
     }
     const jobs = [{ ...base.jobs[0], runner: "t3", task }];
     expect((await loadPacks(sourceWith({ base: { ...base, jobs } })))[0]?.manifest.jobs?.[0]?.task?.prompt).toBe("Run the loop.");
+    const entries = { ...setting, default: undefined, type: "entries", fields: [{ key: "project", question: "Which folder?" }] };
+    await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, default: [] }] } }))).resolves.toHaveLength(1);
+    await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, ask: "setup", defaultByTimeZone: { Europe: [{ project: "~/code/app" }] } }] } }))).resolves.toHaveLength(1);
+    await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, default: [{ project: 3 }] }] } }))).rejects.toThrow("settings base.heavySlots: default does not fit type entries");
   });
 });

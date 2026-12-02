@@ -17,14 +17,16 @@ answers:
 
 | Setting | What to ask | Used by |
 | --- | --- | --- |
-| `orchestration.loops` | One entry for each repo the loops improve, as a JSON list. Each entry names the `project`, the folder of a repo they already opened in T3 Code on that machine, and the `qualityArea`, the paths in that repo the loops may change, such as `src/api`. An entry can also name its `criticalPaths`, its `signalSource`, and its `ledger` directory. | The two loops |
+| `orchestration.loops` | One entry for each repo the loops improve, as a JSON list. Each entry names the `project`, the folder of a repo they already opened in T3 Code on that machine, and the `qualityArea`, the paths in that repo the loops may change, such as `src/api`. An entry can also name its `criticalPaths`, its `signalSource`, and its `ledger` directory. Each entry needs a ledger of its own: one entry may leave `ledger` out and use `orchestration.loopLedger`. | The two loops |
 | `orchestration.digestProject` | The folder of a repo they already opened in T3 Code on that machine, where the digest starts its thread. | The PR digest |
 | `orchestration.ledgerRepo` | A private repo for the loops' ledger. It records production numbers, so it stays private. | The two loops |
 
 Each entry gets its own nightly tasks, `hedge:quality-loop:<folder>` and
 `hedge:signal-loop:<folder>`, named after the last folder of its project, so
-two entries need two folder names. Hedge turns off the tasks of an entry that
-leaves the list. A profile that still sets `orchestration.loopProject`,
+two entries need two folder names. `hedge apply` leaves out an entry that
+lacks a field, repeats a folder name or shares a ledger, and says why. Hedge
+turns off the tasks of an entry that leaves the list, and turns off the single
+task from before entries once every task that replaces it is in T3 Code. A profile that still sets `orchestration.loopProject`,
 `orchestration.qualityArea`, `orchestration.criticalPaths` and
 `orchestration.signalSource` reads them as one entry, and the PR digest runs
 in that `loopProject`.
