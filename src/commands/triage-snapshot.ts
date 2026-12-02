@@ -56,9 +56,9 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, readText(join(engineRoot, "packs", pack, "pack.json"), linked), kindAt(join(engineRoot, "packs", pack, "pack.ts"), linked)] as const));
-  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json]) => (json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
+  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code === undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
   const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
-  const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).join("\n") : ""));
+  const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "", engine: { ...profile.engine, ref: profile.engine.ref.replace(/^refs\/(?:heads|tags)\//, "") } }).join("\n") : ""));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
   const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json"), linked));
   const noTeams = await strictly(() => teams === undefined || isEmptyList(JSON.parse(teams)));
@@ -72,7 +72,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
-    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profile ? `${profile.engine.ref} ${profile.engine.channel}` : "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
+    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };

@@ -880,6 +880,32 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readdirSync(issues)).toHaveLength(1);
   });
 
+  test("an engine pack with both a manifest and TypeScript, which Hedge cannot load, refuses the public route", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    writeFileSync(join(engine, "packs/pull-requests/pack.json"), readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
+    writeFileSync(join(engine, "packs/pull-requests/pack.ts"), "export default {};\n");
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
+  test("a profile that pins the engine to a full branch ref keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home, { ...defaultsProfile, engine: { ...defaultsProfile.engine, ref: "refs/heads/main" } });
+    expect((await triageOn(home, ["--send"])).opened).toHaveLength(1);
+  });
+
+  test("a profile that pins the engine to a branch ref naming another repo saves", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home, { ...defaultsProfile, engine: { ...defaultsProfile.engine, ref: "refs/heads/acme/team-pack" } });
+    expect((await triageOn(home, ["--send"])).opened).toHaveLength(0);
+  });
+
   test("a linked packs folder in the engine runs none of its code on a newcomer machine", async () => {
     const home = temp.make("home-");
     newcomer(home);
