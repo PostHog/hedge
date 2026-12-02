@@ -43,8 +43,6 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
 export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
 function remoteHost(url: string): { host: string; path: string } | "local" | undefined {
-  const helped = url.match(/^https?::(https?:\/\/.*)$/);
-  if (helped) return remoteHost(helped[1]!);
   if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(url)) return undefined;
   if (url.startsWith("file://")) return "local";
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url)) {
@@ -596,10 +594,11 @@ function expandTags(specs: string[]) {
   return kept;
 }
 
-function updatesOnlyOtherRefs(spec: string) {
-  if (!spec.includes(":") || spec.includes("*")) return false;
+function updatesOnlyOtherRefs(spec: string, repo: Repo) {
   const destination = spec.slice(spec.indexOf(":") + 1);
-  return destination.startsWith("refs/") && !destination.startsWith("refs/heads/");
+  const fixed = destination.split("*")[0]!;
+  if (!destination.startsWith("refs/") || fixed.startsWith("refs/heads/") || "refs/heads/".startsWith(fixed)) return false;
+  return spec.includes(":") || spec.includes("*") || repo.refs([spec]).includes(spec);
 }
 
 function tagDestinations(spec: string, repo: Repo): string[] | undefined {
@@ -620,7 +619,7 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): st
   const configured = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
   if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map((target) => target.name);
   return expandTags(configured).filter((spec) => spec === ":" || !spec.startsWith(":"))
-    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo) ?? (updatesOnlyOtherRefs(spec) ? [] : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name)));
+    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo) ?? (updatesOnlyOtherRefs(spec, repo) ? [] : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name)));
 }
 
 export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo): Pushed[] {

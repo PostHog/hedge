@@ -124,6 +124,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push to a GitHub path with three slashes, which the guard cannot read", "git push triple-slash feature"],
       ["a push to a GitHub address in scp form whose path names no owner", "git push scp-short feature"],
       ["a push to an upper-case FILE:// URL, which Git sends to a helper", "git push upper-file feature"],
+      ["a push through Git's https:: helper form, whatever repository its URL names", "git push helper-other feature"],
     ])("refuses %s", (_, command) => {
       const at = command.includes("REPO") ? "/" : running.repository;
       expect(refusal(running, command.replaceAll("REPO", running.repository), at)).toContain("review round 1 of example/product#42");
@@ -142,7 +143,6 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push to another host whose path names github.com", "git push mirror feature"],
       ["a push in scp form to another host whose path names github.com", "git push scp-mirror feature"],
       ["a push to a file:// URL, whose host Git ignores", "git push file-url feature"],
-      ["a push through Git's https:: helper form to another GitHub repository", "git push helper-other feature"],
       ["a push of the branch to a tag ref", "git push origin feature:refs/tags/v2"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
@@ -243,6 +243,18 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin HEAD:refs/heads/refs/tags/release")).toContain("review round 1 of example/product#42");
     await pr.git("update-ref", "refs/heads/refs/tags/release", "HEAD");
     expect(refusal(pr, "git push origin refs/tags/release")).toContain("review round 1 of example/product#42");
+    await pr.git("update-ref", "refs/tags/release", "main");
+    expect(refusal(pr, "git push origin 'refs/tags/*:refs/tags/*'")).toBeUndefined();
+    expect(refusal(pr, "git push origin refs/tags/release")).toBeUndefined();
+  });
+
+  test("passes a push of an existing ref outside refs/heads whose name a branch also has, and holds that branch", async () => {
+    const pr = await checkout();
+    pr.pullRequestState({ headRef: "refs/notes/commits" });
+    await reviewing(pr);
+    await pr.git("update-ref", "refs/notes/commits", "HEAD");
+    expect(refusal(pr, "git push origin refs/notes/commits")).toBeUndefined();
+    expect(refusal(pr, "git push origin HEAD:refs/heads/refs/notes/commits")).toContain("review round 1 of example/product#42");
   });
 
   test.each(["findings.md", "responses.md"])("refuses while the round's %s cannot be read, and names the file", async (file) => {
