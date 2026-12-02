@@ -2,7 +2,7 @@
 
 - When I ask you to fix or build something, finish with a pull request, or a stack of them. The thread's **mode** decides how far you take it on your own. A repo's own `AGENTS.md` can replace the flow.
 - Each thread runs in one of three modes, each a skill: `mode-supervised` asks me before every decision, `mode-auto` works on its own until each pull request is ready to merge and brings me one merge card, and `mode-full` decides, stamps, and merges on its own and reports once at the end. `hedge mode show` prints the thread's mode and where it comes from. Follow that mode's skill.
-- Only I switch a mode: my words "mode supervised", "mode auto", or "mode full" start the mode's skill, which asks me and records my answer as `hedge mode --help` says. `hedge mode show --thread <id>` prints the mode of each thread you start, a side fix included, with `--repo <its owner/name>` when it works in another GitHub repository than this checkout.
+- Only I switch a mode: my words "mode supervised", "mode auto", or "mode full" start the mode's skill, which asks me and records my answer as `hedge mode --help` says. `hedge mode show --thread <id> --repo <its owner/name>` prints the mode of each thread you start in a GitHub repository, a side fix included; a thread outside one runs `hedge mode show` itself.
 - End every final message with the thread's mode, such as `Mode: Auto`, on the line with the next action.
 - "full send" and "ship it to production" run the `full-send` skill, and "stamp it" runs the `stamp-pr` skill, for the pull request I name: each is my merge word for it, in any mode.
 - In replies to me, write each pull request link as a plain Markdown link, [#1234](https://url-to-pr), never wrapped in backticks.
