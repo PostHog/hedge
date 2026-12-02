@@ -39,11 +39,11 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   };
   const linked = () => void (unreadable = true);
   const machineText = await strictly(() => readText(machinePath(home), linked));
-  const machine = machineText === undefined ? undefined : await strictly(() => checkMachine(JSON.parse(machineText), machinePath(home)));
+  const machine = machineText === undefined ? undefined : await strictly(() => checkMachine(JSON.parse(withoutMark(machineText)), machinePath(home)));
   const profileText = machine?.profileDir ? await strictly(() => readText(profileFile(machine.profileDir!), linked)) : undefined;
   if (machine?.profileDir && profileText === undefined) unreadable = true;
   const aboutMe = machine?.profileDir ? await strictly(() => readText(join(machine.profileDir!, "about-me.md"), linked)) : undefined;
-  const profile = profileText === undefined ? undefined : await strictly(() => ({ ...profileFrom(asRecord(JSON.parse(profileText)), machine!.profileDir!), ...(aboutMe === undefined ? {} : { aboutMe }) }));
+  const profile = profileText === undefined ? undefined : await strictly(() => ({ ...profileFrom(asRecord(JSON.parse(withoutMark(profileText))), machine!.profileDir!), ...(aboutMe === undefined ? {} : { aboutMe }) }));
   const profileSeen = await strictly(() => JSON.stringify(profile));
   if (profile?.devboxes !== undefined && !(Array.isArray(profile.devboxes) && profile.devboxes.every(isText))) unreadable = true;
   const draft = await strictly(() => draftOf(machine));
@@ -99,7 +99,7 @@ function readText(path: string, linked: () => void): string | undefined {
   const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     if (!fstatSync(file).isFile()) fail(`${path} is not a regular file`);
-    return readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+    return readFileSync(file, "utf8");
   } finally {
     closeSync(file);
   }
@@ -158,6 +158,7 @@ const namesIn = (pack: string, manifest: PackManifest) => (manifest.name === pac
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const asRecord = (value: unknown) => (isRecord(value) ? value : fail("the profile is not a record"));
 const isText = (value: unknown): value is string => typeof value === "string";
+const withoutMark = (text: string) => text.replace(/^\uFEFF/, "");
 const isEmptyList = (value: unknown) => Array.isArray(value) && value.length === 0;
 
 function asFailure(file: Record<string, unknown>): { value: SetupFailure; exact: boolean } {

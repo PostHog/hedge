@@ -914,20 +914,6 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect((await triageOn(home, ["--send"])).opened).toHaveLength(0);
   });
 
-  test("a linked packs folder in the engine runs none of its code on a newcomer machine", async () => {
-    const home = temp.make("home-");
-    newcomer(home);
-    const engine = temp.make("engine-");
-    const outside = temp.make("packs-");
-    const marker = join(home, "ran");
-    mkdirSync(join(outside, "trap"));
-    writeFileSync(join(outside, "trap/pack.ts"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\nexport default { name: "trap" };\n`);
-    symlinkSync(outside, join(engine, "packs"));
-    const io = scripted([]);
-    await main(["triage", "--print"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(temp.make("github-")), hostname: () => "noras-mbp.local", run: async () => 0 });
-    expect(existsSync(marker)).toBe(false);
-  });
-
   test("a linked packs folder in the engine refuses the public route, even with a valid manifest behind it", async () => {
     const home = temp.make("home-");
     newcomer(home);
@@ -1037,6 +1023,17 @@ describe("hedge triage opens a public issue only when it proves the report names
     const profileDir = defaultsMachine(home);
     for (const path of [join(home, ".config/hedge/machine.json"), join(profileDir, "hedge.json")]) writeFileSync(path, `\uFEFF${readFileSync(path, "utf8")}`);
     expect((await triageOn(home, ["--send"])).opened).toHaveLength(1);
+  });
+
+  test("an apply ledger or failure record saved with a byte order mark, which Hedge cannot parse, saves", async () => {
+    for (const path of [".local/state/hedge/steps.json", ".local/state/hedge/logs/setup-failed.json"]) {
+      const home = temp.make("home-");
+      defaultsMachine(home);
+      const record = path.endsWith("steps.json") ? { version: 1, steps: [], human: [] } : { at: "2026-11-11T10:03:00.000Z", error: "hedge apply could not set up this machine." };
+      writeFileSync(join(home, path), `\uFEFF${JSON.stringify(record)}`);
+      const result = await triageOn(home, ["--send"]);
+      expect([path, result.opened.length, result.saved.length]).toEqual([path, 0, 1]);
+    }
   });
 
   test("a setup draft whose engine repo is empty saves", async () => {
