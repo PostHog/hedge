@@ -126,7 +126,7 @@ describe("the Orchestration pack", () => {
     expect(await leftOut(result)).toEqual(["Hedge leaves out the job quality-loop:web: orchestration.loops entry 1 needs qualityArea: Which paths of the repo may the loops change, such as src/billing?."]);
   });
 
-  test("gives each entry a ledger of its own, also when one names the ledger another reaches through orchestration.loopLedger, and keeps folder names that differ only in case or use other scripts apart", async () => {
+  test("gives each entry a ledger of its own, also when one names the ledger another reaches through orchestration.loopLedger or spells it with extra slashes or dots, names a task by the folder before a trailing dot, and keeps folder names that differ only in case or use other scripts apart", async () => {
     const run = (loops: Array<Record<string, string>>) => withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger", "orchestration.loopLedger": "~/ledger" } }, devbox);
     const spread = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/API", qualityArea: "src", ledger: "~/ledgers/API" }, { project: "~/code/東京", qualityArea: "src", ledger: "~/ledgers/tokyo" }]);
     expect(spread.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api", "quality-loop:API", "quality-loop:東京"]);
@@ -137,6 +137,11 @@ describe("the Orchestration pack", () => {
     const shared = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/web", qualityArea: "src", ledger: " ~/ledger " }]);
     expect(shared.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
     expect(await leftOut(shared)).toEqual(["Hedge leaves out the job quality-loop:web: two entries of orchestration.loops share the ledger ~/ledger; give each entry its own ledger."]);
+    for (const spelling of ["~/ledger/.", "~//ledger/", "~/./ledger"]) {
+      expect(run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/web", qualityArea: "src", ledger: spelling }]).jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
+    }
+    const dotted = run([{ project: "~/code/app/.", qualityArea: "src" }, { project: "~/code/web//", qualityArea: "src", ledger: "~/ledgers/web" }]);
+    expect(dotted.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:app", "quality-loop:web"]);
   });
 
   test("leaves a single loop value alone while an active pack still declares it, also for the digest project", () => {

@@ -446,10 +446,7 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
   const slugs = new Set<string>();
   const unique = (declared?.fields ?? []).filter((field) => field.unique).map((field) => ({ field, seen: new Set<string>() }));
-  const uniqueValue = (entry: SettingEntry, field: EntryField) => {
-    const value = (entryField(entry, field.key)?.trim() || (field.fallback ? String(plan.settings[field.fallback] ?? "") : "")).trim();
-    return value;
-  };
+  const uniqueValue = (entry: SettingEntry, field: EntryField) => pathText(entryField(entry, field.key)?.trim() || (field.fallback ? String(plan.settings[field.fallback] ?? "") : ""));
   return value.flatMap((entry, index) => {
     const slug = folderSlug(entryField(entry, "project") ?? "");
     const clash = unique.find(({ field, seen }) => seen.has(uniqueValue(entry, field)))?.field;
@@ -464,7 +461,12 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   });
 }
 
-const folderSlug = (project: string) => basename(project.trim().replace(/\/+$/, "")).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");
+const pathText = (path: string) => {
+  const [head = "", ...rest] = path.trim().split("/");
+  return [head, ...rest.filter((part) => part && part !== ".")].join("/");
+};
+
+const folderSlug = (project: string) => basename(pathText(project)).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");
 
 function machineDefaults(settings: Array<PackSetting & { pack: string }>, machine: MachineFile) {
   const last = new Map(settings.map((setting) => [setting.key, setting]));
