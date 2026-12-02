@@ -9,7 +9,7 @@ import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, 
 import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
 import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
-import { ciOf, readComment, readPullRequest, runIn } from "./pr-ci.ts";
+import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
@@ -791,7 +791,7 @@ function requireCheckoutOfPull(options: Map<string, string>, head: ProofIdentity
 }
 
 async function reserveRound(options: Map<string, string>, head: ProofIdentity, context: CommandContext, capturedBy: CapturedBy, panel = false) {
-  const pull = pullOf(head, context.run);
+  const pull = pullWithHeadOf(head, context.run);
   await settleStrandedRounds(head, context);
   const scope = options.get("--scope") ?? "full";
   const base = options.has("--base") ? resolveCommit(options.get("--base")!, context.run) : undefined;
@@ -805,7 +805,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { branch: firstLine(context.run(["git", "branch", "--show-current"]).stdout) || undefined, dropUnanswered, emptyRange, triage, budget: record, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
+  const reserved = await startReview(context.home, head, { ...pull?.pullHead ? { pullHead: pull.pullHead } : {}, dropUnanswered, emptyRange, triage, budget: record, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
   return { ...reserved, scope, base, from, phase: options.get("--phase") };
 }
 
@@ -893,6 +893,15 @@ function gradeAt(head: ProofIdentity, { run }: CommandContext): Grade {
 
 function pullOf(head: ProofIdentity, run: Run) {
   try { return readPullRequest(head, run); } catch { return undefined; }
+}
+
+function pullWithHeadOf(head: ProofIdentity, run: Run) {
+  type Raw = { body?: string | null; base?: { sha?: string }; head?: { ref?: string; repo?: { full_name?: string } | null } };
+  try {
+    const raw = restJson<Raw>(`repos/${head.repository}/pulls/${head.pr}`, run);
+    const pullHead = raw.head?.ref && raw.head.repo?.full_name ? { repository: raw.head.repo.full_name, branch: raw.head.ref } : undefined;
+    return { body: raw.body ?? "", baseSha: raw.base?.sha ?? "", ...pullHead ? { pullHead } : {} };
+  } catch { return undefined; }
 }
 
 function bodyOf(head: ProofIdentity, run: Run) {

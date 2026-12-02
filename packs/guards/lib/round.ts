@@ -1,33 +1,15 @@
-import { openRounds, type OpenRound } from "../../pull-requests/lib/proof-store.ts";
+import { type Damage, openRounds, type OpenRound } from "../../pull-requests/lib/proof-store.ts";
 import { githubSlug, pushesIn, type Pushed, type ReadRepo, readRepo } from "./git.ts";
 
-function git(pushed: Pushed, args: string[]) {
-  const result = Bun.spawnSync(["git", ...pushed.selectors, ...args], { cwd: pushed.dir, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5_000 });
-  return result.exitCode === 0 ? result.stdout.toString().trim() : undefined;
-}
-
-const resolves = (pushed: Pushed, revision: string) => git(pushed, ["rev-parse", "-q", "--verify", `${revision}^{commit}`]) !== undefined;
-
-const contains = (pushed: Pushed, revision: string, commit: string) => git(pushed, ["merge-base", "--is-ancestor", commit, revision]) !== undefined;
-
-function defaultTips(pushed: Pushed) {
-  const remotes = (git(pushed, ["remote"]) ?? "").split("\n").filter(Boolean);
-  return remotes.flatMap((remote) => [`refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/main`, `refs/remotes/${remote}/master`].find((tip) => resolves(pushed, tip)) ?? []);
-}
-
-function remoteRepositories(pushed: Pushed) {
-  const urls = (git(pushed, ["config", "--get-regexp", "^remote\\..*\\.(push)?url$"]) ?? "").split("\n").map((line) => line.slice(line.indexOf(" ") + 1));
+function checkoutRepositories(pushed: Pushed) {
+  const result = Bun.spawnSync(["git", ...pushed.selectors, "config", "--get-regexp", "^remote\\..*\\.(push)?url$"], { cwd: pushed.dir, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5_000 });
+  const urls = result.exitCode === 0 ? result.stdout.toString().split("\n").map((line) => line.slice(line.indexOf(" ") + 1)) : [];
   return new Set([...pushed.repositories, ...urls.flatMap((url) => githubSlug(url) ?? [])].map((slug) => slug.toLowerCase()));
 }
 
-function holdsOf(pushed: Pushed) {
-  const sent = pushed.revisions.map((revision) => resolves(pushed, revision) ? revision : "HEAD");
-  const tips = defaultTips(pushed);
-  const repositories = remoteRepositories(pushed);
-  const landed = (round: OpenRound) => tips.some((tip) => contains(pushed, tip, round.commit));
-  const onBranch = (round: OpenRound) => round.branch !== undefined && pushed.destinations.includes(round.branch) && repositories.has(round.repository.toLowerCase());
-  return (round: OpenRound) => (onBranch(round) || sent.some((revision) => contains(pushed, revision, round.commit))) && !landed(round);
-}
+const updates = (pushed: Pushed) => (round: OpenRound) => round.pullHead !== undefined
+  && pushed.destinations.includes(round.pullHead.branch)
+  && pushed.repositories.some((repository) => repository.toLowerCase() === round.pullHead!.repository.toLowerCase());
 
 const target = (round: OpenRound) => `--repo ${round.repository} --pr ${round.pr}`;
 
@@ -42,14 +24,17 @@ const roundReason = (round: OpenRound, person: string) => `Hedge blocked this pu
   + "Batch the whole round locally and push once, in a command of its own, so CI runs once per round. "
   + `If the round is stale or you must push now, stop and ask ${person}.`;
 
+const concerns = (checkout: Set<string>) => (damage: Damage) => damage.repository === undefined || checkout.has(damage.repository.toLowerCase());
+
 export function roundRisk(command: string, cwd: string, person: string, home: string, read: ReadRepo = readRepo): string | undefined {
-  const pushes = pushesIn(command, cwd, read);
+  const pushes = pushesIn(command, cwd, read).filter((pushed) => pushed.destinations.length > 0);
   if (!pushes.length) return undefined;
-  const open = openRounds(home);
-  if (!open.length) return undefined;
+  const { open, damaged } = openRounds(home);
   for (const pushed of pushes) {
-    const held = open.find(holdsOf(pushed));
+    const held = open.find(updates(pushed));
     if (held) return roundReason(held, person);
+    const damage = damaged.length ? damaged.find(concerns(checkoutRepositories(pushed))) : undefined;
+    if (damage) throw new Error(damage.reason);
   }
   return undefined;
 }

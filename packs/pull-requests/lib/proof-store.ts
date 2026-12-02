@@ -6,7 +6,15 @@ export const ledgerRoot = (home: string) => join(home, ".local/state/hedge/proof
 
 export const isReviewName = (name: string) => /^(\d+|final-\d+)$/.test(name);
 
-export type OpenRound = { repository: string; pr: number; round: string; commit: string; branch?: string } & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] });
+export type PullHead = { repository: string; branch: string };
+
+export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead?: PullHead } & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] });
+
+export type Damage = { repository?: string; reason: string };
+
+const slugPart = /^[A-Za-z0-9_.-]+$/;
+const isSlug = (value: unknown): value is string => typeof value === "string" && value.split("/").length === 2 && value.split("/").every((part) => slugPart.test(part));
+const isBranch = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9._/-]+$/.test(value);
 
 const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
@@ -26,16 +34,19 @@ function textOf(path: string) {
   }
 }
 
-type Reserved = { commit: string; branch?: string };
+type Reserved = { commit: string; pullHead?: PullHead };
 
 function reservationOf(path: string): Reserved | undefined {
   const text = textOf(path);
   if (text === undefined) return undefined;
-  try {
-    const { commit, branch } = JSON.parse(text) as Record<string, unknown>;
-    if (typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit)) return { commit, ...typeof branch === "string" && branch ? { branch } : {} };
-  } catch {}
-  throw new Error(`${path} names no reviewed commit`);
+  let record: Record<string, unknown> = {};
+  try { record = JSON.parse(text) as Record<string, unknown>; } catch {}
+  const { commit, pullHead } = record;
+  if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) throw new Error(`${path} names no reviewed commit`);
+  if (pullHead === undefined) return { commit };
+  const { repository, branch } = pullHead as Record<string, unknown>;
+  if (!isSlug(repository) || !isBranch(branch)) throw new Error(`${path} names no valid pull request head`);
+  return { commit, pullHead: { repository, branch } };
 }
 
 function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | "round">): OpenRound | undefined {
@@ -47,13 +58,27 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   return open.length ? { ...at, ...reserved, state: "unanswered", findings: open } : undefined;
 }
 
-export function openRounds(home: string): OpenRound[] {
+export function openRounds(home: string): { open: OpenRound[]; damaged: Damage[] } {
+  const open: OpenRound[] = [];
+  const damaged: Damage[] = [];
+  const reading = <T>(repository: string | undefined, read: () => T[]): T[] => {
+    try { return read(); }
+    catch (error) {
+      damaged.push({ ...repository ? { repository } : {}, reason: (error as Error).message });
+      return [];
+    }
+  };
   const root = ledgerRoot(home);
-  return entriesOf(root).flatMap((owner) => entriesOf(join(root, owner)).flatMap((name) => {
-    const repo = join(root, owner, name);
-    return entriesOf(repo).filter((pr) => /^[1-9]\d*$/.test(pr)).flatMap((pr) => {
-      const reviews = join(repo, pr, "reviews");
-      return entriesOf(reviews).filter(isReviewName).flatMap((round) => openRound(join(reviews, round), { repository: `${owner}/${name}`, pr: Number(pr), round }) ?? []);
-    });
-  }));
+  for (const owner of reading(undefined, () => entriesOf(root)).filter((part) => slugPart.test(part))) {
+    for (const name of reading(undefined, () => entriesOf(join(root, owner))).filter((part) => slugPart.test(part))) {
+      const repository = `${owner}/${name}`;
+      for (const pr of reading(repository, () => entriesOf(join(root, owner, name))).filter((part) => /^[1-9]\d*$/.test(part))) {
+        const reviews = join(root, owner, name, pr, "reviews");
+        for (const round of reading(repository, () => entriesOf(reviews)).filter(isReviewName)) {
+          open.push(...reading(repository, () => [openRound(join(reviews, round), { repository, pr: Number(pr), round })].flatMap((each) => each ?? [])));
+        }
+      }
+    }
+  }
+  return { open, damaged };
 }

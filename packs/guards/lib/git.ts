@@ -563,26 +563,19 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
   return forced > largestForcePush ? burstReason(forced, person) : undefined;
 }
 
-export type Pushed = { dir: string; selectors: string[]; remote?: string; repositories: string[]; revisions: string[]; destinations: string[] };
+export type Pushed = { dir: string; selectors: string[]; repositories: string[]; destinations: string[] };
 
-const headsOf = (names: string[]) => names.map((name) => `refs/heads/${name}`);
+const withoutTags = (specs: string[]) => specs.filter((spec, at) => spec !== "tag" && specs[at - 1] !== "tag");
 
-function specRevisions(spec: string, push: Push, repo: Repo): string[] {
-  if (spec === ":") return headsOf(repo.branches());
-  const source = spec.split(":")[0]!;
-  if (!source || push.deletes) return [];
-  return source.includes("*") ? repo.refs([listedDirectory(source)]).filter((ref) => globPattern(sourceGlob(source)).test(ref)) : [source];
-}
-
-function revisionsOf(push: Push, repo: Repo, remote: string | undefined): string[] {
-  if (push.all || mirrors(repo, remote)) return headsOf(repo.branches());
-  if (push.tags && push.refspecs.length === 0) return [];
-  const specs = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
-  if (specs.length) return specs.flatMap((spec) => specRevisions(spec, push, repo));
-  const pushDefault = repo.config("push.default") ?? "simple";
-  if (push.deletes || pushDefault === "nothing") return [];
-  if (pushDefault === "matching") return headsOf(repo.branches());
-  return repo.branch ? headsOf([repo.branch]) : [];
+function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
+  if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
+  if (push.all || mirrors(repo, remote)) return repo.branches();
+  const tracked = new Set(remote ? repo.refs([`refs/remotes/${remote}/`]).map((ref) => ref.slice(`refs/remotes/${remote}/`.length)) : []);
+  const matching = () => repo.branches().filter((branch) => tracked.has(branch));
+  const configured = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
+  if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map((target) => target.name);
+  return withoutTags(configured).filter((spec) => spec === ":" || !spec.startsWith(":"))
+    .flatMap((spec) => spec === ":" ? matching() : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name));
 }
 
 const stackRemote = (args: string[]) => {
@@ -596,7 +589,7 @@ function stackPush(directory: string, args: string[], read: ReadRepo): Pushed | 
   const named = stackRemote(args);
   const remote = remoteOf(parsePush(named ? [named] : []), repo);
   const branches = repo.stack ?? [];
-  return { dir: directory, selectors: [], remote: remote.name, repositories: githubSlugs(remote.urls), revisions: headsOf(branches), destinations: branches };
+  return { dir: directory, selectors: [], repositories: githubSlugs(remote.urls), destinations: branches };
 }
 
 export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo): Pushed[] {
@@ -613,8 +606,7 @@ export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo
     if (!found) continue;
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);
-    const destinations = push.deletes ? [] : targets(push, repo, remote.name).map((target) => target.name);
-    pushes.push({ dir, selectors, remote: remote.name, repositories: githubSlugs(remote.urls), revisions: revisionsOf(push, repo, remote.name), destinations });
+    pushes.push({ dir, selectors, repositories: githubSlugs(remote.urls), destinations: updatedBranches(push, repo, remote.name) });
   }
   return pushes;
 }
