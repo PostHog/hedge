@@ -38,6 +38,9 @@ type Token = { word: Word } | { operator: string; at: number } | { heredoc: Here
 
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
+export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
+export const holdsNul = (command: Command) => [command.name, ...command.prefix, ...command.args].some((word) => word.includes("\0"));
+
 export const shells = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const maxDepth = 8;
 const operators = ["&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n"];

@@ -6,6 +6,7 @@ import { localLedger, mergeCardQuestion, type Decision, type LedgerEvent } from 
 import { type Mode, type ReadThreads, type ResolvedMode } from "../pull-requests/lib/mode.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import { tempDirs } from "../../src/testing/git.ts";
+import { nulWordReason } from "./lib/shell-words.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
@@ -1305,13 +1306,14 @@ describe("the merge hook is the one authority for agent merges", () => {
       combined: [`gh pr merge 9 --repo example/product -sb done --match-head-commit ${head}`, `gh pr merge 9 --repo example/product -sF message.md --match-head-commit ${head}`, `gh pr merge 9 --repo example/product -stdone --match-head-commit ${head}`, `gh pr merge 9 --repo example/product -sA robin --match-head-commit ${head}`],
       quoted: [`${strict} --body-file '~/message.md'`, `${strict} --subject "a ~ b"`, `${strict} --subject 'release'~candidate`],
       beforeAction: [`gh pr --subject release merge 9 --repo example/product --squash --match-head-commit ${head}`, `gh pr --author-email robin merge 9 --repo example/product --squash --match-head-commit ${head}`, `gh pr --body-file message.md merge 9 --repo example/product --squash --match-head-commit ${head}`, `gh pr --match-head-commit ${head} merge 9 --repo example/product --squash -F message.md`],
-      allowlistOnly: [`${strict} --help=false`, `${strict} $'--body-file\\0x'=message.md`, `${strict} $'-F\\0'=message.md`],
-      shellHidden: [`${strict} $'--body-file\\0ignored' message.md`, `${strict} $'--body-file\\x00' message.md`, `${strict} $'--body-file\\u0000' message.md`, `${strict} $\\\n'--body-file' message.md`, `${strict} $"--body-file" message.md`, `${strict} $"-F" message.md`, `${strict} $"--admin"`, `${strict} 10`],
+      allowlistOnly: [`${strict} --help=false`],
+      shellHidden: [`${strict} $\\\n'--body-file' message.md`, `${strict} $"--body-file" message.md`, `${strict} $"-F" message.md`, `${strict} $"--admin"`, `${strict} 10`],
       boolBeforeAction: [`gh pr --admin 9 merge --repo example/product --squash --match-head-commit ${head} --body-file message.md`, `gh pr --auto 9 merge --repo example/product --squash --match-head-commit ${head}`, `gh pr --delete-branch 9 merge --repo example/product --squash --match-head-commit ${head}`, `gh pr -d 9 merge --repo example/product --squash --match-head-commit ${head}`, `gh pr --version 9 merge --repo example/product --squash --match-head-commit ${head}`, `gh pr -R$'\\nexample/product' merge 9 --repo example/product --squash --match-head-commit ${head}`, `gh pr -R$'\\n' merge 9 --repo example/product --squash --match-head-commit ${head} --body-file message.md`],
       cancelOverridden: [`${strict} --disable-auto $"--disable-auto=false" --body-file message.md`, `${strict} --disable-auto --body-file message.md`],
     };
     for (const commands of Object.values(spellings)) for (const command of commands) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     expect(await merge({ grants: ownFull }, `gh pr merge --disable-auto $"--disable-auto=false" --repo example/product --squash --match-head-commit ${head}`)).toContain("without naming the PR");
+    for (const command of [`${strict} $'--body-file\\0x'=message.md`, `${strict} $'-F\\0'=message.md`, `${strict} $'--body-file\\0ignored' message.md`, `${strict} $'--body-file\\x00' message.md`, `${strict} $'--body-file\\u0000' message.md`, `gh $'-R\\0junk' example/product pr merge 9 --repo example/product --squash --match-head-commit ${head} --body-file message.md`, `gh pr $'-R\\0junk' example/product merge 9 --repo example/product --squash --match-head-commit ${head} --body-file message.md`]) expect(await merge({ grants: ownFull }, command)).toBe(nulWordReason);
     for (const command of [strict, `gh pr merge https://github.com/example/product/pull/9 --rebase --match-head-commit ${head}`, `gh pr merge 9 -R example/product -m --match-head-commit=${head}`, `gh pr --match-head-commit ${head} merge 9 --repo example/product --squash`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
     const stale = await merge({ grants: ownFull }, merging(9, "example/product", lower));
     expect(stale).toBeDefined();
@@ -1421,6 +1423,7 @@ describe("the merge hook is the one authority for agent merges", () => {
       if (configDir === undefined) delete process.env.GH_CONFIG_DIR;
       else process.env.GH_CONFIG_DIR = configDir;
     }
+    expect(await hook({ ...own, command: `gh pr $'-R\\0junk' example/product merge 9 --repo example/product --squash --match-head-commit ${head} --body-file message.md` })).toBe(nulWordReason);
     const denial = await hook({ ...own, command: `${merging(9, "example/product")} --body-file message.md` });
     for (const flag of ["--body", "--body-file", "--subject", "--author-email"]) expect(denial).toContain(`\`${flag}\``);
     for (const command of [`gh pr merge 9 --repo example/product --match-head-commit ${head}`, `${merging(9, "example/product")} --admin`, `gh api -X PUT repos/example/product/pulls/9/merge`, `gh pr --admin 9 merge --repo example/product --squash --match-head-commit ${head} --body-file message.md`, `gh pr --auto 9 merge --repo example/product --squash --match-head-commit ${head}`, `gh pr --delete-branch 9 merge --repo example/product --squash --match-head-commit ${head}`, `${merging(9, "example/product")} --disable-auto $"--disable-auto=false" --body-file message.md`, `gh pr -t$'\\n' merge 9 --repo example/product --squash --match-head-commit ${head} --subject release --body-file message.md`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
