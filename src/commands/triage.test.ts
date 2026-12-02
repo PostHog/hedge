@@ -920,6 +920,21 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(existsSync(marker)).toBe(false);
   });
 
+  test("a linked packs folder in the engine refuses the public route, even with a valid manifest behind it", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    const outside = temp.make("packs-");
+    mkdirSync(join(outside, "pull-requests"));
+    writeFileSync(join(outside, "pull-requests/pack.json"), readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
+    symlinkSync(outside, join(engine, "packs"));
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
   test("--save writes a new file under a umask that removes the owner's write bit", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
@@ -1022,6 +1037,18 @@ describe("hedge triage opens a public issue only when it proves the report names
     writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z");
     const result = await triageOn(home, ["--send"]);
     expect([result.opened.length, result.saved.length]).toEqual([0, 1]);
+  });
+
+  test("a note that quotes the engine's new-issue link keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    expect((await triageOn(home, ["--send", "--note", "I tried https://github.com/PostHog/hedge/issues/new first"])).opened).toHaveLength(1);
+  });
+
+  test("a default source pinned to a full branch ref keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home, { ...defaultsProfile, sources: defaultSources.map((source) => ({ ...source, ref: "refs/heads/main" })) });
+    expect((await triageOn(home, ["--send"])).opened).toHaveLength(1);
   });
 
   test("a note that names GitHub's home page keeps the public route", async () => {
