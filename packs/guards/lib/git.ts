@@ -40,7 +40,7 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
   + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
-export const githubSlug = (url: string) => url.match(/(?:^|[@/.])github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+export const githubSlug = (url: string) => url.match(/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:[a-z0-9-]+\.)*github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
@@ -593,9 +593,8 @@ const stackRemote = (args: string[]) => {
 function stackPush(directory: string, args: string[], read: ReadRepo): Pushed | undefined {
   const repo = read(directory, []);
   if (!repo) return undefined;
-  const chosen = repo.branch && (repo.config(`branch.${repo.branch}.pushRemote`) ?? repo.config("remote.pushDefault") ?? repo.config(`branch.${repo.branch}.remote`));
-  const saved = chosen ? undefined : repo.config("gh-stack.remote");
-  const named = stackRemote(args) ?? saved;
+  const chosen = repo.branch ? repo.config(`branch.${repo.branch}.pushRemote`) || repo.config("remote.pushDefault") || repo.config(`branch.${repo.branch}.remote`) : undefined;
+  const named = stackRemote(args) ?? (chosen || repo.config("gh-stack.remote") || undefined);
   const remote = remoteOf(parsePush(named ? [named] : []), repo);
   const branches = repo.stack ?? [];
   return { dir: directory, selectors: [], repositories: githubSlugs(remote.urls), destinations: branches };
