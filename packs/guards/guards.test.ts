@@ -622,6 +622,11 @@ describe("the gh guard", () => {
     ["cat <<$'EOF\\0x'\nhi\nEOF\ngh auth token\n", "holds a NUL character"],
     ["printf x > $'notes\\0.md'", "holds a NUL character"],
     ["cat <<< $'x\\0y'", "holds a NUL character"],
+    ["gh $'auth\\cࠡx' token", "holds a NUL character"],
+    ["gh $'auth\\c\\\\\\0x' token", "holds a NUL character"],
+    ["gh $'auth\\x{100}' token", "holds a NUL character"],
+    ["gh $'auth\\x{}' token", "holds a NUL character"],
+    ["gh $'\\x{61}uth' token", "the GitHub token"],
     ["printf 'x\\0y'; gh auth token\u0000", "holds a NUL character"],
     ["echo $\"hi\"", "`$\"…\"` quoting"],
     ["gh $\\\n'auth' token", "the GitHub token"],
@@ -725,6 +730,8 @@ describe("the gh guard", () => {
     "x=$(\n  echo $((1 << 2))\n)",
     "echo $((16#ff)) $# ${#x} a#b",
     "gh pr list # (a comment)\ngh pr view 1",
+    "printf %s $'\\càx'",
+    "printf %s $'\\U7FFFFFFF'",
   ])("reads valid shell around substitutions, cases, and comments: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });

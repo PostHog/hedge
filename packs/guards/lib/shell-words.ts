@@ -164,17 +164,49 @@ function quoteEnd(text: string, start: number, quote: string): number {
   throw unclosed(`a ${quote} quote`);
 }
 
-const ansiEscapes: Record<string, string> = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
+const ansiEscapes: Record<string, number> = { a: 7, b: 8, e: 27, E: 27, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92, "'": 39, '"': 34, "?": 63 };
 
 function ansiDecoded(body: string): string {
-  const decoded = body.replace(/\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|c(.)|(.))/gs, (escape, octal, hex, short, long, control, other) => {
-    if (octal) return String.fromCharCode(parseInt(octal, 8) & 255);
-    if (hex) return String.fromCharCode(parseInt(hex, 16));
-    if (short || long) return String.fromCodePoint(parseInt(short ?? long, 16));
-    if (control) return String.fromCharCode(control.charCodeAt(0) & 31);
-    return ansiEscapes[other] ?? escape;
-  });
-  return decoded.includes("\0") ? refuse(nulWordReason) : decoded;
+  const bytes = new TextEncoder().encode(body);
+  const char = (index: number) => String.fromCharCode(bytes[index] ?? 0);
+  const digit = (index: number, base: 8 | 16) => (base === 8 ? /[0-7]/ : /[0-9A-Fa-f]/).test(char(index)) ? parseInt(char(index), base) : -1;
+  const decoded: number[] = [];
+  let at = 0;
+  while (at < bytes.length) {
+    const byte = bytes[at++];
+    if (byte !== 92 || at === bytes.length) {
+      decoded.push(byte);
+      continue;
+    }
+    const kind = char(at);
+    const escape = bytes[at++];
+    if (kind in ansiEscapes) decoded.push(ansiEscapes[kind]);
+    else if (digit(at - 1, 8) >= 0) {
+      let value = digit(at - 1, 8);
+      for (let more = 2; more > 0 && digit(at, 8) >= 0; more--) value = value * 8 + digit(at++, 8);
+      decoded.push(value & 255);
+    } else if (kind === "x") {
+      const braced = char(at) === "{";
+      if (braced) at++;
+      let value = 0;
+      let digits = 0;
+      for (; (braced || digits < 2) && digit(at, 16) >= 0; digits++) value = (value * 16 + digit(at++, 16)) & 255;
+      if (braced && char(at) === "}") at++;
+      if (braced || digits > 0) decoded.push(value);
+      else decoded.push(92, escape);
+    } else if (kind === "u" || kind === "U") {
+      let value = 0;
+      let digits = 0;
+      for (; digits < (kind === "u" ? 4 : 8) && digit(at, 16) >= 0; digits++) value = value * 16 + digit(at++, 16);
+      if (digits === 0) decoded.push(92, escape);
+      else decoded.push(...new TextEncoder().encode(value <= 0x10ffff ? String.fromCodePoint(value) : "\ufffd"));
+    } else if (kind === "c" && at < bytes.length) {
+      const control = bytes[at++];
+      if (control === 92 && bytes[at] === 92) at++;
+      decoded.push(control === 63 ? 127 : control & 31);
+    } else decoded.push(92, escape);
+  }
+  return decoded.includes(0) ? refuse(nulWordReason) : new TextDecoder().decode(Uint8Array.from(decoded));
 }
 
 function quoteAfterDollar(text: string, index: number): number {
