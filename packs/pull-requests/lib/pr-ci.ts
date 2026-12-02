@@ -261,7 +261,7 @@ function listedChecks(key: string, repository: string, env: Record<string, strin
 }
 
 const skipsCi = (pr: PullRequest) => pr.state === "open" && pr.labels.some((label) => label.toLowerCase() === "no-ci");
-const skippedCi: CiResult = { state: "red", detail: "the PR carries the no-ci label, so CI may skip its head; remove no-ci and push a commit so CI runs on the head" };
+const skippedCi: CiResult = { state: "red", detail: "the PR carries the no-ci label, so CI may skip its head; remove no-ci, then push or mark the PR ready so CI runs on the head" };
 
 export const skippedCiOf = (pr: PullRequest) => skipsCi(pr) ? { ...skippedCi, line: `ci: ${skippedCi.state}, ${skippedCi.detail}` } : undefined;
 

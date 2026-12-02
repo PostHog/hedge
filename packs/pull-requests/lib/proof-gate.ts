@@ -68,9 +68,8 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const reread = verdict.code === 0 ? pushedHead() : undefined;
   const rereadPull = latest as PullRequest | undefined;
   const skipped = reread && !("error" in reread) && rereadPull ? skippedCiOf(rereadPull) : undefined;
-  const removed = reread && "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : reread && decisionsStatus(head, reread);
-  const failure = skipped ?? removed;
-  const judged: Judged = failure ? { ...verdict, code: 1, lines: removed ? [...verdict.lines, removed.line] : verdict.lines, reason: failure.line } : verdict;
+  const removed = reread && "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : skipped ?? (reread && decisionsStatus(head, reread));
+  const judged: Judged = removed ? { ...verdict, code: 1, lines: skipped ? verdict.lines : [...verdict.lines, removed.line], reason: removed.line } : verdict;
   const shown = pull === undefined ? undefined : receiptMarker((pull as PullRequest).body);
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
