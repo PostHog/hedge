@@ -1018,6 +1018,19 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.code).toBe(0);
   });
 
+  test("an engine whose pack folder is a dangling link keeps the report off the public route", async () => {
+    const home = temp.make("home-");
+    newcomer(home, defaultSources);
+    writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: defaultSources } } });
+    const engine = temp.make("engine-");
+    symlinkSync(join(engine, "gone"), join(engine, "packs"));
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
   test("an engine whose pack folder cannot be read keeps the report off the public route", async () => {
     const home = temp.make("home-");
     newcomer(home, defaultSources);
