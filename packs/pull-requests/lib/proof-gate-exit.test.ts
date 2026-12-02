@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { ledgerRoot } from "./proof.ts";
+import { ledgerRoot } from "./proof-store.ts";
 import { checkout, cleanFixtures, graded, hubAt, reviewHead, verdict } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);

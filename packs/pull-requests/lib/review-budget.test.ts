@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { answeredFindings, reviewedFindings, showsDecisions, startReview } from "./proof.ts";
+import { showsDecisions, startReview } from "./proof.ts";
+import { answeredFindings, reviewedFindings } from "./proof-findings.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, noDecisions, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
