@@ -977,6 +977,17 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readFileSync(path, "utf8")).toBe("kept\n");
   });
 
+  test("eight saves to one file in one process leave one whole report", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const path = join(home, "report.md");
+    writeFileSync(path, "old\n");
+    await Promise.all(Array.from({ length: 8 }, (_, index) => triageOn(home, ["--save", path, "--note", "a longer note ".repeat(index * 100 + 1)])));
+    const text = readFileSync(path, "utf8");
+    expect(text.split("Made by `hedge triage`.")).toHaveLength(2);
+    expect(text).toEndWith("Made by `hedge triage`.\n");
+  });
+
   test("--save refuses a file with another hard link and leaves both names alone", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);

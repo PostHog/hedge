@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
 import { link, open, rm } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
@@ -213,7 +213,7 @@ async function save(report: TriageReport, context: TriageContext, chosen?: strin
 
 async function write(report: TriageReport, context: TriageContext, chosen?: string) {
   const text = `# ${report.title}\n\n${report.body}\n`;
-  if (chosen) return await saveTo(chosen, text), chosen;
+  if (chosen) return saveTo(chosen, text), chosen;
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
   const written = join(context.home, `.hedge-triage-${randomBytes(6).toString("hex")}`);
   const file = await open(written, "wx", 0o600);
@@ -237,23 +237,31 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
 
 const saveRefusals: Record<string, string> = { ELOOP: "is a link; pass the file it points to", EACCES: "is read-only", EPERM: "is read-only", EROFS: "is read-only", ENXIO: "is not a regular file", EISDIR: "is not a regular file" };
 
-async function saveTo(chosen: string, text: string) {
-  const refused = (error: NodeJS.ErrnoException) => {
+function saveTo(chosen: string, text: string) {
+  const refused = (error: NodeJS.ErrnoException): never => {
     const refusal = saveRefusals[error.code ?? ""];
     throw refusal ? new FlagError(`${chosen} ${refusal}`) : error;
   };
-  const created = await open(chosen, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600).catch((error: NodeJS.ErrnoException) => (error.code === "EEXIST" ? undefined : refused(error)));
-  const file = created ?? (await open(chosen, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(refused));
+  const opened = (flags: number) => {
+    try {
+      return openSync(chosen, flags, 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" && flags & constants.O_EXCL) return undefined;
+      return refused(error as NodeJS.ErrnoException);
+    }
+  };
+  const created = opened(constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW);
+  const file = created ?? opened(constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)!;
   try {
-    const kind = await file.stat();
+    const kind = fstatSync(file);
     if (!kind.isFile()) throw new FlagError(`${chosen} is not a regular file`);
-    if (!created && !(kind.mode & 0o222)) throw new FlagError(`${chosen} is read-only`);
+    if (created === undefined && !(kind.mode & 0o222)) throw new FlagError(`${chosen} is read-only`);
     if (kind.nlink > 1) throw new FlagError(`${chosen} has another hard link; pass a new file`);
-    await file.chmod(0o600);
-    await file.truncate(0);
-    await file.writeFile(text);
+    fchmodSync(file, 0o600);
+    ftruncateSync(file, 0);
+    writeFileSync(file, text);
   } finally {
-    await file.close();
+    closeSync(file);
   }
 }
 
