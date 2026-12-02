@@ -29,7 +29,6 @@ export type Command = {
   scope: Scope;
   chdir?: string;
   heavy?: true;
-  nulWord?: true;
 };
 
 type Context = { env: ReadonlyMap<string, string>; inLoop: boolean; scope?: Scope; expands?: boolean; heavy?: true };
@@ -40,7 +39,15 @@ type Token = { word: Word } | { operator: string; at: number } | { heredoc: Here
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
 export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
-export const holdsNul = (command: Command) => command.nulWord === true;
+export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";
+class ShellRefusal extends Error {}
+const refuse = (reason: string): never => { throw new ShellRefusal(reason); };
+
+export function shellRefusal(program: string): string | undefined {
+  if (program.includes("\0")) return nulWordReason;
+  try { pipelinesIn(program); } catch (error) { if (error instanceof ShellRefusal) return error.message; }
+  return undefined;
+}
 
 export const shells = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const maxDepth = 8;
@@ -117,7 +124,7 @@ function parenEnd(text: string, open: number): number {
     else if (char === "'") index = quoteEnd(text, index + 1, "'");
     else if (char === '"') index = doubleQuoted(text, index + 1, true).end;
     else if (char === "`") index = quoteEnd(text, index + 1, "`");
-    else if (char === "$" && text[index + 1] === "'") index = ansiQuoteEnd(text, index + 2);
+    else if (char === "$" && text[quoteAfterDollar(text, index)] === "'") index = ansiQuoteEnd(text, quoteAfterDollar(text, index) + 1);
     else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false);
     else if (char === "#" && atWordStart) {
       const newline = text.indexOf("\n", index);
@@ -159,14 +166,29 @@ function quoteEnd(text: string, start: number, quote: string): number {
 
 const ansiEscapes: Record<string, string> = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
 
-const ansiDecoded = (body: string) =>
-  body.replace(/\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|c(.)|(.))/gs, (escape, octal, hex, short, long, control, other) => {
+function ansiDecoded(body: string): string {
+  const decoded = body.replace(/\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|c(.)|(.))/gs, (escape, octal, hex, short, long, control, other) => {
     if (octal) return String.fromCharCode(parseInt(octal, 8) & 255);
     if (hex) return String.fromCharCode(parseInt(hex, 16));
     if (short || long) return String.fromCodePoint(parseInt(short ?? long, 16));
     if (control) return String.fromCharCode(control.charCodeAt(0) & 31);
     return ansiEscapes[other] ?? escape;
   });
+  return decoded.includes("\0") ? refuse(nulWordReason) : decoded;
+}
+
+function quoteAfterDollar(text: string, index: number): number {
+  let at = index + 1;
+  while (text.startsWith("\\\n", at)) at += 2;
+  return text[index] === "$" && (text[at] === "'" || text[at] === '"') ? at : -1;
+}
+
+function dollarQuoteEnd(text: string, index: number): { body: string; end: number } {
+  const open = quoteAfterDollar(text, index);
+  if (text[open] === '"') refuse(localeQuoteReason);
+  const end = ansiQuoteEnd(text, open + 1);
+  return { body: ansiDecoded(text.slice(open + 1, end)), end };
+}
 
 function ansiQuoteEnd(text: string, start: number): number {
   for (let index = start; index < text.length; index++) {
@@ -252,11 +274,11 @@ function readDelimiter(text: string, start: number) {
   let literal = false;
   for (; index < text.length && !/[\s;&|()<>]/.test(text[index]); index++) {
     const char = text[index];
-    if (char === "$" && text[index + 1] === "'") {
-      const end = ansiQuoteEnd(text, index + 2);
-      delimiter += ansiDecoded(text.slice(index + 2, end));
+    if (quoteAfterDollar(text, index) >= 0) {
+      const quoted = dollarQuoteEnd(text, index);
+      delimiter += quoted.body;
       literal = true;
-      index = end;
+      index = quoted.end;
     } else if (char === "'" || char === '"') {
       const end = quoteEnd(text, index + 1, char);
       delimiter += text.slice(index + 1, end);
@@ -340,10 +362,10 @@ function tokenize(text: string): Token[] {
       const end = quoteEnd(text, index + 1, "'");
       append(text.slice(index + 1, end), text.slice(index, end + 1));
       index = end + 1;
-    } else if (char === "$" && next === "'") {
-      const end = ansiQuoteEnd(text, index + 2);
-      append(ansiDecoded(text.slice(index + 2, end)), text.slice(index, end + 1));
-      index = end + 1;
+    } else if (quoteAfterDollar(text, index) >= 0) {
+      const quoted = dollarQuoteEnd(text, index);
+      append(quoted.body, text.slice(index, quoted.end + 1));
+      index = quoted.end + 1;
     } else if (char === '"') {
       const quoted = doubleQuoted(text, index + 1, true);
       append(quoted.value, text.slice(index, quoted.end + 1), quoted.substitutions, "_", [], quoted.expands);
@@ -523,7 +545,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(texts.some((text) => text.includes("\0")) && { nulWord: true as const }), ...(heavy && { heavy: true as const }) });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };

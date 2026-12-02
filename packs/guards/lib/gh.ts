@@ -1,4 +1,4 @@
-import { commandsIn, holdsNul, nulWordReason } from "./shell-words.ts";
+import { commandsIn } from "./shell-words.ts";
 
 const keyReason = (person: string) => `Hedge blocked this command: it changes the SSH or GPG keys on ${person}'s GitHub account, which gives lasting access. If you need it, stop and ask ${person}.`;
 const tokenReason = (person: string) => "Hedge blocked this command: it signs in to GitHub, or prints or widens the GitHub token. "
@@ -360,9 +360,7 @@ export function ownerList(value: unknown): Set<string> | null {
  * code, name a repository whose owner is not allowed, or do more than an allow rule in `allowRules` is for.
  * `inheritedRepo` is the GH_REPO the agent's shell inherits. */
 export function ghRisk(command: string, allowed: ReadonlySet<string> | null, person: string, inheritedRepo?: string, allowRules: ReadonlySet<string> = new Set()): string | undefined {
-  for (const found of commandsIn(command)) {
-    if (holdsNul(found)) return nulWordReason;
-    const { name, args, env, bare, writes } = found;
+  for (const { name, args, env, bare, writes } of commandsIn(command)) {
     if ((/[$`]/.test(name) || pattern.test(bare[0] ?? "")) && ghGroups.has(parseGh(args).group)) return commandReason(name);
     const ghArgs = name === "gh" ? args : name === "xargs" && args.includes("gh") ? args.slice(args.indexOf("gh") + 1) : undefined;
     if (!ghArgs) continue;

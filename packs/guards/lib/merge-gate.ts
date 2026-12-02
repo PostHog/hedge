@@ -7,7 +7,7 @@ import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, t
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
-import { commandsIn, holdsNul, nulWordReason, shellTools, type Command, type Scope } from "./shell-words.ts";
+import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type MergeTarget = { repository: string; pr: number; via: string; direct?: { head?: string; refusal?: string } };
 export type MergeIntent = { targets: MergeTarget[]; exempt?: MergeTarget[]; refusal?: string; unreadOnly?: true };
@@ -412,11 +412,12 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   let intent: MergeIntent = { targets: [] };
   if (shellTools.has(tool)) {
     if (!command) return intent;
+    const refused = shellRefusal(command);
+    if (refused) return { targets: [], refusal: refused };
     if (/(?:^|[\s;&|(/])env\b[^\n;&|]*\s(?:-[a-zA-Z]*S|--split-string)/.test(command) && /\b(?:gh|trunk|curl|wget)\b/.test(command)) return { targets: [], refusal: splitStringReason };
     let commands: Command[];
     try { commands = commandsIn(command); }
     catch { return mentionsEnqueue.test(command) || graphqlMerge.test(command) || restMerge.test(command) ? { targets: [], refusal: rawReason } : intent; }
-    if (commands.some(holdsNul)) return { targets: [], refusal: nulWordReason };
     const dirs = new Map<Scope, string[]>();
     const cwdIn = (scope: Scope | undefined): string | undefined => scope === undefined ? call.cwd : dirs.get(scope)?.at(-1) ?? cwdIn(scope.parent);
     let parts = 0;
