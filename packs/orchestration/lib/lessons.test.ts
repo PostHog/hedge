@@ -343,6 +343,8 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     "❌ Comparing the old task's project by string missed T3's absolute workspace root. Only a test through the T3 client against the fake RPC server showed it.",
     "- ❌ **Cache in memory** Lost on restart\u2028",
     "❌",
+    "❌\r\rGeneral notes",
+    "❌ \u2028Next paragraph",
     "❌  ",
     "❌ The server said 'Permission denied.' Retrying did not help.",
     "- ❌ **Ran ``git log -1. --x``** It failed.",
