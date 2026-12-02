@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { dropInherited } from "./inherited-env.ts";
-
-const inherited = (env: Record<string, string | undefined>) => Object.keys(env).filter((name) => /^(HEDGE_|FLEET_)/.test(name) || name === "CLAUDE_CONFIG_DIR");
 
 test("drops the Hedge, Fleet and Claude config variables a test would inherit, and keeps the rest", () => {
   const env: Record<string, string | undefined> = { HEDGE_SETTINGS: "/real", FLEET_PROFILE_DIR: "/real", CLAUDE_CONFIG_DIR: "/real", HEDGEHOG: "kept", HOME: "/home", PATH: "/bin" };
@@ -9,6 +8,9 @@ test("drops the Hedge, Fleet and Claude config variables a test would inherit, a
   expect(env).toEqual({ HEDGEHOG: "kept", HOME: "/home", PATH: "/bin" });
 });
 
-test("the test preload runs every test without them", () => {
-  expect(inherited(process.env)).toEqual([]);
+test("the test preload drops them before any test code runs", () => {
+  const seen = Bun.spawnSync([process.execPath, "--preload", join(import.meta.dir, "preload.ts"), "-e", "console.log(Object.keys(process.env).filter((name) => /HEDGE|FLEET|CLAUDE/.test(name)).join())"], {
+    env: { PATH: process.env.PATH, HEDGE_SETTINGS: "/real", FLEET_PROFILE_DIR: "/real", CLAUDE_CONFIG_DIR: "/real", HEDGEHOG: "kept" },
+  });
+  expect(seen.stdout.toString().trim()).toBe("HEDGEHOG");
 });
