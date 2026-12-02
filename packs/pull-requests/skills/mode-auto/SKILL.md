@@ -37,15 +37,15 @@ A **Shape** round of the `build` skill, a grilling session, and a prototype sess
 
 ## Merge card
 
-When every pull request of a stack is ready, bring them together: one merge card for the stack, or for every stack of the work once all of them are ready. Show the rows to the user in full before the card: each row is the merge card line of `hedge proof gate`. For each pull request, they also say:
+When every pull request of a stack is ready, bring them together: one merge card for the stack, or for every stack of the work once all of them are ready. Write the rows in your reply above the card: each row is the merge card line of `hedge proof gate`. For each pull request, the reply also says:
 
 - the stamp verdict, or the forecast when no stamp ran;
 - your recommendation on a team review: **Team review** when it makes a decision the team should know, **Heads-up** when it changes a core path, or **No team review**;
 - each gap you accepted, and each known issue.
 
-Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it with the rows, never in a question: a merge question holds only its exact text. Where the harness folds text written between tool calls into a one-line summary, as T3 does, send the rows and the link with `send_to_user` before you ask, so the user reads them before the card.
+Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question: a merge question holds only its exact text.
 
-Each pull request that merges directly, by any merge but a `/trunk merge` comment, gets its own single-select question on the card, and so does each pull request with a gap you accepted. The question is exactly `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`; for a gap you accepted, add ` An agent accepted <each held decision as the merge gate names it, joined by ", ">.` The options are "Merge" and "Keep it open". The user's "Merge" is the merge word for that pull request at that head. Record each answer, "Merge" or "Keep it open", with `hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full head sha>: merge card'`; a "Keep it open" holds the pull request until a newer "Merge" card. On "Merge", merge in the same turn, and roll out with `rollout`. A push after the answer needs a new card.
+Each pull request that merges directly, by any merge but a `/trunk merge` comment, gets its own single-select question on the card, and so does each pull request with a gap you accepted. The question is exactly `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`; for a gap you accepted, add ` An agent accepted <each held decision as the merge gate names it, joined by ", ">.` The options are "Merge" and "Keep it open". The user's "Merge" is the merge word for that pull request at that head. Record it with `hedge decision record --mark 👤 --class merge`, merge in the same turn, and roll out with `rollout`. A push after the answer needs a new card.
 
 ## Last line
 
