@@ -171,6 +171,9 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   };
 }
 
+const heldAfter = (decisions: DecisionState[], card: Decision) => decisions.some((other) => other.id !== card.id && other.class === "merge" && other.mark === "👤" && keptOpen(other.answer)
+  && other.scope.prs.some((ref) => card.scope.prs.some((named) => ref.toLowerCase() === named.toLowerCase())) && Date.parse(other.reversed?.at ?? other.at) >= Date.parse(card.at));
+
 const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string, here: string | undefined) => {
   const where = here && sameThread(asked, here) ? "this thread" : `thread ${asked}`;
   return `This is the user's merge word for ${repository}#${pr} at ${head.slice(0, 12)}, given in ${where}: merge or enqueue it from ${where} in the same turn, `
@@ -355,7 +358,7 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
-  if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
+  if (head) context.print(keptOpen(decision.answer) || heldAfter(fold(await reachHub(() => ledger.read())), decision) ? holdFor(scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
 
