@@ -83,10 +83,12 @@ describe("a source pinned by an older engine default", () => {
     }
   });
 
-  test("moves a profile on the previous default pin to the pr-description skill that keeps the Decisions table", async () => {
-    const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref: "9713b08d301b842be2d212e4f5eca304bcb5ef65" };
-    const dir = await profileRepo({ ...profile, sources: [previous] });
-    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a" }]);
+  test("moves a profile on an earlier default pin to the loop skills that read the task's loop entry", async () => {
+    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a"]) {
+      const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref };
+      const dir = await profileRepo({ ...profile, sources: [previous] });
+      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "23523e177e06d451584a28a2aeec097b26d1bc34" }]);
+    }
   });
 
   test("keeps a pin the person chose, and a source of the same name from another repo", async () => {
