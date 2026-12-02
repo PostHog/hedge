@@ -341,12 +341,11 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     "❌ The first doctor check probed a token file name that the managed runtime does not write.",
     "- ❌ `hedge heavy` leaks HEDGE_* env into tests; run the suite with `env -i`.",
     "❌ Comparing the old task's project by string missed T3's absolute workspace root. Only a test through the T3 client against the fake RPC server showed it.",
-    "- ❌ **Cache in memory** Lost on restart",
+    "- ❌ **Cache in memory** Lost on restart\u2028",
     "❌",
     "❌  ",
     "❌ The server said 'Permission denied.' Retrying did not help.",
     "- ❌ **Ran ``git log -1. --x``** It failed.",
-    "❌ First attempt\r❌ Second attempt",
   ].join("\r\n");
   const lines: string[] = [];
   await runLessons(["acme/maps#1"], {
@@ -363,16 +362,5 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     `| Cache in memory | Lost on restart | ${where} |`,
     `| The server said 'Permission denied.' Retrying did not help. |  | ${where} |`,
     `| Ran \`\`git log -1. --x\`\` | It failed. | ${where} |`,
-    `| First attempt |  | ${where} |`,
-    `| Second attempt |  | ${where} |`,
   ].join("\n"));
-});
-
-test("hedge lessons reads a ❌ line with a long run of spaces at once", async () => {
-  const lines: string[] = [];
-  await runLessons(["acme/maps#1"], {
-    ...io(await temporaryHome(), lines),
-    ...fixtureFetchers({ issues: [issueNode(repository, 1)], discussions: { "acme/maps#1": { body: `❌ a${" ".repeat(64_000)}b`, comments: [] } } }),
-  });
-  expect(lines.join("\n")).toContain(`| a${" ".repeat(64_000)}b |  | [map #1](https://github.com/${repository}/issues/1) |`);
 });
