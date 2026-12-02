@@ -152,22 +152,76 @@ async function ensurePanel(machine: ProxyMachine, paths: Layout, panel: Panel): 
 }
 
 const quotaShadowFile = /^cliproxy-plugin-quota-ledger(?:-reload-\d+-\d+)?-([0-9a-f]{32})\.so$/;
+const quotaShadowTemp = /^\.cliproxy-plugin-pid-\d+-quota-ledger(?:-reload-\d+-\d+)?-[^/]+\.so$/;
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 
-async function shadowMatchesPin(path: string, file: string, panel: Panel): Promise<boolean> {
+async function statIfThere(path: string) {
+  try { return await lstat(path); }
+  catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
+  }
+}
+
+async function sha256IfThere(path: string): Promise<string | undefined> {
+  try { return await sha256(path); }
+  catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
+  }
+}
+
+async function shadowMatchesPin(path: string, file: string, panel: Panel): Promise<boolean | "missing"> {
   const match = quotaShadowFile.exec(file);
-  return Boolean(match && match[1] === panel.plugin.sha256.slice(0, 32) && (await sha256(path)) === panel.plugin.sha256);
+  if (!match || match[1] !== panel.plugin.sha256.slice(0, 32)) return false;
+  const digest = await sha256IfThere(path);
+  return digest === undefined ? "missing" : digest === panel.plugin.sha256;
+}
+
+async function vanishedTempShadow(path: string, sleep: (ms: number) => Promise<void>): Promise<boolean> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await sleep(50);
+    const stat = await statIfThere(path);
+    if (!stat) return true;
+    if (!stat.isFile()) return false;
+  }
+  return false;
+}
+
+async function walkPlugins(dir: string): Promise<string[]> {
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch (error) {
+    if (isMissing(error)) return [];
+    throw new Error(`Could not inspect ${dir}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const found: string[] = [];
+  for (const entry of entries) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...(await walkPlugins(path)));
+    else found.push(path);
+  }
+  return found;
 }
 
 async function staleQuotaShadows(paths: Layout, panel: Panel | undefined): Promise<string[]> {
-  const dirStat = lstatSync(paths.shadow, { throwIfNoEntry: false });
+  const dirStat = await statIfThere(paths.shadow);
   if (!dirStat || !dirStat.isDirectory()) return [];
-  const entries = await readdir(paths.shadow).catch(() => [] as string[]);
+  let entries: string[];
+  try { entries = await readdir(paths.shadow); }
+  catch (error) {
+    if (isMissing(error)) return [];
+    throw new Error(`Could not inspect ${paths.shadow}: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const found: string[] = [];
   for (const file of entries.sort()) {
     if (!quotaShadowFile.test(file)) continue;
     const path = join(paths.shadow, file);
-    if (!(await lstat(path)).isFile()) continue;
-    if (!panel || !(await shadowMatchesPin(path, file, panel))) found.push(path);
+    const stat = await statIfThere(path);
+    if (!stat || !stat.isFile()) continue;
+    if (!panel) { found.push(path); continue; }
+    const match = await shadowMatchesPin(path, file, panel);
+    if (match === false) found.push(path);
   }
   return found;
 }
@@ -184,24 +238,26 @@ async function pruneQuotaShadows(paths: Layout, panel: Panel | undefined): Promi
 async function closePanel(machine: ProxyMachine, paths: Layout): Promise<void> {
   for (const path of [paths.page, paths.plugin]) await rm(path, { force: true });
   await pruneQuotaShadows(paths, undefined);
-  const others = await foreignPlugins(paths, undefined);
+  const others = await foreignPlugins(paths, undefined, machine.sleep);
   if (others.length) machine.print(`Kept plugins Hedge did not install: ${others.join(", ")}. Remove them: hedge cli-proxy doctor fails while they are there.`);
 }
 
-async function foreignPlugins(paths: Layout, panel: Panel | undefined): Promise<string[]> {
-  const names = await readdir(paths.plugins, { recursive: true }).catch(() => [] as string[]);
+async function foreignPlugins(paths: Layout, panel: Panel | undefined, sleep: (ms: number) => Promise<void>): Promise<string[]> {
   const shadowLinked = lstatSync(paths.shadow, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
   const found: string[] = [];
-  for (const name of names.map(String).sort()) {
-    const path = join(paths.plugins, name);
-    if (path === paths.plugin || !name.toLowerCase().endsWith(".so")) continue;
-    const stat = await lstat(path);
-    if (stat.isDirectory()) continue;
-    const normalized = name.replaceAll("\\", "/");
-    if (!shadowLinked && stat.isFile() && normalized.startsWith(".shadow/")) {
-      const file = normalized.slice(".shadow/".length);
-      if (panel && (await shadowMatchesPin(path, file, panel))) continue;
-      if (!panel && quotaShadowFile.test(file)) continue;
+  for (const path of (await walkPlugins(paths.plugins)).sort()) {
+    if (path === paths.plugin || !path.toLowerCase().endsWith(".so")) continue;
+    const stat = await statIfThere(path);
+    if (!stat || stat.isDirectory()) continue;
+    if (!shadowLinked && stat.isFile() && dirname(path) === paths.shadow) {
+      const file = basename(path);
+      if (panel) {
+        const match = await shadowMatchesPin(path, file, panel);
+        if (match === true || match === "missing") continue;
+        if (quotaShadowTemp.test(file) && (await vanishedTempShadow(path, sleep))) continue;
+      } else if (quotaShadowFile.test(file)) {
+        continue;
+      }
     }
     found.push(path);
   }
@@ -318,10 +374,17 @@ const formatList = (items: string[]) => (items.length <= 2 ? items.join(" and ")
 async function unsafe(machine: ProxyMachine, paths: Layout): Promise<string | undefined> {
   const linked = [paths.page, paths.plugins, paths.plugin, paths.shadow].filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
   if (linked.length) return `${formatList(linked)} ${linked.length === 1 ? "is a link" : "are links"}, which Hedge does not follow or replace. Remove ${linked.length === 1 ? "it" : "them"}, then run hedge cli-proxy install.`;
-  const others = await foreignPlugins(paths, machine.panel);
+  let others: string[];
+  let leftovers: string[] = [];
+  try {
+    others = await foreignPlugins(paths, machine.panel, machine.sleep);
+    if (!machine.panel) leftovers = await staleQuotaShadows(paths, undefined);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
   if (others.length) return `Remove the plugins Hedge did not install: ${others.join(", ")}. While the Proxy panel is on, anyone with the management key can install plugins from CLIProxyAPI's plugin store, and the proxy runs them on the hub.`;
   if (!machine.panel) {
-    const left = [...[paths.page, paths.plugin].filter((path) => lstatSync(path, { throwIfNoEntry: false })), ...(await staleQuotaShadows(paths, undefined))];
+    const left = [...[paths.page, paths.plugin].filter((path) => lstatSync(path, { throwIfNoEntry: false })), ...leftovers];
     return left.length ? `The Proxy panel is off, but ${formatList(left)} ${left.length === 1 ? "is" : "are"} still there, so the proxy may still serve or run ${left.length === 1 ? "it" : "them"}. Run hedge cli-proxy install.` : undefined;
   }
   for (const [path, release, name] of [[paths.page, machine.panel.page, "management panel"], [paths.plugin, machine.panel.plugin, "quota-ledger plugin"]] as const) {

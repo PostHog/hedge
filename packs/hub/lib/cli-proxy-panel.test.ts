@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { cliProxy, panelUrl, proxyUrl, type Panel, type ProxyMachine } from "./cli-proxy.ts";
@@ -352,4 +352,60 @@ test("turning the panel off rejects leftover quota-ledger shadow copies until in
   expect(existsSync(shadowDir)).toBe(false);
   expect(await cliProxy("doctor", hub({ home }).machine)).toBe(0);
   expect(await cliProxy("check", hub({ home }).machine)).toBe(0);
+});
+
+test("transient reload temp files in .shadow pass once published, persistent temp files fail, unreadable plugin directories fail closed, and backslash names stay foreign", async () => {
+  const { machine, home } = hub({ panel });
+  expect(await cliProxy("install", machine)).toBe(0);
+  const digest = panel.plugin.sha256.slice(0, 32);
+  const shadowDir = join(dataDir(home), "plugins/.shadow");
+  mkdirSync(shadowDir, { recursive: true });
+
+  const transient = join(shadowDir, ".cliproxy-plugin-pid-42-quota-ledger-12345.so");
+  writeFileSync(transient, "partial copy");
+  let removed = false;
+  const reloading = hub({
+    home,
+    panel,
+    sleep: async () => {
+      if (!removed) {
+        removed = true;
+        rmSync(transient, { force: true });
+      }
+    },
+  }, { page: 200 });
+  expect(await cliProxy("doctor", reloading.machine)).toBe(0);
+
+  writeFileSync(transient, "stuck temp");
+  await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${transient}.`);
+  const stuckCheck = hub({ home, panel }, { page: 200 });
+  expect(await cliProxy("check", stuckCheck.machine)).toBe(1);
+  expect(stuckCheck.printed.join("\n")).toContain(transient);
+  rmSync(transient);
+
+  const locked = join(dataDir(home), "plugins/locked");
+  mkdirSync(locked, { recursive: true });
+  chmodSync(locked, 0o000);
+  try {
+    await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(`Could not inspect ${locked}`);
+    const lockedCheck = hub({ home, panel }, { page: 200 });
+    expect(await cliProxy("check", lockedCheck.machine)).toBe(1);
+    expect(lockedCheck.printed.join("\n")).toContain(`Could not inspect ${locked}`);
+  } finally {
+    chmodSync(locked, 0o700);
+    rmSync(locked, { recursive: true });
+  }
+
+  const backslash = join(dataDir(home), "plugins", `.shadow\\cliproxy-plugin-quota-ledger-${digest}.so`);
+  writeFileSync(backslash, "ledger plugin");
+  await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${backslash}.`);
+  const offBackslash = hub({ home });
+  expect(await cliProxy("install", offBackslash.machine)).toBe(0);
+  expect(existsSync(backslash)).toBe(true);
+  await expect(cliProxy("doctor", hub({ home }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${backslash}.`);
+  const offCheck = hub({ home });
+  expect(await cliProxy("check", offCheck.machine)).toBe(1);
+  expect(offCheck.printed.join("\n")).toContain(`Remove the plugins Hedge did not install: ${backslash}.`);
+  rmSync(backslash);
+  expect(await cliProxy("doctor", hub({ home }).machine)).toBe(0);
 });
