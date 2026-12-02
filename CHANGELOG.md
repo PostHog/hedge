@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `hedge lessons` reads every ❌ line
+
+- `hedge lessons` also collects a bare `❌ text` line and a `- ❌ text`
+  bullet without a bold attempt, whole, as what was tried.
+  `- ❌ **attempt** outcome` reads as before.
+
 ### Settings give no mode
 
 - `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`

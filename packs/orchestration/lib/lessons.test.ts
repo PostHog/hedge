@@ -334,3 +334,42 @@ test("hedge lessons refuses bad arguments", async () => {
     await expect(runLessons(args, io(home, []))).rejects.toThrow(usage);
   }
 });
+
+test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, whole, as what was tried", async () => {
+  const home = await temporaryHome();
+  const body = [
+    "❌ The first doctor check probed a token file name that the managed runtime does not write.",
+    "- ❌ `hedge heavy` leaks HEDGE_* env into tests; run the suite with `env -i`.",
+    "❌ Comparing the old task's project by string missed T3's absolute workspace root. Only a test through the T3 client against the fake RPC server showed it.",
+    "- ❌ **Cache in memory** Lost on restart\u2028",
+    "❌",
+    "❌\r\rGeneral notes",
+    "*❌ Retry failed*",
+    "❌ \u2028Next paragraph",
+    "❌  ",
+    "❌ The server said 'Permission denied.' Retrying did not help.",
+    "- ❌ **Ran ``git log -1. --x``** It failed.",
+    "- ❌ **Restarted the worker**\u2028Lost state",
+    `- ❌ **Waited${" ".repeat(50_000)}a while** Timed out`,
+    `❌ ${" ".repeat(50_000)}`,
+    `❌ **No bullet**${" ".repeat(2_500)}said\u2028${" ".repeat(2_500)}more`,
+  ].join("\r\n");
+  const lines: string[] = [];
+  await runLessons(["acme/maps#1"], {
+    ...io(home, lines),
+    ...fixtureFetchers({ issues: [issueNode(repository, 1)], discussions: { "acme/maps#1": { body: "", comments: [ticketComment(1, body)] } } }),
+  });
+  const where = `[map](https://github.com/${repository}/issues/1#c1)`;
+  expect(lines.join("\n").split("\n\n")[0]).toBe([
+    "| Tried | What happened | Where |",
+    "| --- | --- | --- |",
+    `| The first doctor check probed a token file name that the managed runtime does not write. |  | ${where} |`,
+    `| \`hedge heavy\` leaks HEDGE_* env into tests; run the suite with \`env -i\`. |  | ${where} |`,
+    `| Comparing the old task's project by string missed T3's absolute workspace root. Only a test through the T3 client against the fake RPC server showed it. |  | ${where} |`,
+    `| Cache in memory | Lost on restart | ${where} |`,
+    `| The server said 'Permission denied.' Retrying did not help. |  | ${where} |`,
+    `| Ran \`\`git log -1. --x\`\` | It failed. | ${where} |`,
+    `| Restarted the worker | Lost state | ${where} |`,
+    `| Waited${" ".repeat(50_000)}a while | Timed out | ${where} |`,
+  ].join("\n"));
+});
