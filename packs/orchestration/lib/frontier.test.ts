@@ -125,3 +125,51 @@ test("hedge frontier 12 asks for the tracker when the profile repo has no GitHub
 
   expect(result).toEqual({ stdout: "", stderr: "hedge: Set orchestration.tracker to the owner/repo that holds your maps, or name the map as owner/repo#number.\n", code: 1 });
 });
+
+test("hedge frontier notes on each ready ticket that the default branch of the code repo is red, and which checks failed", async () => {
+  const lines: string[] = [];
+  const readMain = async () => ({ repository: "acme/app", branch: "main", sha: "abc1234def", failed: ["test", "lint"] });
+
+  await runFrontier(["acme/maps#1"], { ...fixtureFetchers(mapFixture("acme/maps")), readMain, tracker: noTracker, print: (line) => lines.push(line) });
+
+  expect(lines.join("\n")).toBe(expected("acme/maps")
+    .replace("#2 grilling: Pick a store", "#2 grilling: Pick a store (main red at abc1234: test, lint)")
+    .replace("#6 task: Epic", "#6 task: Epic (main red at abc1234: test, lint)")
+    .replace("#7 task: Draft schema (under #6)", "#7 task: Draft schema (under #6, main red at abc1234: test, lint)"));
+});
+
+test("hedge frontier says when it cannot read the checks of the default branch, and still lists the map", async () => {
+  const lines: string[] = [];
+  const readMain = async () => ({ repository: "acme/app", unread: "gh api failed: HTTP 403: API rate limit exceeded" });
+
+  await runFrontier(["acme/maps#1"], { ...fixtureFetchers(mapFixture("acme/maps")), readMain, tracker: noTracker, print: (line) => lines.push(line) });
+
+  expect(lines.join("\n")).toBe(expected("acme/maps").replace("\n\n", "\nCould not read the checks of acme/app's default branch: gh api failed: HTTP 403: API rate limit exceeded\n\n"));
+});
+
+test("hedge frontier reads the code repo from the map's Code repo line, and its default branch's newest check runs over REST", async () => {
+  const home = await temporaryHome();
+  const run = (id: number, name: string, conclusion: string | null, status = "completed") => ({ id, name, status, conclusion, head_sha: "abc1234def" });
+  const fixture: GitHubFixture = {
+    ...mapFixture("acme/maps"),
+    discussions: { "acme/maps#1": { body: "Goal.\n## Notes\n- Code repo: `acme/app`", comments: [] } },
+    checks: { "acme/app": [run(1, "test", "failure"), run(2, "test", "success"), run(3, "lint", "timed_out"), run(4, "deploy", "skipped"), run(5, "slow", null, "in_progress"), run(6, "Analyze", "cancelled")] },
+  };
+  const bin = await fakeGitHub(home, fixture);
+
+  const result = await runPackCommand("frontier", ["acme/maps#1"], { HOME: home, PATH: `${bin}:${Bun.env.PATH}` });
+
+  expect(result.stdout).toContain("  #2 grilling: Pick a store (main red at abc1234: lint)\n");
+  expect(result.stdout).toContain("  #4 task @ada: Wire the API\n");
+  expect((await readFile(join(bin, "rest.log"), "utf8")).split("\n").filter(Boolean)).toEqual(["repos/acme/maps/issues/1", "repos/acme/app", "repos/acme/app/commits/main/check-runs?per_page=100"]);
+});
+
+test("hedge frontier checks the map's own repo when the map names no code repo, and adds nothing while it is green", async () => {
+  const home = await temporaryHome();
+  const bin = await fakeGitHub(home, { ...mapFixture("acme/maps"), checks: { "acme/maps": [{ id: 1, name: "test", status: "completed", conclusion: "success", head_sha: "abc1234def" }] } });
+
+  const result = await runPackCommand("frontier", ["acme/maps#1"], { HOME: home, PATH: `${bin}:${Bun.env.PATH}` });
+
+  expect(result).toEqual({ stdout: `${expected("acme/maps")}\n`, stderr: "", code: 0 });
+  expect((await readFile(join(bin, "rest.log"), "utf8")).split("\n").filter(Boolean)).toEqual(["repos/acme/maps/issues/1", "repos/acme/maps", "repos/acme/maps/commits/main/check-runs?per_page=100"]);
+});

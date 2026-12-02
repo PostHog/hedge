@@ -11,7 +11,9 @@ export type FetchIssue = (owner: string, repo: string, number: number) => Promis
 export type FetchDiscussion = (owner: string, repo: string, number: number) => Promise<Discussion>;
 
 export type Tracker = () => string;
-export type MapIo = { print(line: string): void; tracker: Tracker; fetchIssue?: FetchIssue; fetchDiscussion?: FetchDiscussion };
+export type MainState = { repository: string; branch: string; sha: string; failed: string[] } | { repository: string; unread: string };
+export type ReadMain = (map: MapRef) => Promise<MainState>;
+export type MapIo = { print(line: string): void; tracker: Tracker; fetchIssue?: FetchIssue; fetchDiscussion?: FetchDiscussion; readMain?: ReadMain };
 
 export const parked = "wayfinder:awaiting-human";
 const laneRecordMarker = "<!-- orchestration-wayfinder-dispatch -->";
@@ -129,7 +131,7 @@ async function discussionPages(owner: string, repo: string, number: number): Pro
   return pages;
 }
 
-async function gh(args: string[]): Promise<string> {
+export async function gh(args: string[]): Promise<string> {
   const child = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   if (code) throw new Error(`gh ${args[0]} failed: ${stderr.trim()}`);

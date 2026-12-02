@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ToolRefusal, type ToolHandler } from "../../base/lib/t3/testing.ts";
 import { cachedCheckout, spawnGit } from "../../../src/testing/git.ts";
 import { engineSource, skillSources } from "../../../src/testing/packs.ts";
-import type { Discussion, FetchDiscussion, FetchIssue, IssueNode } from "./wayfinder.ts";
+import type { Discussion, FetchDiscussion, FetchIssue, IssueNode, ReadMain } from "./wayfinder.ts";
 
 export const now = new Date("2026-11-04T12:00:00Z");
 export const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
@@ -75,18 +75,20 @@ export function linkedTools(threads: LinkedThreadFixture[]): ToolHandler {
   };
 }
 
-export type GitHubFixture = { issues: IssueNode[]; discussions?: Record<string, Discussion> };
+export type CheckRunFixture = { id: number; name: string; status: string; conclusion: string | null; head_sha: string };
+export type GitHubFixture = { issues: IssueNode[]; discussions?: Record<string, Discussion>; checks?: Record<string, CheckRunFixture[]> };
 export type CommandResult = { stdout: string; stderr: string; code: number };
 
 export function issueNode(repository: string, number: number, fields: Partial<IssueNode> = {}): IssueNode {
   return { number, title: `Ticket ${number}`, state: "OPEN", repository, assignees: [], labels: ["wayfinder:task"], blockedBy: [], childCount: fields.children?.length ?? 0, children: [], ...fields };
 }
 
-export function fixtureFetchers(fixture: GitHubFixture): { fetchIssue: FetchIssue; fetchDiscussion: FetchDiscussion } {
+export function fixtureFetchers(fixture: GitHubFixture): { fetchIssue: FetchIssue; fetchDiscussion: FetchDiscussion; readMain: ReadMain } {
   const issue = (owner: string, repo: string, number: number) => fixture.issues.find((node) => node.repository === `${owner}/${repo}` && node.number === number);
   return {
     fetchIssue: async (owner, repo, number) => issue(owner, repo, number) ?? Promise.reject(new Error(`No issue ${owner}/${repo}#${number}`)),
     fetchDiscussion: async (owner, repo, number) => fixture.discussions?.[`${owner}/${repo}#${number}`] ?? { body: "", comments: [] },
+    readMain: async (map) => ({ repository: `${map.owner}/${map.repo}`, branch: "main", sha: "", failed: [] }),
   };
 }
 
@@ -100,7 +102,20 @@ export async function fakeGitHub(home: string, fixture: GitHubFixture): Promise<
     const [repository, number] = key.split("#") as [string, string];
     await writeFile(join(bin, `discussion-${name(repository, Number(number))}`), graph(graphDiscussion(value)));
   }
+  const rest = (path: string) => join(bin, `rest-${path.replace(/[/?=]/g, "_")}`);
+  for (const [key, value] of Object.entries(fixture.discussions ?? {})) {
+    const [repository, number] = key.split("#") as [string, string];
+    await writeFile(rest(`repos/${repository}/issues/${number}`), value.body);
+  }
+  for (const [repository, runs] of Object.entries(fixture.checks ?? {})) await writeFile(rest(`repos/${repository}/commits/main/check-runs?per_page=100`), runs.map((run) => JSON.stringify(run)).join("\n"));
   await writeFile(join(bin, "gh"), `#!/bin/sh
+if [ "$1" = api ] && [ "$2" != graphql ]; then
+  path=$2; [ "$path" = --paginate ] && path=$3
+  echo "$path" >> "$(dirname "$0")/rest.log"
+  file="$(dirname "$0")/rest-$(printf '%s' "$path" | tr '/?=' '___')"
+  if [ -f "$file" ]; then cat "$file"; else case "$path" in */issues/*|*/check-runs*) ;; *) echo main ;; esac; fi
+  exit 0
+fi
 for arg; do case "$arg" in owner=*) owner=\${arg#owner=} ;; repo=*) repo=\${arg#repo=} ;; number=*) number=\${arg#number=} ;; query=*) printf '%s\\n' "\${arg#query=}" >> "$(dirname "$0")/queries.log"; case "$arg" in *subIssues*) kind=issue ;; esac ;; esac; done
 echo "$owner/$repo#$number" >> "$(dirname "$0")/calls.log"
 file="$(dirname "$0")/\${kind:-discussion}-$owner-$repo-$number.json"

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### `hedge frontier` says when the code repo's default branch is red
+
+- While a check run on the head of the code repo's default branch has
+  failed, `hedge frontier` adds `<branch> red at <sha>: <checks>` to each
+  ready ticket, so no new lane starts on a red base. The code repo is the
+  map's `Code repo: <owner/repo>` line, else the map's own repo. It reads
+  over REST, and says so when it cannot read the checks.
+
 ### Settings give no mode
 
 - `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`
