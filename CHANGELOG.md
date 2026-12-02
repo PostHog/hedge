@@ -7,8 +7,9 @@
 - When the hub takes a decision but neither confirms it nor can be read back,
   `hedge decision record` says "Maybe recorded" with the decision's id, not
   "Not recorded".
-- The same agent decision recorded again within a minute prints the id the
-  ledger already holds, so a retry after a lost write adds no copy.
+- `hedge decision record --mark 🤖 --retry <id>` runs the same decision again
+  under that id: it prints the decision when the ledger holds it, and
+  records it when not, so a retry after a lost write adds no copy.
 
 ### Settings give no mode
 

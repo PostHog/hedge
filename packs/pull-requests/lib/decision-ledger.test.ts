@@ -329,28 +329,30 @@ test("a review override the hub wrote, but whose acknowledgement SSH lost, keeps
   expect(hub).toEqual([round.decision.id]);
 });
 
-test("an agent decision the hub wrote while it went down says it may be recorded, and a retry within a minute prints the same id", async () => {
+test("an agent decision the hub wrote while it went down says it may be recorded, and its --retry prints that decision instead of a copy", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   const hub = hubAt(pr, "stalls after it lands an append");
   inMode(pr, "auto");
-  const recordIt = () => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case");
+  const recordIt = (...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case", ...more);
   const first = recordIt().then(() => "", (error: Error) => error.message);
   await hub.appendStalled;
   hub.state.hub = "down";
   hub.releaseAppends();
   const ids = () => hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
   const [id] = ids();
-  expect(await first).toStartWith(`Maybe recorded: the hub did not confirm decision ${id} and cannot be read back (hub hedge-hub unreachable over SSH`);
+  const maybe = await first;
+  expect(maybe).toStartWith(`Maybe recorded: the hub did not confirm decision ${id} and cannot be read back (hub hedge-hub unreachable over SSH`);
+  expect(maybe).toEndWith(`Run the same command again with --retry ${id} once the hub is back: it prints ${id} when the ledger holds it, and records it under that id when not`);
 
   hub.state.hub = "up";
-  pr.clock.now = new Date("2026-10-25T12:01:00Z");
-  expect((await recordIt()).output).toContain(`[${id}]`);
+  expect((await recordIt("--retry", id!)).output).toContain(`[${id}]`);
+  expect(ids()).toEqual([id]);
+  await expect(pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Keep the parser?", "--answer", "Keep it", "--rejected", "Cut it", "--reason", "It holds", "--retry", id!)).rejects.toThrow(`Decision ${id} in the ledger is another decision`);
   expect(ids()).toEqual([id]);
 
-  pr.clock.now = new Date("2026-10-25T12:01:01Z");
-  expect((await recordIt()).output).not.toContain(`[${id}]`);
-  expect(ids()).toHaveLength(2);
+  expect((await recordIt("--retry", "d-feedbeef")).output).toContain("[d-feedbeef]");
+  expect(ids()).toEqual([id, "d-feedbeef"]);
 });
 
 const overrideStart = ["review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`];
