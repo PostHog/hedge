@@ -904,7 +904,7 @@ function pullWithHeadOf(head: ProofIdentity, run: Run) {
   type Raw = { body?: string | null; base?: { sha?: string }; head?: { ref?: string; repo?: { full_name?: string } | null } };
   try {
     const raw = restJson<Raw>(`repos/${head.repository}/pulls/${head.pr}`, run);
-    const repository = raw.head?.repo === null ? null : raw.head?.repo?.full_name;
+    const repository = raw.head?.repo === null ? null : raw.head?.repo?.full_name || undefined;
     const pullHead = raw.head?.ref && repository !== undefined ? { repository, branch: raw.head.ref } : undefined;
     return { body: raw.body ?? "", baseSha: raw.base?.sha ?? "", ...pullHead ? { pullHead } : {} };
   } catch { return undefined; }

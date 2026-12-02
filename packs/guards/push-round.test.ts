@@ -245,6 +245,13 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin HEAD:refs/heads/another")).toBeUndefined();
   });
 
+  test("refuses to review a pull request whose head repository GitHub names with an empty name", async () => {
+    const pr = await checkout();
+    pr.pullRequestState({ headRepository: "" });
+    await pr.commit("feature.txt", "new\n");
+    await expect(pr.hedge("review-start", "--scope", "full")).rejects.toThrow("GitHub did not name the head branch of example/product#42");
+  });
+
   test("holds no push for a round an earlier Hedge started, which names no head branch", async () => {
     const pr = await checkout();
     await reviewing(pr);
