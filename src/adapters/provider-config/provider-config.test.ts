@@ -958,6 +958,13 @@ describe("Codex plugins", () => {
     expect([doctor.findings, doctor.ok]).toEqual([[waits], true]);
   });
 
+  test("a 401 from the plugin catalog that names no revoked sign-in stays a Fix, since codex login may not fix it", async () => {
+    const gateway = "remote plugin catalog request to https://gateway.example.test/plugins failed with status 401 Unauthorized: missing gateway key\n";
+    const cli = codexCli({}, { listWarns: `Warning: failed to list remote marketplace plugins: ${gateway}` });
+    const doctor = await check(plan([wants()]), { home: temp.make("home-"), adapters: [cli.adapter] });
+    expect(doctor.findings.filter((finding) => finding.id.startsWith("plugin"))).toEqual([{ id: `plugin:codex:${github}`, pack: "engine", say: `The Codex plugin ${github} needs to be installed.`, repair: "apply" }]);
+  });
+
   test("doctor keeps a missing plugin a Fix when codex login status fails, or Codex is signed in another way, and gives the status a time limit", async () => {
     const needs = { id: `plugin:codex:${github}`, pack: "engine", say: `The Codex plugin ${github} needs to be installed.`, repair: "apply" as const };
     for (const status of [{ code: 124, stderr: "Error: could not read the keyring\n" }, { code: 143, stderr: "Not logged in\n" }, { code: 0, stderr: "Logged in using an API key - sk-***\n" }]) {
