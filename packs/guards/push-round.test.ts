@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
-import { answerFixed, checkout, cleanFixtures, markPanel, productionMajor, type Checkout } from "../pull-requests/lib/proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, productionMajor, type Checkout } from "../pull-requests/lib/proof-testing.ts";
 import { guard } from "./hooks/guards.ts";
 
 isolateGit();
@@ -52,12 +52,29 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
 
-  test("tells a panel round to wait for its reviewers", async () => {
+  test("tells a panel round to wait for its reviewers, staged or published, and passes once the wait it names saves their findings", async () => {
     const pr = await checkout();
-    await reviewing(pr);
-    markPanel(pr, "1");
-    rmSync(join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1/findings.md"), { force: true });
-    expect(refusal(pr, "git push origin feature")).toContain("hedge proof review --wait --repo example/product --pr 42 --round 1`");
+    await pr.commit("feature.txt", "new\n");
+    await pr.hedge("require", "--none", "--reason", "docs only");
+    pr.env.HEDGE_PROOF_REVIEWER_MODEL = "gpt-6.1-sol";
+    pr.env.HEDGE_PROOF_REVIEWER = "cat > /dev/null; printf 'FINDINGS:\\n(none)\\nCOVERED: feature.txt\\n'";
+    const wait = "hedge proof review --wait --repo example/product --pr 42 --round 1`";
+    const round = join(pr.pullRequest, "reviews/1");
+    const whileReviewing: (string | undefined)[] = [];
+    pr.panel.beforeWorker = async () => {
+      whileReviewing.push(refusal(pr, "git push origin feature"));
+      renameSync(join(round, "panel.json"), join(round, "panel.staged.json"));
+      whileReviewing.push(refusal(pr, "git push origin feature"));
+      renameSync(join(round, "panel.staged.json"), join(round, "panel.json"));
+    };
+    expect((await pr.hedge("review", "--lens", "correctness")).code).toBe(0);
+    expect(whileReviewing.length).toBeGreaterThan(1);
+    for (const denied of whileReviewing) {
+      expect(denied).toContain(wait);
+      expect(denied).not.toContain("review-finish");
+    }
+    expect((await pr.hedge("review", "--wait", "--round", "1")).code).toBe(0);
+    expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
 
   test("is refused while a blocker or major finding is unanswered, and passes once the round answers it", async () => {
@@ -218,11 +235,14 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin HEAD:fix+ci")).toContain("review round 1 of example/product#42");
   });
 
-  test("reviews a pull request whose head fork was deleted, and holds no push for it", async () => {
+  test("reviews a pull request whose head fork was deleted, and holds a push of its branch to any repository", async () => {
     const pr = await checkout();
     pr.pullRequestState({ headRepository: null });
     await reviewing(pr);
-    expect(refusal(pr, "git push origin feature")).toBeUndefined();
+    await pr.git("remote", "add", "other", "git@github.com:someone/elsewhere.git");
+    expect(refusal(pr, "git push origin feature")).toContain("review round 1 of example/product#42");
+    expect(refusal(pr, "git push other feature")).toContain("review round 1 of example/product#42");
+    expect(refusal(pr, "git push origin HEAD:refs/heads/another")).toBeUndefined();
   });
 
   test("holds no push for a round an earlier Hedge started, which names no head branch", async () => {

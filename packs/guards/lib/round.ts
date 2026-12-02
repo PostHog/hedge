@@ -2,17 +2,17 @@ import { openRounds, type OpenRound, type PullHead } from "../../pull-requests/l
 import { pushesIn, type Pushed } from "./git.ts";
 
 const updates = (pushed: Pushed) => (head: PullHead) => pushed.destinations.includes(head.branch)
-  && (pushed.unplaced || pushed.repositories.some((repository) => repository.toLowerCase() === head.repository.toLowerCase()));
+  && (pushed.unplaced || head.repository === null || pushed.repositories.some((repository) => repository.toLowerCase() === head.repository?.toLowerCase()));
 
 const target = (round: OpenRound) => `--repo ${round.repository} --pr ${round.pr}`;
 
 const finish = (round: OpenRound) => round.state === "unreadable"
   ? `has a record Hedge cannot read ${round.path}. Make it readable, then fix or answer each finding that is not minor or nit`
   : round.state === "unfinished"
-  ? "has no findings yet. "
-    + (round.panel ? `Wait for its reviewers with \`hedge proof review --wait ${target(round)} --round ${round.round}\`, ` : "")
-    + `Run a failed review again with \`hedge proof review ${target(round)} --commit ${round.commit}\`, `
-    + `or save the findings of a review you ran yourself with \`hedge proof review-finish ${target(round)} --commit ${round.commit} --round ${round.round} --reviewer <model> <findings.md>\`. `
+  ? (round.panel
+    ? `has no findings yet. Wait for its reviewers with \`hedge proof review --wait ${target(round)} --round ${round.round}\`, or run a failed review again with \`hedge proof review ${target(round)} --commit ${round.commit}\`. `
+    : `has no findings yet. Run a failed review again with \`hedge proof review ${target(round)} --commit ${round.commit}\`, `
+      + `or save the findings of a review you ran yourself with \`hedge proof review-finish ${target(round)} --commit ${round.commit} --round ${round.round} --reviewer <model> <findings.md>\`. `)
     + "Then fix or answer each finding that is not minor or nit"
   : `leaves findings ${round.findings.join(", ")} unanswered. Fix each in a local commit, or reject it, and answer each with \`hedge proof respond ${target(round)} --round ${round.round} <responses.md>\``;
 

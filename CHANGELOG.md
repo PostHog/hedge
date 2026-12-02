@@ -13,6 +13,8 @@
   repository it lives in, and only for rounds started after this update. A
   push to a remote URL it cannot place, such as a remote helper, and a
   round's findings or answers file it cannot read, hold that branch too.
+  When the pull request's head fork was deleted, its round holds a push of
+  that branch name to any GitHub repository.
 
 ### An unread PR body names why
 

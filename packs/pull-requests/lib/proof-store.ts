@@ -6,7 +6,7 @@ export const ledgerRoot = (home: string) => join(home, ".local/state/hedge/proof
 
 export const isReviewName = (name: string) => /^(\d+|final-\d+)$/.test(name);
 
-export type PullHead = { repository: string; branch: string };
+export type PullHead = { repository: string | null; branch: string };
 
 export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead; panel: boolean }
   & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] } | { state: "unreadable"; path: string });
@@ -25,7 +25,7 @@ function reservationOf(path: string): { commit: string; pullHead: PullHead } | u
   try {
     const { commit, pullHead } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown } };
     const { repository, branch } = pullHead ?? {};
-    if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || typeof repository !== "string" || typeof branch !== "string") return undefined;
+    if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || (typeof repository !== "string" && repository !== null) || typeof branch !== "string") return undefined;
     return { commit, pullHead: { repository, branch } };
   } catch { return undefined; }
 }
@@ -33,7 +33,7 @@ function reservationOf(path: string): { commit: string; pullHead: PullHead } | u
 function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | "round">, holds: (head: PullHead) => boolean): OpenRound | undefined {
   const found = reservationOf(join(directory, "round.json"));
   if (!found || !holds(found.pullHead)) return undefined;
-  const reserved = { ...found, panel: existsSync(join(directory, "panel.json")) };
+  const reserved = { ...found, panel: ["panel.json", "panel.staged.json"].some((plan) => existsSync(join(directory, plan))) };
   const findings = textOf(join(directory, "findings.md"));
   if (findings === null) return { ...at, ...reserved, state: "unfinished" };
   if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };
