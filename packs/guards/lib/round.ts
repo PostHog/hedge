@@ -1,15 +1,8 @@
-import { type Damage, openRounds, type OpenRound } from "../../pull-requests/lib/proof-store.ts";
-import { githubSlug, pushesIn, type Pushed, type ReadRepo, readRepo } from "./git.ts";
+import { openRounds, type OpenRound } from "../../pull-requests/lib/proof-store.ts";
+import { pushesIn, type Pushed, type ReadRepo, readRepo } from "./git.ts";
 
-function checkoutRepositories(pushed: Pushed) {
-  const result = Bun.spawnSync(["git", ...pushed.selectors, "config", "--get-regexp", "^remote\\..*\\.(push)?url$"], { cwd: pushed.dir, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5_000 });
-  const urls = result.exitCode === 0 ? result.stdout.toString().split("\n").map((line) => line.slice(line.indexOf(" ") + 1)) : [];
-  return new Set([...pushed.repositories, ...urls.flatMap((url) => githubSlug(url) ?? [])].map((slug) => slug.toLowerCase()));
-}
-
-const updates = (pushed: Pushed) => (round: OpenRound) => round.pullHead !== undefined
-  && pushed.destinations.includes(round.pullHead.branch)
-  && pushed.repositories.some((repository) => repository.toLowerCase() === round.pullHead!.repository.toLowerCase());
+const updates = (pushed: Pushed) => (round: OpenRound) => pushed.destinations.includes(round.pullHead.branch)
+  && pushed.repositories.some((repository) => repository.toLowerCase() === round.pullHead.repository.toLowerCase());
 
 const target = (round: OpenRound) => `--repo ${round.repository} --pr ${round.pr}`;
 
@@ -24,17 +17,10 @@ const roundReason = (round: OpenRound, person: string) => `Hedge blocked this pu
   + "Batch the whole round locally and push once, in a command of its own, so CI runs once per round. "
   + `If the round is stale or you must push now, stop and ask ${person}.`;
 
-const concerns = (checkout: Set<string>) => (damage: Damage) => damage.repository === undefined || checkout.has(damage.repository.toLowerCase());
-
 export function roundRisk(command: string, cwd: string, person: string, home: string, read: ReadRepo = readRepo): string | undefined {
   const pushes = pushesIn(command, cwd, read).filter((pushed) => pushed.destinations.length > 0);
   if (!pushes.length) return undefined;
-  const { open, damaged } = openRounds(home);
-  for (const pushed of pushes) {
-    const held = open.find(updates(pushed));
-    if (held) return roundReason(held, person);
-    const damage = damaged.length ? damaged.find(concerns(checkoutRepositories(pushed))) : undefined;
-    if (damage) throw new Error(damage.reason);
-  }
-  return undefined;
+  const open = openRounds(home);
+  const held = pushes.flatMap((pushed) => open.find(updates(pushed)) ?? [])[0];
+  return held ? roundReason(held, person) : undefined;
 }

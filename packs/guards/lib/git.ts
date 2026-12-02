@@ -563,7 +563,7 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
   return forced > largestForcePush ? burstReason(forced, person) : undefined;
 }
 
-export type Pushed = { dir: string; selectors: string[]; repositories: string[]; destinations: string[] };
+export type Pushed = { repositories: string[]; destinations: string[] };
 
 function withoutTags(specs: string[]) {
   const kept: string[] = [];
@@ -596,7 +596,7 @@ export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo
     if (!found) continue;
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);
-    pushes.push({ dir, selectors, repositories: githubSlugs(remote.urls), destinations: updatedBranches(push, repo, remote.name) });
+    pushes.push({ repositories: githubSlugs(remote.urls), destinations: updatedBranches(push, repo, remote.name) });
   }
   return pushes;
 }
