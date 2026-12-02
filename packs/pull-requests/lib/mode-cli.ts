@@ -28,8 +28,8 @@ want your approval for each one, unless your own instructions say otherwise", so
 approval. Then quote their whole choice with the date they gave it, such as --words '<date> "mode full (Recommended)"',
 and add --message with its id from hedge thread read <thread> --words when the same choice was given twice that day.
 Go by the mode that set prints on its first line, not by their choice: a newer grant can decide over it. When set
-cannot reach the decision ledger, it records nothing: once it can, ask the question again and record that new answer,
-never the old one.
+cannot reach the decision ledger, run show once it can: when the mode comes from this answer, it was recorded;
+otherwise ask the question again and record that new answer, never the old one.
 Words they type, such as "mode full", start the mode's skill, which asks this question; they switch nothing alone.
 --for applies the answer to a thread that thread --thread started, such as a lane, and the question must name that
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
