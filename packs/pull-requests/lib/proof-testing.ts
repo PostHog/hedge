@@ -93,7 +93,7 @@ case "$*" in
     [ -f "${github}/body-$n" ] && body=$(cat "${github}/body-$n")
     state=open; merged=null; [ -f "${github}/merged-$n" ] && { state=closed; merged='"2026-10-25T09:00:00Z"'; [ -s "${github}/merged-$n" ] && merged=$(cat "${github}/merged-$n"); }; [ -f "${github}/closed-$n" ] && state=closed
     created=null; [ -f "${github}/created" ] && created=$(cat "${github}/created")
-    labels='[]'; [ -f "${github}/labels" ] && labels=$(cat "${github}/labels")
+    labels='[]'; [ -f "${github}/labels-$n" ] && labels=$(cat "${github}/labels-$n")
     printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s"},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"main"}}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$base" "$basesha"; exit 0;;
   "api --paginate "*"/issues/"[0-9]*"/events "*)
     filter=; previous=
@@ -151,7 +151,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     if (classic) writeFileSync(join(github, `branch-${branch}`), JSON.stringify({ protected: true, protection: { required_status_checks: { enforcement_level: "everyone", contexts: classic.map((check) => typeof check === "string" ? check : check.context), checks: classic.map((check) => typeof check === "string" ? { context: check, app_id: null } : { context: check.context, app_id: check.app }) } } }));
   };
   const pullRequestState = ({ draft, base, baseSha, body, number, merged, mergedAt, closed, unreadable, labels }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; mergedAt?: string; closed?: boolean; unreadable?: string; labels?: string[] }) => {
-    if (labels !== undefined) writeFileSync(join(github, "labels"), JSON.stringify(labels.map((name, index) => ({ id: 1000 + index, name, color: "ededed", default: false }))));
+    if (labels !== undefined) writeFileSync(join(github, `labels-${number ?? 42}`), JSON.stringify(labels.map((name, index) => ({ id: 1000 + index, name, color: "ededed", default: false }))));
     if (unreadable !== undefined) writeFileSync(join(github, `pull-error-${number ?? 42}`), unreadable);
     if (body !== undefined) writeFileSync(join(github, number === undefined ? "body" : `body-${number}`), JSON.stringify(body));
     if (merged) writeFileSync(join(github, `merged-${number ?? 42}`), mergedAt === undefined ? "" : JSON.stringify(mergedAt));
