@@ -16,11 +16,13 @@
 - In every other case, and when one of these files does not read or parse,
   it says that it cannot prove the report holds no private names and saves
   the report to a file. `--send` then exits 1. A newcomer on Hedge's defaults
-  still gets the public issue. The setup records may name the newcomer's own
-  profile repo, which the report shows as `<profile repo>`, Hedge's own
-  yes/no questions with the typed answers, and the Codex sign-in endpoint.
+  still gets the public issue. Once setup has saved the profile checkout, the
+  setup records may name its GitHub repo, which the report shows as
+  `<profile repo>`. They may also hold Hedge's own yes/no questions answered
+  yes or no, and the Codex sign-in endpoint.
 - After a refusal, the save message says to send the file only to people
-  who may see it, or to open an issue with only the error line.
+  who may see it, or to open an issue with only the error line once you have
+  checked that it names no private repo.
 - Each report file is written for its owner only. A report that triage
   names itself never takes the place of an earlier one; `--save <file>`
   replaces the file it names.

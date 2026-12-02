@@ -20,18 +20,20 @@ type Draft = { sources: Source[]; packs: string[]; engine?: string };
 const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)].map((repo) => repo.toLowerCase()));
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
 const onGitHub = (host: string, slug: string, known: Known, also: string) => githubHosts.has(host.toLowerCase()) && (known(slug) || slug === also);
-const publicEndpoints = /https:\/\/auth\.openai\.com\/oauth\/token(?=[.,;:!?'"`)\]}>]*(?:\s|$))/g;
+const publicEndpoints = /(?<![^\s(\[<"'`])https:\/\/auth\.openai\.com\/oauth\/token(?=[.,;:!?'"`)\]}>]*(?:\s|$))/g;
 const hedgePrompts = [turnOnPrompt(true), turnOnPrompt(false), ...goAheadPrompts];
-const withoutHedgePrompts = (log: string) => log.split("\n").map((line) => line.slice(hedgePrompts.find((prompt) => line.startsWith(prompt))?.length ?? 0)).join("\n");
+const yesOrNo = ["", "y", "yes", "n", "no"];
+const withoutHedgePrompts = (log: string) => log.split("\n").filter((line) => !hedgePrompts.some((prompt) => line.startsWith(prompt) && yesOrNo.includes(line.slice(prompt.length).trim().toLowerCase()))).join("\n");
+const endsAtSlug = (after: string) => /^(?:\/(?:(?:issues|pull)\/\d+)?\/?)?(?![^\s.,;:!?'"`)\]}>])/.test(after);
 
 type Known = (slug: string) => boolean;
 
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
-const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string, known: Known, next?: string) => boolean]> = [
+const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string, known: Known, after: string) => boolean]> = [
   [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole, known) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+(?:\/(?:issues|pull)\/\d+(?:#issuecomment-\d+)?|\/issues\/new)?\/?$/.test(trim(whole)) && onGitHub(host, slug, known, /^https:/i.test(whole) ? "login/device" : "")],
   [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole, known) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, known, "")],
-  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug, _whole, known, next) => next !== "/" && known(slug)],
+  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug, _whole, known, after) => endsAtSlug(after) && known(slug)],
 ];
 
 export async function readSnapshot(home: string, engineRoot: string, env: Record<string, string | undefined>): Promise<Snapshot> {
@@ -91,7 +93,7 @@ export function namesOnlyPublicRepos(text: string, profileRepo?: string) {
   const known = (slug: string) => publicRepos.has(slug) || slug === own;
   let rest = text.replace(publicEndpoints, "x");
   for (const [shape, allowed] of repoShapes) {
-    for (const match of rest.matchAll(shape)) if (!allowed(match[1]!, `${match[2]}/${trim(match[3]!)}`.toLowerCase(), match[0], known, rest[match.index + match[0].length])) return false;
+    for (const match of rest.matchAll(shape)) if (!allowed(match[1]!, `${match[2]}/${trim(match[3]!)}`.toLowerCase(), match[0], known, rest.slice(match.index + match[0].length))) return false;
     rest = rest.replace(shape, shape === repoShapes[2]![0] ? " " : "x");
     if (/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]*\/\S/i.test(rest)) return false;
     rest = rest.replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, "x");

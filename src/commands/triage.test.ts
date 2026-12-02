@@ -58,7 +58,7 @@ function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: stri
     if (command[0] === "gh" && command[1] === "issue") return gh;
     if (command[0] === "git" && command.includes("user.name")) return { code: 0, stdout: "Nora Quill\n" };
     if (command[0] === "git" && command.includes("describe")) return { code: 0, stdout: "v1.4.0-3-gabc1234\n" };
-    if (command[0] === "git" && command.includes("get-url")) return { code: 0, stdout: `${origin}\n` };
+    if (command[0] === "git" && (command.includes("get-url") || command.includes("remote.origin.url"))) return { code: 0, stdout: `${origin}\n` };
     const version = versions[command[0]!];
     return version ? { code: 0, stdout: version } : { code: 1, stdout: "", stderr: "not found" };
   };
@@ -138,6 +138,7 @@ function writeJson(path: string, value: unknown) {
 function defaultsMachine(home: string, profile: Record<string, unknown> = defaultsProfile) {
   const profileDir = join(home, "profile");
   writeJson(join(profileDir, "hedge.json"), profile);
+  mkdirSync(join(profileDir, ".git"));
   writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", profileDir, setup: { done: ["bootstrap", "github", "packs"] } });
   writeRecords(home, "=== hedge setup --preset starter at 2026-11-11T10:00:00.000Z", "  fetched agent-skills from https://github.com/Silthus/agent-skills.git");
   return profileDir;
@@ -189,8 +190,7 @@ function madeProfile(home: string, ...lines: string[]) {
     home,
     "=== hedge setup at 2026-11-11T10:00:00.000Z",
     "  Turn it on? (Y/n) ",
-    "  Turn it on? (y/N) maybe",
-    "  Turn it on? (y/N) n",
+    "  Turn it on? (y/N) N",
     `  Hedge creates the private repo ${profileRepo} in your GitHub account and pushes your answers there.`,
     "  Go ahead? (Y/n, or type another name for your profile repo) Y",
     `  ✓ Created the private repo ${profileRepo}`,
@@ -740,6 +740,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       writeRecords(home, "  Turn it on? (Y/n) y", `  ✓ Created the private repo ${profileRepo}`);
     }],
     ["a team repo typed at Hedge's profile prompt", (home) => madeProfile(home, "  Go ahead? (Y/n, or type another name for your profile repo) acme/team-pack")],
+    ["an answer at Hedge's yes/no prompt that is neither yes nor no", (home) => madeProfile(home, "  Turn it on? (Y/n) maybe")],
+    ["a repo name typed at Hedge's profile prompt", (home) => madeProfile(home, "  Go ahead? (Y/n, or type another name for your profile repo) notes")],
+    ["a private URL that sends on to the Codex token endpoint", (home) => madeProfile(home, "  open https://login.example.org?next=https://auth.openai.com/oauth/token")],
+    ["a team repo after an allowed repo and a backslash", (home) => madeProfile(home, "  fetched PostHog/hedge\\acme/team-pack")],
     ["Hedge's yes/no prompt after other text on the line", (home) => madeProfile(home, "  remote:  Turn it on? (Y/n) y")],
     ["Hedge's yes/no prompt in another case", (home) => madeProfile(home, "  turn it on? (Y/n) y")],
     ["Hedge's profile prompt in the failure record", (home) => {
@@ -1331,6 +1335,7 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.prompts.filter((prompt) => prompt.startsWith("Press ↵"))).toHaveLength(2);
     expect(result.saved).toHaveLength(1);
     expect(result.output).not.toContain("paste");
+    expect(result.output).toEndWith(`✓ Saved the report to ${join(home, savedReports(home)[0]!)}. ${privateRoute}`);
   });
 
   test("--save of a report it cannot prove names no page to paste it into", async () => {
@@ -1365,9 +1370,34 @@ describe("hedge triage opens the public issue for a newcomer on Hedge's defaults
 
   const widenings: Array<[string, string[]]> = [
     ["the profile repo that setup made, in its own words and in GitHub URLs", [`  Hedge creates the private repo ${profileRepo} in your GitHub account and pushes your answers there.`, `  ✓ Created the private repo ${profileRepo.toUpperCase()}`, `  cloned https://github.com/${profileRepo} and ssh://git@ssh.github.com:443/${profileRepo}.git`]],
-    ["Hedge's yes/no prompts, asked again and answered", ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) sure", "  Turn it on? (y/N) N", "  Go ahead? (Y/n) no", "  Go ahead? (Y/n, or type another name for your profile repo) notes"]],
+    ["Hedge's yes/no prompts, asked again and answered", ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) Yes ", "  Turn it on? (y/N) N", "  Go ahead? (Y/n) no", "  Go ahead? (Y/n, or type another name for your profile repo) y"]],
     ["the Codex token endpoint in a sign-in error", [codexTimeout, "  then https://auth.openai.com/oauth/token."]],
   ];
+
+  const otherOrigins: Array<[string, string, (home: string) => void]> = [
+    ["a mirror whose path holds github.com", "https://git.example.org/github.com/nora/team-dotfiles.git", () => {}],
+    ["a host whose name ends in github.com", "https://notgithub.com/nora/team-dotfiles.git", () => {}],
+    ["a profile folder that is not a checkout of its own", "https://github.com/nora/team-dotfiles.git", (home) => rmSync(join(home, "profile/.git"), { recursive: true })],
+  ];
+
+  for (const [where, origin, arrange] of otherOrigins)
+    test(`a transcript that names the profile repo of ${where} saves the report`, async () => {
+      const home = temp.make("home-");
+      madeProfile(home);
+      arrange(home);
+      const issues = temp.make("github-");
+      const io = scripted([]);
+      const code = await main(["triage", "--send"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues, origin), hostname: () => "noras-mbp.local", run: async () => 0 });
+      expect(code).toBe(1);
+      expect(io.output()).toContain(refusal);
+      expect(readdirSync(issues)).toEqual([]);
+    });
+
+  test("a note that names the engine repo with a trailing slash or an issue path keeps the public route", async () => {
+    const home = temp.make("home-");
+    madeProfile(home);
+    expect((await triageOn(home, ["--send", "--note", "see PostHog/hedge/ and PostHog/hedge/issues/42."])).opened).toHaveLength(1);
+  });
 
   for (const [widening, lines] of widenings)
     test(`${widening} keeps the public route with --send, and --print shows them`, async () => {
@@ -1382,16 +1412,6 @@ describe("hedge triage opens the public issue for a newcomer on Hedge's defaults
       expect(sent.opened).toHaveLength(1);
       expect(sent.code).toBe(0);
     });
-
-  test("the menu of a report it cannot prove names a private route to the maintainer when ↵ saves it", async () => {
-    const home = temp.make("home-");
-    madeProfile(home, "  cloned acme/team-pack");
-    const result = await triageOn(home, [], ["", ""]);
-    expect(result.code).toBe(0);
-    expect(result.opened).toEqual([]);
-    expect(result.output).toContain(refusal);
-    expect(result.output).toEndWith(`✓ Saved the report to ${join(home, savedReports(home)[0]!)}. ${privateRoute}`);
-  });
 });
 
 describe("hedge setup and triage", () => {

@@ -1,4 +1,4 @@
-import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
@@ -6,6 +6,7 @@ import type { CommandRunner } from "../adapters/run.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { FlagError } from "../setup/flags.ts";
+import { githubRepoOf } from "../setup/profile.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
 import { duration, usableSeconds, type SetupFailure, type SetupTimings } from "./triage-record.ts";
@@ -71,14 +72,16 @@ const refusal = "Hedge cannot prove this report holds no private names, so it sa
 /** Everything a maintainer needs to fix a setup problem, with secrets and names removed. */
 export async function triageReport(context: TriageContext, snapshot: Snapshot, note?: string): Promise<TriageReport> {
   const { machine, profile, failure, timings } = snapshot;
-  const [versions, doctor, gitName, origin] = await Promise.all([
+  const checkout = machine?.profileDir && existsSync(join(machine.profileDir, ".git")) ? machine.profileDir : undefined;
+  const [versions, doctor, gitName, origin, configured] = await Promise.all([
     versionLines(context, profile),
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
+    checkout ? firstLine(context, ["git", "-C", checkout, "config", "--get", "remote.origin.url"]) : Promise.resolve(undefined),
   ]);
-  const profileRepo = origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1];
-  const known = knownNames(context.hostname, snapshot, gitName, profileRepo);
+  const profileRepo = configured && githubRepoOf(configured);
+  const known = knownNames(context.hostname, snapshot, gitName, [origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1], profileRepo]);
   const clean = (text: string) => redact(text, context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
   const facts = clean([...setupLines(machine, failure, timings), "", "## Versions", "", ...versions].join("\n"));
@@ -166,9 +169,9 @@ function scrubUnpinnedAdvisory(line: string): string {
   );
 }
 
-function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, profileRepo: string | undefined): KnownName[] {
+function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, profileRepos: Array<string | undefined>): KnownName[] {
   const names: KnownName[] = [];
-  if (profileRepo) names.push({ text: profileRepo, as: "<profile repo>" });
+  for (const repo of new Set(profileRepos)) if (repo) names.push({ text: repo, as: "<profile repo>" });
   const settings = { ...machine?.setup?.draft?.settings, ...profile?.settings };
   for (const value of Object.values(settings)) {
     const repo = typeof value === "string" ? value.match(/^(?:https:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] : undefined;
