@@ -179,11 +179,13 @@ describe("hedge setup questions", () => {
   test("resumes a draft that an older engine saved with the single loop values without asking for loop entries, and saves those values as they are", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
-    const draft = { packs: ["pull-requests", "orchestration"], workflows: { "quality-loop": true }, plan: "claude", settings: { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" } };
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", setup: { done: ["bootstrap"], draft } }));
+    const draft = { packs: ["pull-requests", "orchestration"], workflows: { "quality-loop": true, "pr-digest": true }, plan: "claude", settings: { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src", "orchestration.ledgerRepo": "me/ledger" } };
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox", setup: { done: ["bootstrap"], draft } }));
     const resumed = await hedgeSetup(home, ["--non-interactive"]);
     expect(resumed.code).toBe(0);
-    expect(resumed.output).not.toContain("--set orchestration.loops");
+    expect(resumed.output).not.toContain("--set orchestration.");
+    expect(resumed.output).toContain('✓ [{"project":"~/code/app","qualityArea":"src"}]');
+    expect(resumed.output).toContain("Quality loop, every day");
     expect(savedAnswers(home).settings).toEqual(draft.settings);
   });
 

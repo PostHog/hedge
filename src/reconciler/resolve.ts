@@ -466,7 +466,7 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
 
 const pathKey = (path: string) => {
   const root = /^(~\/|\/)/.exec(path)?.[0] ?? "";
-  return root + normalize(path.slice(root.length) || ".").replace(/(.)\/+$/, "$1");
+  return root + normalize(path.slice(root.length).replace(/^\/+/, "") || ".").replace(/(.)\/+$/, "$1");
 };
 
 const folderSlug = (project: string) => basename(project.trim().replace(/\/+$/, "")).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");

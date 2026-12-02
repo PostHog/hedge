@@ -129,6 +129,8 @@ describe("the Orchestration pack", () => {
     const run = (loops: Array<Record<string, string>>) => withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger", "orchestration.loopLedger": "~/ledger" } }, devbox);
     const spread = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/API", qualityArea: "src", ledger: "~/ledgers/API" }, { project: "~/code/東京", qualityArea: "src", ledger: "~/ledgers/tokyo" }]);
     expect(spread.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api", "quality-loop:API", "quality-loop:東京"]);
+    const doubled = run([{ project: "~/code/api", qualityArea: "src", ledger: "~/ledgers/app" }, { project: "~/code/web", qualityArea: "src", ledger: "~//ledgers/app" }, { project: "~/code/cli", qualityArea: "src", ledger: "/tmp/ledger" }, { project: "~/code/docs", qualityArea: "src", ledger: "//tmp/ledger" }]);
+    expect(doubled.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api", "quality-loop:cli"]);
     const blank = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/web", qualityArea: "src", ledger: "  " }]);
     expect(blank.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
     const apart = run([{ project: "~/code/api", qualityArea: "src", ledger: "~/../ledger" }, { project: "~/code/web", qualityArea: "src", ledger: "ledger" }]);

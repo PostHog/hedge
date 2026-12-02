@@ -6,6 +6,7 @@ import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags
 import type { Step, StepOutcome } from "./runner.ts";
 import { teamSources } from "./signins.ts";
 import type { Terminal } from "./terminal.ts";
+import { withLoopEntries } from "../profile/loop-entries.ts";
 
 export type Draft = Partial<Pick<ProfileFile, "packs" | "plan" | "settings" | "workflows" | "sources">> & {
   inferred?: string[];
@@ -221,7 +222,7 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   const given = flags.set[setting.key];
   if (given !== undefined && skipped(setting, given)) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
   if (given !== undefined) return save(parseSettingValue(setting, given));
-  const saved = draft.settings?.[setting.key];
+  const saved = withLoopEntries(draft.settings ?? {}, [setting.key])[setting.key] as SettingValue | undefined;
   const zoned = timeZoneDefault(setting, context.timeZone);
   if (flags.nonInteractive) {
     if (saved === undefined && zoned !== undefined && !context.draftMayBeBehind) return save(zoned, true);
