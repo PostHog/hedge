@@ -389,6 +389,8 @@ function profileOrg(packs: PackManifest[], picked: string[]) {
   return packs.find((pack) => pack.profileOrg && picked.includes(pack.name))?.profileOrg;
 }
 
+export const goAheadPrompts = ["  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) "] as const;
+
 async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: string | undefined, others: string[], org: string | undefined, exists: (repo: string) => Promise<boolean>, sharesMemory: boolean, shareOrg?: string) {
   if ((!proposed && !others.length && !shareOrg) || nonInteractive) return proposed;
   let profile = proposed;
@@ -404,7 +406,7 @@ async function confirm({ terminal, nonInteractive }: ProfileContext, proposed: s
   };
   show();
   for (;;) {
-    const reply = (await terminal.ask(proposed ? "  Go ahead? (Y/n, or type another name for your profile repo) " : "  Go ahead? (Y/n) ")).trim();
+    const reply = (await terminal.ask(goAheadPrompts[proposed ? 1 : 0])).trim();
     if (["", "y", "yes"].includes(reply.toLowerCase())) return profile;
     if (["n", "no"].includes(reply.toLowerCase())) {
       terminal.print(shareOrg && !proposed && !others.length ? "  Nothing was changed." : "  Nothing was created.");

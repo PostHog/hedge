@@ -183,7 +183,7 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: string[])
   for (const manifest of choosablePacks(catalog)) {
     const listed = current.filter((name) => packNamed(aliases, name) === manifest.name);
     terminal.print(`  ${packTitle(manifest)}: ${manifest.summary}`);
-    if (await yesNo(terminal, "  Turn it on?", listed.length > 0)) packs.push(...(listed.length ? listed : [manifest.name]));
+    if (await yesNo(terminal, listed.length > 0)) packs.push(...(listed.length ? listed : [manifest.name]));
   }
   for (const unmet of unmetNeeds(packs, catalog)) {
     terminal.print(`  ${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}, so ${unmet.needs.length === 1 ? "it is" : "they are"} on too.`);
@@ -262,8 +262,10 @@ export async function chooseFrom(terminal: Terminal, lines: string[], fallback: 
   });
 }
 
-async function yesNo(terminal: Terminal, question: string, fallback: boolean) {
-  return askUntil(terminal, `${question} ${fallback ? "(Y/n)" : "(y/N)"} `, (text) => {
+export const turnOnPrompt = (fallback: boolean) => `  Turn it on? ${fallback ? "(Y/n)" : "(y/N)"} `;
+
+async function yesNo(terminal: Terminal, fallback: boolean) {
+  return askUntil(terminal, turnOnPrompt(fallback), (text) => {
     const answer = text.toLowerCase();
     return answer === "" ? fallback : ["y", "yes"].includes(answer) ? true : ["n", "no"].includes(answer) ? false : undefined;
   });

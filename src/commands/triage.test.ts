@@ -51,14 +51,14 @@ const secretParts = (leaked: ReturnType<typeof secrets>) => Object.values(leaked
 
 type Sent = { command: string[]; input?: string };
 
-function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: string } = { code: 0, stdout: "https://github.com/PostHog/hedge/issues/999\n" }): CommandRunner {
+function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: string } = { code: 0, stdout: "https://github.com/PostHog/hedge/issues/999\n" }, origin = "https://github.com/nora/team-dotfiles.git"): CommandRunner {
   const versions: Record<string, string> = { t3: "t3 0.0.42\n", claude: "2.1.300 (Claude Code)\n", codex: "codex-cli 0.170.0\n", gh: "gh version 2.80.0 (2026-10-01)\nhttps://github.com/cli/cli/releases/tag/v2.80.0\n" };
   return async (command, options = {}) => {
     sent.push({ command, ...(options.input === undefined ? {} : { input: options.input }) });
     if (command[0] === "gh" && command[1] === "issue") return gh;
     if (command[0] === "git" && command.includes("user.name")) return { code: 0, stdout: "Nora Quill\n" };
     if (command[0] === "git" && command.includes("describe")) return { code: 0, stdout: "v1.4.0-3-gabc1234\n" };
-    if (command[0] === "git" && command.includes("get-url")) return { code: 0, stdout: "https://github.com/nora/team-dotfiles.git\n" };
+    if (command[0] === "git" && command.includes("get-url")) return { code: 0, stdout: `${origin}\n` };
     const version = versions[command[0]!];
     return version ? { code: 0, stdout: version } : { code: 1, stdout: "", stderr: "not found" };
   };
@@ -154,8 +154,8 @@ function writeRecords(home: string, ...lines: string[]) {
   writeJson(join(logs(home), "setup-timings.json"), { schema: 1, started: "2026-11-11T10:00:00.000Z", steps: [{ id: "apply", title: "Set up this Mac", kind: "apply", start: "2026-11-11T10:01:10.000Z", end: "2026-11-11T10:03:00.000Z", seconds: 110, blocked: false, outcome: "failed", error: "exit 1" }], usable: null, usableSeconds: null, blockedSteps: 0 });
 }
 
-function github(folder: string): CommandRunner {
-  const others = capture([]);
+function github(folder: string, origin?: string): CommandRunner {
+  const others = capture([], undefined, origin);
   return async (command, options = {}) => {
     if (command[0] !== "gh") return others(command, options);
     const flags = new Map<string, string>();
@@ -179,6 +179,28 @@ async function triageOn(home: string, args: string[], replies: string[] = [], en
 }
 
 const refusal = "Hedge cannot prove this report holds no private names, so it saves it to a file.";
+const privateRoute = "It may name private repos, so do not post it in public. Send it only to people who may see them, such as the person who set up your team, or open https://github.com/PostHog/hedge/issues/new with only the error line, once you have checked that it names no private repo.";
+const profileRepo = "nora/team-dotfiles";
+const codexTimeout = "  Codex is signed in, but its test request failed: Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out. Setup keeps that sign-in and starts no new one. To replace it, run codex logout first. Fix that, then run hedge setup again.";
+
+function madeProfile(home: string, ...lines: string[]) {
+  defaultsMachine(home);
+  writeRecords(
+    home,
+    "=== hedge setup at 2026-11-11T10:00:00.000Z",
+    "  Turn it on? (Y/n) ",
+    "  Turn it on? (y/N) maybe",
+    "  Turn it on? (y/N) n",
+    `  Hedge creates the private repo ${profileRepo} in your GitHub account and pushes your answers there.`,
+    "  Go ahead? (Y/n, or type another name for your profile repo) Y",
+    `  ✓ Created the private repo ${profileRepo}`,
+    `  pushed https://github.com/${profileRepo}.git and git@github.com:${profileRepo}.git`,
+    "  Go ahead? (Y/n) yes",
+    "  Needs you: Sign in to ChatGPT",
+    codexTimeout,
+    ...lines,
+  );
+}
 const teamSource = { name: "acme-tools", repo: "acme/acme-tools", ref: "main" };
 
 describe("hedge triage", () => {
@@ -704,6 +726,38 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeJson(join(logs(home), "setup-timings.json"), { steps: [{ id: "packs", title: 7 }] });
     }],
+    ["a team repo where setup names the profile repo it creates", (home) => madeProfile(home, "  Hedge creates the private repo acme/team-pack in your GitHub account and pushes your answers there.")],
+    ["the profile repo's name under a team owner", (home) => madeProfile(home, "  cloned acme/team-dotfiles")],
+    ["a repo whose name runs on from the profile repo's", (home) => madeProfile(home, "  ✓ Created the private repo nora/team-dotfiles-acme")],
+    ["a team repo after the profile repo's path", (home) => madeProfile(home, "  pushed nora/team-dotfiles/acme/team-pack")],
+    ["a team repo after the engine repo's path", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetched PostHog/hedge/acme/team-pack");
+    }],
+    ["the profile repo on another Git host", (home) => madeProfile(home, "  fatal: could not read https://git.example.org/nora/team-dotfiles.git")],
+    ["the profile repo's line on a machine without a profile checkout", (home) => {
+      newcomer(home);
+      writeRecords(home, "  Turn it on? (Y/n) y", `  ✓ Created the private repo ${profileRepo}`);
+    }],
+    ["a team repo typed at Hedge's profile prompt", (home) => madeProfile(home, "  Go ahead? (Y/n, or type another name for your profile repo) acme/team-pack")],
+    ["Hedge's yes/no prompt after other text on the line", (home) => madeProfile(home, "  remote:  Turn it on? (Y/n) y")],
+    ["Hedge's yes/no prompt in another case", (home) => madeProfile(home, "  turn it on? (Y/n) y")],
+    ["Hedge's profile prompt in the failure record", (home) => {
+      madeProfile(home);
+      writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "  Go ahead? (Y/n) " });
+    }],
+    ["a team repo after the Codex token endpoint's path", (home) => madeProfile(home, "  error sending request for url (https://auth.openai.com/oauth/token/acme/team-pack)")],
+    ["a team repo in the Codex token endpoint's query", (home) => madeProfile(home, "  error sending request for url (https://auth.openai.com/oauth/token?repo=acme/team-pack)")],
+    ["a team repo in the Codex token endpoint's fragment", (home) => madeProfile(home, "  error sending request for url https://auth.openai.com/oauth/token#acme/team-pack")],
+    ["a team repo glued to the punctuation after the Codex token endpoint", (home) => madeProfile(home, "  error sending request for url (https://auth.openai.com/oauth/token):acme/team-pack")],
+    ["a team repo glued to the Codex token endpoint by a dot", (home) => madeProfile(home, "  error sending request for url https://auth.openai.com/oauth/token.acme/team-pack")],
+    ["a team repo glued to the Codex token endpoint by a tilde", (home) => madeProfile(home, "  error sending request for url https://auth.openai.com/oauth/token~acme/team-pack")],
+    ["the Codex token path on another host", (home) => madeProfile(home, "  error sending request for url (https://git.example.org/oauth/token)")],
+    ["a host that runs on from the Codex token endpoint's", (home) => madeProfile(home, "  error sending request for url (https://auth.openai.com.example.org/oauth/token)")],
+    ["a team repo in the user part of the Codex token endpoint", (home) => madeProfile(home, "  error sending request for url (https://acme:team-pack@auth.openai.com/oauth/token)")],
+    ["the Codex token endpoint on another port", (home) => madeProfile(home, "  error sending request for url (https://auth.openai.com:8443/oauth/token)")],
+    ["the Codex token endpoint over plain HTTP", (home) => madeProfile(home, "  error sending request for url (http://auth.openai.com/oauth/token)")],
+    ["a team repo glued before the Codex token endpoint", (home) => madeProfile(home, "  acme/team-packhttps://auth.openai.com/oauth/token")],
   ];
 
   for (const [escape, arrange] of escapes)
@@ -714,7 +768,7 @@ describe("hedge triage opens a public issue only when it proves the report names
       expect(result.opened).toEqual([]);
       expect(result.code).toBe(1);
       expect(result.saved).toHaveLength(1);
-      expect(result.output).toContain(`${refusal}\n✓ Saved the report to ${join(home, savedReports(home)[0]!)}. It may name private repos, so share it only with people who may see them.`);
+      expect(result.output).toContain(`${refusal}\n✓ Saved the report to ${join(home, savedReports(home)[0]!)}. ${privateRoute}`);
       expect(result.output).not.toContain("paste");
       expect(statSync(join(home, savedReports(home)[0]!)).mode & 0o777).toBe(0o600);
     });
@@ -1285,8 +1339,58 @@ describe("hedge triage opens a public issue only when it proves the report names
     const path = join(home, "report.md");
     const result = await triageOn(home, ["--save", path]);
     expect(result.code).toBe(0);
-    expect(result.output).toEndWith(`✓ Saved the report to ${path}. It may name private repos, so share it only with people who may see them.`);
+    expect(result.output).toEndWith(`✓ Saved the report to ${path}. ${privateRoute}`);
     expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
+  });
+});
+
+describe("hedge triage opens the public issue for a newcomer on Hedge's defaults", () => {
+  test("a newcomer whose setup made a profile, answered Hedge's yes/no prompts, and hit a Codex token timeout opens the issue with --send and with 1", async () => {
+    const home = temp.make("home-");
+    madeProfile(home);
+    const sent = await triageOn(home, ["--send"]);
+    expect(sent.code).toBe(0);
+    expect(sent.output).not.toContain(refusal);
+    expect(sent.opened).toHaveLength(1);
+    expect(sent.opened[0]).toContain("  Hedge creates the private repo <profile repo> in your GitHub account and pushes your answers there.");
+    expect(sent.opened[0]).toContain("  pushed https://github.com/<profile repo>.git and git@github.com:<profile repo>.git");
+    expect(sent.opened[0]).toContain("  Go ahead? (Y/n, or type another name for your profile repo) Y");
+    expect(sent.opened[0]).toContain("sending request for url (https://auth.openai.com/oauth/token): operation timed out. Setup keeps that sign-in");
+    expect(sent.opened[0]).not.toContain("team-dotfiles");
+    const picked = await triageOn(home, [], ["", "1"]);
+    expect(picked.output).toContain("  1) Open a public issue on github.com/PostHog/hedge with it");
+    expect(picked.opened).toHaveLength(1);
+    expect(picked.saved).toHaveLength(0);
+  });
+
+  const widenings: Array<[string, string[]]> = [
+    ["the profile repo that setup made, in its own words and in GitHub URLs", [`  Hedge creates the private repo ${profileRepo} in your GitHub account and pushes your answers there.`, `  ✓ Created the private repo ${profileRepo.toUpperCase()}`, `  cloned https://github.com/${profileRepo} and ssh://git@ssh.github.com:443/${profileRepo}.git`]],
+    ["Hedge's yes/no prompts, asked again and answered", ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) sure", "  Turn it on? (y/N) N", "  Go ahead? (Y/n) no", "  Go ahead? (Y/n, or type another name for your profile repo) notes"]],
+    ["the Codex token endpoint in a sign-in error", [codexTimeout, "  then https://auth.openai.com/oauth/token."]],
+  ];
+
+  for (const [widening, lines] of widenings)
+    test(`${widening} keeps the public route with --send, and --print shows them`, async () => {
+      const home = temp.make("home-");
+      defaultsMachine(home);
+      writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z", ...lines);
+      const printed = await triageOn(home, ["--print"]);
+      expect(printed.code).toBe(0);
+      expect(printed.output).not.toContain("team-dotfiles");
+      const sent = await triageOn(home, ["--send"]);
+      expect(sent.output).not.toContain(refusal);
+      expect(sent.opened).toHaveLength(1);
+      expect(sent.code).toBe(0);
+    });
+
+  test("the menu of a report it cannot prove names a private route to the maintainer when ↵ saves it", async () => {
+    const home = temp.make("home-");
+    madeProfile(home, "  cloned acme/team-pack");
+    const result = await triageOn(home, [], ["", ""]);
+    expect(result.code).toBe(0);
+    expect(result.opened).toEqual([]);
+    expect(result.output).toContain(refusal);
+    expect(result.output).toEndWith(`✓ Saved the report to ${join(home, savedReports(home)[0]!)}. ${privateRoute}`);
   });
 });
 
@@ -1312,6 +1416,24 @@ describe("hedge setup and triage", () => {
     const after = await triage(home, ["--print"], []);
     expect(after.output).toContain("- No failed setup run is recorded.");
     expect(after.output).toContain("Welcome back. 8 of 9 done, picking up at Check everything.");
+  });
+
+  test("a newcomer on Hedge's defaults whose setup made a profile and hit a Codex token timeout opens the public issue", async () => {
+    const home = temp.make("home-");
+    const box = fakeMachine(home, { chatgpt: 99 }, { codexProbe: { output: "ERROR: Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out\n", loggedIn: true } });
+    const setup = await hedgeSetup(home, ["--plan", "both"], Array(8).fill(""), box);
+    expect(setup.prompts).toContain("  Go ahead? (Y/n, or type another name for your profile repo) ");
+    const transcript = readFileSync(join(logs(home), "setup.log"), "utf8");
+    expect(transcript).toContain("  ✓ Created the private repo nora/nora-hedge");
+    expect(transcript).toContain("error sending request for url (https://auth.openai.com/oauth/token): operation timed out");
+    const issues = temp.make("github-");
+    const io = scripted([]);
+    const code = await main(["triage", "--send"], { home, engineRoot, platform: "linux", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues, "https://github.com/nora/nora-hedge.git"), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(io.output()).not.toContain(refusal);
+    expect(code).toBe(0);
+    const [opened] = readdirSync(issues).map((name) => readFileSync(join(issues, name), "utf8"));
+    expect(opened).toContain("  ✓ Created the private repo <profile repo>");
+    expect(opened).not.toContain("nora-hedge");
   });
 
   test("makes records that an earlier run left readable to others private", async () => {
