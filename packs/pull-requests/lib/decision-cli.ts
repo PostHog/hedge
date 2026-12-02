@@ -5,7 +5,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, keptOpen, keptOpenSince, mergeCardChoice, picks, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -174,7 +174,7 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
 const heldOver = (decisions: DecisionState[], card: Decision, head: string) => {
   const named = decisions.filter((other) => other.scope.prs.some((ref) => card.scope.prs.some((name) => ref.toLowerCase() === name.toLowerCase())));
   const hold = Math.max(-Infinity, ...named.map((other) => keptOpenSince(other) ?? -Infinity));
-  const merged = named.filter((other) => live(other) && other.mark === "👤" && other.scope.condition === mergeCardCondition(head) && !keptOpen(other.answer) && sameThread(other.where.thread, card.where.thread));
+  const merged = named.filter((other) => live(other) && other.mark === "👤" && other.scope.condition === mergeCardCondition(head) && picks(other.answer, mergeCardChoice) && sameThread(other.where.thread, card.where.thread));
   return hold > -Infinity && !merged.some((other) => Date.parse(other.at) > hold);
 };
 
