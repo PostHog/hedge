@@ -262,3 +262,94 @@ test("with the panel on, the route check on the hub fails while the panel's page
     expect(await cliProxy("check", hub({ home, panel }).machine)).toBe(0);
   }
 });
+
+test("doctor and check accept CLIProxyAPI's content-addressed shadow copies of the pinned quota-ledger plugin, and reject tampered, linked, nested, or foreign shadow files", async () => {
+  const { machine, home } = hub({ panel, plan: "both" });
+  expect(await cliProxy("install", machine)).toBe(0);
+  const digest = panel.plugin.sha256.slice(0, 32);
+  const shadowDir = join(dataDir(home), "plugins/.shadow");
+  mkdirSync(shadowDir, { recursive: true });
+  const primary = join(shadowDir, `cliproxy-plugin-quota-ledger-${digest}.so`);
+  const reloaded = join(shadowDir, `cliproxy-plugin-quota-ledger-reload-42-1-${digest}.so`);
+  writeFileSync(primary, "ledger plugin");
+  writeFileSync(reloaded, "ledger plugin");
+
+  expect(await cliProxy("doctor", hub({ home, panel, plan: "both" }, { page: 200 }).machine)).toBe(0);
+  expect(await cliProxy("check", hub({ home, panel, plan: "both" }, { page: 200 }).machine, "claude")).toBe(0);
+  expect(await cliProxy("check", hub({ home, panel, plan: "both" }, { page: 200 }).machine, "codex")).toBe(4);
+  const idempotent = hub({ home, panel, plan: "both" });
+  expect(await cliProxy("install", idempotent.machine)).toBe(0);
+  expect(idempotent.calls).not.toContain("systemctl --user restart hedge-cli-proxy.service");
+
+  writeFileSync(primary, "tampered shadow");
+  await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${primary}.`);
+  const tamperedCheck = hub({ home, panel }, { page: 200 });
+  expect(await cliProxy("check", tamperedCheck.machine)).toBe(1);
+  expect(tamperedCheck.printed.join("\n")).toContain(`Remove the plugins Hedge did not install: ${primary}.`);
+  const repaired = hub({ home, panel });
+  expect(await cliProxy("install", repaired.machine)).toBe(0);
+  expect(repaired.calls).toContain("systemctl --user restart hedge-cli-proxy.service");
+  expect(existsSync(primary)).toBe(false);
+  expect(existsSync(reloaded)).toBe(true);
+
+  const stale = join(shadowDir, `cliproxy-plugin-quota-ledger-${"0".repeat(32)}.so`);
+  writeFileSync(stale, "old ledger plugin");
+  await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${stale}.`);
+  const cleaned = hub({ home, panel });
+  expect(await cliProxy("install", cleaned.machine)).toBe(0);
+  expect(cleaned.calls).toContain("systemctl --user restart hedge-cli-proxy.service");
+  expect(existsSync(stale)).toBe(false);
+
+  const foreignShadow = join(shadowDir, `cliproxy-plugin-other-${digest}.so`);
+  const nestedShadow = join(shadowDir, "nested", `cliproxy-plugin-quota-ledger-${digest}.so`);
+  const topLevel = join(dataDir(home), "plugins", `cliproxy-plugin-quota-ledger-${digest}.so`);
+  mkdirSync(dirname(nestedShadow), { recursive: true });
+  for (const bad of [foreignShadow, nestedShadow, topLevel]) writeFileSync(bad, "ledger plugin");
+  for (const bad of [foreignShadow, nestedShadow, topLevel]) {
+    await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(bad);
+    rmSync(bad);
+  }
+  rmSync(dirname(nestedShadow), { recursive: true });
+
+  symlinkSync(files(home).plugin, primary);
+  await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${primary}.`);
+  expect(await cliProxy("install", hub({ home, panel }).machine)).toBe(0);
+  expect(existsSync(primary)).toBe(true);
+  rmSync(primary);
+
+  rmSync(shadowDir, { recursive: true });
+  const outside = temp.make("shadow-elsewhere-");
+  symlinkSync(outside, shadowDir);
+  await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow("Keep linked CLI proxy path");
+  const linkedCheck = hub({ home, panel }, { page: 200 });
+  expect(await cliProxy("check", linkedCheck.machine)).toBe(1);
+  expect(linkedCheck.printed.join("\n")).toContain(`${shadowDir} is a link, which Hedge does not follow or replace.`);
+});
+
+test("turning the panel off rejects leftover quota-ledger shadow copies until install removes them, while keeping foreign shadow plugins", async () => {
+  const { machine, home } = hub({ panel });
+  expect(await cliProxy("install", machine)).toBe(0);
+  const digest = panel.plugin.sha256.slice(0, 32);
+  const shadowDir = join(dataDir(home), "plugins/.shadow");
+  mkdirSync(shadowDir, { recursive: true });
+  const ownShadow = join(shadowDir, `cliproxy-plugin-quota-ledger-${digest}.so`);
+  writeFileSync(ownShadow, "ledger plugin");
+
+  const beforeClose = hub({ home });
+  expect(await cliProxy("check", beforeClose.machine)).toBe(1);
+  expect(beforeClose.printed.join("\n")).toContain(`The Proxy panel is off, but ${files(home).page}, ${files(home).plugin}, ${ownShadow} are still there`);
+
+  const foreignShadow = join(shadowDir, `cliproxy-plugin-other-${digest}.so`);
+  writeFileSync(foreignShadow, "someone else's plugin");
+  const off = hub({ home });
+  expect(await cliProxy("install", off.machine)).toBe(0);
+  expect([existsSync(ownShadow), existsSync(foreignShadow)]).toEqual([false, true]);
+  expect(off.printed).toContain(`Kept plugins Hedge did not install: ${foreignShadow}. Remove them: hedge cli-proxy doctor fails while they are there.`);
+  await expect(cliProxy("doctor", hub({ home }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${foreignShadow}.`);
+
+  rmSync(foreignShadow);
+  expect(await cliProxy("install", hub({ home }).machine)).toBe(0);
+  expect(existsSync(shadowDir)).toBe(false);
+  expect(await cliProxy("doctor", hub({ home }).machine)).toBe(0);
+  expect(await cliProxy("check", hub({ home }).machine)).toBe(0);
+});

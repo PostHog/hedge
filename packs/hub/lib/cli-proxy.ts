@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { parse, stringify } from "smol-toml";
@@ -43,7 +43,7 @@ const claudeCodeVersion = "2.1.322";
 function layout(home: string) {
   const dir = proxyDir(home);
   return { dir, binary: join(dir, "cli-proxy-api"), config: join(dir, "config.yaml"), auth: join(dir, "auth"), management: managementFile(home), unit: join(home, ".config/systemd/user", service), key: keyPath(home), restart: join(dir, "restart-pending"),
-    page: join(dir, "static/management.html"), plugins: join(dir, "plugins"), plugin: join(dir, "plugins/quota-ledger.so"), ledger: join(dir, "quota-ledger/samples.jsonl"), catalog: codexCatalogPath(home), registry: modelRegistryPath(home) };
+    page: join(dir, "static/management.html"), plugins: join(dir, "plugins"), shadow: join(dir, "plugins/.shadow"), plugin: join(dir, "plugins/quota-ledger.so"), ledger: join(dir, "quota-ledger/samples.jsonl"), catalog: codexCatalogPath(home), registry: modelRegistryPath(home) };
 }
 type Layout = ReturnType<typeof layout>;
 const loginCommand = (paths: Layout, agent: Agent) => `${paths.binary} -config ${paths.config} -${agent}-login -no-browser`;
@@ -151,26 +151,65 @@ async function ensurePanel(machine: ProxyMachine, paths: Layout, panel: Panel): 
   await ensureAsset(machine, panel.plugin, paths.plugin, paths.restart);
 }
 
+const quotaShadowFile = /^cliproxy-plugin-quota-ledger(?:-reload-\d+-\d+)?-([0-9a-f]{32})\.so$/;
+
+async function shadowMatchesPin(path: string, file: string, panel: Panel): Promise<boolean> {
+  const match = quotaShadowFile.exec(file);
+  return Boolean(match && match[1] === panel.plugin.sha256.slice(0, 32) && (await sha256(path)) === panel.plugin.sha256);
+}
+
+async function staleQuotaShadows(paths: Layout, panel: Panel | undefined): Promise<string[]> {
+  const dirStat = lstatSync(paths.shadow, { throwIfNoEntry: false });
+  if (!dirStat || !dirStat.isDirectory()) return [];
+  const entries = await readdir(paths.shadow).catch(() => [] as string[]);
+  const found: string[] = [];
+  for (const file of entries.sort()) {
+    if (!quotaShadowFile.test(file)) continue;
+    const path = join(paths.shadow, file);
+    if (!(await lstat(path)).isFile()) continue;
+    if (!panel || !(await shadowMatchesPin(path, file, panel))) found.push(path);
+  }
+  return found;
+}
+
+async function pruneQuotaShadows(paths: Layout, panel: Panel | undefined): Promise<boolean> {
+  const stale = await staleQuotaShadows(paths, panel);
+  for (const path of stale) await rm(path, { force: true });
+  if (!panel) await rmdir(paths.shadow).catch(() => undefined);
+  return stale.length > 0;
+}
+
 // Runs only after the proxy restarted with the control panel off: while the panel is on,
 // CLIProxyAPI downloads a missing management.html itself, unpinned and unchecked.
 async function closePanel(machine: ProxyMachine, paths: Layout): Promise<void> {
   for (const path of [paths.page, paths.plugin]) await rm(path, { force: true });
-  const others = await foreignPlugins(paths);
+  await pruneQuotaShadows(paths, undefined);
+  const others = await foreignPlugins(paths, undefined);
   if (others.length) machine.print(`Kept plugins Hedge did not install: ${others.join(", ")}. Remove them: hedge cli-proxy doctor fails while they are there.`);
 }
 
-async function foreignPlugins(paths: Layout): Promise<string[]> {
+async function foreignPlugins(paths: Layout, panel: Panel | undefined): Promise<string[]> {
   const names = await readdir(paths.plugins, { recursive: true }).catch(() => [] as string[]);
+  const shadowLinked = lstatSync(paths.shadow, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
   const found: string[] = [];
   for (const name of names.map(String).sort()) {
     const path = join(paths.plugins, name);
-    if (path !== paths.plugin && name.toLowerCase().endsWith(".so") && !(await lstat(path)).isDirectory()) found.push(path);
+    if (path === paths.plugin || !name.toLowerCase().endsWith(".so")) continue;
+    const stat = await lstat(path);
+    if (stat.isDirectory()) continue;
+    const normalized = name.replaceAll("\\", "/");
+    if (!shadowLinked && stat.isFile() && normalized.startsWith(".shadow/")) {
+      const file = normalized.slice(".shadow/".length);
+      if (panel && (await shadowMatchesPin(path, file, panel))) continue;
+      if (!panel && quotaShadowFile.test(file)) continue;
+    }
+    found.push(path);
   }
   return found;
 }
 
 async function refuseLinkedLayout(home: string, paths: Layout): Promise<void> {
-  for (const path of [paths.auth, paths.binary, paths.config, paths.management, paths.restart, paths.unit, paths.key, paths.page, paths.plugin, paths.ledger, paths.catalog, paths.registry]) await refuseLinks(home, path, `${what} path`);
+  for (const path of [paths.auth, paths.binary, paths.config, paths.management, paths.restart, paths.unit, paths.key, paths.page, paths.plugin, paths.shadow, paths.ledger, paths.catalog, paths.registry]) await refuseLinks(home, path, `${what} path`);
 }
 
 async function install(machine: ProxyMachine, paths: Layout): Promise<void> {
@@ -187,7 +226,10 @@ async function install(machine: ProxyMachine, paths: Layout): Promise<void> {
   }
   if (changed.length || !savedManagement) await writePrivateFile(paths.restart, "\n");
   await ensureBinary(machine, paths);
-  if (machine.panel) await ensurePanel(machine, paths, machine.panel);
+  if (machine.panel) {
+    await ensurePanel(machine, paths, machine.panel);
+    if (await pruneQuotaShadows(paths, machine.panel)) await writePrivateFile(paths.restart, "\n");
+  }
   if (!savedClient) await writePrivateFile(paths.key, `${key}\n`);
   if (!savedManagement) await writePrivateFile(paths.management, `MANAGEMENT_PASSWORD=${managementKey}\n`);
   await writeCatalog(machine, paths, false);
@@ -271,14 +313,16 @@ async function accounts(machine: ProxyMachine, paths: Layout): Promise<number> {
   return short ? waitsForPerson : 0;
 }
 
+const formatList = (items: string[]) => (items.length <= 2 ? items.join(" and ") : items.join(", "));
+
 async function unsafe(machine: ProxyMachine, paths: Layout): Promise<string | undefined> {
-  const others = await foreignPlugins(paths);
+  const linked = [paths.page, paths.plugins, paths.plugin, paths.shadow].filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
+  if (linked.length) return `${formatList(linked)} ${linked.length === 1 ? "is a link" : "are links"}, which Hedge does not follow or replace. Remove ${linked.length === 1 ? "it" : "them"}, then run hedge cli-proxy install.`;
+  const others = await foreignPlugins(paths, machine.panel);
   if (others.length) return `Remove the plugins Hedge did not install: ${others.join(", ")}. While the Proxy panel is on, anyone with the management key can install plugins from CLIProxyAPI's plugin store, and the proxy runs them on the hub.`;
-  const linked = [paths.page, paths.plugin].filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
-  if (linked.length) return `${linked.join(" and ")} ${linked.length === 1 ? "is a link" : "are links"}, which Hedge does not follow or replace. Remove ${linked.length === 1 ? "it" : "them"}, then run hedge cli-proxy install.`;
   if (!machine.panel) {
-    const left = [paths.page, paths.plugin].filter((path) => lstatSync(path, { throwIfNoEntry: false }));
-    return left.length ? `The Proxy panel is off, but ${left.join(" and ")} ${left.length === 1 ? "is" : "are"} still there, so the proxy may still serve or run ${left.length === 1 ? "it" : "them"}. Run hedge cli-proxy install.` : undefined;
+    const left = [...[paths.page, paths.plugin].filter((path) => lstatSync(path, { throwIfNoEntry: false })), ...(await staleQuotaShadows(paths, undefined))];
+    return left.length ? `The Proxy panel is off, but ${formatList(left)} ${left.length === 1 ? "is" : "are"} still there, so the proxy may still serve or run ${left.length === 1 ? "it" : "them"}. Run hedge cli-proxy install.` : undefined;
   }
   for (const [path, release, name] of [[paths.page, machine.panel.page, "management panel"], [paths.plugin, machine.panel.plugin, "quota-ledger plugin"]] as const) {
     if (!existsSync(path)) return `${path} is missing. Run hedge cli-proxy install.`;
