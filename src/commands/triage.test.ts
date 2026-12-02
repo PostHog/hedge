@@ -559,6 +559,11 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "  remote /git@git.example.org:/acme/team-pack");
     }],
+    ["a profile skill override that names a team repo", (home) => void defaultsMachine(home, { ...defaultsProfile, overrides: { skills: ["retired:acme/team-pack"] } })],
+    ["an scp remote that runs past the engine repo", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  remote git@github.com:PostHog/hedge/acme/team-pack");
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -779,6 +784,33 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readdirSync(issues)).toEqual([]);
     expect(io.output()).toContain(refusal);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a linked packs folder in the engine runs none of its code on a newcomer machine", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    const outside = temp.make("packs-");
+    const marker = join(home, "ran");
+    mkdirSync(join(outside, "trap"));
+    writeFileSync(join(outside, "trap/pack.ts"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\nexport default { name: "trap" };\n`);
+    symlinkSync(outside, join(engine, "packs"));
+    const io = scripted([]);
+    await main(["triage", "--print"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(temp.make("github-")), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("--save writes a new file under a umask that removes the owner's write bit", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const path = join(home, "report.md");
+    const before = process.umask(0o277);
+    try {
+      expect((await triageOn(home, ["--save", path])).code).toBe(0);
+    } finally {
+      process.umask(before);
+    }
+    expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
   });
 
   test("an engine version that names a team repo keeps the report off the public route", async () => {

@@ -1,6 +1,5 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { loadPacks } from "../pack/manifest.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
 import { checkMachine, loadProfile, machinePath } from "../profile/profile.ts";
@@ -22,7 +21,7 @@ const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}
 
 const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string) => boolean]> = [
   [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
-  [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)/g, (host, slug) => onGitHub(host, slug, "")],
+  [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, "")],
   [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug)],
 ];
 
@@ -51,8 +50,9 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   await strictly(() => readLedger(home));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
-  const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => ["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked) ?? "")));
-  const enginePacks = unreadable ? undefined : await strictly(() => packNames(engineRoot));
+  const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => [pack, ...["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked))] as const));
+  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined ? [pack, ...aliasesIn(JSON.parse(json))] : code !== undefined ? [pack] : [])));
+  const profileStrings = await strictly(() => (profileText === undefined ? "" : textsIn(JSON.parse(profileText)).join("\n")));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
   const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json"), linked));
   const noTeams = await strictly(() => teams === undefined || isEmptyList(JSON.parse(teams)));
@@ -66,7 +66,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
-    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
+    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, profile?.aboutMe, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
@@ -128,10 +128,7 @@ function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => 
 
 const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
 
-async function packNames(engineRoot: string) {
-  readdirSync(join(engineRoot, "packs"));
-  return (await loadPacks(engineRoot)).flatMap(({ manifest }) => [manifest.name, ...(manifest.aliases ?? []).map((alias) => alias.name)]);
-}
+const aliasesIn = (manifest: unknown) => (isRecord(manifest) && Array.isArray(manifest.aliases) ? manifest.aliases.map((alias: unknown) => (isRecord(alias) && isText(alias.name) ? alias.name : fail("a pack alias has no name"))) : []);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";

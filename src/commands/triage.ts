@@ -238,14 +238,16 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
 const saveRefusals: Record<string, string> = { ELOOP: "is a link; pass the file it points to", EACCES: "is read-only", EPERM: "is read-only", EROFS: "is read-only", ENXIO: "is not a regular file", EISDIR: "is not a regular file" };
 
 async function saveTo(chosen: string, text: string) {
-  const file = await open(chosen, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600).catch((error: NodeJS.ErrnoException) => {
+  const refused = (error: NodeJS.ErrnoException) => {
     const refusal = saveRefusals[error.code ?? ""];
     throw refusal ? new FlagError(`${chosen} ${refusal}`) : error;
-  });
+  };
+  const created = await open(chosen, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600).catch((error: NodeJS.ErrnoException) => (error.code === "EEXIST" ? undefined : refused(error)));
+  const file = created ?? (await open(chosen, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(refused));
   try {
     const kind = await file.stat();
     if (!kind.isFile()) throw new FlagError(`${chosen} is not a regular file`);
-    if (!(kind.mode & 0o222)) throw new FlagError(`${chosen} is read-only`);
+    if (!created && !(kind.mode & 0o222)) throw new FlagError(`${chosen} is read-only`);
     if (kind.nlink > 1) throw new FlagError(`${chosen} has another hard link; pass a new file`);
     await file.chmod(0o600);
     await file.truncate(0);
