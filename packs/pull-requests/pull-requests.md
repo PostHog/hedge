@@ -32,9 +32,9 @@ The work is done when the **lane gate** is green locally, the repo's **full gate
 
 Merge as the `rollout` skill says. When `pull-requests.mergeCommand` is set, use it in repos that name no other method.
 
-The Hedge merge hook checks every agent merge and enqueue. Each needs a `hedge proof gate` pass at its head, and a direct merge also needs a mode or a merge card that lets the agent merge. A `/trunk merge` enqueue is not checked for that: outside mode full and own tooling, enqueue only on my word. When the hook refuses, its message names what is missing: run the gate, or ask me the merge card it names and record my answer as it says, then merge again. Keep working on the rest while the card waits.
+The Hedge merge hook checks every agent merge and enqueue. Each needs a `hedge proof gate` pass at its head, and a direct merge also needs a mode or a merge card that lets the agent merge. A `/trunk merge` enqueue is not checked for that: outside mode full and own tooling, enqueue only on my word, and never enqueue a PR whose newest merge card answer at its head is "Keep it open" (`hedge decision list --pr <owner/repo#n> --live`). When the hook refuses, its message names what is missing: run the gate, or ask me the merge card it names and record my answer as it says, then merge again. Keep working on the rest while the card waits.
 
-**Own tooling** is a pull request the hook lets an agent merge alone in mode auto or full: this machine's GitHub login opened it, in a repository with its own Full grant (`hedge mode show --repo <owner/name>` prints it from `the repository grant for` that repository or its owner). Merge it once it is ready, without a card, unless the hook holds it.
+**Own tooling** is a pull request the hook lets an agent merge alone in mode auto or full: this machine's GitHub login opened it, in a repository with its own Full grant, `owner/name` or `owner/*`, never the grant for `*`. Merge it once it is ready, without a card, unless the hook holds it or my "Keep it open" does.
 
 ## Specs and ready pull requests
 
