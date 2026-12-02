@@ -70,6 +70,21 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
 
+  test("tells a final-read panel to wait for its reviewers", async () => {
+    const pr = await checkout();
+    await pr.commit("feature.txt", "new\n");
+    const reviewed = await reviewHead(pr, "No findings.\n");
+    await pr.commit("feature.txt", "newer\n");
+    await pr.hedge("require", "--none", "--reason", "docs only");
+    pr.env.HEDGE_PROOF_REVIEWER_MODEL = "gpt-6.1-sol";
+    pr.env.HEDGE_PROOF_REVIEWER = "cat > /dev/null; printf 'FINDINGS:\\n(none)\\nCOVERED: feature.txt\\n'";
+    pr.panel.lostWorkers = true;
+    expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--lens", "correctness")).code).toBe(0);
+    const denied = refusal(pr, "git push origin feature");
+    expect(denied).toContain("hedge proof review --wait --repo example/product --pr 42 --round final-1`");
+    expect(denied).not.toContain("review-finish");
+  });
+
   test("is refused while a blocker or major finding is unanswered, and passes once the round answers it", async () => {
     const pr = await checkout();
     await pr.commit("feature.txt", "new\n");
