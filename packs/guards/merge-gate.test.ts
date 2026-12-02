@@ -1313,6 +1313,11 @@ describe("the merge hook is the one authority for agent merges", () => {
       quoted: [`${strict} --body-file '~/message.md'`, `${strict} --subject "a ~ b"`, `${strict} --subject 'release'~candidate`],
     };
     for (const commands of Object.values(spellings)) for (const command of commands) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
+    const aliased = (aliases: Record<string, string>, command: string) => risk(mergeIntent({ tool_name: "Bash", tool_input: { command }, cwd: "/work" }, command, [], { ...io, aliases: () => aliases }), at({ grants: ownFull }));
+    expect(await aliased({ mb: "pr merge --body-file message.md" }, `gh mb 9 --repo example/product --squash --match-head-commit ${head}`)).toBe(strictMergeReason);
+    expect(await aliased({ ms: "pr merge -st done" }, `gh ms 9 --repo example/product --match-head-commit ${head}`)).toBe(strictMergeReason);
+    expect(await aliased({ mm: "pr merge --squash" }, `gh mm 9 --repo example/product --match-head-commit ${head}`)).toBeUndefined();
+    for (const flag of ["--body", "--body-file", "--subject", "--author-email"]) expect(strictMergeReason).toContain(`\`${flag}\``);
     for (const command of [strict, `gh pr merge https://github.com/example/product/pull/9 --rebase --match-head-commit ${head}`, `gh pr merge 9 -R example/product -m --match-head-commit=${head}`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
   });
 
