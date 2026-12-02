@@ -7,7 +7,7 @@ import { parse, stringify } from "smol-toml";
 import { balanceCommand, codexCatalogPath, loginExpired, modelRegistryPath, management, managementFile, managementPattern, proxyDir, proxyUrl, readManagementKey, shortId } from "./cli-proxy-balance.ts";
 import { requireHubRole } from "./hub-job.ts";
 import { quote, readRole } from "./machine.ts";
-import { changedFiles, ownedFiles, readIfThere, removeUnits, requireInstalled, writeFiles, type Managed } from "./managed.ts";
+import { changedFiles, ownedFiles, readIfThere, readOwned, removeUnits, requireInstalled, writeFiles, type Managed } from "./managed.ts";
 import { refuseLinks, writePrivateFile, type Fetch } from "../../mcp-gateway/lib/client.ts";
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { isKeptForBoxes } from "../../../src/hub/names.ts";
@@ -34,6 +34,8 @@ const marker = "# Managed by Hedge CLI proxy.";
 const what = "CLI proxy";
 const service = "hedge-cli-proxy.service";
 const keyPattern = /^([0-9a-f]{64})\n?$/;
+const nilServerId = "00000000-0000-0000-0000-000000000000";
+const serverIdPattern = /^server:\n  server-id: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\n?$/im;
 const address = `127.0.0.1:${proxyPort}`;
 const answerTries = 20;
 const claudeCodeVersion = "2.1.322";
@@ -59,14 +61,15 @@ function panelLines(paths: Layout, panel: Panel | undefined) {
   };
 }
 
-function wanted(paths: Layout, key: string, panel: Panel | undefined): Managed[] {
+function wanted(paths: Layout, key: string, panel: Panel | undefined, serverId: string): Managed[] {
   if (/["%\s\\]/.test(paths.dir)) throw new Error(`Move your home to a path without spaces, quotes, % or backslashes: ${paths.dir}`);
   const shown = panelLines(paths, panel);
   const config = [
     marker, `host: "127.0.0.1"`, `port: ${proxyPort}`, "tls:", "  enable: false", "remote-management:", "  allow-remote: false", `  secret-key: ""`, ...shown.control,
     `auth-dir: "${paths.auth}"`, "api-keys:", `  - "${key}"`, "debug: false", "commercial-mode: true", "logging-to-file: false", "usage-statistics-enabled: true", "request-retry: 3",
     "quota-exceeded:", "  switch-project: true", "  switch-preview-model: true", "routing:", `  strategy: "fill-first"`, "  session-affinity: true", `  session-affinity-ttl: "1h"`,
-    "claude-header-defaults:", `  user-agent: "claude-cli/${claudeCodeVersion} (external, cli)"`, "models:", `  codex-catalog: "${paths.catalog}"`, `  catalog: "${paths.registry}"`, ...shown.plugins, "",
+    "claude-header-defaults:", `  user-agent: "claude-cli/${claudeCodeVersion} (external, cli)"`, "models:", `  codex-catalog: "${paths.catalog}"`, `  catalog: "${paths.registry}"`, ...shown.plugins,
+    "server:", `  server-id: ${serverId}`, "",
   ].join("\n");
   const unit = [
     marker, "[Unit]", "Description=Hedge CLI proxy for your own subscriptions", "After=network-online.target", "Wants=network-online.target", "", "[Service]",
@@ -74,6 +77,12 @@ function wanted(paths: Layout, key: string, panel: Panel | undefined): Managed[]
     "", "[Install]", "WantedBy=default.target", "",
   ].join("\n");
   return [{ path: paths.config, content: config }, { path: paths.unit, content: unit }];
+}
+
+async function readServerId(home: string, path: string): Promise<string | undefined> {
+  const existing = await readOwned(home, path, marker, what);
+  const id = existing ? serverIdPattern.exec(existing)?.[1]?.toLowerCase() : undefined;
+  return id && id !== nilServerId ? id : undefined;
 }
 
 async function readSecret(home: string, path: string, pattern: RegExp): Promise<string | undefined> {
@@ -170,7 +179,8 @@ async function install(machine: ProxyMachine, paths: Layout): Promise<void> {
   const savedManagement = await readSecret(machine.home, paths.management, managementPattern);
   const key = savedClient ?? machine.randomKey();
   const managementKey = savedManagement ?? machine.randomKey();
-  const changed = await changedFiles(machine.home, wanted(paths, key, machine.panel), marker, what);
+  const serverId = (await readServerId(machine.home, paths.config)) ?? randomUUID();
+  const changed = await changedFiles(machine.home, wanted(paths, key, machine.panel, serverId), marker, what);
   for (const dir of [paths.dir, paths.auth, dirname(paths.key)]) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700);
@@ -208,7 +218,8 @@ async function doctor(machine: ProxyMachine, paths: Layout): Promise<void> {
   const key = await readSecret(machine.home, paths.key, keyPattern);
   if (!key) throw new Error(`${paths.key} holds no proxy key. Run hedge cli-proxy install.`);
   const managementKey = await readManagementKey(machine.home);
-  await requireInstalled(machine.home, wanted(paths, key, machine.panel), marker, what, "hedge cli-proxy install");
+  const serverId = (await readServerId(machine.home, paths.config)) ?? randomUUID();
+  await requireInstalled(machine.home, wanted(paths, key, machine.panel, serverId), marker, what, "hedge cli-proxy install");
   if (!(await binaryReady(machine, paths))) throw new Error(`CLIProxyAPI ${machine.release.version} is not installed. Run hedge cli-proxy install.`);
   for (const check of ["is-enabled", "is-active"]) await must(machine.run, ["systemctl", "--user", check, "--quiet", service]);
   const listeners = async () => (await must(machine.run, ["ss", "-H", "-ltn", `sport = :${proxyPort}`])).trim().split("\n").filter(Boolean).map((line) => line.split(/\s+/)[3]);

@@ -127,6 +127,56 @@ test("install points the proxy at its own Codex catalog with the ultrafast tier 
   expect(readJson(catalogPath).models[1].slug).toBe("gpt-6.1-sol");
 });
 
+test("install writes and preserves server.server-id so proxy startup matches doctor without drift", async () => {
+  const { machine, home } = hubMachine();
+  expect(await cliProxy("install", machine)).toBe(0);
+  const configPath = join(dataDir(home), "config.yaml");
+  const initial = readFileSync(configPath, "utf8");
+  const firstId = (Bun.YAML.parse(initial) as { server?: { "server-id"?: string } }).server?.["server-id"];
+  expect(firstId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  expect(await cliProxy("doctor", hubMachine({ home }).machine)).toBe(0);
+
+  const again = hubMachine({ home });
+  expect(await cliProxy("install", again.machine)).toBe(0);
+  expect(again.calls.some((call) => call.includes("restart"))).toBe(false);
+  expect(readFileSync(configPath, "utf8")).toBe(initial);
+
+  const withoutId = initial.replace(/\nserver:\n  server-id: [^\n]+\n$/, "\n");
+  writeFileSync(configPath, withoutId);
+  await expect(cliProxy("doctor", hubMachine({ home }).machine)).rejects.toThrow("differ from what install writes now");
+
+  const proxyId = "11111111-2222-4333-8444-555555555555";
+  writeFileSync(configPath, `${withoutId}server:\n  server-id: ${proxyId}\n`);
+  expect(await cliProxy("doctor", hubMachine({ home }).machine)).toBe(0);
+  const kept = hubMachine({ home });
+  expect(await cliProxy("install", kept.machine)).toBe(0);
+  expect(kept.calls.some((call) => call.includes("restart"))).toBe(false);
+  expect(readFileSync(configPath, "utf8")).toContain(`server:\n  server-id: ${proxyId}\n`);
+
+  writeFileSync(configPath, `${withoutId}server:\n  server-id: not-a-uuid\n`);
+  await expect(cliProxy("doctor", hubMachine({ home }).machine)).rejects.toThrow("differ from what install writes now");
+
+  const nilId = "00000000-0000-0000-0000-000000000000";
+  writeFileSync(configPath, `${withoutId}server:\n  server-id: ${nilId}\n`);
+  await expect(cliProxy("doctor", hubMachine({ home }).machine)).rejects.toThrow("differ from what install writes now");
+  const repaired = hubMachine({ home });
+  expect(await cliProxy("install", repaired.machine)).toBe(0);
+  expect(repaired.calls).toContain("systemctl --user restart hedge-cli-proxy.service");
+  const repairedId = (Bun.YAML.parse(readFileSync(configPath, "utf8")) as { server?: { "server-id"?: string } }).server?.["server-id"];
+  expect(repairedId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  expect(repairedId).not.toBe(nilId);
+  expect(await cliProxy("doctor", hubMachine({ home }).machine)).toBe(0);
+
+  const upperId = "11111111-2222-4333-8444-5555555555AA";
+  writeFileSync(configPath, `${withoutId}server:\n  server-id: ${upperId}\n`);
+  await expect(cliProxy("doctor", hubMachine({ home }).machine)).rejects.toThrow("differ from what install writes now");
+  const normalized = hubMachine({ home });
+  expect(await cliProxy("install", normalized.machine)).toBe(0);
+  expect(normalized.calls).toContain("systemctl --user restart hedge-cli-proxy.service");
+  expect(readFileSync(configPath, "utf8")).toContain(`server:\n  server-id: ${upperId.toLowerCase()}\n`);
+  expect(await cliProxy("doctor", hubMachine({ home }).machine)).toBe(0);
+});
+
 test("install stops at a release whose checksum differs, before it writes a unit", async () => {
   const { machine, home } = hubMachine({}, {}, { checksum: "tampered" });
   await expect(cliProxy("install", machine)).rejects.toThrow("Checksum mismatch");
