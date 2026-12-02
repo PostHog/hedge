@@ -600,7 +600,7 @@ test("an open PR that carries the no-ci label fails CI until the label is gone, 
   pr.pullRequestState({ draft: true, labels: ["no-ci"] });
   const skipped = await pr.hedge("gate");
   expect(skipped.code).toBe(1);
-  expect(ciLine(skipped.output)).toStartWith("ci: red, the PR carries the no-ci label, so CI may skip its head; remove no-ci and push a commit so CI runs on the head");
+  expect(ciLine(skipped.output)).toStartWith("ci: red, the PR carries the no-ci label, so CI may skip its head; remove no-ci, then start CI on the head: push a commit, or mark the PR ready where workflows skip drafts");
 
   pr.pullRequestState({ draft: false, labels: ["No-CI"] });
   expect((await pr.hedge("gate")).code).toBe(1);
