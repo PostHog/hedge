@@ -564,6 +564,10 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeRecords(home, "  remote git@github.com:PostHog/hedge/acme/team-pack");
     }],
+    ["an apply ledger whose step waits on a team repo", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "pull-requests", id: "login", check: ["true"], undo: ["true"], after: "acme/team-pack" }], human: [] });
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -776,6 +780,8 @@ describe("hedge triage opens a public issue only when it proves the report names
     const marker = join(home, "ran");
     const outside = join(home, "outside.ts");
     writeFileSync(outside, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\nexport default { name: "trap" };\n`);
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    writeFileSync(join(engine, "packs/pull-requests/pack.json"), readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
     mkdirSync(join(engine, "packs/trap"), { recursive: true });
     symlinkSync(outside, join(engine, "packs/trap/pack.ts"));
     const io = scripted([]);
@@ -784,6 +790,31 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readdirSync(issues)).toEqual([]);
     expect(io.output()).toContain(refusal);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  test("an engine pack whose manifest is not a manifest refuses the public route", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    writeFileSync(join(engine, "packs/pull-requests/pack.json"), "null");
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
+  test("a newcomer on a temporary engine with the packs it picked opens the issue", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    writeFileSync(join(engine, "packs/pull-requests/pack.json"), readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toHaveLength(1);
   });
 
   test("a linked packs folder in the engine runs none of its code on a newcomer machine", async () => {
