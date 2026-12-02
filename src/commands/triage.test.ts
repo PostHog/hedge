@@ -51,17 +51,26 @@ const secretParts = (leaked: ReturnType<typeof secrets>) => Object.values(leaked
 
 type Sent = { command: string[]; input?: string };
 
-function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: string } = { code: 0, stdout: "https://github.com/PostHog/hedge/issues/999\n" }, origin = "https://github.com/nora/team-dotfiles.git"): CommandRunner {
+function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: string } = { code: 0, stdout: "https://github.com/PostHog/hedge/issues/999\n" }): CommandRunner {
   const versions: Record<string, string> = { t3: "t3 0.0.42\n", claude: "2.1.300 (Claude Code)\n", codex: "codex-cli 0.170.0\n", gh: "gh version 2.80.0 (2026-10-01)\nhttps://github.com/cli/cli/releases/tag/v2.80.0\n" };
   return async (command, options = {}) => {
     sent.push({ command, ...(options.input === undefined ? {} : { input: options.input }) });
     if (command[0] === "gh" && command[1] === "issue") return gh;
     if (command[0] === "git" && command.includes("user.name")) return { code: 0, stdout: "Nora Quill\n" };
     if (command[0] === "git" && command.includes("describe")) return { code: 0, stdout: "v1.4.0-3-gabc1234\n" };
-    if (command[0] === "git" && (command.includes("get-url") || command.includes("remote.origin.url"))) return { code: 0, stdout: `${origin}\n` };
+    if (command[0] === "git" && (command.includes("get-url") || command.includes("remote.origin.url"))) {
+      const local = Bun.spawnSync(command, { env: gitEnv });
+      return { code: local.exitCode, stdout: local.stdout.toString() };
+    }
     const version = versions[command[0]!];
     return version ? { code: 0, stdout: version } : { code: 1, stdout: "", stderr: "not found" };
   };
+}
+
+function profileCheckout(dir: string, origin = "https://github.com/nora/team-dotfiles.git") {
+  for (const folder of ["objects", "refs"]) mkdirSync(join(dir, ".git", folder), { recursive: true });
+  writeFileSync(join(dir, ".git/HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(dir, ".git/config"), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n\turl = ${origin}\n`);
 }
 
 /** A machine whose last setup failed, with secrets and private names in its transcript and errors. */
@@ -69,6 +78,7 @@ function failedMachine(home: string, leaked = secrets()) {
   const profileDir = join(home, "profile");
   mkdirSync(profileDir, { recursive: true });
   writeFileSync(join(profileDir, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "v1", channel: "release" }, sources: [{ name: "team", repo: "secret-org/team-packs", ref: "main" }], packs: ["pull-requests", "team"], plan: "both", settings: { "memory.repo": "nora/agent-notes" }, workflows: {}, hub: "hub-big-box", devboxes: ["node-west-7"] }));
+  profileCheckout(profileDir);
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "mac", name: "noras-mbp", profileDir, devboxes: ["node-west-7", "q7"], setup: { done: ["bootstrap", "github", "packs"] } }));
   const state = join(home, ".local/state/hedge/logs");
@@ -138,7 +148,7 @@ function writeJson(path: string, value: unknown) {
 function defaultsMachine(home: string, profile: Record<string, unknown> = defaultsProfile) {
   const profileDir = join(home, "profile");
   writeJson(join(profileDir, "hedge.json"), profile);
-  mkdirSync(join(profileDir, ".git"));
+  profileCheckout(profileDir);
   writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", profileDir, setup: { done: ["bootstrap", "github", "packs"] } });
   writeRecords(home, "=== hedge setup --preset starter at 2026-11-11T10:00:00.000Z", "  fetched agent-skills from https://github.com/Silthus/agent-skills.git");
   return profileDir;
@@ -155,8 +165,8 @@ function writeRecords(home: string, ...lines: string[]) {
   writeJson(join(logs(home), "setup-timings.json"), { schema: 1, started: "2026-11-11T10:00:00.000Z", steps: [{ id: "apply", title: "Set up this Mac", kind: "apply", start: "2026-11-11T10:01:10.000Z", end: "2026-11-11T10:03:00.000Z", seconds: 110, blocked: false, outcome: "failed", error: "exit 1" }], usable: null, usableSeconds: null, blockedSteps: 0 });
 }
 
-function github(folder: string, origin?: string): CommandRunner {
-  const others = capture([], undefined, origin);
+function github(folder: string): CommandRunner {
+  const others = capture([]);
   return async (command, options = {}) => {
     if (command[0] !== "gh") return others(command, options);
     const flags = new Map<string, string>();
@@ -1368,29 +1378,30 @@ describe("hedge triage opens the public issue for a newcomer on Hedge's defaults
     expect(picked.saved).toHaveLength(0);
   });
 
-  const widenings: Array<[string, string[]]> = [
-    ["the profile repo that setup made, in its own words and in GitHub URLs", [`  Hedge creates the private repo ${profileRepo} in your GitHub account and pushes your answers there.`, `  ✓ Created the private repo ${profileRepo.toUpperCase()}`, `  cloned https://github.com/${profileRepo} and ssh://git@ssh.github.com:443/${profileRepo}.git`]],
-    ["Hedge's yes/no prompts, asked again and answered", ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) Yes ", "  Turn it on? (y/N) N", "  Go ahead? (Y/n) no", "  Go ahead? (Y/n, or type another name for your profile repo) y"]],
-    ["the Codex token endpoint in a sign-in error", [codexTimeout, "  then https://auth.openai.com/oauth/token."]],
+  const widenings: Array<[string, string[], string[]]> = [
+    ["the profile repo that setup made, in its own words and in GitHub URLs", [`  Hedge creates the private repo ${profileRepo} in your GitHub account and pushes your answers there.`, `  ✓ Created the private repo ${profileRepo.toUpperCase()}`, `  cloned https://github.com/${profileRepo} and ssh://git@ssh.github.com:443/${profileRepo}.git`], ["  Hedge creates the private repo <profile repo> in your GitHub account and pushes your answers there.", "  ✓ Created the private repo <profile repo>", "  cloned https://github.com/<profile repo> and ssh://git@ssh.github.com:443/<profile repo>.git"]],
+    ["Hedge's yes/no prompts, asked again and answered", ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) Yes ", "  Turn it on? (y/N) N", "  Go ahead? (Y/n) no", "  Go ahead? (Y/n, or type another name for your profile repo) y"], ["  Turn it on? (Y/n) \n  Turn it on? (y/N) Yes \n  Turn it on? (y/N) N\n  Go ahead? (Y/n) no\n  Go ahead? (Y/n, or type another name for your profile repo) y"]],
+    ["the Codex token endpoint in a sign-in error", [codexTimeout, "  then https://auth.openai.com/oauth/token."], ["sending request for url (https://auth.openai.com/oauth/token): operation timed out.", "  then https://auth.openai.com/oauth/token."]],
   ];
 
-  const otherOrigins: Array<[string, string, (home: string) => void]> = [
-    ["a mirror whose path holds github.com", "https://git.example.org/github.com/nora/team-dotfiles.git", () => {}],
-    ["a host whose name ends in github.com", "https://notgithub.com/nora/team-dotfiles.git", () => {}],
-    ["a profile folder that is not a checkout of its own", "https://github.com/nora/team-dotfiles.git", (home) => rmSync(join(home, "profile/.git"), { recursive: true })],
+  const otherOrigins: Array<[string, (home: string) => void]> = [
+    ["a mirror whose path holds github.com", (home) => void git(join(home, "profile"), "remote", "set-url", "origin", "https://git.example.org/github.com/nora/team-dotfiles.git")],
+    ["a host whose name ends in github.com", (home) => void git(join(home, "profile"), "remote", "set-url", "origin", "https://notgithub.com/nora/team-dotfiles.git")],
+    ["a profile folder inside another checkout", (home) => {
+      rmSync(join(home, "profile/.git"), { recursive: true });
+      profileCheckout(home);
+    }],
   ];
 
-  for (const [where, origin, arrange] of otherOrigins)
+  for (const [where, arrange] of otherOrigins)
     test(`a transcript that names the profile repo of ${where} saves the report`, async () => {
       const home = temp.make("home-");
       madeProfile(home);
       arrange(home);
-      const issues = temp.make("github-");
-      const io = scripted([]);
-      const code = await main(["triage", "--send"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues, origin), hostname: () => "noras-mbp.local", run: async () => 0 });
-      expect(code).toBe(1);
-      expect(io.output()).toContain(refusal);
-      expect(readdirSync(issues)).toEqual([]);
+      const result = await triageOn(home, ["--send"]);
+      expect(result.code).toBe(1);
+      expect(result.output).toContain(refusal);
+      expect(result.opened).toEqual([]);
     });
 
   test("a note that names the engine repo with a trailing slash or an issue path keeps the public route", async () => {
@@ -1399,13 +1410,14 @@ describe("hedge triage opens the public issue for a newcomer on Hedge's defaults
     expect((await triageOn(home, ["--send", "--note", "see PostHog/hedge/ and PostHog/hedge/issues/42."])).opened).toHaveLength(1);
   });
 
-  for (const [widening, lines] of widenings)
+  for (const [widening, lines, shown] of widenings)
     test(`${widening} keeps the public route with --send, and --print shows them`, async () => {
       const home = temp.make("home-");
       defaultsMachine(home);
       writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z", ...lines);
       const printed = await triageOn(home, ["--print"]);
       expect(printed.code).toBe(0);
+      for (const line of shown) expect(printed.output).toContain(line);
       expect(printed.output).not.toContain("team-dotfiles");
       const sent = await triageOn(home, ["--send"]);
       expect(sent.output).not.toContain(refusal);
@@ -1446,12 +1458,10 @@ describe("hedge setup and triage", () => {
     const transcript = readFileSync(join(logs(home), "setup.log"), "utf8");
     expect(transcript).toContain("  ✓ Created the private repo nora/nora-hedge");
     expect(transcript).toContain("error sending request for url (https://auth.openai.com/oauth/token): operation timed out");
-    const issues = temp.make("github-");
-    const io = scripted([]);
-    const code = await main(["triage", "--send"], { home, engineRoot, platform: "linux", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues, "https://github.com/nora/nora-hedge.git"), hostname: () => "noras-mbp.local", run: async () => 0 });
-    expect(io.output()).not.toContain(refusal);
-    expect(code).toBe(0);
-    const [opened] = readdirSync(issues).map((name) => readFileSync(join(issues, name), "utf8"));
+    const sent = await triageOn(home, ["--send"]);
+    expect(sent.output).not.toContain(refusal);
+    expect(sent.code).toBe(0);
+    const [opened] = sent.opened;
     expect(opened).toContain("  ✓ Created the private repo <profile repo>");
     expect(opened).not.toContain("nora-hedge");
   });
