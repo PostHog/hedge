@@ -1312,7 +1312,11 @@ describe("the merge hook is the one authority for agent merges", () => {
     };
     for (const commands of Object.values(spellings)) for (const command of commands) expect(await merge({ grants: ownFull }, command)).toBe(strictMergeReason);
     expect(await merge({ grants: ownFull }, `gh pr merge --disable-auto $"--disable-auto=false" --repo example/product --squash --match-head-commit ${head}`)).toContain("without naming the PR");
-    for (const command of [strict, `gh pr merge https://github.com/example/product/pull/9 --rebase --match-head-commit ${head}`, `gh pr merge 9 -R example/product -m --match-head-commit=${head}`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
+    for (const command of [strict, `gh pr merge https://github.com/example/product/pull/9 --rebase --match-head-commit ${head}`, `gh pr merge 9 -R example/product -m --match-head-commit=${head}`, `gh pr --match-head-commit ${head} merge 9 --repo example/product --squash`]) expect(await merge({ grants: ownFull }, command)).toBeUndefined();
+    const stale = await merge({ grants: ownFull }, merging(9, "example/product", lower));
+    expect(stale).toBeDefined();
+    expect(stale).not.toBe(strictMergeReason);
+    expect(await merge({ grants: ownFull }, `gh pr --match-head-commit ${lower} merge 9 --repo example/product --squash`)).toBe(stale);
   });
 
   test("T3's merge tool merges one PR at its full head, without auto or stack, and a GitHub auto-merge tool is refused", async () => {
