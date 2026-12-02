@@ -591,3 +591,32 @@ test("a status of a listed check in other letter case leaves the CI line and che
   expect(gate.ci.line).toBe(`ci: green, 1 required check(s) pass; ${personLine}`);
   expect(gate.ci.checks).toEqual(["build (app 1): pass"]);
 });
+
+test("an open PR that carries the no-ci label fails CI until the label is gone, since its workflows skip", async () => {
+  const { pr } = await reviewed();
+  pr.required("main", [{ context: "test" }]);
+  pr.ci([{ name: "test", bucket: "pass" }]);
+
+  pr.pullRequestState({ draft: true, labels: ["no-ci"] });
+  const skipped = await pr.hedge("gate");
+  expect(skipped.code).toBe(1);
+  expect(ciLine(skipped.output)).toStartWith("ci: red, the PR carries the no-ci label, so its CI skips; remove no-ci, mark the PR ready, and let CI run on the head");
+
+  pr.pullRequestState({ draft: false, labels: ["No-CI"] });
+  expect((await pr.hedge("gate")).code).toBe(1);
+
+  pr.pullRequestState({ labels: ["security-review"] });
+  const running = await pr.hedge("gate");
+  expect(ciLine(running.output)).toBe("ci: green, 1 required check(s) pass");
+  expect(running.code).toBe(0);
+});
+
+test("a merged PR that still carries the no-ci label is judged by its checks", async () => {
+  const { pr } = await reviewed();
+  pr.required("main", [{ context: "test" }]);
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  pr.pullRequestState({ merged: true, labels: ["no-ci"] });
+  const landed = await pr.hedge("gate", "--landed");
+  expect(ciLine(landed.output)).toBe("ci: green, 1 required check(s) pass");
+  expect(landed.code).toBe(0);
+});
