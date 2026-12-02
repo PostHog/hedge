@@ -14,8 +14,8 @@ export type Signals = { review(pr: PullRequest): PrReview; rollouts(pr: PullRequ
 
 export const rolloutLogSetting = "orchestration.rolloutLog";
 const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--rollouts <file>]";
-const failureLine = /^\s*(?:[-*]\s*)?❌️?\s+(\S.*?)\s*$/u;
-const boldAttempt = /^\*\*(.+?)\*\*\s*(.+)$/u;
+const boldFailureLine = /^\s*(?:[-*]\s*)?❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
+const bareFailureLine = /^\s*(?:[-*]\s*)?❌️?\s+(\S(?:.*\S)?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
 const pullRequestLine = /^PR: https:\/\/github\.com\/([A-Za-z0-9-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})$/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
@@ -64,10 +64,10 @@ function failuresInComments(comments: Comment[], label: string): Failure[] {
 
 function failuresIn(text: string, where: string): Failure[] {
   return proseLines(text).flatMap((line) => {
-    const failure = line.match(failureLine)?.[1];
-    if (!failure) return [];
-    const [, tried, happened] = failure.match(boldAttempt) ?? [failure, failure, ""];
-    return [{ tried: tried!, happened: happened!, where }];
+    const bold = line.match(boldFailureLine);
+    if (bold) return [{ tried: bold[1]!, happened: bold[2]!, where }];
+    const bare = line.match(bareFailureLine)?.[1];
+    return bare ? [{ tried: bare, happened: "", where }] : [];
   });
 }
 

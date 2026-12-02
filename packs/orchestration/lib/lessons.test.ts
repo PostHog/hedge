@@ -346,6 +346,9 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     "❌  ",
     "❌ The server said 'Permission denied.' Retrying did not help.",
     "- ❌ **Ran ``git log -1. --x``** It failed.",
+    "- ❌ **Restarted the worker**\u2028Lost state",
+    `- ❌ **Waited${" ".repeat(50_000)}a while** Timed out`,
+    `❌ ${" ".repeat(50_000)}`,
   ].join("\r\n");
   const lines: string[] = [];
   await runLessons(["acme/maps#1"], {
@@ -362,5 +365,7 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     `| Cache in memory | Lost on restart | ${where} |`,
     `| The server said 'Permission denied.' Retrying did not help. |  | ${where} |`,
     `| Ran \`\`git log -1. --x\`\` | It failed. | ${where} |`,
+    `| Restarted the worker | Lost state | ${where} |`,
+    `| Waited${" ".repeat(50_000)}a while | Timed out | ${where} |`,
   ].join("\n"));
 });
