@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -166,7 +166,15 @@ describe("a push of a branch whose pull request is in a review round", () => {
     const pr = await checkout();
     pr.pullRequestState({ headRef: "@" });
     await reviewing(pr);
-    expect(refusal(pr, "git push origin HEAD:@")).toContain("review round 1 of example/product#42");
+    expect(refusal(pr, "git push origin HEAD:refs/heads/@")).toContain("review round 1 of example/product#42");
+  });
+
+  test("refuses a push it cannot check because an open round names a malformed head", async () => {
+    const pr = await checkout();
+    await reviewing(pr);
+    const round = join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1/round.json");
+    writeFileSync(round, JSON.stringify({ ...JSON.parse(readFileSync(round, "utf8")), pullHead: { repository: "example/product", branch: 7 } }));
+    expect(refusal(pr, "git push origin feature")).toContain("names no pull request head");
   });
 
   test("refuses a push it cannot check because the proof ledger of its repository cannot be read", async () => {

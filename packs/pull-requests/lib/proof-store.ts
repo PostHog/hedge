@@ -44,18 +44,21 @@ function reservationOf(path: string): Reserved | undefined {
   return { commit, pullHead };
 }
 
-function headOf(pullHead: unknown): { pullHead?: PullHead } {
+function headOf(path: string, pullHead: unknown): { pullHead?: PullHead } {
+  if (pullHead === undefined) return {};
   const { repository, branch } = (pullHead ?? {}) as Record<string, unknown>;
-  return typeof repository === "string" && typeof branch === "string" ? { pullHead: { repository, branch } } : {};
+  if (typeof repository !== "string" || typeof branch !== "string") throw new Error(`${path} names no pull request head`);
+  return { pullHead: { repository, branch } };
 }
 
 function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | "round">): OpenRound | undefined {
-  const reserved = reservationOf(join(directory, "round.json"));
+  const path = join(directory, "round.json");
+  const reserved = reservationOf(path);
   if (!reserved) return undefined;
   const findings = textOf(join(directory, "findings.md"));
   const open = findings === undefined ? undefined : unanswered(findings, textOf(join(directory, "responses.md")) ?? "");
   if (open && !open.length) return undefined;
-  const round = { ...at, commit: reserved.commit, ...headOf(reserved.pullHead) };
+  const round = { ...at, commit: reserved.commit, ...headOf(path, reserved.pullHead) };
   return open ? { ...round, state: "unanswered", findings: open } : { ...round, state: "unfinished" };
 }
 
