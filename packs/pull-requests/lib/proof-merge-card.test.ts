@@ -181,7 +181,7 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   expect(await merge()).toBeUndefined();
   const kept = await answer("Keep it open (Recommended)", 1);
   expect(kept.code).toBe(0);
-  expect(kept.output.split("\n").at(-1)).toBe(`This is the user's "Keep it open" for example/product#42: the merge hook refuses every direct agent merge of it until they choose "Merge" on a newer merge card at its head, in the thread that merges. The Trunk enqueue does not check it, and a machine on an older Hedge engine does not know it, so merge or enqueue it from neither.`);
+  expect(kept.output.split("\n").at(-1)).toBe(`This is the user's "Keep it open" for example/product#42: the merge hook refuses every direct agent merge of it unless they chose "Merge" on a merge card at its head after this answer, in the thread that merges. The Trunk enqueue does not check it, and a machine on an older Hedge engine does not know it, so merge or enqueue it from neither.`);
   expect(await merge()).toContain('chose "Keep it open" for example/product#42');
   const earlier = await answer("Merge", 0);
   expect(earlier.code).toBe(0);
