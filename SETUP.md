@@ -55,8 +55,9 @@ here: run every `hedge` command, and the Hedge install, on the hub over SSH.
   `hedge triage --print --note "<the failed step and its last line>"` over SSH
   and show the person the report. It opens a **public** issue for the Hedge
   maintainer, with private details taken out, so ask before you run the same
-  command with `--send`. When `gh` is not signed in, `--send` saves the
-  report to a file, says where, and exits 1. That exit is not a new failure.
+  command with `--send`. When `gh` is not signed in, or Hedge cannot prove
+  the report names no private pack source, `--send` saves the report to a
+  file, says where, and exits 1. That exit is not a new failure.
 - **Terminal only for a terminal screen.** A command that draws its own
   screen in a terminal and reads the person's keys there, such as
   `claude auth login` on the hub, runs in a Terminal window: write it to a

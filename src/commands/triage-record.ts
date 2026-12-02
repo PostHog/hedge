@@ -78,11 +78,6 @@ function quietly<T>(work: () => T): T | undefined {
   }
 }
 
-export function readFailure(home: string): SetupFailure | undefined {
-  const file = readJson(failurePath(home)) as Partial<SetupFailure> | undefined;
-  return typeof file?.error === "string" && typeof file.at === "string" ? { at: file.at, error: file.error, ...(typeof file.step === "string" ? { step: file.step } : {}) } : undefined;
-}
-
 export function readTimings(home: string): SetupTimings | undefined {
   const file = readJson(timingsPath(home)) as { started?: unknown; usable?: unknown; steps?: unknown } | undefined;
   if (!file || !Array.isArray(file.steps)) return undefined;
@@ -100,14 +95,6 @@ export function usableSeconds(timings: SetupTimings | undefined): number | undef
 export function duration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
-}
-
-/** The newest lines of the setup transcript. */
-export function transcriptTail(home: string, lines: number): { lines: string[]; cut: number } {
-  const path = transcriptPath(home);
-  if (!existsSync(path)) return { lines: [], cut: 0 };
-  const all = readFileSync(path, "utf8").replace(/\n$/, "").split("\n");
-  return { lines: all.slice(-lines), cut: Math.max(0, all.length - lines) };
 }
 
 function readJson(path: string): unknown {
