@@ -4,7 +4,7 @@ import { join, relative, sep } from "node:path";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
 import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledger, type PrRef, type Ssh } from "./decision-ledger.ts";
-import { ciOf, readPullRequest, skippedCiOf, type PullRequest, type Run } from "./pr-ci.ts";
+import { ciOf, readPullRequest, skippedCiLine, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
 import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
@@ -67,9 +67,9 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, pull as PullRequest | undefined) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   const reread = verdict.code === 0 ? pushedHead() : undefined;
   const rereadPull = latest as PullRequest | undefined;
-  const skipped = reread && !("error" in reread) && rereadPull ? skippedCiOf(rereadPull) : undefined;
-  const removed = reread && "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : skipped ?? (reread && decisionsStatus(head, reread));
-  const judged: Judged = removed ? { ...verdict, code: 1, lines: skipped ? verdict.lines : [...verdict.lines, removed.line], reason: removed.line } : verdict;
+  const skipped = reread && !("error" in reread) && rereadPull ? skippedCiLine(rereadPull) : undefined;
+  const removed = reread && "error" in reread ? { line: `decisions: cannot read the PR body again after the judge (${reread.error}); run the gate again` } : skipped ? { line: skipped } : reread && decisionsStatus(head, reread);
+  const judged: Judged = removed ? { ...verdict, code: 1, lines: [...verdict.lines, removed.line], reason: removed.line } : verdict;
   const shown = pull === undefined ? undefined : receiptMarker((pull as PullRequest).body);
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
@@ -77,9 +77,9 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const gate = {
     code: judged.code,
     reason,
-    lines: [...checked.lines.map((line) => skipped && line.startsWith("ci: ") ? skipped.line : line), ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
+    lines: [...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...skipped ? { ci: { ...checked.proofSummary.ci, state: skipped.state, detail: skipped.detail, line: skipped.line } } : removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth },
+    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth },
   };
   if (!pull) return gate;
   const read = pull as PullRequest;
