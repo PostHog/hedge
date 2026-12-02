@@ -127,6 +127,21 @@ describe("hedge setup while another machine changes the profile", () => {
     expect(rerun.output).toContain("Sign in to ChatGPT");
   });
 
+  test("a rerun keeps the single loop values in the profile file and writes no loop entry it only read from them, so an older engine still reads the file", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+    const old = { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src/api" };
+    await changeElsewhere(home, (profile) => void (profile.settings = { ...(profile.settings as object), ...old }));
+
+    expect((await hedgeSetup(home, ["--non-interactive", "--plan", "both"], [])).code).toBe(0);
+
+    const pushed = await pushedAnswers(home);
+    expect(pushed.plan).toBe("both");
+    expect(pushed.settings).toMatchObject(old);
+    expect(Object.keys(pushed.settings ?? {})).not.toContain("orchestration.loops");
+    expect(Object.keys(pushed.settings ?? {})).not.toContain("orchestration.digestProject");
+  });
+
   test("a rerun that removes a pack keeps the pack another machine added meanwhile", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);

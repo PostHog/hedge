@@ -113,6 +113,21 @@ describe("the Orchestration pack", () => {
     expect(result.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["quality-loop:app", "~/code/app"], ["signal-loop:app", "~/code/app"], ["pr-digest", "~/code/app"]]);
   });
 
+  test("leaves out a loop entry that misses a field a loop needs, and says why", () => {
+    const loops = [{ project: "~/code/web" }, { project: "~/code/api", qualityArea: "lib" }];
+    const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger" } }, devbox);
+    expect(result.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
+    expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "job quality-loop:web", reason: "orchestration.loops entry 1 needs qualityArea: Which paths of the repo may the loops change, such as src/billing?" });
+  });
+
+  test("keeps a project set only for the PR digest out of the loops, so turning a loop on asks for its entry", () => {
+    const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: ["pull-requests", "orchestration"], plan: "both", workflows: { "pr-digest": true }, settings: { "orchestration.loopProject": "~/code/app" } }, temp.make("profile-"));
+    expect(profile.settings).toEqual({ "orchestration.digestProject": "~/code/app" });
+    const result = withPack({ workflows: { "pr-digest": true, "quality-loop": true }, settings: profile.settings }, devbox);
+    expect(result.unanswered.map((setting) => setting.key)).toEqual(["orchestration.loops", "orchestration.ledgerRepo"]);
+    expect(result.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["quality-loop", undefined], ["pr-digest", "~/code/app"]]);
+  });
+
   test("keeps an entries setting the profile already holds over the single values it still lists", () => {
     const loops = [{ project: "~/code/web", qualityArea: "src" }];
     const profile = profileFrom({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, packs: [], plan: "both", settings: { "orchestration.loops": loops, "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "lib" } }, temp.make("profile-"));
@@ -143,5 +158,15 @@ describe("the Orchestration pack", () => {
     const onlyWeb = await apply([web], [...both.sent, legacy]);
     expect(onlyWeb.sent).toEqual([]);
     expect(onlyWeb.off.sort()).toEqual([...ids(api), "hedge:quality-loop"].sort());
+  });
+
+  test("tells a machine without loop entries how to find what orchestration.loops takes, and sends no loop task", async () => {
+    const result = withPack({ workflows: { "quality-loop": true } }, devbox);
+    const sent: HedgeTask[] = [];
+    const client: T3Tasks = { list: async () => [], upsert: async (task) => void sent.push(task), setEnabled: async () => {} };
+    const adapter = jobsAdapter({ run: async () => ({ code: 0, stdout: "" }), engineRoot: join(import.meta.dir, "../.."), t3: async () => client });
+    const report = await adapter.apply({ ...result, jobs: result.jobs.filter((job) => job.task) }, { home: temp.make("home-"), dryRun: false, adopt: [] });
+    expect(sent).toEqual([]);
+    expect(report.findings).toContainEqual({ id: "task:quality-loop", pack: "pull-requests", say: "The quality-loop task needs a project. Set it with hedge set orchestration.loops=<value>; hedge settings shows what it takes.", repair: "human" });
   });
 });

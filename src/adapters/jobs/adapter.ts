@@ -340,7 +340,7 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
   for (const job of jobs) {
     const task = job.task!;
     if (task.project === undefined) {
-      result.findings.push({ id: `task:${job.id}`, pack: job.pack, say: `The ${job.id} task needs a project. Set it with hedge set ${task.projectSetting}=<path>.`, repair: "human" });
+      result.findings.push({ id: `task:${job.id}`, pack: job.pack, say: `The ${job.id} task needs a project. Set it with hedge set ${task.projectSetting}=<value>; hedge settings shows what it takes.`, repair: "human" });
       continue;
     }
     const wanted: HedgeTask = { id: `${taskPrefix}${job.id}`, title: `Hedge: ${job.id}`, prompt: task.prompt, enabled: true, schedule: t3Schedule(job.schedule), project: task.project, modelRole: task.modelRole, workspaceStrategy: task.workspaceStrategy, runtimeMode: task.runtimeMode };

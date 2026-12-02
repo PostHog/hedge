@@ -26,6 +26,7 @@ import type {
 } from "../pack/types.ts";
 import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
+import { entriesProblem } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
 import { isMember, kindOf, placedMachine } from "../profile/profile.ts";
@@ -169,7 +170,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     if (job.task && !plan.models.some((row) => row.role === job.task!.modelRole)) throw new ResolveError(`job ${job.id} asks for model role ${job.task.modelRole}, which the model table lacks`);
   }
   plan.t3ProjectScripts = plan.t3ProjectScripts?.map((script) => withProjectSetting(script, plan.settings));
-  plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan));
+  plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan, settings));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
   plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan), ...skillFiles(whole, profile, sources, plan)]);
   plan.commands = packCommands(order);
@@ -431,17 +432,19 @@ function withProjectSetting(script: Owned<T3ProjectScript>, settings: Record<str
   return script.projects.includes(value) ? script : { ...script, projects: [...script.projects, value] };
 }
 
-function withProject(job: Owned<PackJob>, plan: Plan): Array<Owned<PackJob>> {
-  const value = job.task && plan.settings[job.task.projectSetting];
-  if (!job.task || value === undefined) return [job];
-  if (!Array.isArray(value)) return [{ ...job, task: { ...job.task, project: String(value) } }];
+function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): Array<Owned<PackJob>> {
   const task = job.task;
+  const value = task && plan.settings[task.projectSetting];
+  const declared = task && settings.find((setting) => setting.key === task.projectSetting);
+  if (!task || value === undefined) return [job];
+  if (!Array.isArray(value)) return [{ ...job, task: { ...task, project: String(value) } }];
+  if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
   const slugs = new Set<string>();
-  return value.flatMap((entry) => {
+  return value.flatMap((entry, index) => {
     const slug = folderSlug(entry.project ?? "");
-    const item = `job ${job.id}:${slug || "?"}`;
-    const reason = !slug ? `an entry of ${task.projectSetting} names no project folder` : slugs.has(slug) ? `two entries of ${task.projectSetting} run in a folder named ${slug}; keep one entry per folder name` : undefined;
-    if (reason) return plan.dropped.push({ pack: job.pack, item, reason }), [];
+    const reason = entriesProblem({ key: task.projectSetting, fields: declared?.fields }, [entry])?.replace("entry 1", `entry ${index + 1}`)
+      ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : slugs.has(slug) ? `two entries of ${task.projectSetting} run in a folder named ${slug}; keep one entry per folder name` : undefined);
+    if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason }), [];
     slugs.add(slug);
     return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entry.project!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
   });

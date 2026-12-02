@@ -17,7 +17,12 @@ export function withLoopEntries(settings: Record<string, unknown>): Record<strin
   const project = settings[oldLoopProject];
   return {
     ...kept,
-    ...(kept[loopsSetting] === undefined && entry.project !== undefined ? { [loopsSetting]: [entry] } : {}),
+    ...(kept[loopsSetting] === undefined && entry.project !== undefined && entry.qualityArea !== undefined ? { [loopsSetting]: [entry] } : {}),
     ...(kept[digestProjectSetting] === undefined && typeof project === "string" ? { [digestProjectSetting]: project } : {}),
   };
+}
+
+export function withoutDerivedLoopEntries(answers: Record<string, unknown>, saved: Record<string, unknown>): Record<string, unknown> {
+  const derived = withLoopEntries(saved);
+  return Object.fromEntries(Object.entries(answers).filter(([key, value]) => Object.hasOwn(saved, key) || !Bun.deepEquals(value, derived[key])));
 }

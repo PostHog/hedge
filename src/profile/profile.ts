@@ -12,7 +12,7 @@ import { isKeptForBoxes } from "../hub/names.ts";
 import { legacyProfileFileName, profileFile, profileFileName, refuseLegacyPath } from "../legacy.ts";
 import { followCurrentDefaults } from "../setup/defaults.ts";
 import { withoutRepoEnv } from "../repo-env.ts";
-import { withLoopEntries } from "./loop-entries.ts";
+import { withLoopEntries, withoutDerivedLoopEntries } from "./loop-entries.ts";
 
 export class ProfileError extends Error {}
 
@@ -65,7 +65,8 @@ export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, op
   refuseLegacyPath(path);
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
-  const settings = { ...(current.settings as Record<string, unknown> | undefined), ...answers.settings };
+  const saved = isRecord(current.settings) ? current.settings : {};
+  const settings = { ...saved, ...withoutDerivedLoopEntries(answers.settings ?? {}, saved) };
   await writeFile(path, JSON.stringify(withNewPicksOn({ ...current, ...answers, settings, schema: 1 }, current.packs), null, 2) + "\n");
   const added = await run(dir, "git", "add", "--", name);
   if (!added.ok) throw new ProfileError(`${dir}: could not stage ${name}: ${added.stderr}`);
