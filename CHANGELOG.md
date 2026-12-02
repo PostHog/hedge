@@ -18,7 +18,8 @@
   the report to a file. `--send` then exits 1. A newcomer on Hedge's defaults
   still gets the public issue. The setup records may name the personal
   profile repo that setup makes, `<login>/<login>-hedge`, but not a profile
-  repo under another owner. They may also hold Hedge's own yes/no questions
+  repo under another owner. The report shows every name of that shape as
+  `<profile repo>`. They may also hold Hedge's own yes/no questions
   answered yes or no, and the Codex sign-in endpoint.
 - After a refusal, the save message says to send the file only to people
   who may see it, or to open an issue with only the error line once you have

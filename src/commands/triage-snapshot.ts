@@ -27,8 +27,9 @@ const withoutHedgePrompts = (log: string) => log.split("\n").filter((line) => !h
 const endsAtSlug = (after: string) => !/^[/\\]/.test(after) || /^\/(?:(?:issues|pull)\/\d+)?\/?(?=[.,;:!?'"`)\]}>]*(?:\s|$))/.test(after);
 const ownProfileRepo = (slug: string) => {
   const [owner, name] = slug.split("/");
-  return name === profileRepoName(owner!);
+  return /^[a-z0-9][a-z0-9-]*$/.test(owner!) && name === profileRepoName(owner!);
 };
+export const asProfileRepo = (text: string) => text.replace(/(?<![A-Za-z0-9-])([A-Za-z0-9][A-Za-z0-9-]*)\/\1-hedge(?![\w-])/gi, "<profile repo>");
 const known = (slug: string) => publicRepos.has(slug) || ownProfileRepo(slug);
 
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
