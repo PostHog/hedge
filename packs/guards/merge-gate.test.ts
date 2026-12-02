@@ -1420,8 +1420,14 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ ...own, command: "curl -X PUT https://api.github.com/repos/example/product/pulls/9/merge-async -d '{}'" })).toBe(rawReason);
     expect(await hook({ ...own, command: "gh api repos/example/product/pulls/9/merge-async" })).toBeUndefined();
     const strictMerge = merging(9, "example/product");
-    for (const command of [`C="${strictMerge} --admin"; $C`, `C="${strictMerge} --admin"; eval "$C"`, `$(echo ${strictMerge} --admin)`, `set -- ${strictMerge} --admin; "$@"`, `m() { ${strictMerge} --admin; }; m`, `function m { ${strictMerge} --admin; }; m`, `bash -c '$0 "$@"' ${strictMerge} --admin`, `C=curl; $C -X PUT https://api.github.com/repos/example/product/pulls/9/merge`]) expect(await hook({ ...own, command })).toBe(runTimeNameReason);
+    for (const command of [`C="${strictMerge} --admin"; $C`, `C="${strictMerge} --admin"; eval "$C"`, `$(echo ${strictMerge} --admin)`, `set -- ${strictMerge} --admin; "$@"`, `m() { ${strictMerge} --admin; }; m`, `function m { ${strictMerge} --admin; }; m`, `bash -c '$0 "$@"' ${strictMerge} --admin`, `C=curl; $C -X PUT https://api.github.com/repos/example/product/pulls/9/merge`, `bash <<'EOF'\nC="${strictMerge} --admin"; $C\nEOF`]) expect(await hook({ ...own, command })).toBe(runTimeNameReason);
     expect(await hook({ ...own, command: "C=9; echo $C; gh pr view 9 --repo example/product" })).toBeUndefined();
+    expect(await hook({ ...own, command: "\"$BUN\" --version && gh pr view 9 --repo example/product --json mergeStateStatus,mergeCommit" })).toBeUndefined();
+    for (const command of [
+      "python3 - <<'EOF'\np = 'body.md'\ns = open(p).read()\nopen(p, 'w').write(s.replace('gh pr merge', 'gh pr merge --squash'))\nEOF",
+      "cat > body.md <<'EOF'\n`gh pr merge` waits for the card.\n$ gh pr merge 9 --squash\nEOF",
+      "gh issue view 440 --repo example/product --json body --jq .body > body.md && python3 -I - body.md <<'EOF'\nimport sys\ntext = open(sys.argv[1]).read()\nprint(text.count('merge'))\nEOF",
+    ]) expect(await hook({ ...own, command })).toBeUndefined();
   });
 
   test("a thread's own full grant merges any PR; an inherited one merges any PR but a dream PR", async () => {

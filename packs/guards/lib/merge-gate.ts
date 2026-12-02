@@ -393,9 +393,10 @@ const decides = (verbs: RegExp) => (found: Command) => [found.name, ...found.arg
 const writesDecision = decides(/^(?:record|void|reverse)$/);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
-const namesMergeIn = (command: string) => (/\bgh\b/.test(command) && /merge/i.test(command)) || /pulls\/[^/\s]+\/merge/i.test(command);
+const namesMergeIn = (command: string) => (/\bgh\b/.test(command) && /\bmerge\b/i.test(command)) || /pulls\/[^/\s]+\/merge/i.test(command);
 const builtName = (found: Command) => /[$`]/.test(found.name) || (["eval", "source", "."].includes(basename(found.name)) && found.rawArgs.some((arg) => /[$`]/.test(arg)))
   || (/^(?:ba|da|k|z)?sh$/.test(basename(found.name)) && found.args.some((arg) => /\$(?:0|@|\{0|\{@)/.test(arg)));
+const wordsOf = (found: Command) => [found.name, ...found.rawPrefix, ...found.rawArgs, ...found.args, ...found.env.values(), ...found.substitutions];
 const definesFunction = /(?:^|[\s;&|(){}])(?:function\s+[\w.:-]+|[\w.:-]+\s*\(\s*\))/;
 const startsBuilt = /(?:^|[;&|(){}\n])\s*(?:\w+=\S*\s+)*(?:\$|`|"\$)/;
 
@@ -433,7 +434,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
     }
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if (intent.targets.some((target) => target.direct) && commands.some(writesDecision)) return { targets: [], refusal: batchReason };
-    if (!intent.refusal && namesMergeIn(command) && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command))) return { targets: [], refusal: runTimeNameReason };
+    if (!intent.refusal && namesMergeIn(commands.flatMap(wordsOf).join(" ")) && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command))) return { targets: [], refusal: runTimeNameReason };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
