@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Three failing reads ask for a cut
+
+- After three final reads in a row that each find a blocker or major the PR
+  introduced, `hedge proof review --agent` refuses the next read past the
+  ceiling until a scope decision cuts the mechanism that keeps drawing them.
+  Its question ends with the last of those reads and a digest of its
+  commit and findings, as the refusal prints, so no cut can be written
+  before them.
+
 ### A revoked Codex sign-in is the sign-in step, not a Fix
 
 - When ChatGPT has revoked Codex's sign-in, `codex login status` still says
@@ -10,6 +19,7 @@
   `hedge apply` now show the Codex plugins that wait on it as the "Sign Codex
   in to ChatGPT" To do, as for a Codex that is signed out, so `hedge doctor`
   no longer exits 1 for it.
+
 ### `hedge lessons` reads every ❌ line
 
 - `hedge lessons` also collects a bare `❌ text` line and a `- ❌ text`
