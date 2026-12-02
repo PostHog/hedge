@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
@@ -72,13 +72,12 @@ const refusal = "Hedge cannot prove this report holds no private names, so it sa
 /** Everything a maintainer needs to fix a setup problem, with secrets and names removed. */
 export async function triageReport(context: TriageContext, snapshot: Snapshot, note?: string): Promise<TriageReport> {
   const { machine, profile, failure, timings } = snapshot;
-  const checkout = machine?.profileDir && existsSync(join(machine.profileDir, ".git")) ? machine.profileDir : undefined;
   const [versions, doctor, gitName, origin, configured] = await Promise.all([
     versionLines(context, profile),
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
-    checkout ? onlyLine(context, ["git", "-C", checkout, "config", "--get-all", "remote.origin.url"]) : Promise.resolve(undefined),
+    machine?.profileDir ? onlyValue(context, ["git", "config", "--file", join(machine.profileDir, ".git", "config"), "-z", "--get-all", "remote.origin.url"]) : Promise.resolve(undefined),
   ]);
   const profileRepo = configured && githubRepoOf(configured);
   const known = knownNames(context.hostname, snapshot, gitName, [origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1], profileRepo]);
@@ -154,10 +153,10 @@ async function engineVersion(context: TriageContext) {
   return commit?.endsWith("-dirty") ? `${release}-dirty` : release;
 }
 
-async function onlyLine(context: TriageContext, command: string[]) {
+async function onlyValue(context: TriageContext, command: string[]) {
   const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
-  const lines = answer?.code === 0 ? answer.stdout.trim().split("\n") : [];
-  return lines.length === 1 ? lines[0]!.trim() || undefined : undefined;
+  const values = answer?.code === 0 ? answer.stdout.split("\0").slice(0, -1) : [];
+  return values.length === 1 ? values[0] || undefined : undefined;
 }
 
 async function firstLine(context: TriageContext, command: string[]) {

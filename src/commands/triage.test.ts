@@ -58,7 +58,7 @@ function capture(sent: Sent[], gh: { code: number; stdout: string; stderr?: stri
     if (command[0] === "gh" && command[1] === "issue") return gh;
     if (command[0] === "git" && command.includes("user.name")) return { code: 0, stdout: "Nora Quill\n" };
     if (command[0] === "git" && command.includes("describe")) return { code: 0, stdout: "v1.4.0-3-gabc1234\n" };
-    if (command[0] === "git" && (command.includes("get-url") || command.includes("remote.origin.url"))) {
+    if (command[0] === "git" && (command[1] === "-C" || command[1] === "config") && !command.includes("describe") && !command.includes("--global")) {
       const local = Bun.spawnSync(command, { env: gitEnv });
       return { code: local.exitCode, stdout: local.stdout.toString() };
     }
@@ -1391,6 +1391,17 @@ describe("hedge triage opens the public issue for a newcomer on Hedge's defaults
     ["a mirror whose path holds github.com", (home) => void git(join(home, "profile"), "remote", "set-url", "origin", "https://git.example.org/github.com/nora/team-dotfiles.git")],
     ["a host whose name ends in github.com", (home) => void git(join(home, "profile"), "remote", "set-url", "origin", "https://notgithub.com/nora/team-dotfiles.git")],
     ["a checkout whose origin has a second URL", (home) => profileCheckout(join(home, "profile"), "https://github.com/acme/team-pack.git", "https://github.com/nora/team-dotfiles.git")],
+    ["a checkout whose origin has its own URL first and a second one", (home) => profileCheckout(join(home, "profile"), "https://github.com/nora/team-dotfiles.git", "https://github.com/acme/team-pack.git")],
+    ["a checkout whose origin has an empty URL beside its own", (home) => profileCheckout(join(home, "profile"), "", "https://github.com/nora/team-dotfiles.git")],
+    ["a checkout that only includes its origin from another file", (home) => {
+      writeFileSync(join(home, "origin.gitconfig"), `[remote "origin"]\n\turl = https://github.com/${profileRepo}.git\n`);
+      writeFileSync(join(home, "profile/.git/config"), `[core]\n\trepositoryformatversion = 0\n[include]\n\tpath = ${join(home, "origin.gitconfig")}\n`);
+    }],
+    ["a profile folder with an empty .git inside another checkout", (home) => {
+      rmSync(join(home, "profile/.git"), { recursive: true });
+      mkdirSync(join(home, "profile/.git"));
+      profileCheckout(home);
+    }],
     ["a profile folder inside another checkout", (home) => {
       rmSync(join(home, "profile/.git"), { recursive: true });
       profileCheckout(home);
