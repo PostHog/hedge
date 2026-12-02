@@ -243,25 +243,32 @@ async function closePanel(machine: ProxyMachine, paths: Layout): Promise<void> {
 }
 
 async function foreignPlugins(paths: Layout, panel: Panel | undefined, sleep: (ms: number) => Promise<void>): Promise<string[]> {
-  const shadowLinked = lstatSync(paths.shadow, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
-  const found: string[] = [];
-  for (const path of (await walkPlugins(paths.plugins)).sort()) {
-    if (path === paths.plugin || !path.toLowerCase().endsWith(".so")) continue;
-    const stat = await statIfThere(path);
-    if (!stat || stat.isDirectory()) continue;
-    if (!shadowLinked && stat.isFile() && dirname(path) === paths.shadow) {
-      const file = basename(path);
-      if (panel) {
-        const match = await shadowMatchesPin(path, file, panel);
-        if (match === true || match === "missing") continue;
-        if (quotaShadowTemp.test(file) && (await vanishedTempShadow(path, sleep))) continue;
-      } else if (quotaShadowFile.test(file)) {
-        continue;
+  for (let pass = 0; pass < 2; pass++) {
+    const shadowLinked = lstatSync(paths.shadow, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+    const found: string[] = [];
+    let waited = false;
+    for (const path of (await walkPlugins(paths.plugins)).sort()) {
+      if (path === paths.plugin || !path.toLowerCase().endsWith(".so")) continue;
+      const stat = await statIfThere(path);
+      if (!stat || stat.isDirectory()) continue;
+      if (!shadowLinked && stat.isFile() && dirname(path) === paths.shadow) {
+        const file = basename(path);
+        if (panel) {
+          const match = await shadowMatchesPin(path, file, panel);
+          if (match === true || match === "missing") continue;
+          if (pass === 0 && quotaShadowTemp.test(file) && (await vanishedTempShadow(path, sleep))) {
+            waited = true;
+            continue;
+          }
+        } else if (quotaShadowFile.test(file)) {
+          continue;
+        }
       }
+      found.push(path);
     }
-    found.push(path);
+    if (!waited || found.length) return found;
   }
-  return found;
+  return [];
 }
 
 async function refuseLinkedLayout(home: string, paths: Layout): Promise<void> {

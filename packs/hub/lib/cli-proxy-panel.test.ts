@@ -362,6 +362,7 @@ test("transient reload temp files in .shadow pass once published, persistent tem
   mkdirSync(shadowDir, { recursive: true });
 
   const transient = join(shadowDir, ".cliproxy-plugin-pid-42-quota-ledger-12345.so");
+  const published = join(shadowDir, `cliproxy-plugin-quota-ledger-${digest}.so`);
   writeFileSync(transient, "partial copy");
   let removed = false;
   const reloading = hub({
@@ -370,11 +371,29 @@ test("transient reload temp files in .shadow pass once published, persistent tem
     sleep: async () => {
       if (!removed) {
         removed = true;
+        writeFileSync(published, "ledger plugin");
         rmSync(transient, { force: true });
       }
     },
   }, { page: 200 });
   expect(await cliProxy("doctor", reloading.machine)).toBe(0);
+  rmSync(published, { force: true });
+
+  writeFileSync(transient, "partial copy");
+  let tampered = false;
+  const badReload = hub({
+    home,
+    panel,
+    sleep: async () => {
+      if (!tampered) {
+        tampered = true;
+        writeFileSync(published, "tampered published shadow");
+        rmSync(transient, { force: true });
+      }
+    },
+  }, { page: 200 });
+  await expect(cliProxy("doctor", badReload.machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${published}.`);
+  rmSync(published, { force: true });
 
   writeFileSync(transient, "stuck temp");
   await expect(cliProxy("doctor", hub({ home, panel }, { page: 200 }).machine)).rejects.toThrow(`Remove the plugins Hedge did not install: ${transient}.`);
