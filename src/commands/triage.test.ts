@@ -756,6 +756,21 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.saved).toHaveLength(1);
   });
 
+  test("a failure record whose extra text becomes a list while doctor runs keeps the report off the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    const record = join(logs(home), "setup-failed.json");
+    writeJson(record, { at: "2026-11-11T10:03:00.000Z", error: "hedge apply failed", extra: "alpha\nbeta" });
+    let checks = 0;
+    const check = async () => {
+      if (!checks++) writeJson(record, { at: "2026-11-11T10:03:00.000Z", error: "hedge apply failed", extra: ["alpha", "beta"] });
+      return 0;
+    };
+    const result = await triageOn(home, ["--send"], [], {}, check);
+    expect(result.opened).toEqual([]);
+    expect(result.saved).toHaveLength(1);
+  });
+
   test("an about-me file that changes while doctor runs keeps the report off the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
@@ -897,6 +912,22 @@ describe("hedge triage opens a public issue only when it proves the report names
     const engine = temp.make("engine-");
     mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
     writeFileSync(join(engine, "packs/pull-requests/pack.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(engineRoot, "packs/pull-requests/pack.json"), "utf8")), served: [] }));
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+  });
+
+  test("an engine pack nobody picked that ships both a broken manifest and TypeScript refuses the public route", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+    mkdirSync(join(engine, "packs/acme-local"), { recursive: true });
+    writeFileSync(join(engine, "packs/pull-requests/pack.json"), readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
+    writeFileSync(join(engine, "packs/acme-local/pack.json"), "{");
+    writeFileSync(join(engine, "packs/acme-local/pack.ts"), "export default {};\n");
     const io = scripted([]);
     const issues = temp.make("github-");
     await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
@@ -1082,6 +1113,12 @@ describe("hedge triage opens a public issue only when it proves the report names
     const home = temp.make("home-");
     defaultsMachine(home, { ...defaultsProfile, sources: defaultSources.map((source) => ({ ...source, ref: "refs/heads/main" })) });
     expect((await triageOn(home, ["--send"])).opened).toHaveLength(1);
+  });
+
+  test("a note that links a comment on an engine issue keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    expect((await triageOn(home, ["--send", "--note", "see https://github.com/PostHog/hedge/issues/466#issuecomment-1"])).opened).toHaveLength(1);
   });
 
   test("a note that names GitHub's home page keeps the public route", async () => {

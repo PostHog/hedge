@@ -22,7 +22,7 @@ const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(h
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
 const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string) => boolean]> = [
-  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+(?:\/(?:issues|pull)\/\d+|\/issues\/new)?\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
+  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+(?:\/(?:issues|pull)\/\d+(?:#issuecomment-\d+)?|\/issues\/new)?\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
   [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, "")],
   [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug)],
 ];
@@ -56,7 +56,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, readText(join(engineRoot, "packs", pack, "pack.json"), linked), kindAt(join(engineRoot, "packs", pack, "pack.ts"), linked)] as const));
-  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code === undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
+  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined && code !== undefined ? fail(`pack ${pack} has both pack.json and pack.ts`) : json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
   const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
   const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).map((text) => text.replace(/^refs\/(?:heads|tags)\//, "")).join("\n") : ""));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
@@ -143,12 +143,12 @@ function folders(path: string): string[] {
   }
 }
 
-function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => { value: T; exact: boolean }, linked: () => void): { value: T; exact: boolean; text: string } | undefined {
+function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => { value: T; exact: boolean }, linked: () => void): { value: T; exact: boolean; text: string; raw: string } | undefined {
   const text = readText(path, linked);
   if (text === undefined) return undefined;
   const parsed: unknown = JSON.parse(text);
   if (!isRecord(parsed)) throw new Error(`${path} is not a record`);
-  return { ...shape(parsed), text: textsIn(parsed).join("\n") };
+  return { ...shape(parsed), text: textsIn(parsed).join("\n"), raw: text };
 }
 
 const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
