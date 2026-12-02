@@ -1147,7 +1147,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
   let decides: Promise<ReviewAutonomy> | undefined;
   const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => pullOf(head, context.run)?.body));
-  const scopeCut = async (since: string) => fold(await ledgerOf(context).read()).some((recorded) => live(recorded) && recorded.class === "scope" && covers(recorded, head) && Date.parse(recorded.at) > Date.parse(since));
+  const scopeCut = async (since: string) => fold(await ledgerOf(context).read()).some((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && covers(recorded, head) && Date.parse(recorded.at) > Date.parse(since));
   const rest = { autonomy, scopeCut, limits: { ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");

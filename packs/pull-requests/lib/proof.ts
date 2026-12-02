@@ -172,10 +172,10 @@ const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${name
 
 async function failingReads(home: string, identity: ProofIdentity) {
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const reads: string[] = [];
-  for (const { name } of (await finishedReviews(home, identity)).reverse()) {
-    if (!name.startsWith(finalReadPrefix) || !await foundIntroducedBug(join(reviews, name))) break;
-    reads.unshift(name);
+  const reads: FinishedReview[] = [];
+  for (const review of (await finishedReviews(home, identity)).reverse()) {
+    if (!review.name.startsWith(finalReadPrefix) || !await foundIntroducedBug(join(reviews, review.name))) break;
+    reads.unshift(review);
   }
   return reads;
 }
@@ -183,8 +183,8 @@ async function failingReads(home: string, identity: ProofIdentity) {
 async function requireCut(home: string, identity: ProofIdentity, stop: Stop, scopeCut: ScopeCut | undefined) {
   const reads = await failingReads(home, identity);
   if (reads.length < cutAfter) return;
-  const { startedAt } = await readJson<ReservedAs>(join(pullRequestDirectory(home, identity), "reviews", reads.at(-1)!, "round.json"), {});
-  if (!startedAt || !await scopeCut?.(startedAt)) throw new Error(cutFirst(identity, stop, reads));
+  const finished = new Date(Number(reads.at(-1)!.finishedAt / 1_000_000n)).toISOString();
+  if (!await scopeCut?.(finished)) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name)));
 }
 
 async function permitReview(home: string, identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, { autonomy, scopeCut }: Permit): Promise<Permitted> {

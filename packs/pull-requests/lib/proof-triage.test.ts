@@ -176,7 +176,7 @@ async function budgeted(triage: string | undefined, body: string, ceiling = 100,
 const latestReviewed = async (pr: Checkout) => (await pr.git("log", "-1", "--format=%H", "HEAD~1"));
 
 async function cutTheMechanism(pr: Checkout) {
-  pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
+  pr.clock.now = new Date();
   expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the greeting?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case")).code).toBe(0);
 }
 
