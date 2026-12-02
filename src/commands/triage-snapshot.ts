@@ -8,7 +8,7 @@ import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
 import { turnOnPrompt } from "../setup/questions.ts";
-import { goAheadPrompts, profileRepoName } from "../setup/profile.ts";
+import { goAheadPrompts } from "../setup/profile.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
 export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; teamFree: boolean; fingerprint: string };
@@ -19,25 +19,18 @@ type Draft = { sources: Source[]; packs: string[]; engine?: string };
 
 const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)].map((repo) => repo.toLowerCase()));
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
-const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (known(slug) || slug === also);
+const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
 const publicEndpoints = /(?<![^\s(\[<"'`])https:\/\/auth\.openai\.com\/oauth\/token(?=[.,;:!?'"`)\]}>]*(?:\s|$))/g;
 const hedgePrompts = [turnOnPrompt(true), turnOnPrompt(false), ...goAheadPrompts];
 const yesOrNo = ["", "y", "yes", "n", "no"];
 const withoutHedgePrompts = (log: string) => log.split("\n").filter((line) => !hedgePrompts.some((prompt) => line.startsWith(prompt) && yesOrNo.includes(line.slice(prompt.length).trim().toLowerCase()))).join("\n");
-const endsAtSlug = (after: string) => !/^[/\\]/.test(after) || /^\/(?:(?:issues|pull)\/\d+)?\/?(?=[.,;:!?'"`)\]}>]*(?:\s|$))/.test(after);
-const ownProfileRepo = (slug: string) => {
-  const [owner, name] = slug.split("/");
-  return /^[a-z0-9][a-z0-9-]*$/.test(owner!) && name === profileRepoName(owner!);
-};
-export const asProfileRepo = (text: string) => text.replace(/(?<![A-Za-z0-9-])([A-Za-z0-9][A-Za-z0-9-]*)\/\1-hedge(?![\w-])/gi, "<profile repo>");
-const known = (slug: string) => publicRepos.has(slug) || ownProfileRepo(slug);
 
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
-const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string, after: string) => boolean]> = [
+const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string) => boolean]> = [
   [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+(?:\/(?:issues|pull)\/\d+(?:#issuecomment-\d+)?|\/issues\/new)?\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
   [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, "")],
-  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug, _whole, after) => endsAtSlug(after) && known(slug)],
+  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug)],
 ];
 
 export async function readSnapshot(home: string, engineRoot: string, env: Record<string, string | undefined>): Promise<Snapshot> {
@@ -95,7 +88,7 @@ export function namesOnlyPublicRepos(text: string) {
   if (/--team/i.test(text)) return false;
   let rest = text.replace(publicEndpoints, "x");
   for (const [shape, allowed] of repoShapes) {
-    for (const match of rest.matchAll(shape)) if (!allowed(match[1]!, `${match[2]}/${trim(match[3]!)}`.toLowerCase(), match[0], rest.slice(match.index + match[0].length))) return false;
+    for (const [whole, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase(), whole)) return false;
     rest = rest.replace(shape, shape === repoShapes[2]![0] ? " " : "x");
     if (/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]*\/\S/i.test(rest)) return false;
     rest = rest.replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, "x");

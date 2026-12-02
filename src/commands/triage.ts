@@ -10,7 +10,7 @@ import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
 import { duration, usableSeconds, type SetupFailure, type SetupTimings } from "./triage-record.ts";
 import { redact, type KnownName } from "./triage-redact.ts";
-import { asProfileRepo, namesOnlyPublicRepos, readSnapshot, type Snapshot } from "./triage-snapshot.ts";
+import { namesOnlyPublicRepos, readSnapshot, type Snapshot } from "./triage-snapshot.ts";
 
 export type TriageContext = {
   home: string;
@@ -78,7 +78,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
   ]);
   const known = knownNames(context.hostname, snapshot, gitName, origin);
-  const clean = (text: string) => redact(asProfileRepo(text), context.home, known);
+  const clean = (text: string) => redact(text, context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
   const facts = clean([...setupLines(machine, failure, timings), "", "## Versions", "", ...versions].join("\n"));
   const checked = clean(doctor.map(scrubUnpinnedAdvisory).join("\n")).split("\n");
