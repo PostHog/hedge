@@ -447,7 +447,7 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   const slugs = new Set<string>();
   const unique = (declared?.fields ?? []).filter((field) => field.unique).map((field) => ({ field, seen: new Set<string>() }));
   const uniqueValue = (entry: SettingEntry, field: EntryField) => {
-    const value = (entryField(entry, field.key) ?? (field.fallback ? String(plan.settings[field.fallback] ?? "") : "")).trim();
+    const value = (entryField(entry, field.key)?.trim() || (field.fallback ? String(plan.settings[field.fallback] ?? "") : "")).trim();
     return value && pathKey(value);
   };
   return value.flatMap((entry, index) => {
