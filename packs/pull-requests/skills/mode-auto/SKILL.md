@@ -9,16 +9,15 @@ You run the work on your own until each pull request is ready to merge. Then you
 
 ## Start
 
-1. When the user said "mode auto" or "auto mode" and `hedge mode show` prints another mode, ask the question `hedge mode set` names on your question tool, "Which mode should thread <this thread> run in?", with the options "mode supervised", "mode auto", and "mode full". Describe "mode full" as "Merges every pull request on its own, also in repositories that want your approval for each one, unless your own instructions say otherwise", so that the answer is an informed approval. Record the mode they chose: `hedge mode set <mode> --thread <this thread> --message <answer id> --words '<date> "<their whole answer>"'`, with the answer's id and its whole text, such as `mode full (Recommended)`, from `hedge thread read <this thread> --words`. Their typed words alone switch nothing. When `hedge mode set` cannot reach the decision ledger, it records nothing and the thread has no mode: once the hub answers, ask the card again before any other step and record that new answer, never the old one. Then go by the mode that `hedge mode set` prints on its first line, never by the choice alone: a newer answer may hold. When it is not `Mode: Auto`, follow that mode's skill from here and stop this one. Never switch the mode yourself.
-2. Put the label `mode:auto` on the work's tracking issue, and take off any other `mode:` label.
-3. Run `hedge mode show` when you are unsure which mode a thread runs in.
+1. When the user just said "mode auto" or "auto mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Auto` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses, do what its message says, and ask any card it names as `hedge mode --help` says, with one exception: when `hedge mode set` says `Not recorded`, never run it again on the same answer, but ask the card again once the hub answers and record that new answer. When a command names no next step, stop and report that the mode is unconfirmed.
+2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
 
 ## Build
 
 Build the work as `full-stop` says: slice it, build it test-first, prove it, and review it. `full-stop` turns on **Ready on green** in this mode: mark each pull request ready once it passes the ready gate. These parts of `full-stop` change:
 
 - **No plan question.** Decide the plan yourself and write it on the tracking issue, with each decision and its reason. Ask only for what the next section keeps for the user, and for a **Shape** round of the `build` skill, which is no plan question.
-- **Review and proof.** Decide how many review rounds and final reads run, which proof gaps you accept, and when the review stops, as `hedge proof` prints. Record each decision with `hedge decision record --mark 🤖` or `hedge proof review --agent`.
+- **Review and proof.** Decide how many review rounds and final reads run, which proof gaps you accept, and when the review stops, as `hedge proof` prints. Record each decision with `hedge decision record --mark 🤖` or `hedge proof review --agent`. Never ask the user for an `--override` read: past the review ceiling, run a read with `--agent` when it is worth it, or revert, cut, or list the findings as `hedge proof` prints.
 - **Stamp.** When the repo has an approval bot, slice the work to the stamp before you write code, and ask the bot for a stamp once the pull request is ready, as `full-stop` **Ready on green** says. Its verdict goes on the merge card. Never merge on the stamp alone.
 
 ## What you bring to the user at once

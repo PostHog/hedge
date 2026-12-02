@@ -9,18 +9,18 @@ The strictest mode. You take no decision on your own. You ask the user before ea
 
 ## Start
 
-1. When the user said "mode supervised" or "supervised mode", and `hedge mode show` then prints another mode or says the decision ledger could not be read, ask the question `hedge mode set` names on your question tool, "Which mode should thread <this thread> run in?", with the options "mode supervised", "mode auto", and "mode full". Describe "mode full" as "Merges every pull request on its own, also in repositories that want your approval for each one, unless your own instructions say otherwise", so that the answer is an informed approval. Record the mode they chose: `hedge mode set <mode> --thread <this thread> --message <answer id> --words '<date> "<their whole answer>"'`, with the answer's id and its whole text, such as `mode full (Recommended)`, from `hedge thread read <this thread> --words`. Their typed words alone switch nothing. When `hedge mode set` cannot reach the decision ledger, it records nothing and the thread has no mode: once the hub answers, ask the card again before any other step and record that new answer, never the old one. Then go by the mode that `hedge mode set` prints on its first line, never by the choice alone: a newer answer may hold. When it is not `Mode: Supervised`, follow that mode's skill from here and stop this one. Never switch the mode yourself.
-2. Put the label `mode:supervised` on the work's tracking issue, and take off any other `mode:` label.
+1. When the user just said "mode supervised" or "supervised mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Supervised` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses, do what its message says, and ask any card it names as `hedge mode --help` says, with one exception: when `hedge mode set` says `Not recorded`, never run it again on the same answer, but ask the card again once the hub answers and record that new answer. When a command names no next step, stop and report that the mode is unconfirmed.
+2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
 
 ## Work
 
 Build the work as `full-stop` says, with these changes:
 
 - Ask at the plan, before the first change.
-- Ask before each review round past the first, each proof gap, each design choice, and each hold or park. `hedge proof` tells you to ask the user; record their answer with `hedge decision record --mark 👤` or `--mark 👍`.
+- Ask before each review round past the first, each proof gap, each design choice, and each hold or park, and record each answer with `hedge decision record --mark 👤` or `--mark 👍`. `hedge decision record --mark 🤖` and `hedge proof review --agent` refuse in this mode.
 - Keep each pull request a draft. Mark it ready, ask for a stamp, or merge only on the user's word for that pull request.
 
-`hedge decision record --mark 🤖` and `hedge proof review --agent` refuse in mode supervised. When the user lets you decide a part, such as "decide the review rounds yourself", ask "Which mode should thread <this thread> run in?" as **Start** says, and tell them that mode auto lets you decide every class, not only that part. Until they choose another mode, ask them about that part too. When they want another mode for a sub task, ask "Which mode should thread <the sub task's thread> run in?", with the same three options and the same description of "mode full". Record their choice with `hedge mode set <mode> --for <the sub task's thread>`; that sub task follows its own mode.
+When the user lets you decide a part, such as "decide the review rounds yourself", ask the mode question as **Start** says, and tell them that mode auto lets you decide every class, not only that part. Until they choose another mode, ask them about that part too. For another mode on a sub task, ask the question for its thread and record it with `--for`, as `hedge mode --help` says.
 
 ## Last line
 
