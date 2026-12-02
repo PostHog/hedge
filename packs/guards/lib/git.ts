@@ -5,7 +5,7 @@ import { withDirectories } from "./directories.ts";
 import { shortCluster } from "./kill.ts";
 import { type Command, commandsIn } from "./shell-words.ts";
 
-export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number; symref?: (ref: string) => string | undefined };
+export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number; symref: (ref: string) => string | undefined };
 export type ReadRepo = (dir: string, selectors: string[]) => Repo | undefined;
 
 export const largestForcePush = 5;
@@ -607,7 +607,7 @@ function tagDestinations(spec: string, repo: Repo, remoteBranch: (ref: string) =
   const name = explicit ? spec.slice("refs/tags/".length) : spec === "@" ? "HEAD" : spec;
   const tag = `refs/tags/${name}`;
   if ((!explicit && name !== "HEAD" && repo.branches().includes(name)) || !repo.refs([tag]).includes(tag)) return undefined;
-  const target = repo.symref?.(tag);
+  const target = repo.symref(tag);
   return target?.startsWith("refs/heads/") ? [branchName(target)] : remoteBranch(tag);
 }
 
@@ -623,14 +623,14 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): st
     .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)) : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name)));
 }
 
-export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo): Pushed[] {
+export function pushesIn(command: string, cwd: string): Pushed[] {
   const pushes: Pushed[] = [];
   for (const [call, directory] of withDirectories(commandsIn(command), cwd)) {
     if (call.name !== "git") continue;
     const { dir, selectors, settings, sub, args } = gitCall(call.args, directory, call.env);
     if (sub !== "push" || dir === undefined) continue;
     const push = parsePush(args);
-    const found = push.dryRun ? undefined : read(dir, selectors);
+    const found = push.dryRun ? undefined : readRepo(dir, selectors);
     if (!found) continue;
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);

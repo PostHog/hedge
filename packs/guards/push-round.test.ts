@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
-import { answerFixed, checkout, cleanFixtures, productionMajor, reviewHead, type Checkout } from "../pull-requests/lib/proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, markPanel, productionMajor, type Checkout } from "../pull-requests/lib/proof-testing.ts";
 import { guard } from "./hooks/guards.ts";
 
 isolateGit();
@@ -24,6 +24,13 @@ async function reviewing(pr: Checkout) {
   return pr.git("rev-parse", "HEAD");
 }
 
+async function reviewHead(pr: Checkout, findings: string) {
+  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), findings);
+  expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  return pr.git("rev-parse", "HEAD");
+}
+
 function takesMainPushes(home: string) {
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
   writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.main-push-repos": "example/product" }));
@@ -32,14 +39,25 @@ function takesMainPushes(home: string) {
 const major = productionMajor("feature.txt:1", "new");
 
 describe("a push of a branch whose pull request is in a review round", () => {
-  test("is refused while the round has no findings yet, and the refusal says how to finish it", async () => {
+  test("is refused while the round has no findings yet, and passes once the command the refusal names saves them", async () => {
     const pr = await checkout();
     const head = await reviewing(pr);
     const denied = refusal(pr, "git push origin feature");
     expect(denied).toContain(`review round 1 of example/product#42 on ${head.slice(0, 12)} has no findings yet`);
-    expect(denied).toContain("hedge proof review --wait --repo example/product --pr 42 --round 1");
-    expect(denied).toContain(`hedge proof review-finish --repo example/product --pr 42 --commit ${head} --round 1`);
+    expect(denied).toContain(`hedge proof review-finish --repo example/product --pr 42 --commit ${head} --round 1 --reviewer <model> <findings.md>`);
+    expect(denied).not.toContain("--wait");
     expect(denied).toContain("push once");
+    writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+    expect((await pr.hedge("review-finish", "--commit", head, "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+    expect(refusal(pr, "git push origin feature")).toBeUndefined();
+  });
+
+  test("tells a panel round to wait for its reviewers", async () => {
+    const pr = await checkout();
+    await reviewing(pr);
+    markPanel(pr, "1");
+    rmSync(join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1/findings.md"), { force: true });
+    expect(refusal(pr, "git push origin feature")).toContain("hedge proof review --wait --repo example/product --pr 42 --round 1`");
   });
 
   test("is refused while a blocker or major finding is unanswered, and passes once the round answers it", async () => {
@@ -54,13 +72,16 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
 
-  test("names the final read it waits on, so the wait command finishes that read and not a later one", async () => {
+  test("names the final read it holds on, and passes once that read's findings are saved", async () => {
     const pr = await checkout();
     await pr.commit("feature.txt", "new\n");
-    const reviewed = await reviewHead(pr);
-    await pr.commit("feature.txt", "newer\n");
+    const reviewed = await reviewHead(pr, "No findings.\n");
+    const head = await pr.commit("feature.txt", "newer\n");
     expect((await pr.hedge("review-start", "--scope", "final", "--base", reviewed)).code).toBe(0);
-    expect(refusal(pr, "git push origin feature")).toContain("hedge proof review --wait --repo example/product --pr 42 --round final-1`");
+    expect(refusal(pr, "git push origin feature")).toContain("--round final-1 --reviewer <model> <findings.md>");
+    writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+    expect((await pr.hedge("review-finish", "--commit", head, "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+    expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
 
   test("passes when the round found only minor and nit findings, which need no answer", async () => {
@@ -195,6 +216,22 @@ describe("a push of a branch whose pull request is in a review round", () => {
     pr.pullRequestState({ headRef: "fix+ci" });
     await reviewing(pr);
     expect(refusal(pr, "git push origin HEAD:fix+ci")).toContain("review round 1 of example/product#42");
+  });
+
+  test("reviews a pull request whose head fork was deleted, and holds no push for it", async () => {
+    const pr = await checkout();
+    pr.pullRequestState({ headRepository: null });
+    await reviewing(pr);
+    expect(refusal(pr, "git push origin feature")).toBeUndefined();
+  });
+
+  test("holds no push for a round an earlier Hedge started, which names no head branch", async () => {
+    const pr = await checkout();
+    await reviewing(pr);
+    const round = join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1/round.json");
+    const { pullHead: _, ...earlier } = JSON.parse(readFileSync(round, "utf8"));
+    writeFileSync(round, JSON.stringify(earlier));
+    expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
 
   test("reserves no round when GitHub does not name the pull request's head, so no push is held by a guess", async () => {

@@ -895,8 +895,8 @@ function pullOf(head: ProofIdentity, run: Run) {
   try { return readPullRequest(head, run); } catch { return undefined; }
 }
 
-function pullHeadOf(pull: { pullHead?: PullHead } | undefined, head: ProofIdentity) {
-  if (!pull || pull.pullHead) return pull?.pullHead;
+function pullHeadOf(pull: { pullHead?: PullHead; forkGone?: boolean } | undefined, head: ProofIdentity) {
+  if (!pull || pull.pullHead || pull.forkGone) return pull?.pullHead;
   throw new Error(`GitHub did not name the head branch of ${head.repository}#${head.pr}, which the shell guards hold while the round is open. Run the review again`);
 }
 
@@ -905,7 +905,7 @@ function pullWithHeadOf(head: ProofIdentity, run: Run) {
   try {
     const raw = restJson<Raw>(`repos/${head.repository}/pulls/${head.pr}`, run);
     const pullHead = raw.head?.ref && raw.head.repo?.full_name ? { repository: raw.head.repo.full_name, branch: raw.head.ref } : undefined;
-    return { body: raw.body ?? "", baseSha: raw.base?.sha ?? "", ...pullHead ? { pullHead } : {} };
+    return { body: raw.body ?? "", baseSha: raw.base?.sha ?? "", ...pullHead ? { pullHead } : {}, forkGone: Boolean(raw.head?.ref) && raw.head?.repo === null };
   } catch { return undefined; }
 }
 

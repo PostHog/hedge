@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { unanswered } from "./proof-findings.ts";
 
@@ -8,7 +8,7 @@ export const isReviewName = (name: string) => /^(\d+|final-\d+)$/.test(name);
 
 export type PullHead = { repository: string; branch: string };
 
-export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead }
+export type OpenRound = { repository: string; pr: number; round: string; commit: string; pullHead: PullHead; panel: boolean }
   & ({ state: "unfinished" } | { state: "unanswered"; findings: number[] } | { state: "unreadable"; path: string });
 
 const slugPart = /^[A-Za-z0-9_.-]+$/;
@@ -30,9 +30,10 @@ function reservationOf(path: string): { commit: string; pullHead: PullHead } | u
   } catch { return undefined; }
 }
 
-function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | "round">): OpenRound | undefined {
-  const reserved = reservationOf(join(directory, "round.json"));
-  if (!reserved) return undefined;
+function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | "round">, holds: (head: PullHead) => boolean): OpenRound | undefined {
+  const found = reservationOf(join(directory, "round.json"));
+  if (!found || !holds(found.pullHead)) return undefined;
+  const reserved = { ...found, panel: existsSync(join(directory, "panel.json")) };
   const findings = textOf(join(directory, "findings.md"));
   if (findings === null) return { ...at, ...reserved, state: "unfinished" };
   if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };
@@ -42,13 +43,13 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   return open.length ? { ...at, ...reserved, state: "unanswered", findings: open } : undefined;
 }
 
-export function openRounds(home: string): OpenRound[] {
+export function openRounds(home: string, holds: (head: PullHead) => boolean = () => true): OpenRound[] {
   const root = ledgerRoot(home);
   return entriesOf(root).filter((owner) => slugPart.test(owner)).flatMap((owner) => entriesOf(join(root, owner)).filter((name) => slugPart.test(name)).flatMap((name) => {
     const repo = join(root, owner, name);
     return entriesOf(repo).filter((pr) => /^[1-9]\d*$/.test(pr)).flatMap((pr) => {
       const reviews = join(repo, pr, "reviews");
-      return entriesOf(reviews).filter(isReviewName).flatMap((round) => openRound(join(reviews, round), { repository: `${owner}/${name}`, pr: Number(pr), round }) ?? []);
+      return entriesOf(reviews).filter(isReviewName).flatMap((round) => openRound(join(reviews, round), { repository: `${owner}/${name}`, pr: Number(pr), round }, holds) ?? []);
     });
   }));
 }
