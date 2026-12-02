@@ -568,6 +568,15 @@ describe("hedge triage opens a public issue only when it proves the report names
       defaultsMachine(home);
       writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "pull-requests", id: "login", check: ["true"], undo: ["true"], after: "acme/team-pack" }], human: [] });
     }],
+    ["a private owner glued to an allowed scp remote", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetched acme/git@github.com:PostHog/hedge");
+    }],
+    ["a profile pack that ships only as TypeScript, whose name no manifest proves", (home) => void defaultsMachine(home, { ...defaultsProfile, packs: ["pull-requests", "slack"] })],
+    ["an apply ledger whose human step waits on a value that is not text", (home) => {
+      defaultsMachine(home);
+      writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [], human: [{ pack: "pull-requests", id: "login", probe: ["true"], undo: "Sign out", after: { toString: null } }] });
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -965,11 +974,10 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
   });
 
-  test("an allow-listed URL at the end of a record line, packs that ship as TypeScript, and a pack's old name in the ledger keep the public route", async () => {
+  test("an allow-listed URL at the end of a record line and a pack's old name in the ledger keep the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
     writeJson(join(logs(home), "setup-failed.json"), { at: "2026-11-11T10:03:00.000Z", error: "fetched https://github.com/Silthus/agent-skills.git\nthen ssh://git@ssh.github.com:443/Silthus/agent-skills.git failed" });
-    writeJson(join(home, "profile/hedge.json"), { ...defaultsProfile, packs: ["pull-requests", "slack", "incident-io", "mcp-gateway"] });
     writeJson(join(home, ".local/state/hedge/steps.json"), { version: 1, steps: [{ pack: "recovery", id: "watch", check: ["true"], undo: ["true"] }], human: [] });
     const result = await triageOn(home, ["--send"]);
     expect(result.opened).toHaveLength(1);

@@ -51,7 +51,8 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   await strictly(() => readLedger(home));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => [pack, ...["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked))] as const));
-  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json, code]) => (json !== undefined ? namesIn(pack, JSON.parse(json)) : code !== undefined ? [pack] : [])));
+  const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json]) => (json !== undefined ? namesIn(pack, JSON.parse(json)) : [])));
+  const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
   const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).join("\n") : ""));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
   const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json"), linked));
@@ -66,7 +67,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
-    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, "after" in step ? (step.after ?? "") : ""]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
+    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profile ? `${profile.engine.ref} ${profile.engine.channel}` : "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, profile?.aboutMe, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
@@ -77,7 +78,7 @@ export function namesOnlyPublicRepos(text: string) {
   let rest = text;
   for (const [shape, allowed] of repoShapes) {
     for (const [whole, host, owner, repo] of rest.matchAll(shape)) if (!allowed(host!, `${owner}/${trim(repo!)}`.toLowerCase(), whole)) return false;
-    rest = rest.replace(shape, " ");
+    rest = rest.replace(shape, shape === repoShapes[2]![0] ? " " : "x");
     if (/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]*\//i.test(rest)) return false;
     rest = rest.replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, " ");
   }
@@ -104,6 +105,11 @@ function entryAt(path: string) {
     throw error;
   }
 }
+
+const waitsOn = (step: object) => {
+  const after = (step as { after?: unknown }).after;
+  return after === undefined ? "" : isText(after) ? after : fail("a ledger step waits on a value that is not a step id");
+};
 
 const fail = (message: string): never => {
   throw new Error(message);
