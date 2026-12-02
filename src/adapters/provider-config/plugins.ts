@@ -102,7 +102,27 @@ async function reconcileClaude(plan: Plan, home: string, dryRun: boolean, run: C
 const codexFinding = (id: string, say: string): Finding => ({ id: `plugin:codex:${id}`, pack: "engine", say, repair: "apply" });
 const chatGptSignIn = "plugins:codex:chatgpt";
 const waitsForChatGpt = (ids: string[]): Finding => ({ id: chatGptSignIn, pack: "engine", say: `Sign Codex in to ChatGPT with codex login. Codex fetches plugins from ChatGPT with its own sign-in, also when its requests go through the hub's proxy. Hedge installs the Codex plugin${ids.length === 1 ? "" : "s"} ${ids.join(", ")} at the next hedge apply.`, todo: true });
-const needsChatGpt = (result: { stdout: string; stderr?: string }) => /chatgpt authentication required|status 401 Unauthorized: \{\s*"error": \{[^}]*"code": "token_revoked"/i.test(`${result.stderr ?? ""}${result.stdout}`);
+const catalogFailure = /plugin catalog request to \S+ failed with status (\d{3})[^:\n]*: /;
+const needsChatGpt = (result: { stdout: string; stderr?: string }) => {
+  const output = `${result.stderr ?? ""}${result.stdout}`;
+  return /chatgpt authentication required/i.test(output) || revokedSignIn(output);
+};
+
+function revokedSignIn(output: string) {
+  const failure = catalogFailure.exec(output);
+  if (failure?.[1] !== "401") return false;
+  const body = jsonAt(output, failure.index + failure[0].length) as { error?: { code?: unknown } } | undefined;
+  return body?.error?.code === "token_revoked";
+}
+
+function jsonAt(text: string, start: number): unknown {
+  for (let end = text.indexOf("}", start); end !== -1; end = text.indexOf("}", end + 1)) {
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch {}
+  }
+  return undefined;
+}
 const notLoggedIn = (status: { code: number; stdout: string; stderr?: string }) => status.code === 1 && `${status.stdout}\n${status.stderr ?? ""}`.split("\n").some((line) => line.trim() === "Not logged in");
 const statusLimitMs = 10_000;
 

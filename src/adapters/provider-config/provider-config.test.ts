@@ -956,11 +956,14 @@ describe("Codex plugins", () => {
     expect(applied.findings.filter((finding) => finding.id.includes("codex"))).toEqual([waits]);
     const doctor = await check(plan([wants()]), { home, adapters: [cli.adapter] });
     expect([doctor.findings, doctor.ok]).toEqual([[waits], true]);
+    const compact = `${revoked.slice(0, revoked.indexOf("{"))}{"error":{"message":"revoked","code":"token_revoked"}}\n`;
+    const fresh = await check(plan([wants()]), { home: temp.make("home-"), adapters: [codexCli({}, { listWarns: `Warning: failed to list remote marketplace plugins: ${compact}` }).adapter] });
+    expect(fresh.findings.filter((finding) => finding.id.startsWith("plugin"))).toEqual([waits]);
   });
 
   test("a catalog answer that is not a 401 naming a revoked sign-in stays a Fix, since codex login may not fix it", async () => {
     const gateway = (status: string, body: string) => `Warning: failed to list remote marketplace plugins: remote plugin catalog request to https://gateway.example.test/plugins failed with status ${status}: ${body}\n`;
-    for (const listWarns of [gateway("401 Unauthorized", "missing gateway key"), gateway("403 Forbidden", '{\n  "error": {\n    "code": "token_revoked"\n  }\n}')]) {
+    for (const listWarns of [gateway("401 Unauthorized", "missing gateway key"), gateway("403 Forbidden", '{\n  "error": {\n    "code": "token_revoked"\n  }\n}'), gateway("403 Forbidden", `upstream said\n${revoked}`), gateway("401 Unauthorized", '{"error":{"code":"token_expired"}}')]) {
       const doctor = await check(plan([wants()]), { home: temp.make("home-"), adapters: [codexCli({}, { listWarns }).adapter] });
       expect(doctor.findings.filter((finding) => finding.id.startsWith("plugin"))).toEqual([{ id: `plugin:codex:${github}`, pack: "engine", say: `The Codex plugin ${github} needs to be installed.`, repair: "apply" }]);
     }
