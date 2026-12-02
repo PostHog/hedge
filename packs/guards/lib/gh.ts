@@ -90,8 +90,8 @@ function parseFlags(args: string[], table: string) {
   return { flags, operands };
 }
 
-const rootBoolFlags = ["-h", "--help", "--version"];
-const groupBoolFlags = ["-h", "--help"];
+const rootBoolFlags = ["--help", "--version"];
+const groupBoolFlags = ["--help"];
 
 function commandWordAt(args: string[], from: number, boolFlags: string[]): number {
   for (let index = from; index < args.length; index++) {
