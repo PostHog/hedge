@@ -9,7 +9,7 @@ You run the work on your own until each pull request is ready to merge. Then you
 
 ## Start
 
-1. When the user just said "mode auto" or "auto mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Auto` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses or fails, do what its message says, and ask any card it names as `hedge mode --help` says; when it names no next step, stop and report that the mode is unconfirmed.
+1. When the user just said "mode auto" or "auto mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Auto` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses, do what its message says, and ask any card it names as `hedge mode --help` says. When it cannot read or write the decision ledger, or names no next step, stop and report that the mode is unconfirmed, and never run it again on the same answer.
 2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
 
 ## Build
@@ -42,9 +42,9 @@ When every pull request of a stack is ready, bring them together: one merge card
 - your recommendation on a team review: **Team review** when it makes a decision the team should know, **Heads-up** when it changes a core path, or **No team review**;
 - each gap you accepted, and each known issue.
 
-Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question.
+Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question: each pull request's question is exactly the one the merge gate's refusal names, `Merge [<owner/repo>#<n>](<pull request URL>) at <full head SHA>?`, and the record refuses any other text.
 
-Each pull request gets its own merge question, exactly as `hedge decision --help` gives it, with each decision that the gate's `merge card:` line names after `held:`; record the answer, "Merge" or "Keep it open", as it says. On "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card.
+A pull request with a gap you accepted gets its own question on the card, as the merge gate's refusal names it. The user's "Merge" is the merge word for that pull request at that head. Record the answer, "Merge" or "Keep it open", with `hedge decision record --mark 👤 --class merge`; on "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card.
 
 ## Last line
 
