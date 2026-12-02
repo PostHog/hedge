@@ -15,10 +15,12 @@
   `HEDGE_PROFILE_DIR` must be unset or name the same profile.
 - In every other case, and when one of these files does not read or parse,
   it says that it cannot prove the report holds no private names and saves
-  the report to a file. `--send` then exits 1. A newcomer whose first setup
-  failed before its transcript named the profile repo still gets the public
-  issue. Once the transcript names that repo, triage always saves the report
-  to a file.
+  the report to a file. `--send` then exits 1. A newcomer on Hedge's defaults
+  still gets the public issue. The setup records may name the newcomer's own
+  profile repo, which the report shows as `<profile repo>`, Hedge's own
+  yes/no questions with the typed answers, and the Codex sign-in endpoint.
+- After a refusal, the save message says to send the file only to people
+  who may see it, or to open an issue with only the error line.
 - Each report file is written for its owner only. A report that triage
   names itself never takes the place of an earlier one; `--save <file>`
   replaces the file it names.
