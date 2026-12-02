@@ -27,9 +27,7 @@ is the thread the mode is for. Describe "mode full" as "Merges every pull reques
 want your approval for each one, unless your own instructions say otherwise", so that the answer is an informed
 approval. Then quote their whole choice with the date they gave it, such as --words '<date> "mode full (Recommended)"',
 and add --message with its id from hedge thread read <thread> --words when the same choice was given twice that day.
-Go by the mode that set prints on its first line, not by their choice: a newer grant can decide over it. When set
-cannot reach the decision ledger, stop and report that the answer may not be recorded; once the ledger answers, ask
-the question again and record that new answer, never the old one.
+Go by the mode that set prints on its first line, not by their choice: a newer grant can decide over it.
 Words they type, such as "mode full", start the mode's skill, which asks this question; they switch nothing alone.
 --for applies the answer to a thread that thread --thread started, such as a lane, and the question must name that
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
