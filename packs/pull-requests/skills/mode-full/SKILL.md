@@ -11,7 +11,7 @@ From the moment the user grants it, you do the work completely on your own. You 
 
 1. When the user just said "mode full" or "full mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Full` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses or stops, do what its message says.
 2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
-3. Tell each thread you start, lanes, subagents, and grilling and prototype sessions included, to run `hedge mode show` itself, with `--repo <owner/name>` of the repository its task is about, whenever the task names one, follow the skill of the mode it prints, and put that label on its tracking issue.
+3. Tell each thread you start, lanes, subagents, and grilling and prototype sessions included, to run `hedge mode show` itself, with `--repo <owner/name>` of any repository you send it to work on, which you name in its prompt, follow the skill of the mode it prints, and put that label on its tracking issue.
 
 ## Build and ship
 
