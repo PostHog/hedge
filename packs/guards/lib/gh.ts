@@ -90,23 +90,25 @@ function parseFlags(args: string[], table: string) {
   return { flags, operands };
 }
 
-function commandWordAt(args: string[], from: number): number {
+const rootBoolFlags = ["-h", "--help", "--version"];
+const groupBoolFlags = ["-h", "--help"];
+
+function commandWordAt(args: string[], from: number, boolFlags: string[]): number {
   for (let index = from; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--") return -1;
     if (!arg.startsWith("-")) {
       if (arg) return index;
-    } else if (arg !== "-" && !arg.includes("=") && !/^-[^-]./.test(arg) && !["-h", "--help", "--version"].includes(arg)) index++;
+    } else if (arg !== "-" && !arg.includes("=") && !/^-[^-]./.test(arg) && !boolFlags.includes(arg)) index++;
   }
   return -1;
 }
 
 export function inOrder(args: string[]): string[] {
-  if (!args[0]?.startsWith("-")) return args;
-  const groupAt = commandWordAt(args, 0);
+  const groupAt = commandWordAt(args, 0, rootBoolFlags);
   if (groupAt < 0) return args;
   const group = args[groupAt];
-  const actionAt = singleCommands.has(aliases[group] ?? group) ? -1 : commandWordAt(args, groupAt + 1);
+  const actionAt = singleCommands.has(aliases[group] ?? group) ? -1 : commandWordAt(args, groupAt + 1, groupBoolFlags);
   return [group, ...(actionAt < 0 ? [] : [args[actionAt]]), ...args.filter((_, index) => index !== groupAt && index !== actionAt)];
 }
 
