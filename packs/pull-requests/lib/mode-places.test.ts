@@ -73,7 +73,7 @@ type At = Awaited<ReturnType<typeof machine>>;
 const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 
 const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
-const merge = (target: Target) => `gh pr merge ${target.pr} --repo ${target.repository}`;
+const merge = (target: Target) => `gh pr comment ${target.pr} --repo ${target.repository} --body '/trunk merge'`;
 
 async function hookSays({ pr, head, threads }: At, command = merge(product)) {
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
@@ -193,6 +193,18 @@ describe("a repository grant gives the same mode in show, the commands and the h
     const printed: string[] = [];
     await modeCommand(["show", "--repo", "other/tools"], { home: at.pr.home, cwd: at.pr.repository, env: at.pr.env, print: (text) => printed.push(text), threads: at.threads, threadWords: at.words });
     expect(printed).toEqual([`Mode: Full\nfrom: ${forRepo("other/*")}\nrepository: other/tools\nlabel: mode:full`]);
+  });
+});
+
+describe("the repository grants a machine holds, with every mode setting at full or at supervised", () => {
+  const recorded = [repoGrant("auto", "*"), repoGrant("full", "robin/*"), repoGrant("full", "PostHog/hedge"), repoGrant("full", "example/notes"), repoGrant("full", "example/engine"), repoGrant("full", "example/packs")];
+  const engine: Target = { repository: "posthog/hedge", pr: 9 };
+  const app: Target = { repository: "posthog/posthog", pr: 8 };
+  const everySupervised = { "pull-requests.mode": "supervised", "pull-requests.repoModes": "posthog/hedge=supervised", "pull-requests.autonomy": "ask", "pull-requests.threadMode": "supervised" };
+  test.each<[string, Record<string, unknown>]>([["at full", everyFull], ["at supervised", everySupervised]])("settings %s: the named repository runs in mode full, and a repository without a narrower grant takes auto from *", async (_name, session) => {
+    for (const [target, expected] of [[engine, { show: ["full", forRepo("posthog/hedge")], commands: "full", hook: "full" }], [app, { show: ["auto", forRepo("*")], commands: "auto", hook: "auto" }], [tools, { show: ["auto", forRepo("*")], commands: "auto", hook: "auto" }]] satisfies [Target, { show: string[]; commands: string; hook: string }][]) {
+      expect([target.repository, await threePlaces({ session, applied: session, events: recorded, passes: [target] }, target)]).toEqual([target.repository, expected]);
+    }
   });
 });
 

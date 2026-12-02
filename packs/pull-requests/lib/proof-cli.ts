@@ -428,7 +428,8 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
     summary: `Check the owed proofs, the review and the answers to its findings, and the CI of the commit on GitHub, then let
 the judge weigh them. Exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
 is not reviewed, a blocker or major finding has no answer, a "## Known issues" section of the PR body lists a blocker
-or misses a finding answered known,
+or misses a finding answered known, the PR body has neither a Decisions table (Question | Answer | Who | Where) nor
+the line "No load-bearing decisions." where the body renders as GitHub Markdown, not in code or a comment,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
 or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
@@ -438,7 +439,8 @@ line, starts "merge card:": the merge-risk grade and door, the review rounds and
 review budget, each gap with who accepted it and why, after "held:" each 🤖 decision as the merge-gate hook names it (in the gate's line only), each item under Known issues, and the minutes from opened to
 ready and from ready to now; --json carries it as mergeCard. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
-names the PR, its full head sha, and each held decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, recorded with
+asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held
+decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.", recorded with
 hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full head sha>: merge card'. The answer lifts the hold only in
 the T3 thread that asked it, so that thread merges or enqueues the PR. Own tooling
 and repositories that skip the gate are held too. --wait

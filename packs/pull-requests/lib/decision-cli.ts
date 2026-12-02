@@ -5,7 +5,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, mergeCardChoice, mergeCardCondition, namesHead, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -41,10 +41,11 @@ what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", 
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
 lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. Only 👤
 records it. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
-on a merge card whose question names the PR and that head lifts the hold on each gap an agent accepted whose
-decision the question names as the hook's refusal does, its id with every proof kind it accepts, such as
-d-1a2b3c4d for live-run/prod-shape; any other choice is refused. It lifts the hold only in the T3 thread that asked it, so
-record it there, and merge or enqueue from there in the same turn.
+on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
+lifts the hold on each gap an agent accepted that the card adds as " An agent accepted <decisions>.", each named as the
+hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
+or enqueue from there in the same turn. Their choice of "${keepOpenChoice}" records a hold: the merge hook refuses every
+direct agent merge of that PR, and agents do not enqueue it, until a newer "${mergeCardChoice}" card at its head in the thread that merges. Any other choice is refused.
 Each option other than --pr and --kind is taken once.
 record with 🤖 records the agent's own decision with the option it rejected. In mode supervised (hedge mode show) it
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
@@ -158,14 +159,23 @@ const mergeCardHead = ({ class: decisionClass, kinds, condition }: Scope) => {
   return head && condition === mergeCardCondition(head) && /^[0-9a-f]{40}$/.test(head) ? head : undefined;
 };
 
+const cardChoices = [mergeCardChoice, keepOpenChoice].flatMap((choice) => [choice, `${choice} (Recommended)`]);
+
 function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined {
   const head = mergeCardHead(scope);
   if (!head) return undefined;
   return (heard) => {
-    if (!namesHead(heard.answered, head)) throw new Error(`The question the user answered does not name the head ${head}. A merge card covers only the head its question named; ask them again with the full head sha. The question: ${heard.answered}`);
-    if (![mergeCardChoice, `${mergeCardChoice} (Recommended)`].map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}". The merge stays held`);
+    const [ref] = scope.prs;
+    if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
+    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks exactly "${mergeCardQuestion(ref, head)}", and only to lift an agent's proof gaps it adds " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
+    if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
+
+const heldAny = (decisions: DecisionState[], card: Decision) => decisions.some((other) => keptOpenSince(other) !== undefined
+  && other.scope.prs.some((ref) => card.scope.prs.some((name) => ref.toLowerCase() === name.toLowerCase())));
+const mergeOverHold = (head: string, [{ repository, pr }]: PrRef[]) => `This is the user's merge word for ${repository}#${pr} at ${head.slice(0, 12)}, but a "${keepOpenChoice}" is on record for it too. `
+  + `The merge hook lets a direct merge from the thread that asked through only when a "${mergeCardChoice}" card at the head is newer than every "${keepOpenChoice}"; when it refuses, ask a new merge card, and never enqueue it with Trunk, which does not check holds.`;
 
 const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string, here: string | undefined) => {
   const where = here && sameThread(asked, here) ? "this thread" : `thread ${asked}`;
@@ -173,6 +183,8 @@ const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string,
     + `once the merge gate lets that head through, which outside the repositories that skip the gate takes a \`hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}\` pass. `
     + "It never passes to another thread, so never hand it on or ask the user to repeat it elsewhere. A new head voids it.";
 };
+
+const holdFor = ([{ repository, pr }]: PrRef[]) => `This is the user's "${keepOpenChoice}" for ${repository}#${pr}: the merge hook refuses every direct agent merge of it unless they chose "${mergeCardChoice}" on a merge card at its head after this answer, in the thread that merges. The Trunk enqueue does not check it, and a machine on an older Hedge engine does not know it, so merge or enqueue it from neither.`;
 
 function checkMergeCard(scope: Scope, mark: string) {
   if (!mergeCardHead(scope)) {
@@ -281,7 +293,7 @@ export async function appendDecision(ledger: Ledger, decision: Decision) {
   const decisions = fold(events);
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
-  if (decisions.some((recorded) => recorded.id === decision.id)) return decision.id;
+  if (decisions.some((recorded) => recorded.id === decision.id)) return decisions;
   if (unacknowledged) notRecorded(unacknowledged);
   throw new Error(`Not recorded: decision ${decision.id} is not in the decision ledger when Hedge reads it back. Run the same command again`);
 }
@@ -299,8 +311,7 @@ export const ledgerHolds = async (ledger: Ledger, id: string) => fold(await ledg
 export const inLedger = (ledger: Ledger, id: string) => reachHub(() => ledgerHolds(ledger, id));
 
 export async function appendOnce(ledger: Ledger, decision: Decision) {
-  if (await inLedger(ledger, decision.id)) return decision.id;
-  return appendDecision(ledger, decision);
+  if (!await inLedger(ledger, decision.id)) await appendDecision(ledger, decision);
 }
 
 const unreachableOnly = (error: unknown) => { if (error instanceof HubUnreachable) return error; throw error; };
@@ -346,10 +357,10 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
-  await appendDecision(ledger, decision);
+  const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
-  if (head) context.print(enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
+  if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
 
@@ -369,6 +380,7 @@ async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Le
 
 const refuseKeptOwed = (decision: DecisionState) => {
   if (isUsers(decision) && decision.effect === "keep-owed") throw new Error(`Decision ${decision.id} keeps the gap owed, and only the user lifts it: ask them with your question tool, and record their acceptance with --mark 👤`);
+  if (keptOpenSince(decision) !== undefined) throw new Error(`Decision ${decision.id} is the user's "${keepOpenChoice}", and only their newer "${mergeCardChoice}" on a merge card at the head lifts it: ask them on a merge card, and record their answer with --mark 👤`);
 };
 
 const quoteWithDate = () => new Error(`Quote the user's words with the date they wrote them, such as '2026-10-24 "Reverse that."'`);
@@ -412,6 +424,7 @@ async function reverse(parsed: Parsed, context: DecisionContext, ledger: Ledger)
   if (decision.reversed) return repairVoid(decision, decision.reversed.at, events, context, ledger);
   if (decision.voided) throw new Error(`Decision ${id} is voided: ${decision.voided.reason}. It counts no more, so there is nothing to reverse`);
   refuseKeptOwed(decision);
+  if (mergeCardHead({ class: decision.class, prs: [], kinds: decision.scope.kinds, condition: decision.scope.condition })) throw new Error(`Decision ${id} is a merge card, and a merge card is never reversed: ask the user on a new merge card at the head, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer with --mark 👤`);
   const word = await heardInThread(thread, words, parsed.options.get("--message"), context);
   const heard = { thread: word.thread, message: word.id, at: answeredAt(word) };
   if (Date.parse(heard.at) < Date.parse(decision.at)) throw new Error(`The user wrote that on ${heard.at.slice(0, 10)}, before decision ${id} was recorded on ${decision.at.slice(0, 10)}. Only their words after it reverse it`);

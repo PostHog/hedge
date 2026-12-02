@@ -5,7 +5,7 @@ import { normalized } from "./proof-answers.ts";
 
 export const modes = ["supervised", "auto", "full"] as const;
 export type Mode = (typeof modes)[number];
-export type ResolvedMode = { mode: Mode; from: string };
+export type ResolvedMode = { mode: Mode; from: string; repo?: string };
 
 export const isMode = (value: unknown): value is Mode => (modes as readonly unknown[]).includes(value);
 export const modeName = (mode: Mode) => `${mode[0]!.toUpperCase()}${mode.slice(1)}`;
@@ -88,7 +88,7 @@ const reach = (scope: string) => scope === "*" ? 0 : scope.endsWith("/*") ? 1 : 
 
 export const newestRepoGrants = (events: LedgerEvent[]) => [...new Map(events.filter(isRepoGrant).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || strictness(b.mode) - strictness(a.mode)).map((grant) => [grant.repo.toLowerCase(), { ...grant, repo: grant.repo.toLowerCase() }])).values()];
 
-const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `the repository grant for ${grant.repo} of ${grant.at.slice(0, 10)} in thread ${grant.thread}` });
+const resolvedGrant = (grant: RepoGrant): ResolvedMode => ({ mode: grant.mode, from: `the repository grant for ${grant.repo} of ${grant.at.slice(0, 10)} in thread ${grant.thread}`, repo: grant.repo });
 
 export function repoGrantOf(events: LedgerEvent[], repository?: string): ResolvedMode | undefined {
   const grant = newestRepoGrants(events).filter(({ repo }) => repository !== undefined && (repo === "*" || covers(repo, repository)))
@@ -121,7 +121,7 @@ export async function grantOf(events: LedgerEvent[], thread: string | undefined,
 
 export type ThreadMode = { of: (repository?: string) => ResolvedMode };
 
-const noGrant: ResolvedMode = { mode: "supervised", from: "no grant for this thread or its repository" };
+export const noGrant: ResolvedMode = { mode: "supervised", from: "no grant for this thread or its repository" };
 
 export function threadMode(own: ResolvedMode | undefined, { events = [] }: { events?: LedgerEvent[] } = {}): ThreadMode {
   return { of: (repository?: string) => own ?? repoGrantOf(events, repository) ?? noGrant };

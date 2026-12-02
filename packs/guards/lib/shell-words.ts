@@ -28,9 +28,10 @@ export type Command = {
   afterAt?: number;
   scope: Scope;
   chdir?: string;
+  heavy?: true;
 };
 
-type Context = { env: ReadonlyMap<string, string>; inLoop: boolean; scope?: Scope; expands?: boolean };
+type Context = { env: ReadonlyMap<string, string>; inLoop: boolean; scope?: Scope; expands?: boolean; heavy?: true };
 type Word = { text: string; raw: string; bare: string; substitutions: string[]; processes: string[]; expands: boolean };
 type Heredoc = { delimiter: string; literal: boolean; stripTabs: boolean; body: string; substitutions: string[]; expands?: boolean };
 type Token = { word: Word } | { operator: string; at: number } | { heredoc: Heredoc } | { herestring: true };
@@ -63,7 +64,20 @@ const wrappers: Record<string, { valued: string[]; operands?: number; chdir?: st
   builtin: { valued: [] },
 };
 
-const runsAfterDashes: Record<string, string> = { hedge: "heavy", fleet: "heavy", flox: "activate" };
+const runsAfterDashes: Record<string, string> = { flox: "activate" };
+const heavyValued = new Set(["--unit", "--service", "--stop"]);
+
+function afterHeavy(texts: string[], index: number): number {
+  let at = index + 2;
+  while (at < texts.length) {
+    const word = texts[at]!;
+    if (heavyValued.has(word)) at += 2;
+    else if (word === "--holders") at += 1;
+    else if (word !== "--" && (word.startsWith("-") || /[$`*?[{]/.test(word)) && texts.includes("--", at)) at = texts.indexOf("--", at);
+    else break;
+  }
+  return texts[at] === "--" ? at + 1 : at;
+}
 
 const unclosed = (what: string) => new Error(`it has ${what} that does not close`);
 const wordBreak = /[\s;&|()]/;
@@ -463,6 +477,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const assigned = new Map<string, string>();
     let chdir: string | undefined;
     let tested = false;
+    let heavy = context.heavy === true;
     const stripped: string[] = [];
     let index = 0;
     while (index < texts.length) {
@@ -482,6 +497,10 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
         index = wrapper.index;
         chdir = wrapper.chdir ?? chdir;
       }
+      else if (/^(?:hedge|fleet)$/.test(basename(text)) && texts[index + 1] === "heavy") {
+        heavy = true;
+        index = afterHeavy(texts, index);
+      }
       else if (runsAfterDashes[basename(text)] === texts[index + 1] && texts.includes("--", index)) index = texts.indexOf("--", index) + 1;
       else break;
     }
@@ -500,7 +519,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawArgs, rawPrefix, prefix, keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };

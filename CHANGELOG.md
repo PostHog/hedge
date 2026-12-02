@@ -13,9 +13,44 @@
   the same grants, so `hedge set`, `hedge settings-snapshot` or a settings
   file that `HEDGE_SETTINGS` names can no longer set a mode. Such a file
   still chooses which decision ledger they read, through `hub.alias`.
+- Own tooling needs a Full grant for the repository or its owner, such as
+  `owner/name` or `owner/*`; a Full grant for `*` gives none. The merge hook
+  lets an agent merge on its own there only in mode auto or full, for a PR
+  that this machine's GitHub login opened and that is no dream PR.
 - Record the repository grants you want with
   `hedge mode set <mode> --repo <scope>` before this engine reaches your
   machines. Without one, a thread without a grant runs in mode supervised.
+
+### `hedge triage` opens a public issue only when it can prove the report is safe
+
+- `hedge triage` offers the public issue, with option 1 or `--send`, only
+  when it proves that the report names no private pack source. The profile,
+  the setup draft and the apply ledger must use only Hedge's default sources
+  and the engine's packs. The whole setup transcript, the setup timings and
+  the failure record must name no `--team` value and no repository outside
+  the defaults. A `teams.json` file in the Hedge config folder must hold no
+  team, and the profile's engine ref must name no repository outside the
+  defaults.
+  `HEDGE_PROFILE_DIR` must be unset or name the same profile.
+- In every other case, and when one of these files does not read or parse,
+  it says that it cannot prove the report holds no private names and saves
+  the report to a file. `--send` then exits 1. A newcomer whose first setup
+  failed before its transcript named the profile repo still gets the public
+  issue. Once the transcript names that repo, triage always saves the report
+  to a file.
+- Each report file is written for its owner only. A report that triage
+  names itself never takes the place of an earlier one; `--save <file>`
+  replaces the file it names.
+
+### The proof gate needs the Decisions table
+
+- `hedge proof gate` fails a PR whose body has neither a Decisions table
+  (`| Question | Answer | Who | Where |`) nor the line
+  `No load-bearing decisions.`, as the body renders in GitHub Markdown. A
+  table or line in code, an HTML comment, or a blockquote does not count.
+  The failure names `hedge decision list --pr <owner/repo#n>` and the
+  `pr-description` skill, which writes the table. On a Bun older than
+  1.3.8 the gate holds and says to run `bun upgrade`.
 
 ### `hedge hub here` names only a first hub
 

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, noDecisions, hubAt, inMode, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -421,7 +421,7 @@ test("the first receipt written into a body, and each refresh, leave the judge's
   const { pr } = await provedPr();
   installRiskSkill(pr);
   const judge = fakeModel(pr, "JUDGE", verdict({ risk: { verdict: "pass", reason: "One text file changes: low, two-way", citations: [] } }));
-  for (const body of [template, `${template}\r\n`, template.replace("## Testing\n\nTest rationale: the send path and the settings page.\n\n- [x] I ticked this box\n\n", ""), `Adds the greeting.\n\n## Testing\n`]) {
+  for (const body of [template, `${template}\r\n`, template.replace("## Testing\n\nTest rationale: the send path and the settings page.\n\n- [x] I ticked this box\n\n", ""), `Adds the greeting.\n${noDecisions}\n## Testing\n`]) {
     pr.pullRequestState({ body });
     expect((await pr.hedge("gate")).code).toBe(0);
     const asked = judge.prompts().length;

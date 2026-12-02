@@ -108,7 +108,7 @@ export function stackSize(catalog: string, branch: string): number | undefined {
 const stackPushActions = new Set(["push", "submit", "sync"]);
 const stackValued = new Set(["--base", "--remote", "-b", "-r", "-R", "--repo"]);
 
-const operandsOf = (args: string[]) => args.filter((arg, index) => !arg.startsWith("-") && !stackValued.has(args[index - 1] ?? ""));
+export const operandsOf = (args: string[]) => args.filter((arg, index) => !arg.startsWith("-") && !stackValued.has(args[index - 1] ?? ""));
 const extensionGroups = new Set(["extension", "extensions", "ext"]);
 const stackActions = new Set([...stackPushActions, "link", "alias"]);
 const largestWrapper = 4096;
@@ -122,7 +122,7 @@ function stackWrapper(name: string): boolean {
   }
 }
 
-function stackArgs(name: string, args: string[]): string[] | undefined {
+export function stackArgs(name: string, args: string[]): string[] | undefined {
   if (name === "gh") {
     const [group, action, extension] = operandsOf(args);
     if (extensionGroups.has(group ?? "") && action === "exec" && extension === "stack") return args.slice(args.indexOf("exec") + 1);
@@ -238,7 +238,7 @@ function ghAliases(): Record<string, unknown> | undefined {
  * and U+2029, and Bun does not, so those and a lone CR refuse it. gh reads a reference such as `*name` in the aliases as
  * the anchor's name, and Bun as its value, so a reference there refuses it too.
  */
-function aliasesIn(text: string): Record<string, unknown> | undefined {
+export function aliasesIn(text: string): Record<string, unknown> | undefined {
   if (/[\r\u0085\u2028\u2029](?<!\r(?=\n))/.test(text)) return undefined;
   let parsed: { aliases?: Record<string, unknown> } | null;
   try {

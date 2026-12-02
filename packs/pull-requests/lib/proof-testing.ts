@@ -72,7 +72,7 @@ else
 fi
 base=main; [ -f "${github}/base" ] && read -r base < "${github}/base"
 if [ -f "${github}/base-sha" ]; then read -r basesha < "${github}/base-sha"; else basesha=\\"$(git -C "${repository}" rev-parse refs/remotes/origin/main 2>/dev/null)\\"; fi
-body='"Adds the greeting. Merge risk: medium."'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
+body='"Adds the greeting. Merge risk: medium.\\n\\nNo load-bearing decisions."'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
 case "$*" in
   "api graphql "*)
     case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
@@ -505,13 +505,14 @@ export const inRepoMode = (home: string, mode: Mode) => appendGrant(home, mode, 
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 
-export const graded = (tier: string, grade = "low") => `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: ${grade}**\n\n**Rollback cost:** low ✅\n\n**Tier:** ${tier}\n<!-- /merge-risk -->\n`;
+export const noDecisions = "\nNo load-bearing decisions.\n";
+export const graded = (tier: string, grade = "low") => `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: ${grade}**\n\n**Rollback cost:** low ✅\n\n**Tier:** ${tier}\n<!-- /merge-risk -->\n${noDecisions}`;
 
 export type Target = { repository: string; pr: number };
 const person = "the person who runs this machine";
 const short = (sha: string) => sha.slice(0, 12);
 export const layer = ({ repository, pr }: Target, head: string) => `${repository}#${pr} at ${short(head)}`;
-export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, naming the PR, its full head sha, and each held decision as this message names it, such as \`d-1a2b3c4d for live-run/prod-shape\`, with the options "Merge" and "Keep it open". When they choose "Merge", record the answer with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, then merge again. The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
+export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "Merge" and "Keep it open". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "Merge". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
 export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 export const missingAt = (target: Target, head: string) => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``);
 

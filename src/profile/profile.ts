@@ -18,9 +18,14 @@ export async function loadProfile(dir: string): Promise<Profile> {
   const path = profileFile(dir);
   const file = await readJson(path);
   if (!file) throw new ProfileError(`${path}: missing`);
-  const profile = checkProfile(withPicksOn({ ...file, workflows: file.workflows ?? {}, settings: file.settings ?? {}, sources: file.sources ?? [] }), path);
+  const profile = profileFrom(file, dir);
   const aboutMe = Bun.file(join(dir, "about-me.md"));
-  return { ...profile, sources: followCurrentDefaults(profile.sources), dir, ...((await aboutMe.exists()) ? { aboutMe: await aboutMe.text() } : {}) };
+  return (await aboutMe.exists()) ? { ...profile, aboutMe: await aboutMe.text() } : profile;
+}
+
+export function profileFrom(file: Record<string, unknown>, dir: string): Profile {
+  const profile = checkProfile(withPicksOn({ ...file, workflows: file.workflows ?? {}, settings: file.settings ?? {}, sources: file.sources ?? [] }), profileFile(dir));
+  return { ...profile, sources: followCurrentDefaults(profile.sources), dir };
 }
 
 /** Takes what other machines pushed before a change here, so the change lands on top of theirs. A profile without a remote has nothing to take. */
@@ -289,7 +294,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   return file as ProfileFile;
 }
 
-function checkMachine(file: Record<string, unknown>, path: string): MachineFile {
+export function checkMachine(file: Record<string, unknown>, path: string): MachineFile {
   const fail = (message: string): never => {
     throw new ProfileError(`${path}: ${message}`);
   };

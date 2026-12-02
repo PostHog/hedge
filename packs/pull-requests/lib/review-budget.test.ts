@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { answeredFindings, reviewedFindings, startReview } from "./proof.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
+import { answeredFindings, reviewedFindings, showsDecisions, startReview } from "./proof.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, noDecisions, inMode, ledgerDecisions, markPanel, models, recordingModel, settings, stuckRoundLock, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -236,7 +236,7 @@ test("a blocker in the Known issues section of the PR body holds the merge, and 
   await pr.hedge("require", "--none", "--reason", "docs only");
   await panelReview(pr);
 
-  pr.pullRequestState({ body: "Greets new members.\n\n## Known issues\n\n- major: feature.txt:1 the greeting is plain\n" });
+  pr.pullRequestState({ body: `Greets new members.\n${noDecisions}\n## Known issues\n\n- major: feature.txt:1 the greeting is plain\n` });
   expect((await pr.hedge("gate")).code).toBe(0);
 
   pr.pullRequestState({ body: "Greets new members.\n\n## Known issues (2)\n\n- major: feature.txt:1 the greeting is plain\n- blocker: feature.txt:1 the greeting drops the name\n\n## Tests\n\n- blocker: not a known issue\n" });
@@ -246,6 +246,131 @@ test("a blocker in the Known issues section of the PR body holds the merge, and 
   expect(JSON.parse((await pr.hedge("gate", "--json")).output)).toMatchObject({ held: "known issues: an open blocker holds the merge: - blocker: feature.txt:1 the greeting drops the name" });
   pr.pullRequestState({ body: "Greets new members.\n\n```md\n## Known issues\n\n- major: feature.txt:1 an example\n```\n\n## Known issues\n\n- blocker: feature.txt:1 the greeting drops the name\n" });
   expect((await pr.hedge("gate")).output).toContain("known issues: an open blocker holds the merge: - blocker: feature.txt:1 the greeting drops the name");
+});
+
+test("a PR body without a Decisions table or the no-decisions line holds the merge, and names the commands that fill it", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  await panelReview(pr);
+  const table = "| Question | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 👤 Human | [comment](https://github.com/example/product/pull/42#issuecomment-1) |\n";
+
+  pr.pullRequestState({ body: `Greets new members.\n\n<details><summary>More context for AI agents</summary>\n\n${table}\nInvolvement: 1 human decision, 1 👤.\n\n</details>\n` });
+  expect((await pr.hedge("gate")).code).toBe(0);
+  for (const body of [
+    "Greets new members.\n\nNo load-bearing decisions.\n",
+    "Greets new members.\n\nNo load-bearing decisions.\nInvolvement: no human decisions.\n",
+    "Greets new members.\n\nNo load-bearing decisions.  \nInvolvement: no human decisions.\n",
+    "Greets new members.\n\n| **Question** | *Answer* | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
+    `Greets new members.\r\n\r\n${table.replaceAll("\n", "\r\n")}`,
+    "Greets new members.\n\n|Question|Answer|Who|Where|\n|-|-|-|-|\n|Which greeting?|A short one|👍 Accepted default|[comment](https://github.com/example/product/pull/42#issuecomment-1)|\n",
+    `Greets new members.\n\n<!-- an example:\n\`\`\`\n-->\n\n${table}`,
+    `Greets new members. An HTML comment opens with \`<!--\`.\n\n${table}`,
+    `Greets new members.\n\n\`\`\`git status\`\`\` runs first.\n\n${table}`,
+    `Greets new members.\n\n- A step with an example:\n\n  \`\`\`sh\n  git status\n\n${table}`,
+    `Greets new members. <span title="<!--">An example</span>\n\n${table}`,
+    `Greets new members.\n\n> A note from the issue.\n\n${table}`,
+    "Greets new members.\n\n| [Question](https://example.com) | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
+    "Greets new members.\n\nNo load-bearing decisions. <!-- explanation -->\n",
+    "Greets new members with `hello`.\n\nNo load-bearing decisions.\n",
+    "Greets new members.\n\nNo load-bearing decisions.<br>Involvement: no human decisions.\n",
+    "Greets new members.\n\n<p>No load-bearing decisions.\n\nInvolvement: no human decisions.\n",
+    "Greets new members.\n\n<p>No load-bearing decisions.\n",
+    "Greets new members.\n\nInvolvement: no human decisions.  \nNo load-bearing decisions.\n",
+    "Greets new members.\n\n<table><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr><tr><td>Which greeting?</td><td>A short one</td><td>🤖 Agent</td><td>none</td></tr></table>\n",
+    `Greets new members.\n\n${table}\n| File | Change |\n| --- | --- |\n| greeting.ts | Adds the greeting |\n`,
+  ]) expect([body, showsDecisions(body)]).toEqual([body, true]);
+
+  for (const body of [
+    "Greets new members.\n\n- **Decisions:** 8 lines in [the decisions comment](https://github.com/example/product/pull/42#issuecomment-1)\n",
+    "Greets new members.\n\nDecisions: we chose a short greeting.\n",
+    `Greets new members.\n\n\`\`\`md\n${table}\`\`\`\n`,
+    `Greets new members.\n\n<!--\n${table}\nNo load-bearing decisions.\n-->\n`,
+    "Greets new members.\n\n| Question | Answer | Who | Where |\n\nNo table follows.\n",
+    "Greets new members.\n\n`No load-bearing decisions.`\n",
+    "Greets new members.\n\n    No load-bearing decisions.\n",
+    `Greets new members.\n\n\`\`\`md\nAn example the author never closed.\n\n${table}`,
+    "Greets new members.\n\nQuestion | Answer | Who | Where\n    - | - | - | -\n",
+    "Greets new members.\n\n    Question | Answer | Who | Where\n- | - | - | -\n",
+    `Greets new members.\n\n<!-- a comment the author never closed\n\n${table}`,
+    `Greets new members.\n\n\`\`\`\`md\n\`\`\`\n${table}\`\`\`\`\n`,
+    "Greets new members.\n\n| Question | Answer | Who | Where |\n<!-- note -->\n| --- | --- | --- | --- |\n",
+    "Greets new members.\n\nAn example <!--\nNo load-bearing decisions.\n-->\n",
+    "Greets new members.\n\nNo load-bearing decisions. We chose a short greeting.\n",
+    "Greets new members.\n\n<!-- <p>No load-bearing decisions.</p> -->\n",
+    "Greets new members.\n\n<!-- <table><thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead></table>\n",
+    "Greets new members.\n\n| Question | Answer | Who | Link |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 🤖 Agent | none |\n",
+    `Greets new members.\n\n\`\`\`html\n<!-- an example\n\`\`\`\n\n<!-- a note -->\n\n\`\`\`md\n${table}\`\`\`\n`,
+    "<div data-example='<p>No load-bearing decisions.</p>'>Greets new members.</div>\n",
+    "Greets new members.\n\n> No load-bearing decisions.\n",
+    "Greets new members.\n\n~~No load-bearing decisions.~~\n",
+    "Greets new members.\n\n~~Previous draft:\nNo load-bearing decisions.\nThis is no longer true.~~\n",
+    "<div data-example='<table><thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead></table>'>Greets new members.</div>\n",
+    "Greets new members.\n\n`code` No load-bearing decisions.\n",
+    "Greets new members.\n\n<pre><code><p>No load-bearing decisions.</p></code></pre>\n",
+    "Greets new members.\n\n| Question\\|Answer\\|Who\\|Where |\n| --- |\n| Which greeting? |\n",
+    "Greets new members.\n\n<table><thead><tr><th>Question</th><th>Answer</th></tr><tr><th>Who</th><th>Where</th></tr></thead></table>\n",
+    "Greets new members.\n\n<thead><tr><th>Question</th><th>Answer</th><th>Who</th><th>Where</th></tr></thead>\n",
+    "Greets new members.\n\n> Some context.\n| Question | Answer | Who | Where |\n> | --- | --- | --- | --- |\n> | Which greeting? | A short one | 🤖 Agent | none |\n",
+    "Greets new members.\n\n> | Question | Answer | Who | Where |\n> | --- | --- | --- | --- |\n> | Which greeting? | A short one | 🤖 Agent | none |\n",
+    "Greets new members.\n\n| Step | Result | By | Link |\n| --- | --- | --- | --- |\n| Question | Answer | Who | Where |\n",
+  ]) expect([body, showsDecisions(body)]).toEqual([body, false]);
+
+  pr.pullRequestState({ body: "Greets new members.\n\n- **Decisions:** 8 lines in [the decisions comment](https://github.com/example/product/pull/42#issuecomment-1)\n" });
+  const held = await pr.hedge("gate");
+  expect(held.code).toBe(1);
+  expect(held.output).toContain("decisions: the PR body has no Decisions table and no \"No load-bearing decisions.\" line; run hedge decision list --pr example/product#42 and write the table with the pr-description skill");
+  expect(JSON.parse((await pr.hedge("gate", "--json")).output).decisions).toContain("decisions: the PR body has no Decisions table");
+});
+
+test("the gate checks the Decisions table under --landed, on each read of the body, after the judge, and on a Bun without Markdown", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  await panelReview(pr);
+  const table = "| Question | Answer | Who | Where |\n| --- | --- | --- | --- |\n| Which greeting? | A short one | 👤 Human | [comment](https://github.com/example/product/pull/42#issuecomment-1) |\n";
+  pr.pullRequestState({ body: "Greets new members.\n" });
+  const landed = await pr.hedge("gate", "--landed");
+  expect(landed.code).toBe(1);
+  expect(landed.output).toContain("decisions: the PR body has no Decisions table");
+
+  pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
+  const github = join(dirname(pr.home), "github");
+  writeFileSync(join(github, "edited-body"), JSON.stringify("Greets new members.\n"));
+  pr.whileGithubReadsPull(`echo 'cp "${github}/edited-body" "${github}/body"' > "${github}/while-reading"`);
+  const edited = await pr.hedge("gate");
+  expect(edited.code).toBe(1);
+  expect(edited.output).toContain("decisions: the PR body has no Decisions table");
+
+  const whileJudging = async (command: string, ...args: string[]) => {
+    const fresh = await checkout();
+    await fresh.commit("feature.txt", "new\n");
+    await fresh.hedge("require", "--none", "--reason", "docs only");
+    await panelReview(fresh);
+    fresh.pullRequestState({ body: `Greets new members.\n\n${table}` });
+    const github = join(dirname(fresh.home), "github");
+    writeFileSync(join(github, "edited-body"), JSON.stringify("Greets new members.\n"));
+    fresh.env.HEDGE_PROOF_JUDGE = `${command.replaceAll("<github>", github)}; ${fresh.env.HEDGE_PROOF_JUDGE}`;
+    return fresh.hedge("gate", ...args);
+  };
+  const judging = await whileJudging(`cp "<github>/edited-body" "<github>/body"`, "--json");
+  expect(judging.code).toBe(1);
+  expect(JSON.parse(judging.output).decisions).toStartWith("decisions: the PR body has no Decisions table");
+
+  const unread = await whileJudging(`printf 'gh: Bad Gateway (HTTP 502)' > "<github>/pull-error-42"; printf '%s\\n' 'rm -f "<github>/pull-error-42"' > "<github>/while-reading.next"; printf 'mv "<github>/while-reading.next" "<github>/while-reading"\\n' > "<github>/while-reading"`);
+  expect(unread.code).toBe(1);
+  expect(unread.output).toContain("gate: fail (exit 1): decisions: cannot read the PR body again after the judge (gh api repos/example/product/pulls/42 failed (gh: Bad Gateway (HTTP 502)))");
+
+  pr.pullRequestState({ body: `Greets new members.\n\n${table}` });
+  const markdown = Bun.markdown;
+  Object.assign(Bun, { markdown: undefined });
+  try {
+    const held = await pr.hedge("gate");
+    expect(held.code).toBe(1);
+    expect(held.output).toContain(`decisions: Bun ${Bun.version} cannot render the PR body as Markdown to find its Decisions table; run bun upgrade to Bun 1.3.8 or newer`);
+  } finally {
+    Object.assign(Bun, { markdown });
+  }
 });
 
 test("a prose finding stays a finding when the review also lists TESTS items", () => {
@@ -360,10 +485,12 @@ test("at the budget a known answer settles a major the PR body lists by file:lin
   expect(unlisted.code).toBe(1);
   expect(unlisted.output).toContain("known issues: round 1 answers findings 2 known, but the \"## Known issues\" section of the PR body does not list their file:line");
   for (const item of ["feature.txt:1 another finding", "README.md:12 a later line", "docs/README.md:1 another file", "the page is terse"]) {
-    pr.pullRequestState({ body: `Greets new members.\n\n## Known issues\n\n- major: ${item}\n` });
-    expect((await pr.hedge("gate")).code).toBe(1);
+    pr.pullRequestState({ body: `Greets new members.\n${noDecisions}\n## Known issues\n\n- major: ${item}\n` });
+    const held = await pr.hedge("gate");
+    expect(held.code).toBe(1);
+    expect(held.output).toContain("known issues: round 1 answers findings 2 known, but the \"## Known issues\" section of the PR body does not list their file:line");
   }
-  pr.pullRequestState({ body: "Greets new members.\n\n## Known issues\n\n- major: README.md:1 the page is terse\n" });
+  pr.pullRequestState({ body: `Greets new members.\n${noDecisions}\n## Known issues\n\n- major: README.md:1 the page is terse\n` });
   expect((await pr.hedge("gate")).code).toBe(0);
 
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n2. known: listed under Known issues.\n");
@@ -403,7 +530,7 @@ test("a docs-only PR gets the combined lens in a checkout that has not fetched i
 
 test("a Read tier PR keeps its panel read after a single read the author saved", async () => {
   const pr = await checkout();
-  pr.pullRequestState({ body: "Greets new members." });
+  pr.pullRequestState({ body: `Greets new members.\n${noDecisions}` });
   const read = await pr.commit("README.md", "Greet new members.\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);

@@ -1346,6 +1346,39 @@ async function botFindingStatus(identity: ProofIdentity, openBotFindings: () => 
   return { problem: "missing", line: `bot threads: ${waiting} for an answer: ${threads}. Fix each one and run hedge pr bot-threads --repo ${identity.repository} --pr ${identity.pr} --fixed <URL>, or reply in the thread with why it does not hold, then run the gate again` };
 }
 
+const decisionsColumns = ["question", "answer", "who", "where"];
+const noDecisionsLine = "No load-bearing decisions.";
+type Shown = { row?: string[]; paragraph?: string; code: number; quote: number };
+
+export function showsDecisions(body: string) {
+  if (typeof Bun.markdown?.html !== "function") return undefined;
+  let shows = false;
+  const shown: Shown = { code: 0, quote: 0 };
+  const endParagraph = () => { shows ||= shown.paragraph?.split("\n").some((line) => line.trim() === noDecisionsLine) ?? false; shown.paragraph = undefined; };
+  new HTMLRewriter()
+    .on("blockquote", { element(quote) { shown.quote += 1; quote.onEndTag(() => { shown.quote -= 1; }); } })
+    .on("table tr", { element(row) { if (shown.quote) return; shown.row = []; row.onEndTag(() => { shows ||= Bun.deepEquals(shown.row?.map((cell) => cell.trim().toLowerCase()), decisionsColumns); shown.row = undefined; }); } })
+    .on("th", { element() { shown.row?.push(""); } })
+    .on("p", { element(paragraph) { if (shown.quote) return; endParagraph(); shown.paragraph = ""; paragraph.onEndTag(endParagraph); } })
+    .on("br", { element() { if (shown.paragraph !== undefined) shown.paragraph += "\n"; } })
+    .on("pre, code, del, s", { element(code) { shown.code += 1; code.onEndTag(() => { shown.code -= 1; }); } })
+    .onDocument({ text({ text }) {
+      if (shown.row?.length) shown.row[shown.row.length - 1] += text;
+      if (shown.paragraph !== undefined) shown.paragraph += shown.code ? "\0" : text;
+    } })
+    .transform(Bun.markdown.html(body));
+  endParagraph();
+  return shows;
+}
+
+export function decisionsStatus(identity: ProofIdentity, head: PushedHead): Status | undefined {
+  if (!("body" in head) || head.body === undefined) return undefined;
+  const shows = showsDecisions(head.body);
+  if (shows) return undefined;
+  if (shows === undefined) return { problem: "missing", line: `decisions: Bun ${Bun.version} cannot render the PR body as Markdown to find its Decisions table; run bun upgrade to Bun 1.3.8 or newer, then run the gate again` };
+  return { problem: "missing", line: `decisions: the PR body has no Decisions table and no "No load-bearing decisions." line; run hedge decision list --pr ${identity.repository}#${identity.pr} and write the table with the pr-description skill, or that line when no decision is on record` };
+}
+
 function heldStatus(head: PushedHead): Status | undefined {
   const blocker = "body" in head && head.body !== undefined ? knownBlocker(head.body) : undefined;
   return blocker ? { problem: "missing", line: `known issues: an open blocker holds the merge: ${blocker}` } : undefined;
@@ -1361,7 +1394,7 @@ export type ProofSummary = {
   head: { state: "pushed" | "missing"; line: string };
   ci: { state: CiResult["state"]; detail: string; checks?: string[]; gap?: GapProof; line: string };
   judge: JudgeSummary;
-  lapsed: string[]; lapsedLine?: string; voided: string[]; receipt?: string; held?: string; botFindings?: string; growth?: Growth;
+  lapsed: string[]; lapsedLine?: string; voided: string[]; receipt?: string; held?: string; decisions?: string; botFindings?: string; growth?: Growth;
 };
 
 export type JudgeSummary = { state: "pass" | "fail" | "unavailable" | "skipped"; model?: string; gap?: GapProof; lines: string[] };
@@ -1376,7 +1409,7 @@ export const summaryGaps = (summary: ProofSummary): { kind: string; gap: GapProo
 
 export const summaryLines = (summary: CheckedSummary) => [
   ...summary.owed.line ? [summary.owed.line] : [], ...summary.kinds.map((kind) => kind.line), ...summary.dev ? [summary.dev.line] : [], summary.review.line, ...summary.review.dropped ?? [], ...summary.review.unanswered,
-  summary.head.line, summary.ci.line, ...summary.lapsedLine ? [summary.lapsedLine] : [], ...summary.held ? [summary.held] : [], ...summary.botFindings ? [summary.botFindings] : [],
+  summary.head.line, summary.ci.line, ...summary.lapsedLine ? [summary.lapsedLine] : [], ...summary.held ? [summary.held] : [], ...summary.decisions ? [summary.decisions] : [], ...summary.botFindings ? [summary.botFindings] : [],
 ];
 
 const owedPart = (owed: Owed | undefined): CheckedSummary["owed"] =>
@@ -1407,11 +1440,13 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const responses = await responseStatuses(home, identity, landed || !("body" in before) ? undefined : before.body ?? "");
   const dropped = (await droppedFinalReads(home, identity)).map(({ line, cause }) => `review: ${line}${cause ? "; hedge proof show prints its cause" : ""}`);
   const ciResult = ci();
-  const head = headStatus(identity, before, pushedHead());
+  const after = pushedHead();
+  const head = headStatus(identity, before, after);
   const checks = await ciStatus(weigh, ciResult);
   const knownHold = landed ? undefined : heldStatus(before);
+  const decisionsHold = decisionsStatus(identity, before) ?? decisionsStatus(identity, after);
   const botFindings = await botFindingStatus(identity, openBotFindings);
-  const held = [{ problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, checks, ...knownHold ? [knownHold] : [], ...botFindings ? [botFindings] : []];
+  const held = [{ problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, checks, ...knownHold ? [knownHold] : [], ...decisionsHold ? [decisionsHold] : [], ...botFindings ? [botFindings] : []];
   const weighed = [...kinds, review, checks];
   const lapsed = [...new Set(weighed.flatMap((status) => status.problem && status.lapsed ? [status.lapsed] : []))];
   const conditions = weighed.flatMap((status) => status.condition ? [status.condition] : []);
@@ -1425,7 +1460,7 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
     review: { state: review.problem ?? "covered", ...review.covered ? { covered: review.covered } : {}, ...review.panelGap ? { panelGap: review.panelGap } : {}, unanswered: responses.map((response) => response.line), line: review.line, ...dropped.length ? { dropped } : {} },
     head: { state: head.problem ? "missing" : "pushed", line: head.line },
     ci: { state: ciResult.state, detail: ciResult.detail, ...ciResult.checks ? { checks: ciResult.checks } : {}, ...checks.gap ? { gap: checks.gap } : {}, line: checks.line },
-    lapsed, ...lapsed.length ? { lapsedLine: lapsedLine(lapsed) } : {}, voided, ...receipt ? { receipt } : {}, ...knownHold ? { held: knownHold.line } : {}, ...botFindings ? { botFindings: botFindings.line } : {},
+    lapsed, ...lapsed.length ? { lapsedLine: lapsedLine(lapsed) } : {}, voided, ...receipt ? { receipt } : {}, ...knownHold ? { held: knownHold.line } : {}, ...decisionsHold ? { decisions: decisionsHold.line } : {}, ...botFindings ? { botFindings: botFindings.line } : {},
   };
   const summary = `kinds: ${owed?.kinds.length ? owed.kinds.join(", ") : "none"}; review: ${review.covered}; CI: ${checks.covered}`;
   const evidence = kinds.map(({ proof, evidence }) => ({ kind: proof.kind, line: proof.line, directory: evidence, ...proof.state === "carried" ? { carriedFrom: proof.from } : {} }));
