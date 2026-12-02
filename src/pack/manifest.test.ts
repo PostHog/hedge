@@ -165,6 +165,11 @@ describe("loadPacks", () => {
     expect(loadPacks(sourceWith({ base: { ...base, jobs } }))).rejects.toThrow("job prune runs on t3 but has no task");
   });
 
+  test("rejects a job id with a colon, which entry tasks use", async () => {
+    const jobs = [{ ...base.jobs[0], id: "nightly:reports" }];
+    await expect(loadPacks(sourceWith({ base: { ...base, jobs } }))).rejects.toThrow("jobs nightly:reports: a job id has no colon, which Hedge adds to name each entry's task");
+  });
+
   test("rejects a step that waits for a human step the pack does not declare", async () => {
     const human = [{ id: "coder", say: "Sign in to Coder", probe: ["coder", "whoami"] }];
     expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "start", run: ["start"], after: "coder" }] } }))).resolves.toHaveLength(1);

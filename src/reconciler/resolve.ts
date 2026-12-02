@@ -452,7 +452,7 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
     const clash = unique.find(({ field, seen }) => seen.has(uniqueValue(entry, field)))?.field;
     const reason = entriesProblem({ key: task.projectSetting, fields: declared?.fields }, [entry])?.replace("entry 1", `entry ${index + 1}`)
       ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : undefined)
-      ?? (slugs.has(slug) ? `two entries of ${task.projectSetting} run in a folder named ${slug}; keep one entry per folder name` : undefined)
+      ?? (slugs.has(slug) ? `${task.projectSetting} entry ${index + 1} runs in a folder named ${slug}, as an earlier entry does; keep one entry per folder name` : undefined)
       ?? (clash ? `two entries of ${task.projectSetting} ${uniqueValue(entry, clash) ? `share the ${clash.key} ${uniqueValue(entry, clash)}` : `have no ${clash.key}`}; give each entry its own ${clash.key}` : undefined);
     if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason, shown: true }), [];
     slugs.add(slug);
@@ -463,7 +463,8 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
 
 const pathText = (path: string) => {
   const [head = "", ...rest] = path.trim().split("/");
-  return [head, ...rest.filter((part) => part && part !== ".")].join("/");
+  const parts = rest.filter((part) => part && part !== ".");
+  return (head === "." && parts.length ? parts : [head, ...parts]).join("/");
 };
 
 const folderSlug = (project: string) => basename(pathText(project)).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");

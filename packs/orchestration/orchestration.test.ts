@@ -102,10 +102,10 @@ describe("the Orchestration pack", () => {
   });
 
   test("leaves out a loop entry whose folder name another entry already has, and says why in the apply report", async () => {
-    const loops = [{ project: "~/code/app", qualityArea: "src", ledger: "~/ledgers/one" }, { project: "~/other/app", qualityArea: "lib", ledger: "~/ledgers/two" }];
+    const loops = [{ project: "~/code/app", qualityArea: "src", ledger: "~/ledgers/one" }, { project: "~/other/app", qualityArea: "lib", ledger: "~/ledgers/two" }, { project: "~/third/app", qualityArea: "lib", ledger: "~/ledgers/three" }];
     const result = withPack({ workflows: { "quality-loop": true }, settings: { "orchestration.loops": loops, "orchestration.ledgerRepo": "me/ledger" } }, devbox);
     expect(result.jobs.filter((job) => job.task).map((job) => job.task!.project)).toEqual(["~/code/app"]);
-    expect(await leftOut(result)).toEqual(["Hedge leaves out the job quality-loop:app: two entries of orchestration.loops run in a folder named app; keep one entry per folder name."]);
+    expect(await leftOut(result)).toEqual([2, 3].map((entry) => `Hedge leaves out the job quality-loop:app: orchestration.loops entry ${entry} runs in a folder named app, as an earlier entry does; keep one entry per folder name.`));
   });
 
   test("migrates today's single loop values into one entry with the same values, and keeps the PR digest in that project", () => {
@@ -137,6 +137,8 @@ describe("the Orchestration pack", () => {
     const shared = run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/web", qualityArea: "src", ledger: " ~/ledger " }]);
     expect(shared.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
     expect(await leftOut(shared)).toEqual(["Hedge leaves out the job quality-loop:web: two entries of orchestration.loops share the ledger ~/ledger; give each entry its own ledger."]);
+    const relative = run([{ project: "~/code/api", qualityArea: "src", ledger: "ledger" }, { project: "~/code/web", qualityArea: "src", ledger: "./ledger" }]);
+    expect(relative.jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
     for (const spelling of ["~/ledger/.", "~//ledger/", "~/./ledger"]) {
       expect(run([{ project: "~/code/api", qualityArea: "src" }, { project: "~/code/web", qualityArea: "src", ledger: spelling }]).jobs.filter((job) => job.task).map((job) => job.id)).toEqual(["quality-loop:api"]);
     }

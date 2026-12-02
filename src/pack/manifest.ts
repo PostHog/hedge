@@ -202,6 +202,7 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
   });
   each("jobs", (item, label) => {
     need(typeof item.id === "string" && isStrings(item.command), `${label}: needs an id and a command list`);
+    need(!String(item.id).includes(":"), `${label}: a job id has no colon, which Hedge adds to name each entry's task`);
     need(item.runner === undefined || item.runner === "os" || item.runner === "t3", `${label}: runner must be os or t3`);
     const schedule = isRecord(item.schedule) ? item.schedule : undefined;
     need(intervals.includes(schedule?.every as string), `${label}: schedule.every must be 5m, 15m, 1h, 1d, or always`);
