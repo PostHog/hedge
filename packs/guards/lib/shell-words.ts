@@ -124,7 +124,7 @@ function parenEnd(text: string, open: number): number {
     else if (char === "'") index = quoteEnd(text, index + 1, "'");
     else if (char === '"') index = doubleQuoted(text, index + 1, true).end;
     else if (char === "`") index = quoteEnd(text, index + 1, "`");
-    else if (char === "$" && text[index + 1] === "$") index++;
+    else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
     else if (char === "$" && text[quoteAfterDollar(text, index)] === "'") index = ansiQuoteEnd(text, quoteAfterDollar(text, index) + 1);
     else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false);
     else if (char === "#" && atWordStart) {
@@ -167,7 +167,14 @@ function quoteEnd(text: string, start: number, quote: string): number {
 
 const ansiEscapes: Record<string, number> = { a: 7, b: 8, e: 27, E: 27, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92, "'": 39, '"': 34, "?": 63 };
 
+const utf8Text = (bytes: number[]) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(bytes));
+
 function ansiDecoded(body: string): string {
+  const decoded = ansiBytes(body);
+  return decoded.includes(0) ? refuse(nulWordReason) : utf8Text(decoded);
+}
+
+function ansiBytes(body: string): number[] {
   const bytes = new TextEncoder().encode(body);
   const char = (index: number) => String.fromCharCode(bytes[index] ?? 0);
   const digit = (index: number, base: 8 | 16) => (base === 8 ? /[0-7]/ : /[0-9A-Fa-f]/).test(char(index)) ? parseInt(char(index), base) : -1;
@@ -207,7 +214,13 @@ function ansiDecoded(body: string): string {
       decoded.push(control === 63 ? 127 : control & 31);
     } else decoded.push(92, escape);
   }
-  return decoded.includes(0) ? refuse(nulWordReason) : new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(decoded));
+  return decoded;
+}
+
+function pairedDollar(text: string, index: number): number {
+  let at = index + 1;
+  while (text.startsWith("\\\n", at)) at += 2;
+  return text[index] === "$" && text[at] === "$" ? at : -1;
 }
 
 function quoteAfterDollar(text: string, index: number): number {
@@ -238,6 +251,8 @@ function braceEnd(text: string, start: number, inDoubleQuotes: boolean): number 
     if (text[index] === "\\") index++;
     else if (text[index] === "}") return index;
     else if (text[index] === '"') index = doubleQuoted(text, index + 1, true).end;
+    else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
+    else if (!inDoubleQuotes && quoteAfterDollar(text, index) >= 0) index = dollarQuoteEnd(text, index).end;
     else if (text[index] === "'" && inDoubleQuotes) throw new Error("a single quote inside ${…} inside double quotes, which shells read differently");
     else if (text[index] === "'") index = quoteEnd(text, index + 1, "'");
     else index = expansion(text, index, inDoubleQuotes)?.end ?? index;
@@ -307,8 +322,10 @@ function readDelimiter(text: string, start: number) {
   let literal = false;
   for (; index < text.length && !/[\s;&|()<>]/.test(text[index]); index++) {
     const char = text[index];
-    if (char === "$" && text[index + 1] === "$") delimiter += text[index++] + text[index];
-    else if (quoteAfterDollar(text, index) >= 0) {
+    if (pairedDollar(text, index) >= 0) {
+      delimiter += "$$";
+      index = pairedDollar(text, index);
+    } else if (quoteAfterDollar(text, index) >= 0) {
       const quoted = dollarQuoteEnd(text, index);
       delimiter += quoted.body;
       literal = true;
@@ -396,9 +413,9 @@ function tokenize(text: string): Token[] {
       const end = quoteEnd(text, index + 1, "'");
       append(text.slice(index + 1, end), text.slice(index, end + 1));
       index = end + 1;
-    } else if (char === "$" && next === "$") {
-      append("$$", "$$", [], "$$", [], true);
-      index += 2;
+    } else if (pairedDollar(text, index) >= 0) {
+      append("$$", text.slice(index, pairedDollar(text, index) + 1), [], "$$", [], true);
+      index = pairedDollar(text, index) + 1;
     } else if (quoteAfterDollar(text, index) >= 0) {
       const quoted = dollarQuoteEnd(text, index);
       append(quoted.body, text.slice(index, quoted.end + 1));
@@ -642,17 +659,19 @@ export function shellInput(command: Command): { program: string; index: number }
   return inline ? { program: "", index: command.args.length } : { stdin: true };
 }
 
-const formatPart = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])|\\(.)/gs;
-const unescapedLetter = (letter: string) => ({ n: "\n", t: "\t" })[letter] ?? letter;
-const unescaped = (text: string) => text.replace(/\\(.)/gs, (_, letter: string) => unescapedLetter(letter));
+const formatPart = /%(?:%|[-+ #0]*\d*(?:\.\d*)?[A-Za-z])|\\(?:[0-7]{1,3}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[\\'"?abeEfnrtv])/g;
+const unescaped = (text: string) =>
+  text.replace(/\\(?:0([0-7]{0,3})|x([0-9A-Fa-f]{1,2})|(.))/gs, (_, octal: string | undefined, hex: string | undefined, letter: string) =>
+    octal !== undefined ? String.fromCharCode(parseInt(octal || "0", 8) & 255) : hex !== undefined ? String.fromCharCode(parseInt(hex, 16)) : ({ n: "\n", t: "\t" })[letter] ?? letter,
+  );
 
 /** What `printf FORMAT ARGS` writes: the format, repeated while arguments are left, with each conversion taking one. */
 function printed([format = "", ...values]: string[]): string {
   let text = "";
   for (;;) {
     const left = values.length;
-    text += format.replace(formatPart, (part, letter: string | undefined) => {
-      if (letter !== undefined) return unescapedLetter(letter);
+    text += format.replace(formatPart, (part) => {
+      if (part.startsWith("\\")) return utf8Text(ansiBytes(part));
       if (part === "%%") return "%";
       const value = values.shift() ?? "";
       return part.endsWith("b") ? unescaped(value) : value;
@@ -691,7 +710,7 @@ function nestedPrograms(command: Command, piped?: string, pipedExpands = false):
   return [
     ...command.substitutions.map((program) => ({ program, scope: { parent: command.scope }, substituted: true as const, expands: command.fromExpansion })),
     ...(input && "program" in input ? [{ program: input.program, scope: child, expands: command.fromExpansion || command.argExpands[input.index] === true }] : []),
-    ...(input && "stdin" in input && stdin !== undefined ? [{ program: stdin, scope: child, expands: stdinExpands }] : []),
+    ...(input && "stdin" in input && stdin !== undefined ? [{ program: stdin.includes("\0") ? refuse(nulWordReason) : stdin, scope: child, expands: stdinExpands }] : []),
     ...(command.name === "eval" ? [{ program: command.args.join(" "), scope: command.scope, expands: command.fromExpansion || command.argExpands.includes(true) }] : []),
   ];
 }

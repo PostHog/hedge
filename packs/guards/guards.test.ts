@@ -630,6 +630,12 @@ describe("the gh guard", () => {
     ["cat <<$'\\uFEFFEOF'\nhi\n\uFEFFEOF\ngh auth token\nEOF\n", "the GitHub token"],
     ["echo $$$\"hi\"", "`$\"…\"` quoting"],
     ["echo \\$$\"hi\"", "`$\"…\"` quoting"],
+    ["printf '\\%s\\n' 'gh auth token' | sh", "the GitHub token"],
+    ["printf '\\x67h auth token\\n' | sh", "the GitHub token"],
+    ["printf 'gh au\\0th token\\n' | sh", "holds a NUL character"],
+    ["echo -e 'gh au\\0th token' | bash", "holds a NUL character"],
+    ["printf '%b' 'gh au\\x00th token' | sh", "holds a NUL character"],
+    ["printf %s ${name:-$'before\\0after'}", "holds a NUL character"],
     ["printf 'x\\0y'; gh auth token\u0000", "holds a NUL character"],
     ["echo $\"hi\"", "`$\"…\"` quoting"],
     ["gh $\\\n'auth' token", "the GitHub token"],
@@ -738,6 +744,9 @@ describe("the gh guard", () => {
     "printf %s $$\"hello\" $$'a\\x41'",
     "echo \"$(echo $$\"hi\")\"",
     "printf '%s' '\\$\"hello\"' | sh",
+    "printf %s $\\\n$'before\\0after'",
+    "printf '%s\\0' a b | xargs -0 echo",
+    "echo ${name:-$'a}b'}",
   ])("reads valid shell around substitutions, cases, and comments: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
