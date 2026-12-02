@@ -76,6 +76,8 @@ test("in mode full, a PR whose body GitHub does not return at the ceiling is tol
   const unread = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);
   expect(unread).toContain("The review budget of 2 reviews is spent. hedge cannot read the PR body from GitHub (gh api repos/example/product/pulls/42 failed (gh: API rate limit exceeded for user ID 1. (HTTP 403))), so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR.");
   expect(unread).not.toContain("Tier line");
+  const decided = await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.").then(() => "", (error: Error) => error.message);
+  expect(decided).toContain("example/product#42: hedge cannot read the PR body from GitHub (gh api repos/example/product/pulls/42 failed (gh: API rate limit exceeded for user ID 1. (HTTP 403))), so it cannot tell its Tier line. Run this command again once gh reads the PR");
 });
 
 test("on end, a gap prints the agent's own decision, and the ledger takes it", async () => {
