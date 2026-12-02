@@ -127,6 +127,21 @@ describe("hedge setup while another machine changes the profile", () => {
     expect(rerun.output).toContain("Sign in to ChatGPT");
   });
 
+  test("a rerun keeps the single loop values in the profile file and writes no loop entry it only read from them, so an older engine still reads the file", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+    const old = { "orchestration.loopProject": "~/code/app", "orchestration.qualityArea": "src/api" };
+    await changeElsewhere(home, (profile) => void (profile.settings = { ...(profile.settings as object), ...old }));
+
+    expect((await hedgeSetup(home, ["--non-interactive", "--plan", "both"], [])).code).toBe(0);
+
+    const pushed = await pushedAnswers(home);
+    expect(pushed.plan).toBe("both");
+    expect(pushed.settings).toMatchObject(old);
+    expect(Object.keys(pushed.settings ?? {})).not.toContain("orchestration.loops");
+    expect(Object.keys(pushed.settings ?? {})).not.toContain("orchestration.digestProject");
+  });
+
   test("a rerun that removes a pack keeps the pack another machine added meanwhile", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
@@ -398,7 +413,7 @@ describe("a second hedge setup", () => {
   });
 
   test("re-picking Everything, by flag or in the picker, keeps every workflow the profile turned off", async () => {
-    const sets = ["--set", "orchestration.loopProject=~/code/app", "--set", "orchestration.qualityArea=src/api", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
+    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
     const kept = { "shell-guards": true, "package-age": true, "context-library": true, "quality-loop": false, "signal-loop": false, "pr-digest": false };
     const home = temp.make("home-");
     const fewer = ["--remove", "slack", "--remove", "incident-io"];

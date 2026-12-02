@@ -4,6 +4,7 @@ import type {
   AiPlan,
   AvailableSource,
   DesiredFile,
+  EntryField,
   FetchedSource,
   KnownMachine,
   LoadedPack,
@@ -12,6 +13,7 @@ import type {
   ModelRow,
   Need,
   Os,
+  PackJob,
   PackManifest,
   PackSetting,
   Plan,
@@ -20,11 +22,14 @@ import type {
   Owned,
   ResolvedPack,
   Scope,
+  SettingEntry,
   SettingValue,
   T3ProjectScript,
 } from "../pack/types.ts";
 import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
+import { oldLoopValues, withLoopEntries } from "../profile/loop-entries.ts";
+import { entriesProblem, entryField } from "../pack/entries.ts";
 import { engineSettings } from "../pack/manifest.ts";
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
 import { isMember, kindOf, placedMachine } from "../profile/profile.ts";
@@ -163,17 +168,14 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const settings = machineDefaults(activeSettings(order, active), machine);
   plan.settings = settingValues(settings, answersOf(profile, settings));
   plan.unanswered = settings.filter((setting) => plan.settings[setting.key] === undefined && !setting.optional && setting.ask !== "never");
-  plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, profile.settings).map(({ pack: _, ...setting }) => setting);
+  plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, answersOf(profile, settings)).map(({ pack: _, ...setting }) => setting);
   for (const job of plan.models.length ? plan.jobs : []) {
     if (job.task && !plan.models.some((row) => row.role === job.task!.modelRole)) throw new ResolveError(`job ${job.id} asks for model role ${job.task.modelRole}, which the model table lacks`);
   }
   plan.t3ProjectScripts = plan.t3ProjectScripts?.map((script) => withProjectSetting(script, plan.settings));
-  plan.jobs = plan.jobs.map((job) => {
-    const project = job.task && plan.settings[job.task.projectSetting];
-    return job.task && project !== undefined ? { ...job, task: { ...job.task, project: String(project) } } : job;
-  });
+  plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan, settings));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
-  plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan), ...skillFiles(whole, profile, sources, plan)]);
+  plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key))), ...skillFiles(whole, profile, sources, plan)]);
   plan.commands = packCommands(order);
   return plan;
 }
@@ -255,7 +257,8 @@ function refuseProxySetting(pack: string, entry: { provider: Provider; key: stri
 }
 
 function answersOf(profile: Profile, settings: PackSetting[]) {
-  return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...profile.settings, [hubAlias]: profile.hub } : profile.settings;
+  const answers = withLoopEntries(profile.settings, settings.map((setting) => setting.key)) as Record<string, SettingValue>;
+  return profile.hub && settings.some((setting) => setting.key === hubAlias) ? { ...answers, [hubAlias]: profile.hub } : answers;
 }
 
 function choosePacks(profile: Profile, sources: FetchedSource[]) {
@@ -433,6 +436,39 @@ function withProjectSetting(script: Owned<T3ProjectScript>, settings: Record<str
   return script.projects.includes(value) ? script : { ...script, projects: [...script.projects, value] };
 }
 
+function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): Array<Owned<PackJob>> {
+  const task = job.task;
+  const value = task && plan.settings[task.projectSetting];
+  const declared = task && settings.find((setting) => setting.key === task.projectSetting);
+  if (!task || value === undefined) return [job];
+  if (!Array.isArray(value) && declared?.type === "entries") return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: entriesProblem({ key: task.projectSetting, fields: declared.fields }, value)!, shown: true }), [];
+  if (!Array.isArray(value)) return [{ ...job, task: { ...task, project: String(value) } }];
+  if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
+  const slugs = new Set<string>();
+  const unique = (declared?.fields ?? []).filter((field) => field.unique).map((field) => ({ field, seen: new Set<string>() }));
+  const uniqueValue = (entry: SettingEntry, field: EntryField) => pathText(entryField(entry, field.key)?.trim() || (field.fallback ? String(plan.settings[field.fallback] ?? "") : ""));
+  return value.flatMap((entry, index) => {
+    const slug = folderSlug(entryField(entry, "project") ?? "");
+    const clash = unique.find(({ field, seen }) => seen.has(uniqueValue(entry, field)))?.field;
+    const reason = entriesProblem({ key: task.projectSetting, fields: declared?.fields }, [entry])?.replace("entry 1", `entry ${index + 1}`)
+      ?? (!slug ? `${task.projectSetting} entry ${index + 1} names no project folder` : undefined)
+      ?? (slugs.has(slug) ? `${task.projectSetting} entry ${index + 1} runs in a folder named ${slug}, as an earlier entry does; keep one entry per folder name` : undefined)
+      ?? (clash ? `two entries of ${task.projectSetting} ${uniqueValue(entry, clash) ? `share the ${clash.key} ${uniqueValue(entry, clash)}` : `have no ${clash.key}`}; give each entry its own ${clash.key}` : undefined);
+    if (reason) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}:${slug || index + 1}`, reason, shown: true }), [];
+    slugs.add(slug);
+    for (const { field, seen } of unique) seen.add(uniqueValue(entry, field));
+    return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entryField(entry, "project")!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
+  });
+}
+
+const pathText = (path: string) => {
+  const [head = "", ...rest] = path.trim().split("/");
+  const parts = rest.filter((part) => part && part !== ".");
+  return (head === "." && parts.length ? parts : [head, ...parts]).join("/");
+};
+
+const folderSlug = (project: string) => basename(pathText(project)).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");
+
 function machineDefaults(settings: Array<PackSetting & { pack: string }>, machine: MachineFile) {
   const last = new Map(settings.map((setting) => [setting.key, setting]));
   return settings
@@ -500,7 +536,7 @@ function instructionFiles(order: Candidate[], profile: Profile, models: ModelRow
   return [".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/rules/hedge.md", ".gemini/AGENTS.md"].map((target) => ({ target, content }));
 }
 
-function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: string }>, plan: Plan): DesiredFile[] {
+function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: string }>, plan: Plan, oldLoops: ReadonlyArray<readonly [string, string]>): DesiredFile[] {
   const owners = new Map<string, { pack: string; text: string }>();
   const sections = new Map<string, GuideSection[]>();
   for (const { manifest, dir } of order) {
@@ -525,7 +561,7 @@ function guideFiles(order: Candidate[], settings: Array<PackSetting & { pack: st
     target: `.agents/guides/${guide}.md`,
     content: [owner.text, ...(sections.get(guide) ?? []).map(rendered)].join("\n\n") + "\n",
   }));
-  files.push({ target: ".agents/guides/skill-settings.md", content: skillSettings(settings, plan.settings) });
+  files.push({ target: ".agents/guides/skill-settings.md", content: skillSettings(settings, plan.settings, oldLoops) });
   return files;
 }
 
@@ -552,14 +588,19 @@ function noteRepeatedHeadings(plan: Plan, guide: string, owner: { pack: string; 
   }
 }
 
-function skillSettings(settings: Array<PackSetting & { pack: string }>, values: Record<string, SettingValue>) {
+function skillSettings(settings: Array<PackSetting & { pack: string }>, values: Record<string, SettingValue>, oldLoops: ReadonlyArray<readonly [string, string]>) {
   const lines = ["# Skill settings", "", "Values that skills read. Hedge writes this file from your profile."];
   let pack = "";
   for (const setting of settings) {
     if (setting.pack !== pack) lines.push("", `## ${(pack = setting.pack)}`, "");
     const value = values[setting.key];
+    if (Array.isArray(value)) {
+      lines.push(`- \`${setting.key}\`: ${value.length === 1 ? "1 entry" : `${value.length} entries`}. ${setting.question}`, ...value.map((entry) => `  - \`${JSON.stringify(entry)}\``));
+      continue;
+    }
     lines.push(`- \`${setting.key}\`: ${value === undefined ? "not set" : `\`${String(value)}\``}. ${setting.question}`);
   }
+  if (oldLoops.length) lines.push("", "## Loop values from before orchestration.loops", "", "A loop task that Hedge has not replaced with an entry task yet reads these.", "", ...oldLoops.map(([key, value]) => `- \`${key}\`: \`${value}\`.`));
   return lines.join("\n") + "\n";
 }
 

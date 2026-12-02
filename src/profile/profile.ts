@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
+import { isEntryList } from "../pack/entries.ts";
 import { configEntryProblem, isModelRow } from "../pack/manifest.ts";
 import { sourceName } from "../pack/sources.ts";
 import { withoutCredentials } from "../credentials.ts";
@@ -277,7 +278,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
     if (!sourceName.test(source.name)) fail(`source name ${JSON.stringify(source.name)} must be lowercase words joined by dashes`);
     if (source.repo.startsWith("-") || source.ref.startsWith("-")) fail(`source ${source.name}: repo and ref must not start with -`);
   }
-  if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value))) fail("settings must map keys to text, numbers, or true and false");
+  if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value) || isEntryList(value))) fail("settings must map keys to text, numbers, true and false, or lists of entries with text fields");
   if (!isRecord(file.workflows) || !Object.values(file.workflows).every((value) => typeof value === "boolean")) fail("workflows must map ids to true or false");
   if (file.migrations !== undefined && !(Array.isArray(file.migrations) && file.migrations.every((item) => typeof item === "string"))) fail("migrations must list names");
   if (file.hub !== undefined && !(typeof file.hub === "string" && validHost(file.hub))) fail("hub must be the SSH name of a machine");

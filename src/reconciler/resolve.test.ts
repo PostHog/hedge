@@ -653,6 +653,18 @@ describe("resolve per AI plan", () => {
     expect(resolveJobs({ overrides: { models: [worker] } }).jobs.map((job) => job.id)).toContain("nightly");
   });
 
+  test("runs a T3 job once per entry of a pack's own entries setting, also when a field shares a name with an object property", () => {
+    const task = { prompt: "Run.", projectSetting: "jobs.repos", modelRole: "worker", workspaceStrategy: "worktree" as const, runtimeMode: "auto" as const };
+    const fields = [{ key: "project", question: "Which folder?" }, { key: "constructor", question: "Built by?", optional: true as const, unique: true as const }];
+    const jobs = withPack({ schema: 1, name: "jobs", summary: "Jobs.", settings: [{ key: "jobs.repos", question: "Which repos?", type: "entries", fields }], jobs: [{ id: "nightly", command: [], runner: "t3", schedule: { every: "1d" }, task }] });
+    const worker = { role: "worker", work: "Workers", provider: "claude" as const, model: "claude-worker", effort: "high" as const };
+    const resolved = plan({ packs: ["pull-requests", "orchestration", "models", "jobs"], overrides: { models: [worker] }, settings: { "jobs.repos": [{ project: "~/code/web" }, { project: "~/code/api", constructor: "me" }] } }, mac, [engine, agentSkills, tables, jobs]);
+    expect(resolved.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["nightly:web", "~/code/web"], ["nightly:api", "~/code/api"]]);
+    const required = withPack({ schema: 1, name: "jobs", summary: "Jobs.", settings: [{ key: "jobs.repos", question: "Which repos?", type: "entries", fields: [{ key: "project", question: "Which folder?" }, { key: "constructor", question: "Built by?" }] }], jobs: [{ id: "nightly", command: [], runner: "t3", schedule: { every: "1d" }, task }] });
+    const missing = plan({ packs: ["pull-requests", "orchestration", "models", "jobs"], overrides: { models: [worker] }, settings: { "jobs.repos": [{ project: "~/code/web" }] } }, mac, [engine, agentSkills, tables, required]);
+    expect(missing.dropped).toContainEqual({ pack: "jobs", item: "job nightly:web", reason: "jobs.repos entry 1 needs constructor: Built by?", shown: true });
+  });
+
   test("keeps only the items whose plans hold and records why the others dropped", () => {
     const claude = withTables({ plan: "claude" }, devbox);
     expect(claude.config.filter((entry) => entry.key === "defaultModel").map((entry) => entry.value)).toEqual(["claude-only"]);

@@ -1,10 +1,12 @@
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
 import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
+import { settingText } from "../pack/entries.ts";
 import { FlagError, hasPicks, parseSettingValue, type SetupFlags } from "./flags.ts";
 import type { Step, StepOutcome } from "./runner.ts";
 import { teamSources } from "./signins.ts";
 import type { Terminal } from "./terminal.ts";
+import { withLoopEntries } from "../profile/loop-entries.ts";
 
 export type Draft = Partial<Pick<ProfileFile, "packs" | "plan" | "settings" | "workflows" | "sources">> & {
   inferred?: string[];
@@ -220,6 +222,8 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   const given = flags.set[setting.key];
   if (given !== undefined && skipped(setting, given)) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
   if (given !== undefined) return save(parseSettingValue(setting, given));
+  const derived = draft.settings?.[setting.key] === undefined ? (withLoopEntries(draft.settings ?? {}, [setting.key])[setting.key] as SettingValue | undefined) : undefined;
+  if (derived !== undefined) return terminal.print(`  ✓ ${acknowledged(setting, derived)}`);
   const saved = draft.settings?.[setting.key];
   const zoned = timeZoneDefault(setting, context.timeZone);
   if (flags.nonInteractive) {
@@ -238,7 +242,7 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
     if (index < 0) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
     return save(setting.choices[index]!.value);
   }
-  const hint = fallback !== undefined ? `Press ↵ for ${String(fallback)}, or type a value: ` : setting.optional ? `Press ↵ to skip, or type a value: ` : "Type a value: ";
+  const hint = fallback !== undefined ? `Press ↵ for ${settingText(fallback)}, or type a value: ` : setting.optional ? `Press ↵ to skip, or type a value: ` : "Type a value: ";
   const value = await askUntil(terminal, hint, (text) => {
     if (text === "") return fallback ?? (setting.optional ? null : undefined);
     try {
@@ -282,7 +286,7 @@ function acknowledged(setting: PackSetting, value: SettingValue) {
 
 function label(setting: PackSetting, value: SettingValue) {
   const choice = setting.choices?.find((item) => item.value === value);
-  return choice ? choice.label : String(value);
+  return choice ? choice.label : settingText(value);
 }
 
 export function packList(names: string[], catalog: Catalog) {

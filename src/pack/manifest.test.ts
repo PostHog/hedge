@@ -165,6 +165,11 @@ describe("loadPacks", () => {
     expect(loadPacks(sourceWith({ base: { ...base, jobs } }))).rejects.toThrow("job prune runs on t3 but has no task");
   });
 
+  test("rejects a job id with a colon, which entry tasks use", async () => {
+    const jobs = [{ ...base.jobs[0], id: "nightly:reports" }];
+    await expect(loadPacks(sourceWith({ base: { ...base, jobs } }))).rejects.toThrow("jobs nightly:reports: a job id has no colon, which Hedge adds to name each entry's task");
+  });
+
   test("rejects a step that waits for a human step the pack does not declare", async () => {
     const human = [{ id: "coder", say: "Sign in to Coder", probe: ["coder", "whoami"] }];
     expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "start", run: ["start"], after: "coder" }] } }))).resolves.toHaveLength(1);
@@ -312,5 +317,10 @@ describe("loadPacks", () => {
     }
     const jobs = [{ ...base.jobs[0], runner: "t3", task }];
     expect((await loadPacks(sourceWith({ base: { ...base, jobs } })))[0]?.manifest.jobs?.[0]?.task?.prompt).toBe("Run the loop.");
+    const entries = { ...setting, default: undefined, type: "entries", fields: [{ key: "project", question: "Which folder?" }] };
+    await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, default: [] }] } }))).resolves.toHaveLength(1);
+    await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, ask: "setup", defaultByTimeZone: { Europe: [{ project: "~/code/app" }] } }] } }))).resolves.toHaveLength(1);
+    for (const bad of [[{ project: 3 }], [{}], [{ project: "~/code/app", area: "src" }]]) await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, default: bad }] } }))).rejects.toThrow("settings base.heavySlots: default does not fit type entries");
+    for (const field of [{ key: "ledger", question: "Where?", unique: "yes" }, { key: "ledger", question: "Where?", fallback: "" }]) await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, fields: [field] }] } }))).rejects.toThrow("an entries setting needs fields, each with a key and a question, and optional, unique and fallback only as true, true and a setting key");
   });
 });

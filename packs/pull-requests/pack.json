@@ -183,32 +183,46 @@
       "ask": "never"
     },
     {
-      "key": "orchestration.loopProject",
-      "question": "Which T3 project do the loops and the PR digest run in?",
-      "type": "string"
+      "key": "orchestration.loops",
+      "question": "Which repos do the nightly loops improve? Give one entry for each repo as a JSON list, such as [{\"project\":\"~/code/app\",\"qualityArea\":\"src/api\"}].",
+      "type": "entries",
+      "fields": [
+        {
+          "key": "project",
+          "question": "Which T3 project, the folder of a repo opened in T3 Code, does the entry's loops run in, such as ~/code/app?"
+        },
+        {
+          "key": "qualityArea",
+          "question": "Which paths of the repo may the loops change, such as src/billing?"
+        },
+        {
+          "key": "criticalPaths",
+          "question": "Which paths need your review before a loop's pull request is ready, such as src/payments?",
+          "optional": true
+        },
+        {
+          "key": "signalSource",
+          "question": "Where should the signal loop read production errors and friction? Leave it out to use an analytics MCP when one is connected.",
+          "optional": true
+        },
+        {
+          "key": "ledger",
+          "question": "Which directory holds the entry's loop ledger, with limits.md, lanes.md and signals.md? Each entry needs a ledger of its own; one entry may leave it out to use orchestration.loopLedger.",
+          "optional": true,
+          "unique": true,
+          "fallback": "orchestration.loopLedger"
+        }
+      ]
     },
     {
-      "key": "orchestration.qualityArea",
-      "question": "Which paths of the repo may the loops change, such as src/billing?",
+      "key": "orchestration.digestProject",
+      "question": "Which T3 project does the PR digest run in?",
       "type": "string"
-    },
-    {
-      "key": "orchestration.criticalPaths",
-      "question": "Which paths need your review before a loop's pull request is ready, such as src/payments?",
-      "type": "string",
-      "optional": true
     },
     {
       "key": "orchestration.ledgerRepo",
       "question": "Which private repo holds the loops' ledger? It records production numbers, so keep it private.",
       "type": "string"
-    },
-    {
-      "key": "orchestration.signalSource",
-      "question": "Where should the signal loop read production errors and friction? Leave it empty to use an analytics MCP when one is connected.",
-      "type": "string",
-      "optional": true,
-      "ask": "never"
     }
   ],
   "workflows": [
@@ -267,9 +281,7 @@
         "always-on devbox"
       ],
       "settings": [
-        "orchestration.loopProject",
-        "orchestration.qualityArea",
-        "orchestration.criticalPaths",
+        "orchestration.loops",
         "orchestration.ledgerRepo"
       ],
       "sentence": "Each night, agents improve one area of a repo through small, proven draft pull requests that you review.",
@@ -283,11 +295,8 @@
         "always-on devbox"
       ],
       "settings": [
-        "orchestration.loopProject",
-        "orchestration.qualityArea",
-        "orchestration.criticalPaths",
-        "orchestration.ledgerRepo",
-        "orchestration.signalSource"
+        "orchestration.loops",
+        "orchestration.ledgerRepo"
       ],
       "sentence": "Each night, agents turn production errors and friction that nobody handles into small draft fix pull requests.",
       "risk": "Reads production signals and spends your AI plan's usage every night."
@@ -300,7 +309,7 @@
         "always-on devbox"
       ],
       "settings": [
-        "orchestration.loopProject"
+        "orchestration.digestProject"
       ],
       "sentence": "Each weekday morning, one thread lists your open pull requests and what blocks each one."
     }
@@ -366,8 +375,8 @@
       },
       "workflow": "quality-loop",
       "task": {
-        "prompt": "Run one coordinator round of the quality-loop skill. Read every value in ~/.agents/guides/skill-settings.md first. The code repo is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in orchestration.qualityArea, the critical paths are in orchestration.criticalPaths, and the ledger is the private repo in orchestration.ledgerRepo. Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
-        "projectSetting": "orchestration.loopProject",
+        "prompt": "Run one coordinator round of the quality-loop skill. Read every value in ~/.agents/guides/skill-settings.md first. Your entry of orchestration.loops ends this prompt. The code repo is its project, which is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in its qualityArea, the critical paths are in its criticalPaths, and the ledger is the directory in its ledger, or in orchestration.loopLedger when it has none: pass that directory to every hedge loop command as --ledger. The ledger lives in the private repo in orchestration.ledgerRepo. Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
+        "projectSetting": "orchestration.loops",
         "modelRole": "implementation",
         "workspaceStrategy": "worktree",
         "runtimeMode": "full-access"
@@ -388,8 +397,8 @@
       },
       "workflow": "signal-loop",
       "task": {
-        "prompt": "Run one coordinator round of the signal-loop skill. Read signals from the source in orchestration.signalSource, or, when it is not set, from an analytics MCP, such as PostHog's, when one is connected. When there is no source, end with NEEDS_HUMAN: orchestration.signalSource. Read every value in ~/.agents/guides/skill-settings.md first. The code repo is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in orchestration.qualityArea, the critical paths are in orchestration.criticalPaths, and the ledger is the private repo in orchestration.ledgerRepo. Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
-        "projectSetting": "orchestration.loopProject",
+        "prompt": "Run one coordinator round of the signal-loop skill. Read every value in ~/.agents/guides/skill-settings.md first. Your entry of orchestration.loops ends this prompt. The code repo is its project, which is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in its qualityArea, the critical paths are in its criticalPaths, and the ledger is the directory in its ledger, or in orchestration.loopLedger when it has none: pass that directory to every hedge loop command as --ledger. The ledger lives in the private repo in orchestration.ledgerRepo. Read signals from the source in your entry's signalSource, or, when it has none, from an analytics MCP, such as PostHog's, when one is connected. When there is no source, end with NEEDS_HUMAN: signalSource of your orchestration.loops entry. Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
+        "projectSetting": "orchestration.loops",
         "modelRole": "implementation",
         "workspaceStrategy": "worktree",
         "runtimeMode": "full-access"
@@ -411,7 +420,7 @@
       "workflow": "pr-digest",
       "task": {
         "prompt": "On a Saturday or Sunday, stop. Otherwise list my open pull requests in every repository with gh search prs --author @me --state open --limit 200 --json url,title,repository,updatedAt. For each one, read its checks, reviews, mergeable state, and open threads, and give one line: its link as [#1234](url), its title, and the one thing it waits for, such as a review, a red check, a conflict, or my answer. Group them by repository, most recently updated first. Change nothing.",
-        "projectSetting": "orchestration.loopProject",
+        "projectSetting": "orchestration.digestProject",
         "modelRole": "lookup",
         "workspaceStrategy": "worktree",
         "runtimeMode": "auto"

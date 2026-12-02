@@ -247,7 +247,7 @@ describe("hedge setup sign-ins", () => {
     const box = fakeMachine(home, {}, { org: true });
     const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everything"], [], box, teamSource());
     expect(result.code).toBe(2);
-    expect(result.output).toContain("  --set orchestration.loopProject=<value>");
+    expect(result.output).toContain("  --set orchestration.loops=<value>");
     expect(box.calls.map((call) => call.command.join(" "))).not.toContain("hogli devbox:start");
   });
 

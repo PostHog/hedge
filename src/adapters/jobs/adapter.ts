@@ -47,7 +47,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
     async apply(plan, { home, dryRun }) {
       const result: AdapterResult = { actions: [], findings: [] };
       const osJobs = plan.jobs.filter((job) => job.runner !== "t3");
-      for (const job of plan.jobs) if (!jobId.test(job.id)) throw new Error(`job id ${job.id} of the ${job.pack} pack may hold only letters, digits, dots, dashes, and underscores`);
+      for (const job of osJobs) if (!jobId.test(job.id)) throw new Error(`job id ${job.id} of the ${job.pack} pack may hold only letters, digits, dots, dashes, and underscores`);
       const skipped = await skipOtherHome("jobs", "your scheduled jobs", home, options);
       if (skipped) return skipped;
       const command = (job: PackJob) => engineCommand(job.command, engineRoot);
@@ -337,16 +337,21 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
   const old = fleetEngineInstalled(home) ? existing.filter((task) => task.id.startsWith(fleetTaskPrefix) && task.enabled) : [];
   for (const task of old) failed(result, { id: "tasks:fleet", pack: "engine", say: `The T3 Code task ${task.id} from before the rename is still on, so Hedge added no task. Run hedge retire-fleet, then hedge apply.`, repair: "human" });
   if (old.length) return;
+  const placed = new Set<string>();
   for (const job of jobs) {
     const task = job.task!;
     if (task.project === undefined) {
-      result.findings.push({ id: `task:${job.id}`, pack: job.pack, say: `The ${job.id} task needs a project. Set it with hedge set ${task.projectSetting}=<path>.`, repair: "human" });
+      result.findings.push({ id: `task:${job.id}`, pack: job.pack, say: `The ${job.id} task needs a project. Set it with hedge set ${task.projectSetting}=<value>; hedge settings shows what it takes.`, repair: "human" });
       continue;
     }
     const wanted: HedgeTask = { id: `${taskPrefix}${job.id}`, title: `Hedge: ${job.id}`, prompt: task.prompt, enabled: true, schedule: t3Schedule(job.schedule), project: task.project, modelRole: task.modelRole, workspaceStrategy: task.workspaceStrategy, runtimeMode: task.runtimeMode };
     const current = existing.find((item) => item.id === wanted.id);
-    if (current && Bun.deepEquals(current, wanted)) continue;
+    if (current && Bun.deepEquals(current, wanted)) {
+      placed.add(job.id);
+      continue;
+    }
     if (dryRun) {
+      placed.add(job.id);
       result.findings.push(needs(job, current ? "updated" : "added", "task"));
       continue;
     }
@@ -356,10 +361,19 @@ async function reconcileTasks(plan: Plan, client: T3Tasks | undefined, { home, d
       failed(result, { id: `task:${job.id}`, pack: job.pack, say: `Could not add the ${job.id} task to T3 Code: ${(error as Error).message}`, repair: "apply" });
       continue;
     }
+    placed.add(job.id);
     result.actions.push({ target: `t3 task ${wanted.id}`, operation: current ? "replace" : "create" });
   }
   for (const task of existing) {
-    if ((outage && !gated.has(task.id.slice(taskPrefix.length))) || !task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
+    if (!task.id.startsWith(taskPrefix) || !task.enabled || jobs.some((job) => `${taskPrefix}${job.id}` === task.id)) continue;
+    const successor = jobs.find((job) => job.id.startsWith(`${task.id.slice(taskPrefix.length)}:`) && job.task!.project === task.project);
+    const id = task.id.slice(taskPrefix.length);
+    if (!successor && !id.includes(":") && jobs.some((job) => job.id.startsWith(`${id}:`) && !placed.has(job.id))) continue;
+    if (!id.includes(":") && !jobs.some((job) => job.id.startsWith(`${id}:`) && placed.has(job.id)) && plan.dropped.some((item) => item.shown && (item.item === `job ${id}` || item.item.startsWith(`job ${id}:`)))) {
+      result.findings.push({ id: `task:${id}`, pack: "engine", say: `Hedge keeps the ${id} task on, because no entry task replaces it: fix the entry that hedge apply leaves out.` });
+      continue;
+    }
+    if (successor ? !placed.has(successor.id) : outage && !gated.has(task.id.slice(taskPrefix.length))) continue;
     if (dryRun) {
       result.findings.push(needs(task.id.slice(taskPrefix.length), "turned off", "task"));
       continue;
