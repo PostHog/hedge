@@ -72,6 +72,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("tag", "tag", "main");
       await running.git("remote", "add", "elsewhere", "ssh://git@notgithub.com:443/example/product.git");
       await running.git("remote", "add", "lookalike", "https://evilgithub.com/example/product.git");
+      await running.git("remote", "add", "helper", "https::https://github.com/example/product.git");
       await running.git("remote", "add", "mirror", "https://git.example.org/mirrors/github.com/example/product.git");
       takesMainPushes(running.home);
     });
@@ -89,6 +90,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a wildcard push", "git push origin 'refs/heads/feat*:refs/heads/feat*'"],
       ["a matching push of a branch the remote has", "git push origin :"],
       ["a push of a tag and the branch", "git push origin tag tag feature"],
+      ["a push through Git's https:: helper form of a GitHub URL", "git push helper feature"],
     ])("refuses %s", (_, command) => {
       const at = command.includes("REPO") ? "/" : running.repository;
       expect(refusal(running, command.replaceAll("REPO", running.repository), at)).toContain("review round 1 of example/product#42");
@@ -175,11 +177,18 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin HEAD:release")).toContain("review round 1 of example/product#42");
   });
 
-  test.each(["@", "HEAD"])("refuses a push of %s while a tag has that name, since Git pushes the checked-out branch", async (name) => {
+  test("refuses a push of @ beside a tag named @, since Git still pushes the checked-out branch", async () => {
     const pr = await checkout();
     await reviewing(pr);
-    await pr.git("update-ref", `refs/tags/${name}`, "main");
-    expect(refusal(pr, `git push origin ${name}`)).toContain("review round 1 of example/product#42");
+    await pr.git("update-ref", "refs/tags/@", "main");
+    expect(refusal(pr, "git push origin @")).toContain("review round 1 of example/product#42");
+  });
+
+  test.each(["@", "HEAD"])("passes a push of %s beside a tag named HEAD, which Git pushes in place of the branch", async (name) => {
+    const pr = await checkout();
+    await reviewing(pr);
+    await pr.git("update-ref", "refs/tags/HEAD", "main");
+    expect(refusal(pr, `git push origin ${name}`)).toBeUndefined();
   });
 
   test.each(["findings.md", "responses.md"])("skips a round whose %s cannot be read, as it skips any record it cannot read", async (file) => {
