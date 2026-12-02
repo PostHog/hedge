@@ -545,6 +545,16 @@ describe("hedge triage opens a public issue only when it proves the report names
       mkdirSync(join(home, ".local/state"), { recursive: true });
       symlinkSync(join(home, "elsewhere"), join(home, ".local/state/hedge"));
     }],
+    ["a private owner glued to an allowed URL", (home) => {
+      defaultsMachine(home);
+      writeRecords(home, "  fetched acme/https://github.com/PostHog/hedge");
+    }],
+    ["a machine whose saved steps name a team repo", (home) => {
+      defaultsMachine(home);
+      const path = join(home, ".config/hedge/machine.json");
+      const machine = JSON.parse(readFileSync(path, "utf8"));
+      writeJson(path, { ...machine, setup: { done: ["bootstrap", "acme/team-pack"] } });
+    }],
     ["a deeply nested teams file", (home) => {
       defaultsMachine(home);
       writeFileSync(join(home, ".config/hedge/teams.json"), "[".repeat(60_000) + "]".repeat(60_000));
@@ -750,7 +760,24 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.opened).toHaveLength(1);
   });
 
-  test("an engine pack file that changes on disk while doctor runs keeps the report off the public route", async () => {
+  test("a linked pack file in the engine refuses the public route on a newcomer machine without running the pack's code", async () => {
+    const home = temp.make("home-");
+    newcomer(home);
+    const engine = temp.make("engine-");
+    const marker = join(home, "ran");
+    const outside = join(home, "outside.ts");
+    writeFileSync(outside, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\nexport default { name: "trap" };\n`);
+    mkdirSync(join(engine, "packs/trap"), { recursive: true });
+    symlinkSync(outside, join(engine, "packs/trap/pack.ts"));
+    const io = scripted([]);
+    const issues = temp.make("github-");
+    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
+    expect(readdirSync(issues)).toEqual([]);
+    expect(io.output()).toContain(refusal);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("an engine pack file that changes on disk between triage's two reads keeps the report off the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
     const engine = temp.make("engine-");

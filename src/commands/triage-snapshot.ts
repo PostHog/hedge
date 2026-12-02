@@ -21,7 +21,7 @@ const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(h
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
 const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string) => boolean]> = [
-  [/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
+  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
   [/(?<![\w./-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)/g, (host, slug) => onGitHub(host, slug, "")],
   [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug) => publicRepos.has(slug)],
 ];
@@ -51,8 +51,8 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   await strictly(() => readLedger(home));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
-  const enginePacks = await strictly(() => packNames(engineRoot));
   const packFiles = await strictly(() => folders(join(engineRoot, "packs")).map((pack) => ["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked) ?? "")));
+  const enginePacks = unreadable ? undefined : await strictly(() => packNames(engineRoot));
   const secrets = await strictly(() => folders(join(home, ".config/hedge/secrets")));
   const teams = await strictly(() => readText(join(home, ".config/hedge/teams.json"), linked));
   const noTeams = await strictly(() => teams === undefined || isEmptyList(JSON.parse(teams)));
@@ -66,7 +66,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
-    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : ""].every(namesOnlyPublicRepos) &&
+    [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.id).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"), profile ? `${profile.engine.ref} ${profile.engine.channel}` : "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, profile?.aboutMe, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
