@@ -5,8 +5,8 @@
 ### `hedge lessons` reads every ❌ line
 
 - `hedge lessons` also collects a bare `❌ text` line and a `- ❌ text`
-  bullet without a bold attempt. Its first sentence is what was tried, and
-  the rest is what happened. `- ❌ **attempt** outcome` reads as before.
+  bullet without a bold attempt, whole, as what was tried.
+  `- ❌ **attempt** outcome` reads as before.
 
 ### Settings give no mode
 
