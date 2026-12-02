@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
 import { answerFixed, checkout, cleanFixtures, productionMajor, reviewHead, type Checkout } from "../pull-requests/lib/proof-testing.ts";
 import { guard } from "./hooks/guards.ts";
@@ -70,6 +70,8 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("remote", "add", "upstream", "ssh://git@ssh.github.com:443/example/product.git");
       await running.git("update-ref", "refs/remotes/origin/feature", "HEAD");
       await running.git("tag", "v1", "main");
+      await running.git("tag", "tag", "main");
+      await running.git("remote", "add", "elsewhere", "ssh://git@notgithub.com:443/example/product.git");
       takesMainPushes(running.home);
       writeFileSync(join(running.repository, ".git/gh-stack"), JSON.stringify({ stacks: [{ trunk: { branch: "main" }, branches: [{ branch: "feature", pullRequest: { merged: false } }] }] }));
     });
@@ -103,6 +105,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a delete through an empty source", "git push origin :feature"],
       ["a push of the branch to a repository the pull request does not live in", "git push fork feature"],
       ["a gh stack push to a repository the pull request does not live in", "gh stack push --remote fork"],
+      ["a push to a host that only ends in github.com", "git push elsewhere feature"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
     });
@@ -156,15 +159,29 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin HEAD:fix+ci")).toContain("review round 1 of example/product#42");
   });
 
-  test("holds the checked-out branch when GitHub cannot say the pull request's head at review start", async () => {
+  test("reserves no round when GitHub does not name the pull request's head, so no push is held by a guess", async () => {
     const pr = await checkout();
-    const github = join(dirname(pr.home), "github");
-    writeFileSync(join(github, "second-read"), `cp "${github}/third-read" "${github}/while-reading"`);
-    writeFileSync(join(github, "third-read"), `rm -f "${github}/pull-error-42"`);
-    pr.pullRequestState({ unreadable: "gh: HTTP 502", headRef: "elsewhere" });
-    pr.whileGithubReadsPull(`cp "${github}/second-read" "${github}/while-reading"`);
+    await pr.commit("feature.txt", "new\n");
+    pr.pullRequestState({ headRef: "" });
+    await expect(pr.hedge("review-start", "--scope", "full")).rejects.toThrow("GitHub did not name the head branch of example/product#42");
+    expect(refusal(pr, "git push origin feature")).toBeUndefined();
+  });
+
+  test("refuses a push it cannot check because the round names a branch Git does not allow", async () => {
+    const pr = await checkout();
+    pr.pullRequestState({ headRef: "fix@{ci" });
     await reviewing(pr);
-    expect(refusal(pr, "git push origin feature")).toContain("review round 1 of example/product#42");
+    expect(refusal(pr, "git push origin feature")).toContain("could not check it");
+  });
+
+  test("checks a gh stack push against the push remote Git picks before the stack's saved remote", async () => {
+    const pr = await checkout();
+    await pr.git("remote", "add", "fork", "https://github.com/someone/product.git");
+    await pr.git("config", "gh-stack.remote", "fork");
+    await pr.git("config", "remote.pushDefault", "origin");
+    await reviewing(pr);
+    writeFileSync(join(pr.repository, ".git/gh-stack"), JSON.stringify({ stacks: [{ trunk: { branch: "main" }, branches: [{ branch: "feature", pullRequest: { merged: false } }] }] }));
+    expect(refusal(pr, "gh stack push")).toContain("review round 1 of example/product#42");
   });
 
   test("holds a gh stack push to the remote the stack saved, when the branch names none", async () => {
