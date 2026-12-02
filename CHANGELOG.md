@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A revoked Codex sign-in is the sign-in step, not a Fix
+
+- When ChatGPT has revoked Codex's sign-in, `codex login status` still says
+  signed in, and the remote plugin catalog answers 401. `hedge doctor` and
+  `hedge apply` now show the Codex plugins that wait on it as the "Sign Codex
+  in to ChatGPT" To do, as for a Codex that is signed out, so `hedge doctor`
+  no longer exits 1 for it.
+
 ### Settings give no mode
 
 - `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`

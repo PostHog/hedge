@@ -102,7 +102,7 @@ async function reconcileClaude(plan: Plan, home: string, dryRun: boolean, run: C
 const codexFinding = (id: string, say: string): Finding => ({ id: `plugin:codex:${id}`, pack: "engine", say, repair: "apply" });
 const chatGptSignIn = "plugins:codex:chatgpt";
 const waitsForChatGpt = (ids: string[]): Finding => ({ id: chatGptSignIn, pack: "engine", say: `Sign Codex in to ChatGPT with codex login. Codex fetches plugins from ChatGPT with its own sign-in, also when its requests go through the hub's proxy. Hedge installs the Codex plugin${ids.length === 1 ? "" : "s"} ${ids.join(", ")} at the next hedge apply.`, todo: true });
-const needsChatGpt = (result: { stdout: string; stderr?: string }) => /chatgpt authentication required/i.test(`${result.stderr ?? ""}${result.stdout}`);
+const needsChatGpt = (result: { stdout: string; stderr?: string }) => /chatgpt authentication required|remote plugin catalog request .* status 401\b/i.test(`${result.stderr ?? ""}${result.stdout}`);
 const notLoggedIn = (status: { code: number; stdout: string; stderr?: string }) => status.code === 1 && `${status.stdout}\n${status.stderr ?? ""}`.split("\n").some((line) => line.trim() === "Not logged in");
 const statusLimitMs = 10_000;
 
@@ -112,7 +112,8 @@ async function reconcileCodex(plan: Plan, home: string, dryRun: boolean, run: Co
   if (!settings.acceptedCodex) return planned.length ? [{ id: "plugins:codex", pack: "engine", say: `Codex plugins wait until Hedge can change .codex/config.toml: ${planned.join(", ")}.`, repair: "apply" }] : [];
   const wanted = planned.filter((id) => settings.acceptedCodex!.includes(id));
   const codex: Codex = (args) => run(["codex", "plugin", ...args], { home, clearEnv: ["CODEX_HOME"] });
-  const installed = await listCodex(codex);
+  const listing = await codex(["list", "--json"]);
+  const installed = installedIn(listing);
   if (!installed) return planned.length ? [{ id: "plugins:codex", pack: "engine", say: `Codex is not installed yet, so its plugins wait: ${planned.join(", ")}.`, repair: "apply" }] : [];
   const findings: Finding[] = [];
   const record = new Map(owned.map((entry) => [entry.id, entry]));
@@ -120,7 +121,7 @@ async function reconcileCodex(plan: Plan, home: string, dryRun: boolean, run: Co
   const present = (id: string) => installed.find((entry) => entry.id === id);
   const waiting: string[] = [];
   let signedOut: Promise<boolean> | undefined;
-  const loggedOut = () => (signedOut ??= run(["codex", "login", "status"], { home, clearEnv: ["CODEX_HOME"], signal: AbortSignal.timeout(statusLimitMs) }).then(notLoggedIn));
+  const loggedOut = () => (signedOut ??= needsChatGpt(listing) ? Promise.resolve(true) : run(["codex", "login", "status"], { home, clearEnv: ["CODEX_HOME"], signal: AbortSignal.timeout(statusLimitMs) }).then(notLoggedIn));
   const install = async (id: string) => {
     if (dryRun) return void ((await loggedOut()) ? waiting.push(id) : findings.push(codexFinding(id, `The Codex plugin ${id} needs to be installed.`)));
     record.set(id, { id, version: "", enabled: false, pending: true });
@@ -180,8 +181,9 @@ async function reconcileCodex(plan: Plan, home: string, dryRun: boolean, run: Co
 
 const nameOf = (id: string) => id.slice(0, id.indexOf("@"));
 
-async function listCodex(codex: Codex): Promise<Installed[] | undefined> {
-  const result = await codex(["list", "--json"]);
+const listCodex = async (codex: Codex) => installedIn(await codex(["list", "--json"]));
+
+function installedIn(result: { code: number; stdout: string }): Installed[] | undefined {
   if (result.code !== 0) return undefined;
   const entries = (JSON.parse(result.stdout) as { installed?: unknown })?.installed;
   if (!Array.isArray(entries)) throw new Error("Codex printed an unknown plugin list format");
