@@ -35,7 +35,7 @@ const what = "CLI proxy";
 const service = "hedge-cli-proxy.service";
 const keyPattern = /^([0-9a-f]{64})\n?$/;
 const nilServerId = "00000000-0000-0000-0000-000000000000";
-const serverIdPattern = /^server:\n  server-id: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\n?$/m;
+const serverIdPattern = /^server:\n  server-id: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\n?$/im;
 const address = `127.0.0.1:${proxyPort}`;
 const answerTries = 20;
 const claudeCodeVersion = "2.1.322";
@@ -81,7 +81,7 @@ function wanted(paths: Layout, key: string, panel: Panel | undefined, serverId: 
 
 async function readServerId(home: string, path: string): Promise<string | undefined> {
   const existing = await readOwned(home, path, marker, what);
-  const id = existing ? serverIdPattern.exec(existing)?.[1] : undefined;
+  const id = existing ? serverIdPattern.exec(existing)?.[1]?.toLowerCase() : undefined;
   return id && id !== nilServerId ? id : undefined;
 }
 

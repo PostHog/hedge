@@ -166,6 +166,15 @@ test("install writes and preserves server.server-id so proxy startup matches doc
   expect(repairedId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   expect(repairedId).not.toBe(nilId);
   expect(await cliProxy("doctor", hubMachine({ home }).machine)).toBe(0);
+
+  const upperId = "11111111-2222-4333-8444-5555555555AA";
+  writeFileSync(configPath, `${withoutId}server:\n  server-id: ${upperId}\n`);
+  await expect(cliProxy("doctor", hubMachine({ home }).machine)).rejects.toThrow("differ from what install writes now");
+  const normalized = hubMachine({ home });
+  expect(await cliProxy("install", normalized.machine)).toBe(0);
+  expect(normalized.calls).toContain("systemctl --user restart hedge-cli-proxy.service");
+  expect(readFileSync(configPath, "utf8")).toContain(`server:\n  server-id: ${upperId.toLowerCase()}\n`);
+  expect(await cliProxy("doctor", hubMachine({ home }).machine)).toBe(0);
 });
 
 test("install stops at a release whose checksum differs, before it writes a unit", async () => {
