@@ -968,6 +968,12 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.opened).toHaveLength(1);
   });
 
+  test("a note that names GitHub's home page keeps the public route", async () => {
+    const home = temp.make("home-");
+    defaultsMachine(home);
+    expect((await triageOn(home, ["--send", "--note", "GitHub is reachable at https://github.com/"])).opened).toHaveLength(1);
+  });
+
   test("an empty teams file keeps the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);

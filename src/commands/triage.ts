@@ -1,5 +1,5 @@
 import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
-import { open, rm } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -223,7 +223,7 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
     try {
       await file.writeFile(text);
     } catch (error) {
-      await rm(path, { force: true });
+      await file.truncate(0);
       throw error;
     } finally {
       await file.close();
