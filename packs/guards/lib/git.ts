@@ -5,7 +5,7 @@ import { withDirectories } from "./directories.ts";
 import { shortCluster } from "./kill.ts";
 import { type Command, commandsIn } from "./shell-words.ts";
 
-export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number };
+export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number; symref?: (ref: string) => string | undefined };
 export type ReadRepo = (dir: string, selectors: string[]) => Repo | undefined;
 
 export const largestForcePush = 5;
@@ -40,8 +40,9 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
   + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
-export const githubSlug = (url: string) => url.match(/^(?:https?::)?(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
+const githubHostSlug = (url: string) => url.match(/^(?:https?::)?(?!.*::)(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
 export const agentsPushToMain = (text = "") => text.split("\n").some((line) =>
@@ -90,6 +91,7 @@ export const readRepo: ReadRepo = (dir, selectors) => {
     branches: () => (branches ??= refs(["refs/heads/"]).map(branchName)),
     agents: agents && existsSync(agents) ? readFileSync(agents, "utf8") : undefined,
     stack: commonDir && branch ? stackSize(join(commonDir, "gh-stack"), branch) : undefined,
+    symref: (ref) => git(["symbolic-ref", "-q", ref], false)?.trim() || undefined,
   };
 };
 
@@ -574,8 +576,14 @@ function withoutTags(specs: string[]) {
   return kept;
 }
 
-const pushesOnlyTag = (spec: string, repo: Repo) => spec !== "HEAD" && spec !== "@" && !spec.includes(":") && !spec.startsWith("refs/")
-  && !repo.branches().includes(spec) && repo.refs([`refs/tags/${spec}`]).includes(`refs/tags/${spec}`);
+function tagDestinations(spec: string, repo: Repo): string[] | undefined {
+  if (spec.includes(":") || spec.startsWith("refs/")) return undefined;
+  const name = spec === "@" ? "HEAD" : spec;
+  const tag = `refs/tags/${name}`;
+  if ((name !== "HEAD" && repo.branches().includes(name)) || !repo.refs([tag]).includes(tag)) return undefined;
+  const target = repo.symref?.(tag);
+  return target?.startsWith("refs/heads/") ? [branchName(target)] : [];
+}
 
 function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
   if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
@@ -584,8 +592,8 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): st
   const matching = () => repo.branches().filter((branch) => tracked.has(branch));
   const configured = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
   if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map((target) => target.name);
-  return withoutTags(configured).filter((spec) => (spec === ":" || !spec.startsWith(":")) && !pushesOnlyTag(spec, repo))
-    .flatMap((spec) => spec === ":" ? matching() : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name));
+  return withoutTags(configured).filter((spec) => spec === ":" || !spec.startsWith(":"))
+    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo) ?? targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name));
 }
 
 export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo): Pushed[] {
@@ -599,7 +607,7 @@ export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo
     if (!found) continue;
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);
-    pushes.push({ repositories: githubSlugs(remote.urls), destinations: updatedBranches(push, repo, remote.name) });
+    pushes.push({ repositories: remote.urls.flatMap((url) => githubHostSlug(url) ?? []), destinations: updatedBranches(push, repo, remote.name) });
   }
   return pushes;
 }

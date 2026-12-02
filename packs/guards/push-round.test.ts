@@ -73,6 +73,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("remote", "add", "elsewhere", "ssh://git@notgithub.com:443/example/product.git");
       await running.git("remote", "add", "lookalike", "https://evilgithub.com/example/product.git");
       await running.git("remote", "add", "helper", "https::https://github.com/example/product.git");
+      await running.git("remote", "add", "helper-user", "custom::git@github.com/example/product.git");
       await running.git("remote", "add", "helper-ext", "ext::github.com/example/product.git");
       await running.git("remote", "add", "mirror", "https://git.example.org/mirrors/github.com/example/product.git");
       takesMainPushes(running.home);
@@ -109,6 +110,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push to a host whose name ends in github.com, at the pull request's path", "git push lookalike feature"],
       ["a push to another host whose path names github.com", "git push mirror feature"],
       ["a push through a remote helper other than https", "git push helper-ext feature"],
+      ["a push through a remote helper whose address has a user", "git push helper-user feature"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
     });
@@ -186,22 +188,42 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin @")).toContain("review round 1 of example/product#42");
   });
 
-  test.each(["@", "HEAD"])("refuses a push of %s beside a tag named HEAD, as the guard counts it as the branch", async (name) => {
+  test.each(["@", "HEAD"])("passes a push of %s beside a tag named HEAD, which Git pushes in place of the branch", async (name) => {
     const pr = await checkout();
     await reviewing(pr);
     await pr.git("update-ref", "refs/tags/HEAD", "main");
-    expect(refusal(pr, `git push origin ${name}`)).toContain("review round 1 of example/product#42");
+    expect(refusal(pr, `git push origin ${name}`)).toBeUndefined();
   });
 
-  test.each(["findings.md", "responses.md"])("skips a round whose %s cannot be read, as it skips any record it cannot read", async (file) => {
+  test.each([["@", "HEAD"], ["HEAD", "HEAD"], ["release", "release"]])("refuses a push of %s through a symbolic tag %s that names the pull request's branch, which Git updates", async (spec, tag) => {
+    const pr = await checkout();
+    await reviewing(pr);
+    await pr.git("symbolic-ref", `refs/tags/${tag}`, "refs/heads/feature");
+    expect(refusal(pr, `git push origin ${spec}`)).toContain("review round 1 of example/product#42");
+  });
+
+  test("skips a round whose findings cannot be read, though it held the push while it could read them", async () => {
     const pr = await checkout();
     await pr.commit("feature.txt", "new\n");
     await reviewHead(pr, major);
-    await answerFixed(pr, "1", 1);
-    const record = join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1", file);
-    chmodSync(record, 0o000);
+    expect(refusal(pr, "git push origin feature")).toContain("leaves findings 1 unanswered");
+    const findings = join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1/findings.md");
+    chmodSync(findings, 0o000);
     try { expect(refusal(pr, "git push origin feature")).toBeUndefined(); }
-    finally { chmodSync(record, 0o600); }
+    finally { chmodSync(findings, 0o600); }
+  });
+
+  test("skips a round whose answers cannot be read, rather than reading its findings as unanswered", async () => {
+    const pr = await checkout();
+    await pr.commit("feature.txt", "new\n");
+    await reviewHead(pr, major);
+    expect(refusal(pr, "git push origin feature")).toContain("leaves findings 1 unanswered");
+    await answerFixed(pr, "1", 1);
+    expect(refusal(pr, "git push origin feature")).toBeUndefined();
+    const responses = join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1/responses.md");
+    chmodSync(responses, 0o000);
+    try { expect(refusal(pr, "git push origin feature")).toBeUndefined(); }
+    finally { chmodSync(responses, 0o600); }
   });
 
   test("holds a branch named @, which Git allows", async () => {
