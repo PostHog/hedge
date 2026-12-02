@@ -19,7 +19,7 @@ export type Gh = { group: string; action: string; operands: string[]; flags: Map
 
 const valuedFlags: Record<string, string> = {
   other: "-b --body -t --title -B --base -H --head -F --body-file -l --label -a --assignee -m --milestone -r --reviewer --json -q --jq --template -L --limit "
-    + "-s --state -A --author -e --env --app -n --notes --notes-file --target -p --pattern -D --dir -O --output --search -S --branch -h --hostname --visibility -o --org --owner --repo-owner --source-owner --target-owner",
+    + "-s --state -A --author -e --env --app -n --notes --notes-file --target -p --pattern -D --dir -O --output --search -S --branch -h --hostname --visibility -o --org --owner --repo-owner --source-owner --target-owner --subject --author-email --match-head-commit",
   "pr create": "-a --assignee -B --base -b --body -F --body-file -H --head -l --label -m --milestone -p --project -r --reviewer -T --template -t --title --recover",
   "pr merge": "-b --body -F --body-file -t --subject --match-head-commit -A --author-email",
   "pr review": "-b --body -F --body-file",
@@ -90,23 +90,25 @@ function parseFlags(args: string[], table: string) {
   return { flags, operands };
 }
 
-function commandWordAt(args: string[], from: number): number {
+const rootBoolFlags = ["--help", "--version"];
+const groupBoolFlags = ["--help"];
+
+function commandWordAt(args: string[], from: number, boolFlags: string[]): number {
   for (let index = from; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--") return -1;
     if (!arg.startsWith("-")) {
       if (arg) return index;
-    } else if (arg !== "-" && !arg.includes("=") && !/^-[^-]./.test(arg) && !["-h", "--help", "--version"].includes(arg)) index++;
+    } else if (arg !== "-" && !arg.includes("=") && !/^-[^-]./s.test(arg) && !boolFlags.includes(arg)) index++;
   }
   return -1;
 }
 
 export function inOrder(args: string[]): string[] {
-  if (!args[0]?.startsWith("-")) return args;
-  const groupAt = commandWordAt(args, 0);
+  const groupAt = commandWordAt(args, 0, rootBoolFlags);
   if (groupAt < 0) return args;
   const group = args[groupAt];
-  const actionAt = singleCommands.has(aliases[group] ?? group) ? -1 : commandWordAt(args, groupAt + 1);
+  const actionAt = singleCommands.has(aliases[group] ?? group) ? -1 : commandWordAt(args, groupAt + 1, groupBoolFlags);
   return [group, ...(actionAt < 0 ? [] : [args[actionAt]]), ...args.filter((_, index) => index !== groupAt && index !== actionAt)];
 }
 
