@@ -246,6 +246,8 @@ describe("a push of a branch whose pull request is in a review round", () => {
     await pr.git("update-ref", "refs/tags/release", "main");
     expect(refusal(pr, "git push origin 'refs/tags/*:refs/tags/*'")).toBeUndefined();
     expect(refusal(pr, "git push origin refs/tags/release")).toBeUndefined();
+    await pr.git("update-ref", "refs/remotes/origin/refs/tags/release", "HEAD");
+    for (const spec of ["refs/tags/release", "HEAD:refs/tags/release"]) expect(refusal(pr, `git push origin ${spec}`)).toContain("review round 1 of example/product#42");
   });
 
   test("passes a push of an existing ref outside refs/heads whose name a branch also has, and holds that branch", async () => {
@@ -255,6 +257,8 @@ describe("a push of a branch whose pull request is in a review round", () => {
     await pr.git("update-ref", "refs/notes/commits", "HEAD");
     expect(refusal(pr, "git push origin refs/notes/commits")).toBeUndefined();
     expect(refusal(pr, "git push origin HEAD:refs/heads/refs/notes/commits")).toContain("review round 1 of example/product#42");
+    await pr.git("update-ref", "refs/remotes/origin/refs/notes/commits", "HEAD");
+    expect(refusal(pr, "git push origin refs/notes/commits")).toContain("review round 1 of example/product#42");
   });
 
   test.each(["findings.md", "responses.md"])("refuses while the round's %s cannot be read, and names the file", async (file) => {

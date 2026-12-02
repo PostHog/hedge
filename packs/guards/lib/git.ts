@@ -601,14 +601,14 @@ function updatesOnlyOtherRefs(spec: string, repo: Repo) {
   return spec.includes(":") || spec.includes("*") || repo.refs([spec]).includes(spec);
 }
 
-function tagDestinations(spec: string, repo: Repo): string[] | undefined {
+function tagDestinations(spec: string, repo: Repo, remoteBranch: (ref: string) => string[]): string[] | undefined {
   const explicit = spec.startsWith("refs/tags/");
   if (spec.includes(":") || (spec.startsWith("refs/") && !explicit)) return undefined;
   const name = explicit ? spec.slice("refs/tags/".length) : spec === "@" ? "HEAD" : spec;
   const tag = `refs/tags/${name}`;
   if ((!explicit && name !== "HEAD" && repo.branches().includes(name)) || !repo.refs([tag]).includes(tag)) return undefined;
   const target = repo.symref?.(tag);
-  return target?.startsWith("refs/heads/") ? [branchName(target)] : [];
+  return target?.startsWith("refs/heads/") ? [branchName(target)] : remoteBranch(tag);
 }
 
 function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
@@ -616,10 +616,11 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): st
   if (push.all || mirrors(repo, remote)) return repo.branches();
   const tracked = new Set(remote ? repo.refs([`refs/remotes/${remote}/`]).map((ref) => ref.slice(`refs/remotes/${remote}/`.length)) : []);
   const matching = () => repo.branches().filter((branch) => tracked.has(branch));
+  const remoteBranch = (ref: string) => tracked.has(ref) ? [ref] : [];
   const configured = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
   if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map((target) => target.name);
   return expandTags(configured).filter((spec) => spec === ":" || !spec.startsWith(":"))
-    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo) ?? (updatesOnlyOtherRefs(spec, repo) ? [] : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name)));
+    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)) : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name)));
 }
 
 export function pushesIn(command: string, cwd: string, read: ReadRepo = readRepo): Pushed[] {
