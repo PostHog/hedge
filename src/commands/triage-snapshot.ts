@@ -2,8 +2,9 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join, resolve } from "node:path";
 import type { MachineFile, PackManifest, Profile } from "../pack/types.ts";
 import { profileFile } from "../legacy.ts";
-import { checkMachine, loadProfile, machinePath } from "../profile/profile.ts";
-import { asLedger, readLedger } from "../reconciler/ledger.ts";
+import { checkMachine, machinePath, profileFrom } from "../profile/profile.ts";
+import { asLedger } from "../reconciler/ledger.ts";
+import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
@@ -41,16 +42,18 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const machine = machineText === undefined ? undefined : await strictly(() => checkMachine(JSON.parse(machineText), machinePath(home)));
   const profileText = machine?.profileDir ? await strictly(() => readText(profileFile(machine.profileDir!), linked)) : undefined;
   if (machine?.profileDir && profileText === undefined) unreadable = true;
-  const profile = profileText === undefined ? undefined : await strictly(() => loadProfile(machine!.profileDir!));
+  const aboutMe = machine?.profileDir ? await strictly(() => readText(join(machine.profileDir!, "about-me.md"), linked)) : undefined;
+  const profile = profileText === undefined ? undefined : await strictly(() => ({ ...profileFrom(asRecord(JSON.parse(profileText)), machine!.profileDir!), ...(aboutMe === undefined ? {} : { aboutMe }) }));
   const profileSeen = await strictly(() => JSON.stringify(profile));
   if (profile?.devboxes !== undefined && !(Array.isArray(profile.devboxes) && profile.devboxes.every(isText))) unreadable = true;
   const draft = await strictly(() => draftOf(machine));
+  if (draft?.whole === false) unreadable = true;
   const failure = await strictly(() => readRecord(failurePath(home), asFailure, linked));
   const timings = await strictly(() => readRecord(timingsPath(home), asTimings, linked));
   if (failure?.exact === false || timings?.exact === false) unreadable = true;
   const log = (await strictly(() => readText(transcriptPath(home), linked))) ?? "";
+  await strictly(() => checkParents(home, ".local/state/hedge/steps.json"));
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
-  await strictly(() => readLedger(home));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
   const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, ...["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked))] as const));
   const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json]) => (json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
@@ -147,6 +150,7 @@ const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.i
 const namesIn = (pack: string, manifest: PackManifest) => (manifest.name === pack ? [pack, ...(manifest.aliases ?? []).map((alias) => alias.name)] : fail(`pack ${pack} has no manifest of that name`));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const asRecord = (value: unknown) => (isRecord(value) ? value : fail("the profile is not a record"));
 const isText = (value: unknown): value is string => typeof value === "string";
 const isEmptyList = (value: unknown) => Array.isArray(value) && value.length === 0;
 
@@ -162,13 +166,11 @@ function asTimings(file: Record<string, unknown>): { value: SetupTimings; exact:
   return { value: { ...(isText(file.started) ? { started: file.started } : {}), ...(isText(file.usable) ? { usable: file.usable } : {}), steps }, exact: steps.length === file.steps.length && (file.started === undefined || isText(file.started)) && (file.usable === undefined || file.usable === null || isText(file.usable)) };
 }
 
-function draftOf(machine: MachineFile | undefined): Draft {
+function draftOf(machine: MachineFile | undefined): Draft & { whole: boolean } {
   const draft = (machine?.setup?.draft ?? {}) as Record<string, unknown>;
-  const sources = draft.sources ?? [];
-  const packs = draft.packs ?? [];
-  const engine = draft.engine;
-  if (!Array.isArray(sources) || !sources.every((source) => isRecord(source) && isText(source.name) && isText(source.repo))) throw new Error("draft sources are not a list of sources");
-  if (!Array.isArray(packs) || !packs.every(isText)) throw new Error("draft packs are not a list of names");
-  if (engine !== undefined && !(isRecord(engine) && isText(engine.repo))) throw new Error("draft engine has no repo");
-  return { sources: sources as Draft["sources"], packs, ...(engine ? { engine: (engine as { repo: string }).repo } : {}) };
+  const { sources = [], packs = [], engine } = draft;
+  const named = (Array.isArray(sources) ? sources : []).filter((source): source is Source => isRecord(source) && isText(source.name) && isText(source.repo));
+  const pinned = isRecord(engine) && isText(engine.repo) ? engine.repo : undefined;
+  const whole = Array.isArray(sources) && named.length === sources.length && Array.isArray(packs) && packs.every(isText) && (engine === undefined || pinned !== undefined);
+  return { sources: named, packs: Array.isArray(packs) ? packs.filter(isText) : [], ...(pinned ? { engine: pinned } : {}), whole };
 }

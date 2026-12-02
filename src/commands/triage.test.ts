@@ -158,11 +158,14 @@ function github(folder: string): CommandRunner {
   const others = capture([]);
   return async (command, options = {}) => {
     if (command[0] !== "gh") return others(command, options);
-    const [, verb, action, repoFlag, repo, titleFlag, title, bodyFlag, body] = command;
-    const request = [verb, action, repoFlag, titleFlag, bodyFlag, body].join(" ");
-    if (request !== "issue create --repo --title --body-file -" || !repo || !title || command.length !== 9) return { code: 1, stdout: "", stderr: `fake GitHub: unknown request ${command.join(" ")}` };
+    const flags = new Map<string, string>();
+    for (let index = 3; index < command.length; index += 2) flags.set(command[index]!.replace(/^-R$/, "--repo").replace(/^-t$/, "--title").replace(/^-b$/, "--body").replace(/^-F$/, "--body-file"), command[index + 1] ?? "");
+    const [repo, title] = [flags.get("--repo"), flags.get("--title")];
+    const body = flags.get("--body") ?? (flags.get("--body-file") === "-" ? options.input : undefined);
+    const known = [...flags.keys()].every((flag) => ["--repo", "--title", "--body", "--body-file"].includes(flag));
+    if (command.slice(1, 3).join(" ") !== "issue create" || command.length % 2 === 0 || !known || !repo || !title || body === undefined) return { code: 1, stdout: "", stderr: `fake GitHub: unknown request ${command.join(" ")}` };
     const number = readdirSync(folder).length + 1;
-    writeFileSync(join(folder, `${number}.md`), `${repo}\n# ${title}\n\n${options.input}`);
+    writeFileSync(join(folder, `${number}.md`), `${repo}\n# ${title}\n\n${body}`);
     return { code: 0, stdout: `https://github.com/PostHog/hedge/issues/${number}\n` };
   };
 }
@@ -262,6 +265,18 @@ describe("hedge triage", () => {
     expect(result.output).toContain("# hedge triage: setup failed: could not push <acme source> from <this machine>\n");
     expect(result.output).toContain("  on <this machine>: fetched <acme source>, ledger <private repo>\n  ✓ Created the private repo <memory repo>\n  Hedge creates the private repos <private repo> in your account\n");
     for (const name of ["silver-fox", "private-packs", "loop-ledger", "acme/"]) expect(result.output).not.toContain(name);
+  });
+
+  test("a setup draft with a malformed pack list still hides its sources, and saves", async () => {
+    const home = temp.make("home-");
+    writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: [{ name: "acme", repo: "acme/private-packs", ref: "main" }], packs: "pull-requests", engine: "PostHog/hedge" } } });
+    writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z", "  fatal: could not read from acme/private-packs");
+    const printed = await triageOn(home, ["--print"]);
+    expect(printed.output).toContain("could not read from <acme source>");
+    expect(printed.output).not.toContain("private-packs");
+    const sent = await triageOn(home, ["--send"]);
+    expect([sent.opened.length, sent.saved.length]).toEqual([0, 1]);
+    expect(sent.saved[0]).not.toContain("private-packs");
   });
 
   test("a long title is cut after redaction, so no part of a secret reaches the issue", async () => {
