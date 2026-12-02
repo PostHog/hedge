@@ -42,7 +42,7 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
 
 export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
-const githubHostSlug = (url: string) => url.match(/^(?:https?::)?(?!.*::)(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+const githubHostSlug = (url: string) => url.match(/^(?![a-z][a-z0-9+.-]*::)(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
 export const agentsPushToMain = (text = "") => text.split("\n").some((line) =>
