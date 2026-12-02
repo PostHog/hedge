@@ -163,7 +163,7 @@ function github(folder: string): CommandRunner {
     const [repo, title] = [flags.get("--repo"), flags.get("--title")];
     const body = flags.get("--body") ?? (flags.get("--body-file") === "-" ? options.input : undefined);
     const known = [...flags.keys()].every((flag) => ["--repo", "--title", "--body", "--body-file"].includes(flag));
-    if (command.slice(1, 3).join(" ") !== "issue create" || command.length % 2 === 0 || !known || !repo || !title || body === undefined) return { code: 1, stdout: "", stderr: `fake GitHub: unknown request ${command.join(" ")}` };
+    if (command.slice(1, 3).join(" ") !== "issue create" || command.length % 2 === 0 || !known || repo !== "PostHog/hedge" || !title || body === undefined) return { code: 1, stdout: "", stderr: `fake GitHub: unknown request ${command.join(" ")}` };
     const number = readdirSync(folder).length + 1;
     writeFileSync(join(folder, `${number}.md`), `${repo}\n# ${title}\n\n${body}`);
     return { code: 0, stdout: `https://github.com/PostHog/hedge/issues/${number}\n` };
@@ -981,6 +981,21 @@ describe("hedge triage opens a public issue only when it proves the report names
     defaultsMachine(home);
     const result = await triageOn(home, ["--send", "--note", "like https://github.com/PostHog/hedge/issues/466 and https://github.com/PostHog/hedge/pull/12"]);
     expect(result.opened).toHaveLength(1);
+  });
+
+  test("a machine file and profile saved with a byte order mark keep the public route", async () => {
+    const home = temp.make("home-");
+    const profileDir = defaultsMachine(home);
+    for (const path of [join(home, ".config/hedge/machine.json"), join(profileDir, "hedge.json")]) writeFileSync(path, `\uFEFF${readFileSync(path, "utf8")}`);
+    expect((await triageOn(home, ["--send"])).opened).toHaveLength(1);
+  });
+
+  test("a setup draft whose engine repo is empty saves", async () => {
+    const home = temp.make("home-");
+    writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: defaultSources, packs: ["pull-requests"], engine: { repo: "" } } } });
+    writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z");
+    const result = await triageOn(home, ["--send"]);
+    expect([result.opened.length, result.saved.length]).toEqual([0, 1]);
   });
 
   test("a note that names GitHub's home page keeps the public route", async () => {

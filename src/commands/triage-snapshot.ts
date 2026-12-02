@@ -55,7 +55,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   await strictly(() => checkParents(home, ".local/state/hedge/steps.json"));
   const ledgerText = await strictly(() => readText(join(home, ".local/state/hedge/steps.json"), linked));
   const ledger = await strictly(() => (ledgerText === undefined ? { steps: [], human: [] } : (asLedger(JSON.parse(ledgerText)) ?? fail("the apply ledger is not a Hedge step ledger"))));
-  const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, ...["pack.json", "pack.ts"].map((file) => readText(join(engineRoot, "packs", pack, file), linked))] as const));
+  const packFiles = await strictly(() => enginePackFolders(engineRoot).map((pack) => [pack, readText(join(engineRoot, "packs", pack, "pack.json"), linked), kindAt(join(engineRoot, "packs", pack, "pack.ts"), linked)] as const));
   const enginePacks = await strictly(() => (packFiles ?? []).flatMap(([pack, json]) => (json !== undefined ? namesIn(pack, parseManifest(JSON.parse(json), join(engineRoot, "packs", pack, "pack.json"))) : [])));
   const ledgerStrings = await strictly(() => [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].flatMap((step) => [step.id, waitsOn(step)]).concat((ledger?.human ?? []).map((step) => step.undo)).join("\n"));
   const profileStrings = await strictly(() => (profile ? textsIn({ ...profile, dir: "", aboutMe: "" }).join("\n") : ""));
@@ -99,10 +99,16 @@ function readText(path: string, linked: () => void): string | undefined {
   const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     if (!fstatSync(file).isFile()) fail(`${path} is not a regular file`);
-    return readFileSync(file, "utf8");
+    return readFileSync(file, "utf8").replace(/^\uFEFF/, "");
   } finally {
     closeSync(file);
   }
+}
+
+function kindAt(path: string, linked: () => void) {
+  const entry = entryAt(path);
+  if (entry && !entry.isFile()) linked();
+  return entry ? "file" : undefined;
 }
 
 function entryAt(path: string) {
@@ -172,5 +178,5 @@ function draftOf(machine: MachineFile | undefined): Draft & { whole: boolean } {
   const named = (Array.isArray(sources) ? sources : []).filter((source): source is Source => isRecord(source) && isText(source.name) && isText(source.repo));
   const pinned = isRecord(engine) && isText(engine.repo) ? engine.repo : undefined;
   const whole = Array.isArray(sources) && named.length === sources.length && Array.isArray(packs) && packs.every(isText) && (engine === undefined || pinned !== undefined);
-  return { sources: named, packs: Array.isArray(packs) ? packs.filter(isText) : [], ...(pinned ? { engine: pinned } : {}), whole };
+  return { sources: named, packs: Array.isArray(packs) ? packs.filter(isText) : [], ...(pinned === undefined ? {} : { engine: pinned }), whole };
 }
