@@ -170,8 +170,8 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   };
 }
 
-const heldAfter = (decisions: DecisionState[], card: Decision) => decisions.some((other) => other.id !== card.id
-  && other.scope.prs.some((ref) => card.scope.prs.some((named) => ref.toLowerCase() === named.toLowerCase())) && (keptOpenSince(other) ?? -Infinity) >= Date.parse(card.at));
+const heldAfter = (decisions: DecisionState[], card: Decision) => decisions.some((other) =>
+  other.scope.prs.some((ref) => card.scope.prs.some((named) => ref.toLowerCase() === named.toLowerCase())) && (keptOpenSince(other) ?? -Infinity) >= Date.parse(card.at));
 
 const enqueueFrom = (head: string, [{ repository, pr }]: PrRef[], asked: string, here: string | undefined) => {
   const where = here && sameThread(asked, here) ? "this thread" : `thread ${asked}`;
@@ -376,6 +376,7 @@ async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Le
 
 const refuseKeptOwed = (decision: DecisionState) => {
   if (isUsers(decision) && decision.effect === "keep-owed") throw new Error(`Decision ${decision.id} keeps the gap owed, and only the user lifts it: ask them with your question tool, and record their acceptance with --mark 👤`);
+  if (keptOpenSince(decision) !== undefined) throw new Error(`Decision ${decision.id} is the user's "${keepOpenChoice}", and only their newer "${mergeCardChoice}" on a merge card at the head lifts it: ask them on a merge card, and record their answer with --mark 👤`);
 };
 
 const quoteWithDate = () => new Error(`Quote the user's words with the date they wrote them, such as '2026-10-24 "Reverse that."'`);

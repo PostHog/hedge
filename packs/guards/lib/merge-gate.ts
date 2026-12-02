@@ -379,7 +379,7 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
 const isDecision = (word: string) => /(?:^|\/)decision(?:\.[cm]?[jt]s)?$/.test(word);
 const decides = (verbs: RegExp) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
   const next = words[index + 1] ?? "";
-  return (isDecision(word) && (verbs.test(next) || /[$`]/.test(next))) || (/[$`]/.test(word) && verbs.test(next));
+  return (isDecision(word) && (verbs.test(next) || /[$`*?[{~]/.test(next))) || (/[$`*?[{~]/.test(word) && verbs.test(next));
 });
 const writesDecision = decides(/^(?:record|void|reverse)$/);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));

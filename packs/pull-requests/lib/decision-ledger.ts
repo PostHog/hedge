@@ -41,8 +41,6 @@ const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.pa
 
 export function keptOpenSince(decision: DecisionState): number | undefined {
   if (decision.class !== "merge") return undefined;
-  const quoted = () => decision.answer.split(/["“”]/).filter((_, index, parts) => index % 2 === 1 && index < parts.length - 1).join(" ");
-  if (decision.reversed && new Set(decision.scope.prs.map((ref) => ref.toLowerCase())).size === 1 && keptOpen(quoted() || decision.answer)) return heldAt(decision.reversed.at);
   const first = decision.reversed ?? decision;
   return first.mark === "👤" && keptOpen(first.answer) ? heldAt(decision.at) : undefined;
 }

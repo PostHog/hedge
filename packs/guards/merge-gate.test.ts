@@ -1369,7 +1369,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     const own = { events: [grant("lane")], author: "someone" };
     for (const command of [`gh pr merge 9 --repo example/product --match-head-commit ${head}`, `${merging(9, "example/product")} --admin`, `gh api -X PUT repos/example/product/pulls/9/merge`]) expect(await hook({ ...own, command })).toBe(strictMergeReason);
     expect(await hook({ ...own, command: `gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}` })).toBeUndefined();
-    for (const command of [`hedge decision record --mark 👤 --class merge --pr example/product#9 --condition '${head}: merge card' --answer x && ${merging(9, "example/product")}`, `${merging(9, "example/product")}; hedge decision void d-1 --reason x`, `bun packs/pull-requests/commands/decision.ts reverse d-1 --words x | gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `hedge decision $VERB --mark 👤 --pr example/product#9 && ${merging(9, "example/product")}`, `hedge decision "$(printf record)" --mark 👤; ${merging(9, "example/product")}`, `$CLI record --mark 👤 && ${merging(9, "example/product")}`]) expect(await hook({ ...own, command })).toBe(batchReason);
+    for (const command of [`hedge decision record --mark 👤 --class merge --pr example/product#9 --condition '${head}: merge card' --answer x && ${merging(9, "example/product")}`, `${merging(9, "example/product")}; hedge decision void d-1 --reason x`, `bun packs/pull-requests/commands/decision.ts reverse d-1 --words x | gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`, `hedge decision $VERB --mark 👤 --pr example/product#9 && ${merging(9, "example/product")}`, `hedge decision "$(printf record)" --mark 👤; ${merging(9, "example/product")}`, `$CLI record --mark 👤 && ${merging(9, "example/product")}`, `hedge decision rec* --mark 👤 && ${merging(9, "example/product")}`, `hedge decision r?cord --mark 👤; ${merging(9, "example/product")}`, `~/bin/h* record --mark 👤; ${merging(9, "example/product")}`]) expect(await hook({ ...own, command })).toBe(batchReason);
     expect(await hook({ ...own, command: `hedge decision record --mark 🤖 --class merge --pr example/product#9 --answer x && gh pr view 9 --repo example/product` })).toBeUndefined();
     for (const command of ["gh api -X GET repos/example/product/pulls/9/merge", "gh api --method HEAD repos/example/product/pulls/9/merge", "gh api -X PUT --method GET repos/example/product/pulls/9/merge"]) expect(await hook({ command })).toBeUndefined();
     const t3 = { repository: "example/product", number: 9, expectedHeadSha: head };
@@ -1417,7 +1417,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ ledger: [card(t1), { type: "void", id: `c-${t1}`, reason: "pushed", at: t2 }] })).toContain(askRobin);
   });
 
-  test("a Keep it open answer holds the PR in every mode until the person's newer Merge card at the head, also after the agent voids or reverses it", async () => {
+  test("a Keep it open answer holds the PR in every mode until the person's newer Merge card at the head, also after a void or reverse, and a reversal to Keep it open makes no hold", async () => {
     const held = `Robin chose "Keep it open" for example/product#9 (hold)`;
     for (const grants of [ownFull, inheritedFull, ownTooling, undefined]) expect(await merge({ grants, pull: pr9({ author: "robin-gh" }), ledger: [hold] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2)] })).toBeUndefined();
@@ -1433,22 +1433,10 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t1, { id: "hold", answer: "Keep it open", mark: "🤖" })] })).toBeUndefined();
     expect(await merge({ grants: ownFull, ledger: [card(t0), hold, card(t2, { thread: "other" })] })).toContain(held);
     expect(await merge({ ledger: [card(t0), hold, card(t2, { thread: "other" })] })).toContain(held);
-    const reversed = `Robin chose "Keep it open" for example/product#9 (c-${t0})`;
     const reverse = (words: string): LedgerEvent => ({ type: "reverse", id: `c-${t0}`, words, thread: "lane", message: "m-reverse", machine: "hub", at: t1 });
-    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Keep it open"')] })).toContain(reversed);
-    expect(await merge({ grants: ownFull, ledger: [card(t0), card(t0, { id: "same-time" }), reverse('2026-11-16 "Keep it open"')] })).toContain(reversed);
-    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Keep it open"'), card(t2)] })).toBeUndefined();
-    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Merge it after all"')] })).toBeUndefined();
-    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('"Keep it open" on 2026-11-16')] })).toContain(reversed);
-    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('On 2026-11-16 they wrote “Keep it open (Recommended)”')] })).toContain(reversed);
-    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Do not" "keep it open"')] })).toBeUndefined();
-    expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 keep "it open"')] })).toBeUndefined();
+    for (const words of ['2026-11-16 "Keep it open"', '"Keep it open" on 2026-11-16', 'On 2026-11-16 they wrote “Keep it “really” open”', '2026-11-16 "Merge it after all"']) expect(await merge({ grants: ownFull, ledger: [card(t0), reverse(words)] })).toBeUndefined();
     const other = (decision: Partial<Decision>): LedgerEvent => { const event = card(t0, { id: "other" }) as Extract<LedgerEvent, { type: "decide" }>; return { ...event, decision: { ...event.decision, ...decision } }; };
-    const reverseOther = { type: "reverse", id: "other", words: '2026-11-16 "Keep it open"', thread: "lane", message: "m-reverse", machine: "hub", at: t1 } as const;
-    const gap = { kinds: ["live-run"] };
-    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "example/product#10"], ...gap }, answer: "accept the gap" }), reverseOther] })).toBeUndefined();
-    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "Example/Product#9"], ...gap }, answer: "accept the gap" }), reverseOther] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
-    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9"], ...gap }, answer: "accept the gap" }), reverseOther] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
+    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9"], kinds: ["live-run"] }, mark: "🤖", answer: "accept the gap" }), { type: "reverse", id: "other", words: '2026-11-16 "Keep it open"', thread: "lane", message: "m-reverse", machine: "hub", at: t1 }] })).toBeUndefined();
     expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "example/product#10"], condition: "the person keeps it open" }, answer: '2026-11-16 "Keep it open"' })] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
   });
 
