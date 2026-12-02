@@ -23,7 +23,11 @@ no mode: show stops and names the source.
 
 set records the user's answer. Only the user switches a mode, and only on your question tool: ask
 "Which mode should thread <id> run in?" with the options "mode supervised", "mode auto", and "mode full", where <id>
-is the thread the mode is for. Then quote their choice with the date they gave it, as --words '<date> "mode full"'.
+is the thread the mode is for. Describe "mode full" as "Merges every pull request on its own, also in repositories that
+want your approval for each one, unless your own instructions say otherwise", so that the answer is an informed
+approval. Then quote their whole choice with the date they gave it, such as --words '<date> "mode full (Recommended)"',
+and add --message with its id from hedge thread read <thread> --words when the same choice was given twice that day.
+Go by the mode that set prints on its first line, not by their choice: a newer grant can decide over it.
 Words they type, such as "mode full", start the mode's skill, which asks this question; they switch nothing alone.
 --for applies the answer to a thread that thread --thread started, such as a lane, and the question must name that
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
