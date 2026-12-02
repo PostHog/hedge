@@ -344,6 +344,7 @@ test("hedge lessons also tables a bare ❌ line and a ❌ bullet without bold, w
     "- ❌ **Cache in memory** Lost on restart\u2028",
     "❌",
     "❌\r\rGeneral notes",
+    "*❌ Retry failed*",
     "❌ \u2028Next paragraph",
     "❌  ",
     "❌ The server said 'Permission denied.' Retrying did not help.",
