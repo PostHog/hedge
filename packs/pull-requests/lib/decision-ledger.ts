@@ -45,6 +45,14 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
   return first.mark === "👤" && keptOpen(first.answer) ? heldAt(decision.at) : undefined;
 }
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
+export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held: string[] = []) =>
+  `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
+const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
+export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
+  const asked = question.replace(/\s+/g, " ").trim().toLowerCase();
+  const card = mergeCardQuestion(ref, head).toLowerCase();
+  return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
+}
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 

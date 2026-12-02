@@ -3,12 +3,14 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { mergeCardQuestion } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
 const knownIssues = `\n## Known issues\n\n- major: feature.txt:1 The greeting repeats on reload.\n- major: feature.txt:2 The farewell is missing.\n${noDecisions}`;
 const reason = "No production read access";
+const cardQuestion = (head: string, held: string[] = []) => mergeCardQuestion({ repository: "example/product", pr: 42 }, head, held);
 
 async function agentAcceptedGap(body = graded("non-critical", "medium")) {
   const pr = await checkout();
@@ -122,7 +124,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
     return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.autonomy": "end" }) }, github });
   };
-  const mergeWord = async (at: string, choice = "Merge", question = `Merge example/product#42 at ${at}? An agent accepted ${id} for prod-shape.`) => {
+  const mergeWord = async (at: string, choice = "Merge", question = cardQuestion(at, [`${id} for prod-shape`])) => {
     pr.choose(choice, question);
     return pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${at}: merge card`);
   };
@@ -145,7 +147,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     }
     finally { rmSync(bare, { recursive: true, force: true }); }
     await expect(mergeWord(head, "Later")).rejects.toThrow('The user chose "Later", not "Merge" or "Keep it open"');
-    await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow(`does not name the head ${head}`);
+    await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow("is not the merge card");
     await expect(mergeWord(head.toUpperCase(), "Keep it open")).rejects.toThrow("A merge card answer needs --condition '<full 40-character lowercase head sha>: merge card'");
     expect((await mergeWord("c".repeat(40))).code).toBe(0);
     expect(await mergeOn("example/*")).toBeDefined();
@@ -175,7 +177,7 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
     { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: "mcp:thread-1" }, github, threads }))?.hookSpecificOutput.permissionDecisionReason;
   const answer = async (choice: string, minutes: number) => {
     pr.clock.now = new Date(Date.parse("2026-10-25T12:00:00Z") + minutes * 60_000);
-    pr.choose(choice, `Merge example/product#42 at ${head}?`);
+    pr.choose(choice, cardQuestion(head));
     return pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
   };
   expect(await merge()).toBeUndefined();
@@ -196,7 +198,12 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   expect(await merge()).toBeUndefined();
   pr.clock.now = new Date(Date.parse("2026-10-25T12:03:00Z"));
   pr.choose("Keep it open", `Keep the review of example/product#42 at ${head} open?`);
-  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("does not ask whether to merge");
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("is not the merge card");
+  expect((await answer("Keep it open", 4)).code).toBe(0);
+  pr.clock.now = new Date(Date.parse("2026-10-25T12:05:00Z"));
+  pr.choose("Merge", `Resolve the review thread on example/product#42 at ${head}? It came from example/merge-bot.`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("is not the merge card");
+  expect(await merge()).toContain('chose "Keep it open" for example/product#42');
 });
 
 test("a merge card is never reversed, and the person's Keep it open on a new card holds and cannot be voided or reversed", async () => {
@@ -214,7 +221,7 @@ test("a merge card is never reversed, and the person's Keep it open on a new car
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --squash --match-head-commit ${head}` }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: "mcp:thread-1" }, github, threads }))?.hookSpecificOutput.permissionDecisionReason;
   pr.clock.now = new Date(Date.parse("2026-10-25T12:01:00Z"));
-  pr.choose("Merge", `Merge example/product#42 at ${head}?`);
+  pr.choose("Merge", cardQuestion(head));
   const card = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
   const cardId = /\[(d-[0-9a-f]+)\]/.exec(card.output)?.[1] ?? "";
   pr.clock.now = new Date(Date.parse("2026-10-25T12:02:00Z"));
@@ -222,7 +229,7 @@ test("a merge card is never reversed, and the person's Keep it open on a new car
   await expect(pr.decide("reverse", cardId, "--thread", "mcp:thread-1", "--words", '"Keep it open" 2026-10-25')).rejects.toThrow(`Decision ${cardId} is a merge card, and a merge card is never reversed`);
   expect(await merge()).toBeUndefined();
   pr.clock.now = new Date(Date.parse("2026-10-25T12:05:00Z"));
-  pr.choose("Keep it open", `Merge example/product#42 at ${head}?`);
+  pr.choose("Keep it open", cardQuestion(head));
   const kept = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
   const id = /\[(d-[0-9a-f]+)\]/.exec(kept.output)?.[1] ?? "";
   expect(await merge()).toContain(`chose "Keep it open" for example/product#42 (${id})`);
@@ -249,10 +256,10 @@ test("a Merge answer is the merge word of the thread that asked: it tells that t
   const nextStep = (where: string) => `This is the user's merge word for example/product#42 at ${head.slice(0, 12)}, given in ${where}: merge or enqueue it from ${where} in the same turn, `
     + `once the merge gate lets that head through, which outside the repositories that skip the gate takes a \`hedge proof gate --repo example/product --pr 42 --commit ${head}\` pass. `
     + "It never passes to another thread, so never hand it on or ask the user to repeat it elsewhere. A new head voids it.";
-  const partial = await recordMerge(`Merge example/product#42 at ${head}?`);
+  const partial = await recordMerge(cardQuestion(head));
   expect(partial).toBe(nextStep("this thread"));
   pr.env.T3CODE_THREAD_ID = "mcp:conductor-thread";
-  const word = await recordMerge(`Merge example/product#42 at ${head}? An agent accepted ${id} for prod-shape.`, "--thread", "mcp:thread-1");
+  const word = await recordMerge(cardQuestion(head, [`${id} for prod-shape`]), "--thread", "mcp:thread-1");
   expect(word).toBe(nextStep("thread mcp:thread-1"));
   expect(await enqueueFrom("mcp:thread-1")).toBeUndefined();
   expect(await enqueueFrom("thread-1")).toBeUndefined();
@@ -276,7 +283,7 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github }))?.hookSpecificOutput.permissionDecisionReason;
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
-  pr.choose("Merge", `Merge example/product#42 at ${head}? An agent accepted ${id} for live-run.`);
+  pr.choose("Merge", cardQuestion(head, [`${id} for live-run`]));
   expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
@@ -285,10 +292,10 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   const held = / · held: ([^·]+) · /.exec(gate.output)?.[1];
   expect(held).toBe(`${id} for prod-shape/live-run`);
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
-  pr.choose("Merge", `Merge example/product#42 at ${head}? An agent accepted ${id} for live-run, and d-0000 for prod-shape.`);
+  pr.choose("Merge", cardQuestion(head, [`${id} for live-run`, "d-0000 for prod-shape"]));
   expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
-  pr.choose("Merge", `Merge example/product#42 at ${head}? An agent accepted ${held}.`);
+  pr.choose("Merge", cardQuestion(head, [held ?? ""]));
   expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
   expect(await merge()).toBeUndefined();
 });
