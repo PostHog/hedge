@@ -72,6 +72,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("tag", "tag", "main");
       await running.git("remote", "add", "elsewhere", "ssh://git@notgithub.com:443/example/product.git");
       await running.git("remote", "add", "lookalike", "https://evilgithub.com/example/product.git");
+      await running.git("remote", "add", "mirror", "https://git.example.org/mirrors/github.com/example/product.git");
       takesMainPushes(running.home);
     });
 
@@ -103,6 +104,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push of the branch to a repository the pull request does not live in", "git push fork feature"],
       ["a push to a host that only ends in github.com", "git push elsewhere feature"],
       ["a push to a host whose name ends in github.com, at the pull request's path", "git push lookalike feature"],
+      ["a push to another host whose path names github.com", "git push mirror feature"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
     });
@@ -171,6 +173,13 @@ describe("a push of a branch whose pull request is in a review round", () => {
     await pr.git("tag", "release", "main");
     expect(refusal(pr, "git push origin release")).toBeUndefined();
     expect(refusal(pr, "git push origin HEAD:release")).toContain("review round 1 of example/product#42");
+  });
+
+  test.each(["@", "HEAD"])("refuses a push of %s while a tag has that name, since Git pushes the checked-out branch", async (name) => {
+    const pr = await checkout();
+    await reviewing(pr);
+    await pr.git("update-ref", `refs/tags/${name}`, "main");
+    expect(refusal(pr, `git push origin ${name}`)).toContain("review round 1 of example/product#42");
   });
 
   test.each(["findings.md", "responses.md"])("skips a round whose %s cannot be read, as it skips any record it cannot read", async (file) => {
