@@ -42,7 +42,21 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
 
 export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
-const githubHostSlug = (url: string) => url.match(/^(?![a-z][a-z0-9+.-]*::)(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]+@)?(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+function remoteHost(url: string): { host: string; path: string } | undefined {
+  if (/^[a-z][a-z0-9+.-]*::/i.test(url)) return undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    try { const { hostname, pathname } = new URL(url); return { host: hostname, path: pathname }; } catch { return undefined; }
+  }
+  const colon = url.indexOf(":"), slash = url.indexOf("/");
+  if (colon < 0 || (slash >= 0 && slash < colon)) return undefined;
+  return { host: url.slice(0, colon).replace(/^.*@/, ""), path: url.slice(colon + 1) };
+}
+
+function githubHostSlug(url: string) {
+  const remote = remoteHost(url);
+  if (!remote || !/^(?:www\.)?github\.com$/i.test(remote.host)) return undefined;
+  return remote.path.match(/^\/?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)?.slice(1, 3).join("/");
+}
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
 export const agentsPushToMain = (text = "") => text.split("\n").some((line) =>
