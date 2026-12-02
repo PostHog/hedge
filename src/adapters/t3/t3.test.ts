@@ -495,6 +495,27 @@ describe("T3 adapter with a running server", () => {
     expect(server.tags().filter((tag) => tag === "scheduledTasks.upsert")).toHaveLength(1);
   });
 
+  test("keeps the loop task from before entries on while T3 refuses its replacement in the same project, and turns it off once the replacement is in", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, "app"));
+    const { server, commands, adapter } = setup({ projects: [join(home, "app")] });
+    const once = jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks });
+    await apply(plan("linux", [], [{ ...loop, task: { ...loop.task!, project: join(home, "app") } }]), { home, adapters: [adapter, once] });
+    let refused = true;
+    const refusing = async () => {
+      const client = await adapter.tasks();
+      return client && { ...client, upsert: async (task: HedgeTask) => (refused ? Promise.reject(new Error("T3 refused it")) : client.upsert(task)) };
+    };
+    const entries = plan("linux", [], [{ ...loop, id: "quality-loop:app", task: { ...loop.task!, project: "~/app" } }]);
+    const jobs = jobsAdapter({ run: commands.run, engineRoot: engine, t3: refusing });
+    const enabled = () => [...server.state.tasks.values()].filter((task) => task.enabled).map((task) => task.id);
+    await apply(entries, { home, adapters: [adapter, jobs] });
+    expect(enabled()).toEqual(["hedge:quality-loop"]);
+    refused = false;
+    await apply(entries, { home, adapters: [adapter, jobs] });
+    expect(enabled()).toEqual(["hedge:quality-loop:app"]);
+  });
+
   test("gives no task client when no server answers", async () => {
     const home = temp.make("home-");
     const { adapter } = setup({ up: false });

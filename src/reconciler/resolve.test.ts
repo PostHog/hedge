@@ -660,6 +660,9 @@ describe("resolve per AI plan", () => {
     const worker = { role: "worker", work: "Workers", provider: "claude" as const, model: "claude-worker", effort: "high" as const };
     const resolved = plan({ packs: ["pull-requests", "orchestration", "models", "jobs"], overrides: { models: [worker] }, settings: { "jobs.repos": [{ project: "~/code/web" }, { project: "~/code/api", constructor: "me" }] } }, mac, [engine, agentSkills, tables, jobs]);
     expect(resolved.jobs.filter((job) => job.task).map((job) => [job.id, job.task!.project])).toEqual([["nightly:web", "~/code/web"], ["nightly:api", "~/code/api"]]);
+    const required = withPack({ schema: 1, name: "jobs", summary: "Jobs.", settings: [{ key: "jobs.repos", question: "Which repos?", type: "entries", fields: [{ key: "project", question: "Which folder?" }, { key: "constructor", question: "Built by?" }] }], jobs: [{ id: "nightly", command: [], runner: "t3", schedule: { every: "1d" }, task }] });
+    const missing = plan({ packs: ["pull-requests", "orchestration", "models", "jobs"], overrides: { models: [worker] }, settings: { "jobs.repos": [{ project: "~/code/web" }] } }, mac, [engine, agentSkills, tables, required]);
+    expect(missing.dropped).toContainEqual({ pack: "jobs", item: "job nightly:web", reason: "jobs.repos entry 1 needs constructor: Built by?", shown: true });
   });
 
   test("keeps only the items whose plans hold and records why the others dropped", () => {
