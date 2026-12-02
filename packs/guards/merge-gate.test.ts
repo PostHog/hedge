@@ -1437,11 +1437,12 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('On 2026-11-16 they wrote “Keep it open (Recommended)”')] })).toContain(reversed);
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Do not" "keep it open"')] })).toBeUndefined();
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 keep "it open"')] })).toBeUndefined();
-    const notCard = (decision: Partial<Decision>): LedgerEvent => { const event = card(t0, { id: "other" }) as Extract<LedgerEvent, { type: "decide" }>; return { ...event, decision: { ...event.decision, ...decision } }; };
-    for (const scope of [{ prs: ["example/product#9"], kinds: ["live-run"] }, { prs: ["example/product#9"], condition: "after the deploy" }]) {
-      expect(await merge({ grants: ownFull, ledger: [notCard({ scope, answer: '2026-11-16 "Keep it open"' })] })).toBeUndefined();
-      expect(await merge({ grants: ownFull, ledger: [notCard({ scope, answer: "accept the gap" }), { type: "reverse", id: "other", words: '2026-11-16 "Keep it open"', thread: "lane", message: "m-reverse", machine: "hub", at: t1 }] })).toBeUndefined();
-    }
+    const other = (decision: Partial<Decision>): LedgerEvent => { const event = card(t0, { id: "other" }) as Extract<LedgerEvent, { type: "decide" }>; return { ...event, decision: { ...event.decision, ...decision } }; };
+    const reverseOther = { type: "reverse", id: "other", words: '2026-11-16 "Keep it open"', thread: "lane", message: "m-reverse", machine: "hub", at: t1 } as const;
+    const gap = { kinds: ["live-run"] };
+    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "example/product#10"], ...gap }, answer: "accept the gap" }), reverseOther] })).toBeUndefined();
+    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9"], ...gap }, answer: "accept the gap" }), reverseOther] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
+    expect(await merge({ grants: ownFull, ledger: [other({ scope: { prs: ["example/product#9", "example/product#10"], condition: "the person keeps it open" }, answer: '2026-11-16 "Keep it open"' })] })).toContain(`Robin chose "Keep it open" for example/product#9 (other)`);
   });
 
   test("every direct merge path gets the grant check, exempt repositories included, and the Trunk enqueue keeps its own path", async () => {

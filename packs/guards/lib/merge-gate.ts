@@ -497,9 +497,9 @@ const picked = (answer: string, choice: string) => [choice, `${choice} (Recommen
 const heldAt = (at: string) => Number.isNaN(Date.parse(at)) ? Infinity : Date.parse(at);
 
 function heldSince(decision: DecisionState, layer: Layer): number | undefined {
-  if (decision.class !== "merge" || !namesLayer(decision, layer) || !decision.scope.condition?.endsWith(mergeCardCondition(""))) return undefined;
+  if (decision.class !== "merge" || !namesLayer(decision, layer)) return undefined;
   const quoted = [...decision.answer.matchAll(/["“]([^"”]*)["”]/g)].map((match) => match[1]!).join(" ");
-  if (decision.reversed && picked(quoted || decision.answer, keepOpenChoice)) return heldAt(decision.reversed.at);
+  if (decision.reversed && decision.scope.prs.length === 1 && picked(quoted || decision.answer, keepOpenChoice)) return heldAt(decision.reversed.at);
   const first = decision.reversed ?? decision;
   return first.mark === "👤" && picked(first.answer, keepOpenChoice) ? heldAt(decision.at) : undefined;
 }
