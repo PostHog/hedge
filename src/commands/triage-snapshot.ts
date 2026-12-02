@@ -175,7 +175,7 @@ function asTimings(file: Record<string, unknown>): { value: SetupTimings; exact:
 function draftOf(machine: MachineFile | undefined): Draft & { whole: boolean } {
   const draft = (machine?.setup?.draft ?? {}) as Record<string, unknown>;
   const { sources = [], packs = [], engine } = draft;
-  const named = (Array.isArray(sources) ? sources : []).filter((source): source is Source => isRecord(source) && isText(source.name) && isText(source.repo));
+  const named = (Array.isArray(sources) ? sources : []).filter((source): source is Source => isRecord(source) && isText(source.name) && isText(source.repo) && source.name.isWellFormed() && source.repo.isWellFormed());
   const pinned = isRecord(engine) && isText(engine.repo) ? engine.repo : undefined;
   const whole = Array.isArray(sources) && named.length === sources.length && Array.isArray(packs) && packs.every(isText) && (engine === undefined || pinned !== undefined);
   return { sources: named, packs: Array.isArray(packs) ? packs.filter(isText) : [], ...(pinned === undefined ? {} : { engine: pinned }), whole };

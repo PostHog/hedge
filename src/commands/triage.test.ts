@@ -279,6 +279,14 @@ describe("hedge triage", () => {
     expect(sent.saved[0]).not.toContain("private-packs");
   });
 
+  test("a setup draft with a malformed pack list and a source repo that is not valid text still saves a report", async () => {
+    const home = temp.make("home-");
+    writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: [{ name: "acme", repo: "acme/\uD800packs", ref: "main" }], packs: "pull-requests" } } });
+    writeRecords(home, "=== hedge setup at 2026-11-11T10:00:00.000Z");
+    const result = await triageOn(home, ["--send"]);
+    expect([result.code, result.opened.length, result.saved.length]).toEqual([1, 0, 1]);
+  });
+
   test("a long title is cut after redaction, so no part of a secret reaches the issue", async () => {
     const home = temp.make("home-");
     const { email } = failedMachine(home);
