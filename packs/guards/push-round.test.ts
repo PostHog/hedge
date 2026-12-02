@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -52,27 +52,20 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
 
-  test("tells a panel round to wait for its reviewers, staged or published, and passes once the wait it names saves their findings", async () => {
+  test("tells a panel round to wait for its reviewers, and passes once the wait it names saves their findings", async () => {
     const pr = await checkout();
     await pr.commit("feature.txt", "new\n");
     await pr.hedge("require", "--none", "--reason", "docs only");
     pr.env.HEDGE_PROOF_REVIEWER_MODEL = "gpt-6.1-sol";
     pr.env.HEDGE_PROOF_REVIEWER = "cat > /dev/null; printf 'FINDINGS:\\n(none)\\nCOVERED: feature.txt\\n'";
     const wait = "hedge proof review --wait --repo example/product --pr 42 --round 1`";
-    const round = join(pr.pullRequest, "reviews/1");
-    const whileReviewing: (string | undefined)[] = [];
-    pr.panel.beforeWorker = async () => {
-      whileReviewing.push(refusal(pr, "git push origin feature"));
-      renameSync(join(round, "panel.json"), join(round, "panel.staged.json"));
-      whileReviewing.push(refusal(pr, "git push origin feature"));
-      renameSync(join(round, "panel.staged.json"), join(round, "panel.json"));
-    };
+    pr.panel.lostWorkers = true;
     expect((await pr.hedge("review", "--lens", "correctness")).code).toBe(0);
-    expect(whileReviewing.length).toBeGreaterThan(1);
-    for (const denied of whileReviewing) {
-      expect(denied).toContain(wait);
-      expect(denied).not.toContain("review-finish");
-    }
+    const denied = refusal(pr, "git push origin feature");
+    expect(denied).toContain(wait);
+    expect(denied).not.toContain("review-finish");
+    pr.panel.lostWorkers = false;
+    pr.panel.onPause = async () => {};
     expect((await pr.hedge("review", "--wait", "--round", "1")).code).toBe(0);
     expect(refusal(pr, "git push origin feature")).toBeUndefined();
   });
