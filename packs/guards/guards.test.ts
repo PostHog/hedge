@@ -617,6 +617,8 @@ describe("the gh guard", () => {
     ["gh auth $'-h\\0x' github.com token", "holds a NUL character"],
     ["gh repo $'-h\\0x' x create acme/notes --public", "holds a NUL character"],
     ["git $'-C\\0x' . push origin HEAD:main", "holds a NUL character"],
+    ["$'gh\\0/x' auth token", "holds a NUL character"],
+    ["env $'gh\\0/x' auth token", "holds a NUL character"],
     ["gh auth -h$'\\nx' token", "the GitHub token"],
     ["gh repo -h$'\\nx' create acme/notes --public", "makes code public"],
     ["gh repo -h x create acme/notes --public", "makes code public"],
