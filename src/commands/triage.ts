@@ -1,6 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
-import { link, open, rm } from "node:fs/promises";
+import { open, rm } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { join, resolve } from "node:path";
 import type { CommandRunner } from "../adapters/run.ts";
@@ -215,23 +214,21 @@ async function write(report: TriageReport, context: TriageContext, chosen?: stri
   const text = `# ${report.title}\n\n${report.body}\n`;
   if (chosen) return saveTo(chosen, text), chosen;
   const stamp = (context.now ?? new Date()).toISOString().slice(0, 16).replace(/:/g, "-");
-  const written = join(context.home, `.hedge-triage-${randomBytes(6).toString("hex")}`);
-  const file = await open(written, "wx", 0o600);
-  try {
-    await file.writeFile(text).finally(() => file.close());
-    for (let index = 1; ; index++) {
-      const path = join(context.home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`);
-      const made = await link(written, path).then(
-        () => true,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EEXIST") throw error;
-          return false;
-        },
-      );
-      if (made) return path;
+  for (let index = 1; ; index++) {
+    const path = join(context.home, `hedge-triage-${stamp}${index > 1 ? `-${index}` : ""}.md`);
+    const file = await open(path, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    if (!file) continue;
+    try {
+      await file.writeFile(text);
+    } catch (error) {
+      await rm(path, { force: true });
+      throw error;
+    } finally {
+      await file.close();
     }
-  } finally {
-    await rm(written, { force: true });
+    return path;
   }
 }
 
@@ -257,6 +254,7 @@ function saveTo(chosen: string, text: string) {
     if (!kind.isFile()) throw new FlagError(`${chosen} is not a regular file`);
     if (created === undefined && !(kind.mode & 0o222)) throw new FlagError(`${chosen} is read-only`);
     if (kind.nlink > 1) throw new FlagError(`${chosen} has another hard link; pass a new file`);
+    if (process.getuid && kind.uid !== process.getuid()) throw new FlagError(`${chosen} belongs to another user; pass a file of your own`);
     fchmodSync(file, 0o600);
     ftruncateSync(file, 0);
     writeFileSync(file, text);

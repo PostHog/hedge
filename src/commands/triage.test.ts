@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import type { Clock } from "../runner/context.ts";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { git, gitEnv, isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { engineRoot, fakeMachine, hedgeSetup, scripted } from "../setup/testing.ts";
 
@@ -892,16 +892,30 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
   });
 
-  test("an engine version that names a team repo keeps the report off the public route", async () => {
-    const home = temp.make("home-");
-    defaultsMachine(home);
-    const io = scripted([]);
-    const issues = temp.make("github-");
-    const send = github(issues);
-    const capture: CommandRunner = async (command, options) => (command.join(" ") === `git -C ${engineRoot} describe --tags --always --dirty` ? { code: 0, stdout: "acme/team-pack-3-gabc1234\n" } : send(command, options));
-    await main(["triage", "--send"], { home, engineRoot, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture, hostname: () => "noras-mbp.local", run: async () => 0 });
-    expect(readdirSync(issues)).toEqual([]);
-    expect(io.output()).toContain(refusal);
+  test("an engine checkout tagged with a team repo's name keeps the report off the public route, and a release tag keeps it on", async () => {
+    const sendOn = async (tag: string) => {
+      const home = temp.make("home-");
+      newcomer(home);
+      const engine = temp.make("engine-");
+      mkdirSync(join(engine, "packs/pull-requests"), { recursive: true });
+      writeFileSync(join(engine, "packs/pull-requests/pack.json"), readFileSync(join(engineRoot, "packs/pull-requests/pack.json")));
+      git(engine, "init", "-q");
+      git(engine, "add", ".");
+      git(engine, "commit", "-qm", "engine");
+      git(engine, "tag", tag);
+      const issues = temp.make("github-");
+      const send = github(issues);
+      const capture: CommandRunner = async (command, options) => {
+        if (command[0] !== "git" || command[2] !== engine) return send(command, options);
+        const run = Bun.spawnSync(command, { env: gitEnv });
+        return { code: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() };
+      };
+      const io = scripted([]);
+      await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture, hostname: () => "noras-mbp.local", run: async () => 0 });
+      return readdirSync(issues).length;
+    };
+    expect(await sendOn("acme/team-pack")).toBe(0);
+    expect(await sendOn("v1.0.0")).toBe(1);
   });
 
   test("an engine pack file that changes on disk between triage's two reads keeps the report off the public route", async () => {
