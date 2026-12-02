@@ -222,7 +222,9 @@ async function askSetting(context: QuestionContext, setting: PackSetting): Promi
   const given = flags.set[setting.key];
   if (given !== undefined && skipped(setting, given)) return terminal.print(`  ✓ Skipped. Set it later with hedge set ${setting.key}=<value>.`);
   if (given !== undefined) return save(parseSettingValue(setting, given));
-  const saved = withLoopEntries(draft.settings ?? {}, [setting.key])[setting.key] as SettingValue | undefined;
+  const derived = draft.settings?.[setting.key] === undefined ? (withLoopEntries(draft.settings ?? {}, [setting.key])[setting.key] as SettingValue | undefined) : undefined;
+  if (derived !== undefined) return terminal.print(`  ✓ ${acknowledged(setting, derived)}`);
+  const saved = draft.settings?.[setting.key];
   const zoned = timeZoneDefault(setting, context.timeZone);
   if (flags.nonInteractive) {
     if (saved === undefined && zoned !== undefined && !context.draftMayBeBehind) return save(zoned, true);

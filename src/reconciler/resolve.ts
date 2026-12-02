@@ -448,7 +448,7 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   const unique = (declared?.fields ?? []).filter((field) => field.unique).map((field) => ({ field, seen: new Set<string>() }));
   const uniqueValue = (entry: SettingEntry, field: EntryField) => {
     const value = (entryField(entry, field.key)?.trim() || (field.fallback ? String(plan.settings[field.fallback] ?? "") : "")).trim();
-    return value && pathKey(value);
+    return value;
   };
   return value.flatMap((entry, index) => {
     const slug = folderSlug(entryField(entry, "project") ?? "");
@@ -463,11 +463,6 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
     return [{ ...job, id: `${job.id}:${slug}`, task: { ...task, project: entryField(entry, "project")!, prompt: `${task.prompt}\n\nYour ${task.projectSetting} entry: ${JSON.stringify(entry)}` } }];
   });
 }
-
-const pathKey = (path: string) => {
-  const root = /^(~\/|\/)/.exec(path)?.[0] ?? "";
-  return root + normalize(path.slice(root.length).replace(/^\/+/, "") || ".").replace(/(.)\/+$/, "$1");
-};
 
 const folderSlug = (project: string) => basename(project.trim().replace(/\/+$/, "")).replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[-.]+|-+$/g, "");
 

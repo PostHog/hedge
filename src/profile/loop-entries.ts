@@ -18,6 +18,6 @@ export function withLoopEntries(settings: Record<string, unknown>, declared: str
   return {
     ...kept,
     ...(kept[loopsSetting] === undefined && entry.project !== undefined && entry.qualityArea !== undefined ? { [loopsSetting]: [entry] } : {}),
-    ...(kept[digestProjectSetting] === undefined && typeof project === "string" ? { [digestProjectSetting]: project } : {}),
+    ...(kept[digestProjectSetting] === undefined && old.includes(oldLoopProject) && typeof project === "string" ? { [digestProjectSetting]: project } : {}),
   };
 }

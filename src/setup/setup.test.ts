@@ -187,6 +187,14 @@ describe("hedge setup questions", () => {
     expect(resumed.output).toContain('✓ [{"project":"~/code/app","qualityArea":"src"}]');
     expect(resumed.output).toContain("Quality loop, every day");
     expect(savedAnswers(home).settings).toEqual(draft.settings);
+
+    const asked = temp.make("home-");
+    mkdirSync(join(asked, ".config/hedge"), { recursive: true });
+    writeFileSync(join(asked, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox", setup: { done: ["bootstrap"], draft } }));
+    const kept = await hedgeSetup(asked, [], Array(12).fill(""));
+    expect(kept.code).toBe(0);
+    expect(kept.output).not.toContain("Which repos do the nightly loops improve?");
+    expect(savedAnswers(asked).settings).toEqual(draft.settings);
   });
 
   test("picks from the command change answers a finished setup already has", async () => {
