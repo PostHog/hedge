@@ -32,7 +32,7 @@ The work is done when the **lane gate** is green locally, the repo's **full gate
 
 Merge as the `rollout` skill says. When `pull-requests.mergeCommand` is set, use it in repos that name no other method.
 
-The Hedge merge hook checks every agent merge and enqueue. When it refuses for a missing `hedge proof gate` pass, run the gate; when it names a merge card, ask me that card and record my answer as it says, then merge again, and keep working on the rest while the card waits. On any other refusal, retry once when its message says to; otherwise stop and report it to me. Outside mode full and own tooling, a `/trunk merge` enqueue also needs my word.
+The Hedge merge hook checks every agent merge and enqueue. When it refuses for a missing `hedge proof gate` pass, run the gate; when it names a merge card, ask me that card and record my answer as it says, then merge again, and keep working on the rest while the card waits. On any other refusal, stop and report it to me. Outside mode full and own tooling, a `/trunk merge` enqueue also needs my word.
 
 **Own tooling** is a pull request the hook lets an agent merge alone in mode auto or full: this machine's GitHub login opened it, in a repository whose most specific grant is Full and is its own, `owner/name` or `owner/*`, never the grant for `*`. Merge it once it is ready, without a card, unless the hook holds it or my "Keep it open" does.
 
