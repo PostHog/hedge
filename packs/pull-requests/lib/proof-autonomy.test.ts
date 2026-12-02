@@ -69,12 +69,12 @@ for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a PR with n
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.")).code).toBe(0);
 });
 
-test("in mode full, a PR whose body GitHub does not return at the ceiling is told to run again, not to add a Tier line", async () => {
+test("in mode full, a PR whose body GitHub does not return at the ceiling is told why and to run again, not to add a Tier line", async () => {
   const { pr, second } = await ungradedAtCeiling("full");
-  pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)" });
+  pr.pullRequestState({ unreadable: "gh: API rate limit exceeded for user ID 1. (HTTP 403)" });
 
   const unread = await pr.hedge("review-start", "--scope", "fixes", "--base", second).then(() => "", (error: Error) => error.message);
-  expect(unread).toContain("The review budget of 2 reviews is spent. hedge cannot read the PR body from GitHub, so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR.");
+  expect(unread).toContain("The review budget of 2 reviews is spent. hedge cannot read the PR body from GitHub (gh api repos/example/product/pulls/42 failed (gh: API rate limit exceeded for user ID 1. (HTTP 403))), so it cannot tell whether the read is yours to decide. Run this command again once gh reads the PR.");
   expect(unread).not.toContain("Tier line");
 });
 

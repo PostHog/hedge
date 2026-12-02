@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### An unread PR body names why
+
+- When GitHub does not return the PR body, such as at a rate limit, the
+  refusal of `hedge proof review --agent` and of
+  `hedge decision record --mark 🤖`, and the gate's lapsed 🤖 acceptance,
+  name gh's error. Before, the last two read it as an ungraded PR.
+
 ### Settings give no mode
 
 - `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`

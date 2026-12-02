@@ -892,6 +892,10 @@ function pullOf(head: ProofIdentity, run: Run) {
   try { return readPullRequest(head, run); } catch { return undefined; }
 }
 
+function bodyOf(head: ProofIdentity, run: Run) {
+  try { return readPullRequest(head, run).body; } catch (error) { return error as Error; }
+}
+
 const tierOf = (head: ProofIdentity, { run }: CommandContext): ReviewTier => reviewTier(head, run, pullOf(head, run)?.body);
 
 async function panelRequested({ lists, options, flags }: Parsed, head: ProofIdentity, context: CommandContext) {
@@ -1145,7 +1149,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
   let decides: Promise<ReviewAutonomy> | undefined;
-  const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => pullOf(head, context.run)?.body));
+  const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => bodyOf(head, context.run)));
   const rest = { autonomy, limits: { ceiling: numberSetting("pull-requests.reviewCeiling", context.env) } };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
