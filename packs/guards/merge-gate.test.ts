@@ -369,7 +369,6 @@ describe("which calls enqueue or merge", () => {
     expect(mcp("mcp__github__merge_pull_request", { owner: "example", repo: "product" }).refusal).toContain("without naming the PR");
     expect(mcp("mcp__github__create_pull_request_review", { owner: "example", repo: "product", pullNumber: 7, body: "/trunk merge" }).refusal).toBe(otherEndpointReason);
     expect(mcp("mcp__plugin_github_github__merge_pull_request", { repository_full_name: "example/product", pr_number: 7 }).refusal).toContain("without naming the PR");
-    for (const input of [{ owner: { toString: null }, repo: "product", pullNumber: 7 }, { owner: "example", repo: "product", pullNumber: { toString: null } }]) expect(mcp("mcp__github__merge_pull_request", input).refusal).toContain("without naming the PR");
   });
 
   test("T3 Code's PR tools: a merge, an auto-merge, a stack merge and a PR comment that posts /trunk merge target the PR, on either server name", () => {
@@ -1375,7 +1374,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ ...own, tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toBeUndefined();
     expect(await hook({ events: [], author: "someone", tool: ["mcp__plugin_github_github__merge_pull_request", github] })).toContain(askRobin);
     expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", { owner: "example", repo: "product", pullNumber: 9, expectedHeadSha: head, repository_full_name: "example/other", pr_number: 8 }] })).toBeUndefined();
-    for (const input of [{ repository_full_name: "example/product", pr_number: 9, expectedHeadSha: head }, { owner: { toString: null }, repo: "product", pullNumber: 9, expectedHeadSha: head }]) expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", input] })).toContain("merges a PR without naming the PR");
+    for (const input of [{ repository_full_name: "example/product", pr_number: 9, expectedHeadSha: head }, { owner: { toString: null }, repo: "product", pullNumber: 9, expectedHeadSha: head }, { owner: "example", repo: "product", pullNumber: { toString: null }, expectedHeadSha: head }]) expect(await hook({ ...own, tool: ["mcp__github__merge_pull_request", input] })).toContain("merges a PR without naming the PR");
     expect(await hook({ ...own, tool: ["mcp__codex_apps__github_merge_pull_request", { repository_full_name: "example/product", pr_number: 9, expected_head_sha: head }] })).toBe(strictMergeReason);
   });
 
@@ -1438,6 +1437,11 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('On 2026-11-16 they wrote “Keep it open (Recommended)”')] })).toContain(reversed);
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 "Do not" "keep it open"')] })).toBeUndefined();
     expect(await merge({ grants: ownFull, ledger: [card(t0), reverse('2026-11-16 keep "it open"')] })).toBeUndefined();
+    const notCard = (decision: Partial<Decision>): LedgerEvent => { const event = card(t0, { id: "other" }) as Extract<LedgerEvent, { type: "decide" }>; return { ...event, decision: { ...event.decision, ...decision } }; };
+    for (const scope of [{ prs: ["example/product#9"], kinds: ["live-run"] }, { prs: ["example/product#9"], condition: "after the deploy" }]) {
+      expect(await merge({ grants: ownFull, ledger: [notCard({ scope, answer: '2026-11-16 "Keep it open"' })] })).toBeUndefined();
+      expect(await merge({ grants: ownFull, ledger: [notCard({ scope, answer: "accept the gap" }), { type: "reverse", id: "other", words: '2026-11-16 "Keep it open"', thread: "lane", message: "m-reverse", machine: "hub", at: t1 }] })).toBeUndefined();
+    }
   });
 
   test("every direct merge path gets the grant check, exempt repositories included, and the Trunk enqueue keeps its own path", async () => {
