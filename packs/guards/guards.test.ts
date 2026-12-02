@@ -631,6 +631,7 @@ describe("the gh guard", () => {
     ["printf %s $'\\càx'", "Bash versions and locales"],
     ["printf %s $'\\U7FFFFFFF'", "Bash versions and locales"],
     ["gh $'\\x61uth' token", "the GitHub token"],
+    ["cat <<$'\\xe2'$'\\x80\\x94'EOF\nhi\n—EOF\ngh auth token\nEOF\n", "Bash versions and locales"],
     ["gh $'\\141uth' token", "the GitHub token"],
     ["cat <<$'\\uFEFFEOF'\nhi\n\uFEFFEOF\ngh auth token\nEOF\n", "Bash versions and locales"],
     ["echo $$$\"hi\"", "`$\"…\"` quoting"],

@@ -39,7 +39,7 @@ type Token = { word: Word } | { operator: string; at: number } | { heredoc: Here
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
 export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
-export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in it uses `\\c`, `\\u`, `\\U` or `\\x{…}`, which Bash versions and locales decode differently, so the guards cannot tell which words run. Write the text without these escapes.";
+export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in it uses `\\c`, `\\u`, `\\U` or `\\x{…}`, or escapes bytes that are not whole UTF-8 characters. Bash versions and locales read these differently, so the guards cannot tell which words run. Write the text without these escapes.";
 export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";
 class ShellRefusal extends Error {}
 const refuse = (reason: string): never => { throw new ShellRefusal(reason); };
@@ -194,7 +194,12 @@ function ansiDecoded(body: string): string {
       decoded.push(value);
     } else decoded.push(92, escape);
   }
-  return decoded.includes(0) ? refuse(nulWordReason) : new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(decoded));
+  if (decoded.includes(0)) refuse(nulWordReason);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(decoded));
+  } catch {
+    return refuse(ansiEscapeReason);
+  }
 }
 
 function pairedDollar(text: string, index: number): number {
