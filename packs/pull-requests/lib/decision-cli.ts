@@ -339,7 +339,9 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   if (input.thread !== undefined && !sameThread(input.thread, thread)) throw new Error(`--thread ${input.thread} is not this thread, ${thread}: an agent decides only in the thread it runs in, by that thread's mode. Drop --thread`);
   if (input.link !== undefined && input.class !== "scope") throw new Error("--link belongs to a scope decision: the T3 thread its side fix started in");
   for (const ref of input.prs) {
-    if (tierOf(await pullBody(ref, context).catch(() => "")) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
+    const body = await pullBody(ref, context).catch((error: Error) => error);
+    if (body instanceof Error) throw new Error(`${refText(ref)}: hedge cannot read the PR body from GitHub (${body.message}), so it cannot tell its Tier line. Run this command again once gh reads the PR`);
+    if (tierOf(body) === "ungraded") throw new Error(`${refText(ref)} is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user`);
   }
   return {
     id: newId(), at: at(context), class: input.class, mark: "🤖", question: input.question, answer: input.answer,

@@ -216,6 +216,30 @@ test("in mode auto the gate counts an agent's acceptance on a graded PR, a criti
   expect(lineOf(ungraded.output, "lapsed:")).toContain(`🤖 decision ${id} no longer counts`);
 });
 
+const rateLimited = "gh: API rate limit exceeded for user ID 1. (HTTP 403)";
+const failedRead = `gh api repos/example/product/pulls/42 failed (${rateLimited})`;
+
+test("an agent's decision on a PR whose body GitHub does not return names the failed read, never ungraded", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await owing(pr, "prod-shape");
+  pr.pullRequestState({ unreadable: rateLimited });
+
+  await expect(agent(pr, "prod-shape")).rejects.toThrow(`example/product#42: hedge cannot read the PR body from GitHub (${failedRead}), so it cannot tell its Tier line. Run this command again once gh reads the PR`);
+});
+
+test("the gate lapses an agent's acceptance on a PR whose body GitHub does not return with the failed read, never ungraded", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await owing(pr, "prod-shape");
+  pr.pullRequestState({ body: graded("non-critical") });
+  const id = idIn((await agent(pr, "prod-shape")).output);
+  pr.pullRequestState({ unreadable: rateLimited });
+
+  const gate = await pr.hedge("gate");
+  expect(lineOf(gate.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${id} lapsed: the PR body is unread: ${failedRead})`);
+});
+
 test("an agent's ci acceptance counts only while CI has not run on HEAD", async () => {
   const pr = await checkout();
   inMode(pr, "auto");

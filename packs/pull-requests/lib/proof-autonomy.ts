@@ -11,12 +11,12 @@ export const shellQuoted = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
 export const gradeOf = (body: string | undefined): Grade =>
   body === undefined ? { tier: "ungraded", oneWay: false } : { tier: tierOf(body), oneWay: isOneWayDoor(riskCalloutOf(body) ?? "") };
 
-export type ReviewAutonomy = Autonomy | "ungraded" | "unread";
+export type ReviewAutonomy = Autonomy | "ungraded" | { unread: string };
 
-export function reviewAutonomy(mode: Mode, bodyAt: () => string | undefined): ReviewAutonomy {
+export function reviewAutonomy(mode: Mode, bodyAt: () => string | Error): ReviewAutonomy {
   if (mode === "supervised") return "ask";
   const body = bodyAt();
-  if (body === undefined) return "unread";
+  if (body instanceof Error) return { unread: body.message };
   return tierOf(body) === "ungraded" ? "ungraded" : "end";
 }
 

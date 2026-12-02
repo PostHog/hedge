@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### An unread PR body names why
+
+- When GitHub does not return the PR body, such as at a rate limit, the
+  refusal of `hedge proof review --agent` and of
+  `hedge decision record --mark 🤖`, and the gate's lapsed 🤖 acceptance,
+  name gh's error. Before, the last two read it as an ungraded PR.
+
 ### A lost decision write says maybe
 
 - When the hub cannot be reached to read a decision back after a write,
