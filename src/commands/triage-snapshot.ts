@@ -8,10 +8,10 @@ import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
 import { turnOnPrompt } from "../setup/questions.ts";
-import { goAheadPrompts } from "../setup/profile.ts";
+import { goAheadPrompts, profileRepoName } from "../setup/profile.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
 
-export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; teamFree(profileRepo?: string): boolean; fingerprint: string };
+export type Snapshot = { machine?: MachineFile; profile?: Profile; failure?: SetupFailure; timings?: SetupTimings; sources: Source[]; transcript: string[]; teamFree: boolean; fingerprint: string };
 
 type Source = { name: string; repo: string };
 
@@ -19,21 +19,24 @@ type Draft = { sources: Source[]; packs: string[]; engine?: string };
 
 const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => source.repo)].map((repo) => repo.toLowerCase()));
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
-const onGitHub = (host: string, slug: string, known: Known, also: string) => githubHosts.has(host.toLowerCase()) && (known(slug) || slug === also);
+const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (known(slug) || slug === also);
 const publicEndpoints = /(?<![^\s(\[<"'`])https:\/\/auth\.openai\.com\/oauth\/token(?=[.,;:!?'"`)\]}>]*(?:\s|$))/g;
 const hedgePrompts = [turnOnPrompt(true), turnOnPrompt(false), ...goAheadPrompts];
 const yesOrNo = ["", "y", "yes", "n", "no"];
 const withoutHedgePrompts = (log: string) => log.split("\n").filter((line) => !hedgePrompts.some((prompt) => line.startsWith(prompt) && yesOrNo.includes(line.slice(prompt.length).trim().toLowerCase()))).join("\n");
-const endsAtSlug = (after: string) => /^(?:\/(?:(?:issues|pull)\/\d+)?\/?|#\d+)?(?=[.,;:!?'"`)\]}>]*(?:\s|$))/.test(after);
-
-type Known = (slug: string) => boolean;
+const endsAtSlug = (after: string) => !/^[/\\]/.test(after) || /^\/(?:(?:issues|pull)\/\d+)?\/?(?=[.,;:!?'"`)\]}>]*(?:\s|$))/.test(after);
+const ownProfileRepo = (slug: string) => {
+  const [owner, name] = slug.split("/");
+  return name === profileRepoName(owner!);
+};
+const known = (slug: string) => publicRepos.has(slug) || ownProfileRepo(slug);
 
 const trim = (part: string) => part.replace(/(?<![.,;:!?'"`)\]}>])[.,;:!?'"`)\]}>]+$/, "").replace(/\.git$/i, "");
 
-const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string, known: Known, after: string) => boolean]> = [
-  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole, known) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+(?:\/(?:issues|pull)\/\d+(?:#issuecomment-\d+)?|\/issues\/new)?\/?$/.test(trim(whole)) && onGitHub(host, slug, known, /^https:/i.test(whole) ? "login/device" : "")],
-  [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole, known) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, known, "")],
-  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug, _whole, known, after) => endsAtSlug(after) && known(slug)],
+const repoShapes: Array<[RegExp, (host: string, slug: string, whole: string, after: string) => boolean]> = [
+  [/(?<![a-z0-9+./-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s/\\@]*@)?([^\s/\\:@]+)(?::\d*)?\/+([^\s/:@]+)\/([^\s/?#]+)\S*/gi, (host, slug, whole) => /^[^/]*\/\/[^/]*\/+[^/]+\/[^/?#]+(?:\/(?:issues|pull)\/\d+(?:#issuecomment-\d+)?|\/issues\/new)?\/?$/.test(trim(whole)) && onGitHub(host, slug, /^https:/i.test(whole) ? "login/device" : "")],
+  [/(?<![\w.-])[\w.-]+@([\w.-]+):\/*([^\s/:@]+)\/([^\s/?#]+)\S*/g, (host, slug, whole) => /^[^:]*:\/*[^/]+\/[^/?#]+\/?$/.test(trim(whole)) && onGitHub(host, slug, "")],
+  [/(?<![\w.~/@\\%-])()([A-Za-z0-9][\w.-]*)\/([\w.-]+)/g, (_host, slug, _whole, after) => endsAtSlug(after) && known(slug)],
 ];
 
 export async function readSnapshot(home: string, engineRoot: string, env: Record<string, string | undefined>): Promise<Snapshot> {
@@ -75,25 +78,23 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
   const packs = [...(ledger?.steps ?? []), ...(ledger?.human ?? [])].map((step) => step.pack).concat(profile?.packs ?? [], draft?.packs ?? [], secrets ?? []);
   const engines = [profile?.engine.repo, draft?.engine].filter((repo) => repo !== undefined);
   const given = env.HEDGE_PROFILE_DIR;
-  const records = [withoutHedgePrompts(log), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")];
-  const proven =
+  const teamFree =
     !unreadable &&
     sources.every((source) => defaultSources.some((known) => known.name === source.name && known.repo === source.repo)) &&
     packs.every((pack) => enginePacks?.includes(pack)) &&
     engines.every((repo) => repo === engineRepo) &&
     noTeams === true &&
+    [withoutHedgePrompts(log), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
   const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure, timings, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
-  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree: (profileRepo) => proven && records.every((text) => namesOnlyPublicRepos(text, profileRepo)), fingerprint };
+  return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
-export function namesOnlyPublicRepos(text: string, profileRepo?: string) {
+export function namesOnlyPublicRepos(text: string) {
   if (/--team/i.test(text)) return false;
-  const own = profileRepo && profileRepo.length >= 4 ? profileRepo.toLowerCase() : undefined;
-  const known = (slug: string) => publicRepos.has(slug) || slug === own;
   let rest = text.replace(publicEndpoints, "x");
   for (const [shape, allowed] of repoShapes) {
-    for (const match of rest.matchAll(shape)) if (!allowed(match[1]!, `${match[2]}/${trim(match[3]!)}`.toLowerCase(), match[0], known, rest.slice(match.index + match[0].length))) return false;
+    for (const match of rest.matchAll(shape)) if (!allowed(match[1]!, `${match[2]}/${trim(match[3]!)}`.toLowerCase(), match[0], rest.slice(match.index + match[0].length))) return false;
     rest = rest.replace(shape, shape === repoShapes[2]![0] ? " " : "x");
     if (/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s/]*\/\S/i.test(rest)) return false;
     rest = rest.replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//gi, "x");

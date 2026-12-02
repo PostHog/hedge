@@ -231,8 +231,8 @@ must use only Hedge's default sources and packs, and the profile and the
 setup records must name no `--team` value and no repository outside them. A `teams.json` file
 in `~/.config/hedge` must hold no team. When Hedge cannot read
 one of these files or cannot prove this, it saves the report to a file, and
-`--send` saves it too. Once setup has saved your profile checkout, the setup records may
-name its GitHub repo, which the report shows as `<profile repo>`. When your profile lists a
+`--send` saves it too. The setup records may name your personal profile repo,
+`<login>/<login>-hedge`, but not a profile repo in a team's org. When your profile lists a
 pack that ships as TypeScript, such as Slack, Hedge always saves the report to a file. Send a
 saved report only to people who may see it, or open an issue with only the error line once
 you have checked that it names no private repo.

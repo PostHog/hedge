@@ -6,7 +6,6 @@ import type { CommandRunner } from "../adapters/run.ts";
 import type { MachineFile, Profile } from "../pack/types.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { FlagError } from "../setup/flags.ts";
-import { githubRepoOf } from "../setup/profile.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 import { recordedReleasesAtHead, releaseIn } from "../update.ts";
 import { duration, usableSeconds, type SetupFailure, type SetupTimings } from "./triage-record.ts";
@@ -72,15 +71,13 @@ const refusal = "Hedge cannot prove this report holds no private names, so it sa
 /** Everything a maintainer needs to fix a setup problem, with secrets and names removed. */
 export async function triageReport(context: TriageContext, snapshot: Snapshot, note?: string): Promise<TriageReport> {
   const { machine, profile, failure, timings } = snapshot;
-  const [versions, doctor, gitName, origin, configured] = await Promise.all([
+  const [versions, doctor, gitName, origin] = await Promise.all([
     versionLines(context, profile),
     context.doctor().catch((error: Error) => [`hedge doctor could not run: ${error.message}`]),
     firstLine(context, ["git", "config", "--global", "user.name"]),
     machine?.profileDir ? firstLine(context, ["git", "-C", machine.profileDir, "remote", "get-url", "origin"]) : Promise.resolve(undefined),
-    machine?.profileDir ? onlyValue(context, ["git", "config", "--file", join(machine.profileDir, ".git", "config"), "-z", "--get-all", "remote.origin.url"]) : Promise.resolve(undefined),
   ]);
-  const profileRepo = configured && githubRepoOf(configured);
-  const known = knownNames(context.hostname, snapshot, gitName, [origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1], profileRepo]);
+  const known = knownNames(context.hostname, snapshot, gitName, origin);
   const clean = (text: string) => redact(text, context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
   const facts = clean([...setupLines(machine, failure, timings), "", "## Versions", "", ...versions].join("\n"));
@@ -98,7 +95,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
   const tail = [`## Setup transcript${cut ? ` (newest ${shown.length} lines)` : ""}`, "", shown.length ? fence(shown) : lines.length ? "The setup transcript is too long to include." : "No setup transcript on this machine."].join("\n");
   const title = shortenTo(clean(`hedge triage: ${note?.trim() || (failure ? `setup failed: ${failure.error}` : "setup report")}`).split("\n")[0]!, 120);
   const unchanged = (await readSnapshot(context.home, context.engineRoot, context.env)).fingerprint === snapshot.fingerprint;
-  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree(profileRepo) && unchanged && namesOnlyPublicRepos(note ?? "", profileRepo) && namesOnlyPublicRepos(versions[0] ?? "", profileRepo) };
+  return { title, body: `${head}${tail}${ending}`, clean, teamFree: snapshot.teamFree && unchanged && namesOnlyPublicRepos(note ?? "") && namesOnlyPublicRepos(versions[0] ?? "") };
 }
 
 function setupLines(machine: MachineFile | undefined, failure: SetupFailure | undefined, timings: SetupTimings | undefined) {
@@ -153,12 +150,6 @@ async function engineVersion(context: TriageContext) {
   return commit?.endsWith("-dirty") ? `${release}-dirty` : release;
 }
 
-async function onlyValue(context: TriageContext, command: string[]) {
-  const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
-  const values = answer?.code === 0 ? answer.stdout.split("\0").slice(0, -1) : [];
-  return values.length === 1 ? values[0] || undefined : undefined;
-}
-
 async function firstLine(context: TriageContext, command: string[]) {
   const answer = await context.capture(command, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
   const line = answer?.code === 0 ? answer.stdout.trim().split("\n")[0]?.trim() : undefined;
@@ -174,9 +165,10 @@ function scrubUnpinnedAdvisory(line: string): string {
   );
 }
 
-function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, profileRepos: Array<string | undefined>): KnownName[] {
+function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, origin: string | undefined): KnownName[] {
   const names: KnownName[] = [];
-  for (const repo of new Set(profileRepos)) if (repo) names.push({ text: repo, as: "<profile repo>" });
+  const profileRepo = origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1];
+  if (profileRepo) names.push({ text: profileRepo, as: "<profile repo>" });
   const settings = { ...machine?.setup?.draft?.settings, ...profile?.settings };
   for (const value of Object.values(settings)) {
     const repo = typeof value === "string" ? value.match(/^(?:https:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] : undefined;
