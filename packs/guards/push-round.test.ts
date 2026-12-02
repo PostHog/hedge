@@ -73,6 +73,8 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("remote", "add", "elsewhere", "ssh://git@notgithub.com:443/example/product.git");
       await running.git("remote", "add", "lookalike", "https://evilgithub.com/example/product.git");
       await running.git("remote", "add", "helper", "https::https://github.com/example/product.git");
+      await running.git("remote", "add", "double-slash", "https://github.com//example/product.git");
+      await running.git("remote", "add", "file-url", "file://github.com/example/product.git");
       await running.git("remote", "add", "scp-mirror", "git.example.org:releases::mirror@github.com/example/product.git");
       await running.git("remote", "add", "ssh-port", "ssh://git@github.com:22/example/product.git");
       await running.git("remote", "add", "scp", "git@github.com:example/product.git");
@@ -99,6 +101,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push to GitHub whose user part holds ::", "git push userinfo feature"],
       ["a push to GitHub over ssh with a port", "git push ssh-port feature"],
       ["a push to GitHub in scp form", "git push scp feature"],
+      ["a push to GitHub whose path starts with two slashes", "git push double-slash feature"],
     ])("refuses %s", (_, command) => {
       const at = command.includes("REPO") ? "/" : running.repository;
       expect(refusal(running, command.replaceAll("REPO", running.repository), at)).toContain("review round 1 of example/product#42");
@@ -118,6 +121,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a push through a remote helper other than https", "git push helper-ext feature"],
       ["a push through Git's https:: helper form, which the guard does not read", "git push helper feature"],
       ["a push in scp form to another host whose path names github.com", "git push scp-mirror feature"],
+      ["a push to a file:// URL, whose host Git ignores", "git push file-url feature"],
       ["a push through a remote helper whose address has a user", "git push helper-user feature"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();

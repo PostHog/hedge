@@ -45,6 +45,7 @@ const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug
 function remoteHost(url: string): { host: string; path: string } | undefined {
   if (/^[a-z][a-z0-9+.-]*::/i.test(url)) return undefined;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    if (!/^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\//i.test(url)) return undefined;
     try { const { hostname, pathname } = new URL(url); return { host: hostname, path: pathname }; } catch { return undefined; }
   }
   const colon = url.indexOf(":"), slash = url.indexOf("/");
@@ -55,7 +56,7 @@ function remoteHost(url: string): { host: string; path: string } | undefined {
 function githubHostSlug(url: string) {
   const remote = remoteHost(url);
   if (!remote || !/^(?:www\.)?github\.com$/i.test(remote.host)) return undefined;
-  return remote.path.match(/^\/?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)?.slice(1, 3).join("/");
+  return remote.path.match(/^\/*([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)?.slice(1, 3).join("/");
 }
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
