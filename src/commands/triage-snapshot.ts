@@ -74,7 +74,7 @@ export async function readSnapshot(home: string, engineRoot: string, env: Record
     noTeams === true &&
     [log.replace(/^  (?:Turn it on|Go ahead)\? \((?:Y\/n|y\/N)\) (?:[yY]|[yY][eE][sS]|[nN]|[nN][oO])?$/gm, ""), failure?.text ?? "", timings?.text ?? "", ledgerStrings ?? "", profileStrings ?? "", (machine?.setup?.done ?? []).join("\n")].every(namesOnlyPublicRepos) &&
     (!given || (machine?.profileDir !== undefined && resolve(given) === resolve(machine.profileDir)));
-  const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure?.text, timings?.text, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
+  const fingerprint = JSON.stringify([machineText, profileText, profileSeen, failure, timings, log, ledgerText, enginePacks, packFiles, secrets, teams, given, unreadable]);
   return { ...(machine ? { machine } : {}), ...(profile ? { profile } : {}), ...(failure ? { failure: failure.value } : {}), ...(timings ? { timings: timings.value } : {}), sources, transcript: log ? log.replace(/\n$/, "").split("\n") : [], teamFree, fingerprint };
 }
 
@@ -153,7 +153,7 @@ function readRecord<T>(path: string, shape: (value: Record<string, unknown>) => 
 
 const textsIn = (value: unknown): string[] => (isText(value) ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]) : [String(value)]);
 
-const namesIn = (pack: string, manifest: PackManifest) => (manifest.name === pack ? [pack, ...(manifest.aliases ?? []).map((alias) => alias.name)] : fail(`pack ${pack} has no manifest of that name`));
+const namesIn = (pack: string, manifest: PackManifest) => (manifest.name === pack && !manifest.served ? [pack, ...(manifest.aliases ?? []).map((alias) => alias.name)] : fail(`pack ${pack} has no manifest of that name that Hedge can load`));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const asRecord = (value: unknown) => (isRecord(value) ? value : fail("the profile is not a record"));
