@@ -11,7 +11,7 @@ import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
 import { mergeGate } from "./hooks/merge-gate.ts";
 import {
-  batchReason, beforeDeadline, cliReason, ghConfigReason, heavyReason, runTimeNameReason, stackMergeReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
+  batchReason, beforeDeadline, cliReason, encodedEndpointReason, ghConfigReason, heavyReason, runTimeNameReason, stackMergeReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
   type GateIO, type Grants, type IntentIO, type MergeIntent, type Pull,
 } from "./lib/merge-gate.ts";
 
@@ -1422,6 +1422,11 @@ describe("the merge hook is the one authority for agent merges", () => {
     const strictMerge = merging(9, "example/product");
     for (const command of [`C="${strictMerge} --admin"; $C`, `C="${strictMerge} --admin"; eval "$C"`, `$(echo ${strictMerge} --admin)`, `set -- ${strictMerge} --admin; "$@"`, `m() { ${strictMerge} --admin; }; m`, `function m { ${strictMerge} --admin; }; m`, `bash -c '$0 "$@"' ${strictMerge} --admin`, `C=curl; $C -X PUT https://api.github.com/repos/example/product/pulls/9/merge`, `bash <<'EOF'\nC="${strictMerge} --admin"; $C\nEOF`]) expect(await hook({ ...own, command })).toBe(runTimeNameReason);
     expect(await hook({ ...own, command: "C=9; echo $C; gh pr view 9 --repo example/product" })).toBeUndefined();
+    expect(await hook({ ...own, tool: ["exec_command", { cmd: ["bash", "-c", '$0 "$@"', ...argv, "--admin"] }] })).toBe(runTimeNameReason);
+    expect(await hook({ ...own, tool: ["exec_command", { cmd: ["bash", "-lc", `${strictMerge} --admin`] }] })).toBe(strictMergeReason);
+    for (const mutation of ["mergePullRequest", "enablePullRequestAutoMerge"]) expect(await hook({ ...own, command: `C=gh; $C api graphql -f query='mutation{${mutation}(input:{pullRequestId:"x"}){clientMutationId}}'` })).toBe(runTimeNameReason);
+    for (const path of ["repos/example/product/pulls/9%2Fmerge", "repos/example/product/pulls/9%2fmerge", "repos%2Fexample%2Fproduct/pulls/9/merge", "repos/example/product/pulls/9%5Cmerge"]) expect(await hook({ ...own, command: `gh api -X PUT ${path} -f sha=${head}` })).toBe(encodedEndpointReason);
+    expect(await hook({ ...own, command: "gh api repos/example/product/contents/a%2Fb" })).toBeUndefined();
     expect(await hook({ ...own, command: "\"$BUN\" --version && gh pr view 9 --repo example/product --json mergeStateStatus,mergeCommit" })).toBeUndefined();
     for (const command of [
       "python3 - <<'EOF'\np = 'body.md'\ns = open(p).read()\nopen(p, 'w').write(s.replace('gh pr merge', 'gh pr merge --squash'))\nEOF",

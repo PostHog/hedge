@@ -27,7 +27,7 @@ const shellWord = (word: string) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${w
 
 function shellCommand(input: Record<string, unknown> = {}) {
   const command = input.command ?? input.cmd;
-  if (Array.isArray(command)) return /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2] ?? "") : command.map((word) => shellWord(String(word))).join(" ");
+  if (Array.isArray(command)) return command.length === 3 && /(?:^|\/)(?:ba)?sh$/.test(String(command[0])) && /^-l?c$/.test(String(command[1])) ? String(command[2]) : command.map((word) => shellWord(String(word))).join(" ");
   return typeof command === "string" ? command : "";
 }
 
