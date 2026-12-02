@@ -16,8 +16,8 @@ function entriesOf(directory: string) {
   try { return readdirSync(directory); } catch { return []; }
 }
 
-function textOf(path: string) {
-  try { return readFileSync(path, "utf8"); } catch { return undefined; }
+function textOf(path: string): string | null | undefined {
+  try { return readFileSync(path, "utf8"); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
 }
 
 function reservationOf(path: string): { commit: string; pullHead: PullHead } | undefined {
@@ -33,8 +33,10 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   const reserved = reservationOf(join(directory, "round.json"));
   if (!reserved) return undefined;
   const findings = textOf(join(directory, "findings.md"));
-  if (findings === undefined) return { ...at, ...reserved, state: "unfinished" };
-  const open = unanswered(findings, textOf(join(directory, "responses.md")) ?? "");
+  if (findings === null) return { ...at, ...reserved, state: "unfinished" };
+  const responses = textOf(join(directory, "responses.md"));
+  if (findings === undefined || responses === undefined) return undefined;
+  const open = unanswered(findings, responses ?? "");
   return open.length ? { ...at, ...reserved, state: "unanswered", findings: open } : undefined;
 }
 

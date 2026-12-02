@@ -71,6 +71,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       await running.git("tag", "v1", "main");
       await running.git("tag", "tag", "main");
       await running.git("remote", "add", "elsewhere", "ssh://git@notgithub.com:443/example/product.git");
+      await running.git("remote", "add", "lookalike", "https://evilgithub.com/example/product.git");
       takesMainPushes(running.home);
     });
 
@@ -101,6 +102,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
       ["a delete through an empty source", "git push origin :feature"],
       ["a push of the branch to a repository the pull request does not live in", "git push fork feature"],
       ["a push to a host that only ends in github.com", "git push elsewhere feature"],
+      ["a push to a host whose name ends in github.com, at the pull request's path", "git push lookalike feature"],
     ])("passes %s", (_, command) => {
       expect(refusal(running, command)).toBeUndefined();
     });
@@ -160,6 +162,26 @@ describe("a push of a branch whose pull request is in a review round", () => {
     pr.pullRequestState({ headRef: "" });
     await expect(pr.hedge("review-start", "--scope", "full")).rejects.toThrow("GitHub did not name the head branch of example/product#42");
     expect(refusal(pr, "git push origin feature")).toBeUndefined();
+  });
+
+  test("passes a push of a tag that shares its name with the pull request's branch, and holds a push to the branch", async () => {
+    const pr = await checkout();
+    pr.pullRequestState({ headRef: "release" });
+    await reviewing(pr);
+    await pr.git("tag", "release", "main");
+    expect(refusal(pr, "git push origin release")).toBeUndefined();
+    expect(refusal(pr, "git push origin HEAD:release")).toContain("review round 1 of example/product#42");
+  });
+
+  test.each(["findings.md", "responses.md"])("skips a round whose %s cannot be read, as it skips any record it cannot read", async (file) => {
+    const pr = await checkout();
+    await pr.commit("feature.txt", "new\n");
+    await reviewHead(pr, major);
+    await answerFixed(pr, "1", 1);
+    const record = join(pr.home, ".local/state/hedge/proof/example/product/42/reviews/1", file);
+    chmodSync(record, 0o000);
+    try { expect(refusal(pr, "git push origin feature")).toBeUndefined(); }
+    finally { chmodSync(record, 0o600); }
   });
 
   test("holds a branch named @, which Git allows", async () => {

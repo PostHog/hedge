@@ -40,7 +40,7 @@ const configReason = (person: string) => "Hedge blocked this command: it runs gh
   + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
-export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
+export const githubSlug = (url: string) => url.match(/(?:^|[@/])(?:www\.)?github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
 const githubSlugs = (urls: string[]) => urls.map(githubSlug).filter((slug): slug is string => slug !== undefined);
 
 /** An AGENTS.md line such as "Commit and push directly to `main`", without a "never" or "not". */
@@ -574,6 +574,9 @@ function withoutTags(specs: string[]) {
   return kept;
 }
 
+const pushesOnlyTag = (spec: string, repo: Repo) => !spec.includes(":") && !spec.startsWith("refs/") && !repo.branches().includes(spec)
+  && repo.refs([`refs/tags/${spec}`]).includes(`refs/tags/${spec}`);
+
 function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
   if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
   if (push.all || mirrors(repo, remote)) return repo.branches();
@@ -581,7 +584,7 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): st
   const matching = () => repo.branches().filter((branch) => tracked.has(branch));
   const configured = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
   if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map((target) => target.name);
-  return withoutTags(configured).filter((spec) => spec === ":" || !spec.startsWith(":"))
+  return withoutTags(configured).filter((spec) => (spec === ":" || !spec.startsWith(":")) && !pushesOnlyTag(spec, repo))
     .flatMap((spec) => spec === ":" ? matching() : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name));
 }
 
