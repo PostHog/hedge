@@ -172,6 +172,13 @@ export function answeredFindings(findings: string, responses: string) {
   return { findings: items.map(({ text, note, test }, index) => ({ text, ...note ? { note } : {}, ...test ? { test } : {}, ...answers.has(index + 1) ? { answer: answers.get(index + 1)! } : {} })), other: other.join("\n") };
 }
 
+const answerLead = /^\s*(?:[-*]\s+)?\d+[.):]\s+\**(?:fixed|rejected|known)\b\**:?\s*/i;
+
+export type FinishedRead = { name: string; findings: string; responses?: string };
+
+export const earlierAnswers = (reads: FinishedRead[]) => reads.flatMap(({ name, findings, responses }) => responses === undefined ? [] : answeredFindings(findings, responses).findings.flatMap(({ text, answer }, index) =>
+  answer ? [`${name}.${index + 1} ${answer.verdict}: ${text.split("\n").join(" ")}\n  answer: ${answer.text.replace(answerLead, "").split("\n").join(" ")}`] : [])).join("\n");
+
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
 export const knownBlockers = (findings: string, responses: string) =>

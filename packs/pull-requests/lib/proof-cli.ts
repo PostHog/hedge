@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
-import { answerNumbers } from "./proof-findings.ts";
+import { answerNumbers, earlierAnswers } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
@@ -88,7 +88,10 @@ alike, so revert a later production fix and list the finding it fixed under Know
 pull-requests.reviewCeiling, then only the user's --override, or the agent's --agent at most 3 times. High: no cap;
 the loop ends at the first read that finds no blocker or major the PR introduced. One final read still runs at the
 cap: of a HEAD whose commits since the last read are only clean base merges and quiet commits, past what the gate
-carries, that change files of the PR.`;
+carries, that change files of the PR.
+Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1. The reviewer marks a
+finding that repeats one answered rejected or known minor, with [answered <round>.<n>], so it needs no answer and the
+read can count as clean; a repeat of a fixed finding keeps its severity.`;
 
 const subcommands: Record<string, Subcommand> = {
   path: {
@@ -761,6 +764,8 @@ function printReview(header: object, findings: string, anchors: string, print: C
   return 0;
 }
 
+const answeredReads = async (home: string, head: ProofIdentity) => earlierAnswers((await reviewRecords(home, head)).map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses })));
+
 async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: Family, context: CommandContext) {
   const { print, home, cwd, env, run } = context;
   const row = reviewerRow(author, env);
@@ -774,7 +779,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   await writeFile(diffFile, diff, { mode: 0o600 });
   const guide = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? await panelGuideText(home) : undefined;
   const lens = guide && parseGuide(guide.text, guide.path).lenses.get("correctness")?.text;
-  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens });
+  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, answered: await answeredReads(home, head) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
   if (!answer.ok) {
@@ -1062,7 +1067,7 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
   const from = reserved.from!;
   const pr = pullRequestDetails(head, run);
   const owed = await readOwed(home, head);
-  const settled = (await reviewRecords(home, head)).filter((review) => review.responses).map((review) => `${review.label}:\n${review.responses!.trim()}`).join("\n\n");
+  const settled = await answeredReads(home, head);
   const { files: changedFiles, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
