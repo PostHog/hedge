@@ -91,11 +91,11 @@ the loop ends at the first read that finds no blocker or major the PR introduced
 cap: of a HEAD whose commits since the last read are only clean base merges and quiet commits, past what the gate
 carries, that change files of the PR.`;
 
-const earlierHelp = `Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1, each entry
-of a read that carries a secret masked whole, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered rejected or
-known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and the read can
-count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity. Each entry is
-cut at 4,000 characters.`;
+const earlierHelp = `Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1,
+and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
+rejected or known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and
+the read can count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity.
+Each finding and answer is cut at 2,000 characters. When any of them carries a secret, the read gets none of them.`;
 
 const subcommands: Record<string, Subcommand> = {
   path: {
@@ -769,13 +769,13 @@ function printReview(header: object, findings: string, anchors: string, print: C
   return 0;
 }
 
-function redactorOf({ findings, responses }: FinishedRead) {
+function historyOf(records: Awaited<ReturnType<typeof reviewRecords>>) {
+  const reads: FinishedRead[] = records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses }));
+  const history = earlierAnswers(reads, historyCap);
   let secret: string | undefined;
-  replaceSecrets(`${findings}\n${responses ?? ""}`, (kind) => { secret ??= kind; return ""; });
-  return (text: string) => secret ? `[redacted ${secret}]` : text;
+  replaceSecrets([...reads.map(({ findings, responses }) => `${findings}\n${responses ?? ""}`), history].join("\n"), (kind) => { secret ??= kind; return ""; });
+  return secret ? `[left out: an earlier finding or answer carries a ${secret}]` : history;
 }
-
-const historyOf = (records: Awaited<ReturnType<typeof reviewRecords>>) => earlierAnswers(records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses })), redactorOf, historyCap);
 
 async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: Family, context: CommandContext) {
   const { print, home, cwd, env, run } = context;

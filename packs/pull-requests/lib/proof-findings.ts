@@ -176,21 +176,20 @@ export type FinishedRead = { name: string; findings: string; responses?: string 
 
 const flat = (text: string) => text.replaceAll("\n", " ").replace(/<(\/?)earlier-answers/gi, "‹$1earlier-answers");
 
-const entryCap = 4_000;
+const partCap = 2_000;
 
-const cut = (text: string, cap: number) => text.length > cap ? `${text.slice(0, cap)} [cut]` : text;
+const cut = (text: string) => text.length > partCap ? `${text.slice(0, partCap)} [cut]` : text;
 
-export function earlierAnswers(reads: FinishedRead[], redactorOf: (read: FinishedRead) => (text: string) => string, cap: number) {
-  const entries = reads.flatMap((read) => {
-    if (read.responses === undefined) return [];
-    const redact = redactorOf(read);
-    return answeredFindings(read.findings, read.responses).findings.flatMap(({ text, test, answer }, index) =>
-      answer ? [cut(`${read.name}.${index + 1} ${answer.verdict}: ${test ? "TESTS: " : ""}${flat(redact(text))}\n  answer: ${flat(redact(answer.text.replace(answerItem, "").replace(/^\**:?\s*/, "")))}`, entryCap)] : []);
-  });
+const leftOutNotice = (count: number) => `[${count} older answered findings left out]`;
+
+export function earlierAnswers(reads: FinishedRead[], cap: number) {
+  const entries = reads.flatMap(({ name, findings, responses }) => responses === undefined ? [] : answeredFindings(findings, responses).findings.flatMap(({ text, test, answer }, index) =>
+    answer ? [`${name}.${index + 1} ${answer.verdict}: ${test ? "TESTS: " : ""}${cut(flat(text))}\n  answer: ${cut(flat(answer.text.replace(answerItem, "").replace(/^\**:?\s*/, "")))}`] : []));
   let kept = entries.length;
   let size = 0;
   while (kept > 0 && size + entries[kept - 1]!.length + 1 <= cap) size += entries[--kept]!.length + 1;
-  return [...kept ? [`[${kept} older answered findings left out]`] : [], ...entries.slice(kept)].join("\n");
+  while (kept > 0 && kept < entries.length && size + leftOutNotice(kept).length > cap) size -= entries[kept++]!.length + 1;
+  return [...kept ? [leftOutNotice(kept)] : [], ...entries.slice(kept)].join("\n");
 }
 
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
