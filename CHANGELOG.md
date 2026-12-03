@@ -4,15 +4,17 @@
 
 ### A merge card asks once
 
-- A merge card counts when its question names the pull request and its head
-  SHA, at least its first 7 characters, in any words, and no link that names
-  it but leads to another pull request. `hedge decision record` and the merge hook no longer need one
+- A merge card counts when its question holds the pull request's URL, or
+  `<owner/repo>#<n>` in a question with no Markdown link, and its full head
+  SHA, in any words. `hedge decision record` and the merge hook no longer need one
   exact question, nor the id of each gap an agent accepted.
 - The user's "Merge" lifts every gap an agent accepted at that head before
   the answer: earlier in the ledger and earlier in time. A gap an agent
   accepts after the answer holds the merge until a new card. A gap that a
   gate pass names but the ledger has no decision for lifts only on a gate
-  pass at the head that does not name it, a gate override, or mode full. The answer still counts only in the T3
+  pass at the head that does not name it, a gate override, or mode full.
+- `hedge decision record` refuses a merge card whose question reaches T3's
+  1,000-character cap, since the reader may have cut it. The answer still counts only in the T3
   thread that asked it, and a push still leaves it behind.
 - A machine on an older engine does not count a card in the new form, so the
   user is asked again there until it runs `hedge update`.

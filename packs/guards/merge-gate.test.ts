@@ -632,7 +632,7 @@ describe("an old standing-order row in the ledger", () => {
 
   test("a merge card lifts no gap a gate pass names that the ledger has no decision for", async () => {
     const ghost: LedgerEvent = { ...gatePass(9, head), agentGaps: ["d-ghost"], seenGaps: ["d-ghost"] } as LedgerEvent;
-    expect(await mergeIn("auto", [ghost, card])).toContain("(🤖 d-ghost) itself");
+    expect(await mergeIn("auto", [ghost, card])).toContain("(🤖 d-ghost, which the ledger has no decision for, so no merge card lifts it: run hedge proof gate at this head again) itself");
     expect(await mergeIn("auto", [gap, pass, card])).toBeUndefined();
   });
 });
@@ -704,26 +704,25 @@ describe("the PreToolUse hook", () => {
     expect(await merge([agentGap("own/tooling"), word('"Merge"')])).toBeUndefined();
     expect(await merge([agentGap("own/tooling"), word("Keep it open")])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", `Ready to merge [tooling#9](https://github.com/own/tooling/pull/9) at ${head}? The judge gap is accepted, and Trunk takes it from here.`)])).toBeUndefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head.slice(0, 7)}?`)])).toBeUndefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head.slice(0, 6)}?`)])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${older.slice(0, 12)}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge https://github.com/own/tooling/pull/9 at ${head}.`)])).toBeUndefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/other/pull/2) at ${head}? It follows [#9](https://github.com/own/tooling/pull/9).`)])).toBeUndefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head}? Held: d-agent for live-run.`)])).toBeUndefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge tooling#9 at ${head}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [own/tooling#9](https://github.com/own/other/pull/9) at ${head}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head}?\n\n[own/tooling#9]: https://github.com/own/other/pull/9`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [own/tooling#9][x] at ${head}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/tooling/pull/90) at ${head}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/tooling/pull/9) at ${head.slice(0, 12)}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/tooling/pull/9) at ${head}z?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/tooling/pull/9) from fork/${head}?`)])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, `${head}0`))])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 19 }, head))])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head), "2026-11-16T07:59:59Z")])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head), "2026-11-16T08:00:00Z")])).toBeDefined();
     expect(await merge([word("Merge"), agentGap("own/tooling")])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [own/tooling#9](https://github.com/own/other/pull/9) at ${head}?`)])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head}z?`)])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/other/pull/9 "own/tooling#9") at ${head}?`)])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9][pr] at ${head}?\n\n[pr]: https://github.com/own/other/pull/9`)])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9] at ${head}?\n\n[#9]: <https://github.com/own/other/pull/9>`)])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9][pr] at ${head}?\n\n[pr]: https://github.com/own/tooling/pull/9`)])).toBeUndefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9][pr] at ${head}?\n\n[pr]: https://github.com/own/other/pull/9\n[pr]: https://github.com/own/tooling/pull/9`)])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 from ${head.slice(0, 7)}/fork#2?`)])).toBeDefined();
     const repeated = word("Merge");
     expect(await merge([agentGap("own/tooling"), repeated, agentGap("own/tooling")])).toBeUndefined();
     expect(await merge([repeated, agentGap("own/tooling"), repeated])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/other/pull/9) at ${head}? It follows [own/tooling#9](https://github.com/own/tooling/pull/9).`)])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9](https://github.com/own/tooling/pull/9) at ${head}? It is the doc note for [#8](https://github.com/own/tooling/pull/8) and [other#9](https://github.com/own/other/pull/9).`)])).toBeUndefined();
   });
 

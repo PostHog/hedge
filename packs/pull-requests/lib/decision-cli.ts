@@ -42,7 +42,7 @@ what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", 
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
 lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. Only 👤
 records it. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
-on a merge card, a question that names the PR and its head sha, at least its first 7 characters, such as "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
+on a merge card, a question that names the PR by its URL, or as owner/repo#n in a question with no link, and its full head sha, such as "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
 lifts the hold on every gap an agent accepted at that head before the answer. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
 or enqueue from there in the same turn. Their choice of "${keepOpenChoice}" records a hold: the merge hook refuses every
 direct agent merge of that PR, and agents do not enqueue it, until a newer "${mergeCardChoice}" card at its head in the thread that merges. Any other choice is refused.
@@ -173,8 +173,8 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   return (heard) => {
     const [ref] = scope.prs;
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
-    if (heard.answered.length >= answeredCap) throw new Error(`The question the user answered is ${answeredCap} characters or longer, so T3's reader may have cut it, and it is no merge card. Ask a shorter one that names ${refText(ref)} and its head sha, such as "${mergeCardQuestion(ref, head)}".`);
-    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card: it must name ${refText(ref)} and its head sha ${head}, at least its first 7 characters, such as "${mergeCardQuestion(ref, head)}". Ask them again with such a question. The question: ${heard.answered}`);
+    if (heard.answered.length >= answeredCap) throw new Error(`The question the user answered is ${answeredCap} characters or longer, so T3's reader may have cut it, and it is no merge card. Ask a shorter one that names ${refText(ref)} and its full head sha, such as "${mergeCardQuestion(ref, head)}".`);
+    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card: it must name ${refText(ref)} by its URL, or as ${refText(ref)} in a question with no link, and its full head sha ${head}, such as "${mergeCardQuestion(ref, head)}". Ask them again with such a question. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
