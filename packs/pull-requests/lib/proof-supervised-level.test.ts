@@ -189,13 +189,26 @@ test("covered reads under another spelling of the repository count toward the sa
   await expect(pr.hedge("review", "--scope", "final", "--base", respelledBase, ...respelled)).rejects.toThrow(roundCard.replace("example/product", "Example/Product"));
 });
 
-test("a review the user's level does not cover never reads the reviews under another spelling of the repository", async () => {
-  const { pr } = await supervisedAt("high");
+async function unreadableUnderAnotherSpelling(pr: Checkout) {
   const respelled = join(pr.pullRequest, "../../../Example/Product/42/reviews/1");
   mkdirSync(respelled, { recursive: true });
   writeFileSync(join(respelled, "round.json"), "{}");
   writeFileSync(join(respelled, "findings.md"), "FINDINGS:\n(none)\n");
   chmodSync(join(respelled, "findings.md"), 0);
+}
+
+test("a high level the user set never reads the reviews under another spelling of the repository", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("High", levelCard);
+  await pr.hedge("level", "set", "high", "--message", "request-1:0");
+  await unreadableUnderAnotherSpelling(pr);
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+});
+
+test("a review the user's level does not cover never reads the reviews under another spelling of the repository", async () => {
+  const { pr } = await supervisedAt("high");
+  await unreadableUnderAnotherSpelling(pr);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
