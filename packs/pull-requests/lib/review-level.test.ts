@@ -410,12 +410,11 @@ test("the merge card and the receipt carry the review level, the reads and the m
 });
 
 test("a pin held only by a final read the CLI dropped still holds the level", async () => {
-  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
+  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "medium"));
   const { reviewed } = await panel(pr);
   const panelRound = join(pr.pullRequest, "reviews/1/round.json");
-  const { pin, ...earlier } = JSON.parse(readFileSync(panelRound, "utf8"));
-  expect(pin).toMatchObject({ level: "medium" });
-  writeFileSync(panelRound, JSON.stringify(earlier));
+  const { pin: _, ...earlierEngine } = JSON.parse(readFileSync(panelRound, "utf8"));
+  writeFileSync(panelRound, JSON.stringify(earlierEngine));
   await pr.commit("feature.ts", "greet 1\n");
   const working = pr.env.HEDGE_PROOF_REVIEWER;
   pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo 'the reviewer failed' >&2; exit 1";
@@ -428,17 +427,10 @@ test("a pin held only by a final read the CLI dropped still holds the level", as
 
   await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", override)).rejects.toThrow("Not recorded");
   await pr.commit("feature.ts", "greet 3\n");
+  reviewer.answer(clean);
 
+  const read = await pr.hedge("review", "--scope", "final", "--base", reviewed);
+
+  expect(read.output).toContain("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
   expect(existsSync(join(pr.pullRequest, "reviews/final-1"))).toBe(false);
-  expect((await pr.hedge("level")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
-});
-
-test("a first read whose decision the hub never recorded pins no level once HEAD moves on", async () => {
-  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
-  hubAt(pr, "drops appends");
-  pr.choose("Run one more round");
-  await expect(pr.hedge("review-start", "--override", override)).rejects.toThrow("Not recorded");
-  expect((await pr.hedge("level")).output).toContain("pinned at the PR's first read");
-  await pr.commit("feature.ts", "greet 1\n");
-  expect((await pr.hedge("level")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
 });

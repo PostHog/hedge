@@ -150,15 +150,14 @@ export async function pinnedLevel(home: string, identity: ProofIdentity): Promis
   const rounds = await Promise.all(reviews.map(async (directory) => {
     const dropped = droppedDirectory(directory);
     const places = [...(await reviewNames(directory)).map((round) => join(directory, round)), ...(await entries(dropped)).filter((entry) => droppedEntry.test(entry)).map((entry) => join(dropped, entry))];
-    return Promise.all(places.map((place) => pinOf(place, identity.commit)));
+    return Promise.all(places.map(pinOf));
   })).then((all) => all.flat());
   return rounds.filter((round) => round !== undefined).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]?.pin;
 }
 
-async function pinOf(directory: string, head: string) {
-  const round = await readJson<{ startedAt?: string; pin?: unknown; decision?: unknown; recorded?: boolean; commit?: string } | undefined>(join(directory, "round.json"), undefined);
-  const stranded = round?.decision && !round.recorded && round.commit !== head;
-  return round && isPin(round.pin) && !stranded ? { startedAt: round.startedAt ?? "", pin: round.pin } : undefined;
+async function pinOf(directory: string) {
+  const round = await readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(directory, "round.json"), undefined);
+  return round && isPin(round.pin) ? { startedAt: round.startedAt ?? "", pin: round.pin } : undefined;
 }
 
 async function requireSamePin(identity: ProofIdentity, pin: Pin | undefined, pinNow: (() => Promise<string>) | undefined) {
