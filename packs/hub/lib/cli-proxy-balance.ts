@@ -11,7 +11,7 @@ export { proxyUrl };
 
 export type UsageWindow = { id?: string; utilization: number; resetsAt?: number };
 /** `extraUsage` is true when the account keeps answering past its windows and bills the overage. */
-export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean };
+export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean; freePlan?: boolean };
 export type Provider = "claude" | "codex";
 export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; loginExpired?: true; paused?: true };
 /** `pausedPath` lists the subscriptions the balancer turned off, so it turns on only those again. */
@@ -33,7 +33,8 @@ export const managementPattern = /^MANAGEMENT_PASSWORD=([0-9a-f]{64})\n$/;
 const usageUrl = "https://api.anthropic.com/api/oauth/usage";
 const codexUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
 const providerNames: Record<Provider, string> = { claude: "Claude", codex: "Codex" };
-const signInBlocks = ["invalid_grant", "unauthorized", "authentication_error", "permission_error"];
+const signInBlocks = ["invalid_grant", "unauthorized", "authentication_error", "permission_error", "refresh_token_invalidated", "token_revoked"];
+const expiredCodes = new Set(["invalid_grant", "unauthorized", "refresh_token_invalidated", "token_revoked"]);
 const waitBlocks = ["transient_error", "transient_rate_limit", "cloudflare_challenge", "overloaded_error", "api_error", "model_not_supported", "not_found", "unknown"];
 const knownBlocks = new Set([...signInBlocks, ...waitBlocks, "payment_required"]);
 const accountPattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -60,10 +61,12 @@ export function shortId(file: { name?: string; auth_index?: string }): string {
 
 const label = ({ name, authIndex, provider }: Credential) => `${providerNames[provider]} subscription ${shortId({ name, auth_index: authIndex })}`;
 const hasCapacity = (credential: Credential) => quotaStatus(credential) === "available";
-const weeklyReset = ({ usage }: Credential) => usage?.sevenDay?.resetsAt ?? Number.POSITIVE_INFINITY;
+const planTier = ({ usage }: Credential) => (usage?.freePlan ? 1 : 0);
+const monthlyWindow = (usage?: Usage) => usage?.scoped.find((window) => window.id === "monthly");
+const resetTime = ({ usage }: Credential) => usage?.sevenDay?.resetsAt ?? monthlyWindow(usage)?.resetsAt ?? usage?.fiveHour?.resetsAt ?? Number.POSITIVE_INFINITY;
 
 export function priorities(credentials: Credential[]): Map<string, number> {
-  const ladder = credentials.filter(hasCapacity).sort((a, b) => weeklyReset(a) - weeklyReset(b) || a.name.localeCompare(b.name));
+  const ladder = credentials.filter(hasCapacity).sort((a, b) => planTier(a) - planTier(b) || resetTime(a) - resetTime(b) || a.name.localeCompare(b.name));
   return new Map(credentials.map((credential) => {
     const rank = ladder.indexOf(credential);
     return [credential.name, rank === -1 ? 0 : ladder.length - rank];
@@ -131,9 +134,10 @@ export async function balance(options: Balance): Promise<void> {
     if (paused.length !== pausedBefore.size) writeStateFile(options.pausedPath, paused);
   }
   const claude = credentials.filter((credential) => credential.provider === "claude");
+  const codex = credentials.filter((credential) => credential.provider === "codex");
   if (!credentials.length && !(options.dryRun && pause.length)) options.log("The proxy holds no enabled Claude or Codex subscription.");
-  const planned = new Map([...credentials.map((credential) => [credential.name, credential.priority] as const), ...priorities(claude)]);
-  const changed = claude.filter((credential) => !fallbackResumes.has(credential) && planned.get(credential.name) !== credential.priority);
+  const planned = new Map([...priorities(claude), ...priorities(codex)]);
+  const changed = credentials.filter((credential) => !fallbackResumes.has(credential) && planned.get(credential.name) !== credential.priority);
   if (options.dryRun || changed.length || pause.length || credentials.some((credential) => !credential.usage)) {
     for (const credential of credentials) options.log(describe(credential, planned.get(credential.name)!, options.now));
     for (const credential of all.filter((item) => !credentials.includes(item))) options.log(describe(credential, undefined, options.now));
@@ -166,7 +170,11 @@ function codexWindowId(seconds: number | undefined): string | undefined {
 
 /** The proxy keeps the last error message after a login works again, so only a subscription that is also failing counts as expired. */
 export function loginExpired(file: { status?: string; unavailable?: boolean; status_message?: string }): boolean {
-  return (file.status === "error" || file.unavailable === true) && /invalid[_ ]grant/i.test(file.status_message ?? "");
+  if (file.status !== "error" && file.unavailable !== true) return false;
+  const message = file.status_message ?? "";
+  if (/invalid[_ ]grant|refresh_token_invalidated|token_revoked/i.test(message)) return true;
+  const code = statusType(file);
+  return typeof code === "string" && expiredCodes.has(code);
 }
 
 function quotaCooldown(file: AuthFile): boolean {
@@ -175,9 +183,18 @@ function quotaCooldown(file: AuthFile): boolean {
   return statusType(file) === "rate_limit_error";
 }
 
-function statusType(file: AuthFile): unknown {
-  try { return JSON.parse(file.status_message ?? "").error?.type; }
-  catch { return undefined; }
+function statusType(file: { status_message?: string }): unknown {
+  const raw = (file.status_message ?? "").trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown };
+    if (typeof parsed?.error === "string") return parsed.error;
+    const error = parsed?.error as { type?: unknown; code?: unknown } | undefined;
+    return error?.type ?? error?.code;
+  } catch {
+    const plain = raw.toLowerCase();
+    return knownBlocks.has(plain) || plain === "rate_limit_error" ? plain : undefined;
+  }
 }
 
 const knownBlock = (code: unknown) => (typeof code === "string" && knownBlocks.has(code) ? code : "unavailable");
@@ -205,8 +222,8 @@ async function readCodexUsage(call: Call, authIndex: string, account: string | u
     const header = { Authorization: "Bearer $TOKEN$", ...(account ? { "Chatgpt-Account-Id": account } : {}) };
     const response = (await call("api-call", { method: "POST", body: JSON.stringify({ auth_index: authIndex, method: "GET", url: codexUsageUrl, header }) })) as { status_code: number; body: string };
     if (response.status_code !== 200) return undefined;
-    const raw = JSON.parse(response.body) as { rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] };
-    const usage: Usage = { scoped: [] };
+    const raw = JSON.parse(response.body) as { plan_type?: unknown; rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] };
+    const usage: Usage = { scoped: [], ...(typeof raw.plan_type === "string" && raw.plan_type.trim().toLowerCase() === "free" ? { freePlan: true } : {}) };
     for (const [index, limit] of [raw.rate_limit, ...(raw.additional_rate_limits ?? []).map((item) => item?.rate_limit)].entries()) {
       if (typeof limit?.allowed !== "boolean" || typeof limit.limit_reached !== "boolean" || !limit.primary_window) return undefined;
       for (const value of [limit.primary_window, limit.secondary_window]) {
@@ -258,7 +275,9 @@ function describe(credential: Credential, priority: number | undefined, now: num
   const change = priority === undefined ? (credential.paused ? `priority ${credential.priority}, paused` : `priority ${credential.priority} -> paused`) : credential.paused ? `priority ${credential.priority}, paused -> priority ${priority}` : credential.priority === priority ? `priority ${priority}` : `priority ${credential.priority} -> ${priority}`;
   if (!credential.usage) return `${label(credential)}: ${change}, usage unreadable${credential.loginExpired ? ": its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command" : ""}`;
   const window = (span: string, value?: UsageWindow) => (value ? `${span} ${value.utilization}% resets in ${value.resetsAt === undefined ? "unknown" : duration(value.resetsAt - now)}` : `${span} unknown`);
-  return `${label(credential)}: ${change}, ${window("7d", credential.usage.sevenDay)}, ${window("5h", credential.usage.fiveHour)}`;
+  const monthly = monthlyWindow(credential.usage);
+  const longWindow = credential.usage.sevenDay || !monthly ? window("7d", credential.usage.sevenDay) : window("30d", monthly);
+  return `${label(credential)}: ${change}, ${longWindow}, ${window("5h", credential.usage.fiveHour)}`;
 }
 
 function duration(milliseconds: number): string {
