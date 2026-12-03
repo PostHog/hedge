@@ -248,8 +248,9 @@ export function isOneWayDoor(callout: string) {
   return /\bone-way door\b/i.test(declaration) || rollbackCostHigh.test(callout) || oneWayDoorBullet.test(callout);
 }
 
-export function tierOf(body: string): Tier {
-  const callout = riskCalloutOf(body);
+export function tierIn(callout: string | undefined): Tier {
   const line = callout && /^[\s>*-]*\**Tier\**:\**\s*\**\s*(non-critical|critical)\b/im.exec(callout);
   return line ? line[1]!.toLowerCase() as Tier : "ungraded";
 }
+
+export const tierOf = (body: string): Tier => tierIn(riskCalloutOf(body));

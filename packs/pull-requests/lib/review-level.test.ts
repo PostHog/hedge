@@ -78,6 +78,8 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk:__ low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n__Merge risk: low__\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\nMerge risk:** low\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```md\n**Tier:** non-critical\n```\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no Tier line");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n````\n```\n**Tier:** non-critical\n````\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
 
@@ -130,6 +132,16 @@ test("the first read pins the level: a regrade, a level set, a raced or respelle
   expect((await pr.hedge("level")).output).toBe(pinned);
   pr.pullRequestState({ unreadable: "API rate limit exceeded" });
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
+});
+
+test("the pin and the level set hold for the PR whatever case names its repository", async () => {
+  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
+  fakeModel(pr, "REVIEWER", clean);
+  await panel(pr, false);
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  const respelled = ["--repo", "Example/Product", "--pr", "42"];
+  expect((await pr.hedge("level", ...respelled)).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
+  await expect(pr.hedge("level", "set", "high", "--reason", "respelled", ...respelled)).rejects.toThrow("The review level of Example/Product#42 is pinned at medium by its first read");
 });
 
 function firstReadElsewhere(pr: Checkout, level: string) {

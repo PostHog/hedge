@@ -136,9 +136,18 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
 
 export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"))).names.length;
 
+async function spellingsOf(home: string, identity: ProofIdentity) {
+  const [owner, name] = identity.repository.toLowerCase().split("/");
+  const matching = async (directory: string, part: string) => (await readdir(directory).catch(() => [] as string[])).filter((entry) => entry.toLowerCase() === part).map((entry) => join(directory, entry));
+  const names = (await Promise.all((await matching(ledgerRoot(home), owner!)).map((directory) => matching(directory, name!)))).flat();
+  return [...new Set([pullRequestDirectory(home, identity), ...names.map((directory) => join(directory, String(identity.pr)))])];
+}
+
+export const levelLockDirectory = (home: string, identity: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-level-locks", ...identity.repository.toLowerCase().split("/"), String(identity.pr));
+
 export async function pinnedLevel(home: string, identity: ProofIdentity): Promise<Pin | undefined> {
-  const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const rounds = await Promise.all((await reviewNames(reviews)).map((round) => pinOf(join(reviews, round))));
+  const reviews = (await spellingsOf(home, identity)).map((directory) => join(directory, "reviews"));
+  const rounds = await Promise.all(reviews.map(async (directory) => Promise.all((await reviewNames(directory)).map((round) => pinOf(join(directory, round)))))).then((all) => all.flat());
   return rounds.filter((round) => round !== undefined).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]?.pin;
 }
 

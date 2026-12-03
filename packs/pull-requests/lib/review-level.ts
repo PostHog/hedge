@@ -1,4 +1,4 @@
-import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
+import { covers, live, refText, riskCalloutOf, tierIn, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
@@ -27,12 +27,22 @@ export function gradeOf(callout: string) {
   return first === undefined ? undefined : declaration.exec(first)?.groups?.grade?.toLowerCase();
 }
 
+function unfenced(callout: string) {
+  let fence: string | undefined;
+  return callout.split("\n").filter((line) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence === undefined) { if (marker) fence = marker; return !marker; }
+    if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
+    return false;
+  }).join("\n");
+}
+
 export function derivedLevel(body: string | undefined): ReviewLevel {
   if (body === undefined) return { ungraded: "the PR body cannot be read" };
   const callout = riskCalloutOf(body);
   if (callout === undefined) return { ungraded: "the PR body has no merge-risk callout" };
   const grade = gradeOf(callout);
-  const tier = tierOf(body);
+  const tier = tierIn(unfenced(callout));
   const missing = [...grade ? [] : ["grade"], ...tier === "ungraded" ? ["Tier line"] : []];
   if (missing.length) return { ungraded: `the merge-risk callout has no ${missing.join(" and no ")}` };
   const level = grade === "high" || tier === "critical" ? "high" : ["low", "none"].includes(grade!) && tier === "non-critical" ? "low" : "medium";
