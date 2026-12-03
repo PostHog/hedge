@@ -30,7 +30,7 @@ import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remot
 import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
-import { agentReads, answeredLevel, levelCardChoice, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
+import { agentReads, answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
 import type { ThreadWords } from "./proof-answers.ts";
 import { modelFor } from "../../base/lib/models.ts";
@@ -884,9 +884,9 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   await mkdir(reviews, { recursive: true, mode: 0o700 });
   await withLevelLock(reviews, head, context, async () => {
     const before = await gradedLevel(head, context);
-    if (before.pinned) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
-    const ledger = ledgerOf(context);
     const recorded = await recordedLevelAnswer(head, level, options, context);
+    if (before.pinned && !recorded) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
+    const ledger = ledgerOf(context);
     const decided = recorded ?? await levelDecision(head, level, before.level, options, context, ledger);
     const voidPasses = () => {
       const pushed = readPullRequest(head, context.run).head;
@@ -907,7 +907,8 @@ async function recordedLevelAnswer(head: ProofIdentity, level: Level, options: M
   if (message === undefined) return undefined;
   const decisions = await readDecisions(ledgerOf(context));
   if (!Array.isArray(decisions)) return undefined;
-  return decisions.find((decision) => live(decision) && decision.where.message === message && decision.question === levelQuestion(head) && answeredLevel(decision.answer) === level && covers(decision, head));
+  const effective = levelDecisionOf(decisions, head);
+  return effective?.where.message === message && answeredLevel(effective.answer) === level ? effective : undefined;
 }
 
 async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {

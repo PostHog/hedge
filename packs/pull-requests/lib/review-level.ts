@@ -45,7 +45,12 @@ const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toL
 
 export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
 
-const unlinked = (text: string) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim().toLowerCase();
+const linksTo = (label: string, destination: string) => {
+  const ref = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(label.trim());
+  return ref !== null && destination.trim().toLowerCase().replace(/[#?].*$/, "").replace(/\/$/, "") === `https://github.com/${ref[1]}/pull/${ref[2]}`.toLowerCase();
+};
+
+const unlinked = (text: string) => text.replace(/\[([^\]]+)\]\(([^)]*)\)/g, (link, label: string, destination: string) => linksTo(label, destination) ? label : link).replace(/\s+/g, " ").trim().toLowerCase();
 
 export function levelCardChoice(question: string, choice: string, ref: PrRef) {
   if (unlinked(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR plain or as a Markdown link, and the options low, medium and high`);
@@ -54,8 +59,10 @@ export function levelCardChoice(question: string, choice: string, ref: PrRef) {
   return level;
 }
 
+export const levelDecisionOf = (decisions: DecisionState[], ref: PrRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
+
 const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
-  const set = decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
+  const set = levelDecisionOf(decisions, ref);
   return set && { level: answeredLevel(set.answer)!, source: `set by ${set.mark} on ${set.at.slice(0, 10)}: ${set.reason ?? set.question}`, ...set.mark === "🤖" ? {} : { user: true as const } };
 };
 

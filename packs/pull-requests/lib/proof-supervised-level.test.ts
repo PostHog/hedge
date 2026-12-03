@@ -129,3 +129,29 @@ test("reads the agent ran on its own reasons in mode auto leave the user's cover
   }
   await expect(cleanRead(pr, base, 6)).rejects.toThrow(roundCard);
 });
+
+test("a level card whose link opens another PR is refused, whatever its label says", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("High", "Which review level does [example/product#42](https://github.com/example/product/pull/7) get?");
+  await expect(pr.hedge("level", "set", "high", "--message", "request-1:0")).rejects.toThrow("not the level card");
+});
+
+test("a retry of an answer that a newer level answer replaced is refused", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium", levelCard);
+  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  pr.choose("High", levelCard);
+  await pr.hedge("level", "set", "high", "--message", "request-2:0");
+  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("already recorded");
+  expect((await pr.hedge("level")).output).toMatch(setLine("high"));
+});
+
+test("a retry of the recorded answer after the first read pinned it still voids the gate passes", async () => {
+  const { pr } = await supervisedAt("medium");
+  pr.choose("Medium", levelCard);
+  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  await panel(pr);
+  const again = await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  expect(again.output).toContain("voids its gate pass");
+  expect(again.output).toContain("pinned at the PR's first read");
+});
