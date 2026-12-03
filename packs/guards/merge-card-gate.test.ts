@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
+import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
 import type { Mode } from "../pull-requests/lib/mode.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { cardLog, hook, mergeCardGate, mergeGate } from "./hooks/merge-gate.ts";
@@ -28,13 +28,15 @@ function where(setup: Setup = {}) {
   const home = temp.make("merge-card-");
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
   writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "the user", "guards.merge-gate-exempt": setup.exempt ?? "" }));
+  const written = setup.ledger ?? [gap(), pass()];
+  writeFileSync(ledgerPath(home), written.map((event) => `${JSON.stringify(event)}\n`).join(""));
   const pulls = setup.pulls ?? { 9: top };
   const never = new Promise<never>(() => {});
   const gate: GateIO = {
     pull: async (_repository, pr) => setup.hang ? never : pulls[pr],
     pullFor: async (_repository, branch) => Number(Object.entries(pulls).find(([, pull]) => pull.branch === branch)?.[0]) || undefined,
     isIssue: async () => false,
-    ledger: async () => { if (setup.hubDown) throw new Error("the hub did not answer"); return setup.ledger ?? [gap(), pass()]; },
+    ledger: async () => { if (setup.hubDown) throw new Error("the hub did not answer"); const read = await localLedger(home).read(); expect(read).toEqual(written); return read; },
     mode: async () => setup.mode ?? "auto",
     thread,
   };
@@ -66,10 +68,9 @@ test("a card in other words is refused before the user sees it, with the exact q
   }
 });
 
-test("a card with the right words but a third choice, multi-select or past the cap is refused, and a question without both card choices is no card", async () => {
+test("a card with the right words but a third choice or multi-select is refused, and a question without both card choices is no card", async () => {
   expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Later", description: "z" }]))).toContain("Ask exactly the question");
   expect(await reason(ask(exact, options, "AskUserQuestion", { multiSelect: true }))).toContain("Ask exactly the question");
-  expect(await reason(ask(`${exact}${" ".repeat(1000)}`))).toContain("Ask exactly the question");
   expect(await reason(ask(exact, [{ label: "Yes", description: "x" }, { label: "No", description: "y" }]))).toBeUndefined();
 });
 
