@@ -20,7 +20,7 @@ export function levelName(value: string | undefined): Level {
   return value as Level;
 }
 
-const calloutMarkup = /^ {0,3}(?:`{3,}|~{3,})|<!--/m;
+const calloutMarkup = /`{3,}|~{3,}|<!--/;
 const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?\*\*Merge risk: (?<grade>low|medium|high|none)(?<note>[^*]*)\*\*(?<rest>.*)$/iu;
 const gradeWord = /(?<![\w-])(?:low|medium|high|none)(?![\w-])/i;
 const plainNote = (note: string) => note === "" || /^(?:[.,](?: |$)| \()/u.test(note);

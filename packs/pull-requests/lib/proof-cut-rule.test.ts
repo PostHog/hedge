@@ -98,3 +98,11 @@ test("in mode supervised the cut is the user's card answer, and a No cut answer 
   expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
   expect((await read()).code).toBe(0);
 });
+
+test("in mode supervised an agent's cut recorded in mode auto keeps the next read held", async () => {
+  const { pr, base } = await threeFailingReads();
+  const suffix = suffixIn(await refusal(pr, base));
+  expect((await cut(pr, `Cut the greeting parser${suffix}`)).code).toBe(0);
+  inMode(pr, "supervised");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", base)).rejects.toThrow(cutRule);
+});
