@@ -43,11 +43,11 @@ export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(
 
 const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
 
-export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
+export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)(?:\s*\(recommended\))?")$/i.exec(answer.trim())?.slice(1).find(Boolean)?.toLowerCase() as Level | undefined;
 
 const linksTo = (label: string, destination: string) => {
   const ref = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(label.trim());
-  return ref !== null && destination.trim().toLowerCase().replace(/[#?].*$/, "").replace(/\/$/, "") === `https://github.com/${ref[1]}/pull/${ref[2]}`.toLowerCase();
+  return ref !== null && destination.toLowerCase() === `https://github.com/${ref[1]}/pull/${ref[2]}`.toLowerCase();
 };
 
 const unlinked = (text: string) => text.replace(/\[([^\]]+)\]\(([^)]*)\)/g, (link, label: string, destination: string) => linksTo(label, destination) ? label : link).replace(/\s+/g, " ").trim().toLowerCase();

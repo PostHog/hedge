@@ -1,7 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, settings, type Checkout } from "./proof-testing.ts";
-import type { DecisionState } from "./decision-ledger.ts";
-import { reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
 
@@ -82,12 +80,17 @@ test("a second level set with the same answer finishes the run instead of refusi
   expect(again.output).toContain("voids its gate pass");
 });
 
-test("a level the user set with 👍 counts as the user's, and one the agent set does not", () => {
-  const body = graded("non-critical", "medium");
-  const ref = { repository: "example/product", pr: 42 };
-  const set = (mark: string) => ({ id: "d-1", at: "2026-10-25T12:00:00Z", class: "review", mark, question: levelCard, answer: '2026-10-25 "medium"', scope: { prs: ["example/product#42"] }, where: { thread: "t", machine: "m" } }) as unknown as DecisionState;
-  expect(reviewLevel(body, [set("👍")], ref)).toMatchObject({ level: "medium", user: true });
-  expect(reviewLevel(body, [set("🤖")], ref)).not.toHaveProperty("user");
+test("a level card answer the user gave with 👍, in the form decision record writes, covers the reads it allows", async () => {
+  const { pr, reviewer } = await supervisedAt("low");
+  pr.choose("Medium (Recommended)", levelCard);
+  expect((await pr.decide("record", "--mark", "👍", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).code).toBe(0);
+  expect((await pr.hedge("level")).output).toContain("Review level: medium (set by 👍");
+  let base = await panel(pr);
+  reviewer.answer(clean);
+  for (const step of [1, 2, 3]) {
+    expect((await cleanRead(pr, base, step)).code).toBe(0);
+    base = await pr.git("rev-parse", "HEAD");
+  }
 });
 
 test("in mode supervised a level the user set runs the reads it allows with no card, and the read past them asks for one", async () => {
@@ -154,4 +157,32 @@ test("a retry of the recorded answer after the first read pinned it still voids 
   const again = await pr.hedge("level", "set", "medium", "--message", "request-1:0");
   expect(again.output).toContain("voids its gate pass");
   expect(again.output).toContain("pinned at the PR's first read");
+});
+
+test("a retry that names another thread is refused, though the message id matches", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium", levelCard);
+  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0", "--thread", "thread-2")).rejects.toThrow();
+});
+
+test("a level answer recorded after the first read pinned another level cannot pass level set", async () => {
+  const { pr } = await supervisedAt("medium");
+  await panel(pr);
+  pr.choose("High", levelCard);
+  await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0");
+  await expect(pr.hedge("level", "set", "high", "--message", "request-1:0")).rejects.toThrow("is pinned at medium by its first read");
+});
+
+test("a level card whose link carries more than the PR's URL is refused", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("High", "Which review level does [example/product#42](https://github.com/example/product/pull/42? broken url) get?");
+  await expect(pr.hedge("level", "set", "high", "--message", "request-1:0")).rejects.toThrow("not the level card");
+});
+
+test("level set refuses --message beside --reason before it looks for a recorded answer", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium", levelCard);
+  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0", "--reason", "again")).rejects.toThrow("not both");
 });

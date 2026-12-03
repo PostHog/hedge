@@ -32,7 +32,7 @@ import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCa
 import { anchorCheck } from "./finding-anchors.ts";
 import { agentReads, answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
-import type { ThreadWords } from "./proof-answers.ts";
+import { t3ThreadWords, type ThreadWords } from "./proof-answers.ts";
 import { modelFor } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
@@ -879,13 +879,14 @@ async function withLevelLock<T>(reviews: string, head: ProofIdentity, context: C
 
 async function setLevel(head: ProofIdentity, words: string[], options: Map<string, string>, context: CommandContext) {
   if (words.length !== 2 || words[0] !== "set") throw usageError("level", "Pass set and one level: hedge proof level set <low|medium|high> --reason '<why>'");
+  if (options.has("--message") && options.has("--reason")) throw usageError("level", "Pass --message with the user's answer or --reason with your own, not both");
   const level = levelName(words[1]);
   const reviews = join(pullRequestDirectory(context.home, head), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
   await withLevelLock(reviews, head, context, async () => {
     const before = await gradedLevel(head, context);
     const recorded = await recordedLevelAnswer(head, level, options, context);
-    if (before.pinned && !recorded) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
+    if (before.pinned && (!recorded || before.level !== level)) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
     const ledger = ledgerOf(context);
     const decided = recorded ?? await levelDecision(head, level, before.level, options, context, ledger);
     const voidPasses = () => {
@@ -904,16 +905,18 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
 
 async function recordedLevelAnswer(head: ProofIdentity, level: Level, options: Map<string, string>, context: CommandContext) {
   const message = options.get("--message");
-  if (message === undefined) return undefined;
+  const thread = options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
+  if (message === undefined || !thread) return undefined;
   const decisions = await readDecisions(ledgerOf(context));
   if (!Array.isArray(decisions)) return undefined;
   const effective = levelDecisionOf(decisions, head);
-  return effective?.where.message === message && answeredLevel(effective.answer) === level ? effective : undefined;
+  if (effective?.where.message !== message || answeredLevel(effective.answer) !== level) return undefined;
+  const words = await (context.threadWords ?? t3ThreadWords(context.home))(thread);
+  return words.some((word) => word.id === message && word.thread === effective.where.thread) ? effective : undefined;
 }
 
 async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {
   const message = options.get("--message");
-  if (message !== undefined && options.has("--reason")) throw usageError("level", "Pass --message with the user's answer or --reason with your own, not both");
   if (message !== undefined) {
     const heard = await hearUser({ class: "review", prs: [head], mark: "👤", message, thread: options.get("--thread"), fits: (answer) => {
       if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to the level card counts: ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high`);
