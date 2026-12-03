@@ -553,7 +553,8 @@ const heldLayer = (decisions: DecisionState[], layer: Layer, gaps: string[]) => 
 
 
 const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}`;
-const overrideHint = (person: string) => `For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record the answer `
+const keepClosedChoice = "Keep the gate closed";
+const overrideHint = (person: string) => `For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "${keepClosedChoice}", and record the answer `
   + `with \`hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 
 const heldReason = (held: string[], person: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
@@ -622,10 +623,11 @@ export type CardCheck = { refusal?: string; unchecked?: string };
 
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
 const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => recorded(choice).includes(normalized(label)));
-const offersCard = (ask: CardAsk) => offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
+const offersLoosely = (ask: CardAsk, choice: string) => ask.options.some((label) => normalized(label.replace(/\s*\(recommended\)\s*$/i, "")) === normalized(choice));
 const opensLikeCard = (question: string) => /^\s*merge\s+(?:\[[^\]]*#\d+\]\(|[\w.-]+\/[\w.-]+#\d+|<?https:\/\/github\.com\/)/i.test(question);
-export const isCardAsk = (ask: CardAsk) => offersCard(ask) || (opensLikeCard(ask.question) && !offers(ask, overrideChoice));
-const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offersCard(ask);
+const asksOverride = (ask: CardAsk) => ask.options.length === 2 && offers(ask, overrideChoice) && offers(ask, keepClosedChoice);
+export const isCardAsk = (ask: CardAsk) => !asksOverride(ask) && ((offersLoosely(ask, mergeCardChoice) && offersLoosely(ask, keepOpenChoice)) || opensLikeCard(ask.question));
+const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 
 function askedPr(question: string): { repository: string; pr: number } | undefined {
   const found = [/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i.exec(question), /(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/.exec(question)]
@@ -669,7 +671,7 @@ async function checkCard(ask: CardAsk, asks: CardAsk[], io: GateIO, exempt: stri
   if (tooLong) return { refusal: `Hedge blocked this merge card: the exact question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.` };
   const recordFor = ({ repository, pr, head }: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${repository}#${pr} --condition '${head}: merge card'\``;
   const missing = lower.filter((held) => !asks.some((other) => cardLifts(decisions, held.layer, held.gaps, other)));
-  const stack = missing.length ? ` Each lower layer that holds a gap needs its own card in the same call: ${missing.map((held) => `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`).join("; ")}.` : "";
+  const stack = missing.length ? ` Each lower layer that holds a gap needs its own card, in this call or recorded before it: ${missing.map((held) => `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`).join("; ")}.` : "";
   if (!cardLifts(decisions, top, gaps, ask)) {
     return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count. Ask exactly the question "${exact}" with ${choicesText}, and put any context in your message before the card. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
   }
@@ -680,18 +682,17 @@ async function checkCard(ask: CardAsk, asks: CardAsk[], io: GateIO, exempt: stri
 const cardDeadlineMs = 8_000;
 
 export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = after(cardDeadlineMs)): Promise<CardCheck> {
-  const io = { ...given, pull: once(given.pull) };
+  let events: Promise<LedgerEvent[]> | undefined;
+  const io = { ...given, pull: once(given.pull), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
   const unchecked: string[] = [];
-  const run = async () => {
-    for (const ask of asks.filter(isCardAsk)) {
-      try {
-        const check = await checkCard(ask, asks, io, exempt, person);
-        if (check.refusal) refusals.push(check.refusal);
-      } catch (error) { unchecked.push((error as Error).message); }
-    }
+  const check = async (ask: CardAsk) => {
+    try {
+      const found = await checkCard(ask, asks, io, exempt, person);
+      if (found.refusal) refusals.push(found.refusal);
+    } catch (error) { unchecked.push((error as Error).message); }
   };
-  if (!await Promise.race([run().then(() => true), deadline.then(() => false)])) unchecked.push("the check did not finish in time");
+  if (!await Promise.race([Promise.all(asks.filter(isCardAsk).map(check)).then(() => true), deadline.then(() => false)])) unchecked.push("the check did not finish in time");
   return { ...refusals.length ? { refusal: refusals.join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };
 }
 

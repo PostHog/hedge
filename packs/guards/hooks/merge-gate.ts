@@ -59,8 +59,9 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
   const io = where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github };
   const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, where.deadline);
+  if (check.refusal) return deny(check.refusal);
   if (check.unchecked) logUnchecked(where.home, check.unchecked);
-  return check.refusal ? deny(check.refusal) : undefined;
+  return undefined;
 }
 
 /** Refuses an enqueue or merge until `hedge proof gate` passed at the head of each open layer of the PR's stack, or the person's gate override covers that head, and while a layer holds a gap an agent accepted without the person's merge word for its head, exempt repositories included. */
