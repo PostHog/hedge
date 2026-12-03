@@ -188,9 +188,10 @@ test("a card of exactly T3's 1,000-character cap goes out, and one character mor
       const base = gap(id) as Extract<LedgerEvent, { type: "decide" }>;
       return { type: "decide", decision: { ...base.decision, scope: { prs: ["example/product#9"], kinds: [kind] } } };
     });
-    const ids = named.map(({ id }) => id);
-    const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ids, seenGaps: ids };
-    return { question: question(), ledger: [...gaps, gate] };
+    const [counted, ...unseen] = gaps;
+    const first = named[0]!.id;
+    const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
+    return { question: question(), ledger: [counted!, gate, ...unseen] };
   };
   const fitting = sized(1000);
   expect(fitting.question.length).toBe(1000);
