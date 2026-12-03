@@ -4,7 +4,7 @@ export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
 export type Pin = { level: Level; source: string };
 export type ReviewLevel = (Pin & { pinned?: boolean }) | { ungraded: string };
-export type ReadLimits = { level: Level; ceiling: number };
+export type ReadLimits = { level: Level; ceiling: number; userSet?: boolean };
 
 export const agentReads = 3;
 export const levelLenses: Record<Level, string[]> = {
@@ -43,7 +43,7 @@ export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(
 
 const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
 
-const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
+const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)(?: \(Recommended\))?")$/i.exec(answer.trim())?.slice(1).find(Boolean)?.toLowerCase() as Level | undefined;
 
 const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
   const set = decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);

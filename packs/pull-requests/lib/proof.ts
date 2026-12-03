@@ -115,7 +115,7 @@ function finalReadPhase(value: string): FinalReadPhase {
 }
 
 type Spent = { spent: number; agent: number; names: string[]; reservations: string[]; finished: string[] };
-type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; pastBudget?: boolean; decision?: { mark?: string } };
+type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; pastBudget?: boolean; levelCovered?: boolean; decision?: { mark?: string } };
 const reservationOf = ({ reservationId, startedAt, commit, scope, phase }: ReservedAs) => JSON.stringify([reservationId, startedAt, commit, scope, phase]);
 
 export async function savedFindings(directory: string) {
@@ -128,7 +128,7 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
     const round = await readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined);
     if (!round) return undefined;
     const finished = await savedFindings(join(reviews, name)) !== undefined;
-    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead, agent: round.pastBudget === true && round.decision?.mark === "🤖" };
+    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead, agent: round.pastBudget === true && (round.decision?.mark === "🤖" || round.levelCovered === true) };
   }));
   const present = rounds.filter((round) => round !== undefined).sort((a, b) => a.name.localeCompare(b.name));
   return { spent: present.filter(({ spends }) => spends).length, agent: present.filter(({ agent }) => agent).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
@@ -189,7 +189,7 @@ const askUser = (identity: ProofIdentity, stop: Stop) => `${stop.lead} Ask the u
 const lowSpent = (stop: Stop) => `${stop.lead} At review level low no further read runs, --agent and --override alike. ${stop.next}`;
 const agentSpent = (stop: Stop) => `${stop.lead} At review level medium ${agentReads} reads past the budget ran on the agent's reasons, so no further --agent read runs. Cut the scope, split the PR, or: ${stop.next}`;
 
-type Permitted = { pastBudget?: true; conflictRead?: true };
+type Permitted = { pastBudget?: true; conflictRead?: true; levelCovered?: true };
 
 const cutAfter = 3;
 const cutAlone = (identity: ProofIdentity, suffix: string, again: string) => `hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again${again}. Ask the user nothing about it.`;
@@ -225,6 +225,7 @@ async function permitReview(home: string, identity: ProofIdentity, stop: Stop | 
   const decides = await permit.autonomy?.();
   if (decides === "ungraded") throw new Error(addTier(stop));
   if (typeof decides === "object") throw new Error(unreadBody(stop, decides.unread));
+  if (decides !== "end" && permit.limits.userSet && agent < agentReads) return { pastBudget: true, levelCovered: true };
   if (decides !== "end") throw new Error(askUser(identity, stop));
   if (agent >= agentReads) throw new Error(agentSpent(stop));
   if (!decision) throw new Error(decideAlone(stop));
@@ -294,14 +295,14 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const stop = conflictRead || spent < cap ? undefined : carried ? budgetSpent(permit.limits) : quiet ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
     return { ...await permitReview(home, identity, stop, decision, permit, agent), ...conflictRead ? { conflictRead: true as const } : {} };
   };
-  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { pastBudget, conflictRead }) => {
+  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { pastBudget, conflictRead, levelCovered }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     const taken = new Set([...await reviewNames(reviews), ...(await entries(droppedDirectory(reviews))).filter((entry) => droppedEntry.test(entry)).map(droppedName)]);
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
-    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from, phase, ...pastBudget ? { pastBudget } : {}, ...conflictRead ? { conflictRead } : {}, capturedBy }, decision, stamping);
+    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from, phase, ...pastBudget ? { pastBudget } : {}, ...levelCovered ? { levelCovered } : {}, ...conflictRead ? { conflictRead } : {}, capturedBy }, decision, stamping);
     return { round: "final", id: name, directory: join(reviews, name) };
   });
 }
@@ -342,9 +343,9 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     const lowPanel = first && permit.limits.level === "low";
     return permitReview(home, identity, spent >= capOf(permit.limits) && !lowPanel ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
   };
-  return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
+  return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget, levelCovered }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
-    await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
+    await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, ...levelCovered ? { levelCovered } : {}, capturedBy }, decision, stamping);
     return { round, id: String(round), directory: join(reviews, String(round)) };
   });
 }

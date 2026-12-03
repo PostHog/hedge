@@ -333,18 +333,21 @@ ${earlierHelp}`,
     },
   },
   level: {
-    usage: "level | level set <low|medium|high> --reason <why>",
+    usage: "level | level set <low|medium|high> (--reason <why> | --message <id> [--thread <id>])",
     summary: `Print the PR's review level: "Review level: <level> (<source>)". hedge derives it from the merge-risk callout of
 the PR body: high when the grade is high or the Tier is critical, low when the grade is low or none and the Tier is
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
-full with your reason as a 🤖 decision, and the set level wins until another is set. It never grades an ungraded PR.
+full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
+ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
+of their answer with --message, and --thread when they answered in another thread. It lands as a 👤 decision, and the
+reads that level allows need no card: at medium the 3 reads past the ceiling run without --override, then the next asks. It never grades an ungraded PR.
 Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
 before and after it records the level; run hedge proof gate and hedge proof receipt again.`,
     examples: ["hedge proof level", "hedge proof level set low --reason 'one typo in the docs'"],
-    options: ["--reason"],
+    options: ["--reason", "--message", "--thread"],
     run: async ({ options, files }, identity, context) => {
       const head = identity();
       if (files.length) return setLevel(head, files, options, context);
@@ -398,7 +401,7 @@ each answer against HEAD.`,
       const { print, home, cwd } = context;
       if (files.length !== 1) throw usageError("respond", "Pass one responses file");
       const head = identity();
-      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf((await gradedLevel(head, context)).level, context)));
+      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf(await gradedLevel(head, context), context)));
       return 0;
     },
   },
@@ -832,7 +835,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const { decision, ...permit } = await decisionOf(options, head, context);
   const level = await levelNow();
   if (level.level === "low" && capturedBy === "hedge" && !panel && !decision && !await panelCommit(context.home, head)) throw new Error("A PR at review level low gets one read, and it is the panel: run hedge proof review, which runs its combined lens");
-  const limits = limitsOf(level.level, context);
+  const limits = limitsOf(level, context);
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
@@ -842,7 +845,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 
-const limitsOf = (level: Level, { env }: CommandContext) => ({ level, ceiling: numberSetting("pull-requests.reviewCeiling", env) });
+const limitsOf = ({ level, source }: GradedLevel, { env }: CommandContext) => ({ level, ceiling: numberSetting("pull-requests.reviewCeiling", env), userSet: source.startsWith("set by 👤") });
 
 async function levelAt(head: ProofIdentity, context: CommandContext): Promise<ReviewLevel> {
   let body: string | Error;
@@ -878,7 +881,7 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
     const before = await gradedLevel(head, context);
     if (before.pinned) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
     const ledger = ledgerOf(context);
-    const decided = await decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before.level}`, reason: required(options, "--reason", "level") }, context, ledger);
+    const decided = await levelDecision(head, level, before.level, options, context, ledger);
     const voidPasses = () => {
       const pushed = readPullRequest(head, context.run).head;
       const at = (context.now?.() ?? new Date()).toISOString();
@@ -891,6 +894,14 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   context.print(levelLine(await levelAt(head, context)));
   context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
   return 0;
+}
+
+async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {
+  const message = options.get("--message");
+  if (message !== undefined && options.has("--reason")) throw usageError("level", "Pass --message with the user's answer or --reason with your own, not both");
+  if (message !== undefined) return hearUser({ class: "review", prs: [head], mark: "👤", message, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, levelQuestion(head), [level, `Keep ${before}`], "Run level set with the level they chose") }, context, ledger);
+  if ((await context.modes(head.repository)).mode === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high, then run hedge proof level set <their level> --message <id> with the id of their answer`);
+  return decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before}`, reason: required(options, "--reason", "level") }, context, ledger);
 }
 
 async function unrecordedRound(options: Map<string, string>, head: ProofIdentity, context: CommandContext) {
