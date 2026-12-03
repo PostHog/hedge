@@ -471,7 +471,7 @@ const refused = { code: 255, stdout: "", stderr: "ssh: connect to host hedge-hub
 export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const remote = join(pr.home, "hub-home");
   const hosts: string[] = [];
-  const state: { hub: Hub; afterAppend?: () => void } = { hub: hub === true ? "up" : hub === false ? "down" : hub };
+  const state: { hub: Hub; afterAppend?: () => void; afterRead?: () => void } = { hub: hub === true ? "up" : hub === false ? "down" : hub };
   let stalled = () => {};
   const appendStalled = new Promise<void>((resolve) => { stalled = resolve; });
   const stalls: ((result: SshResult) => void)[] = [];
@@ -486,6 +486,7 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
     const child = Bun.spawn(["bash", "-c", command], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     if (stdin !== undefined) state.afterAppend?.();
+    if (stdin === undefined) state.afterRead?.();
     if (state.hub === "stalls after it lands an append" && stdin !== undefined) return stall();
     if (state.hub === "loses the acknowledgement of appends" && stdin !== undefined) return refused;
     return { code, stdout, stderr };

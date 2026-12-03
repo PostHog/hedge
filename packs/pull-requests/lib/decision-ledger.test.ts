@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
 import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, ungradedBody, type Checkout, reviewJson } from "./proof-testing.ts";
@@ -197,8 +197,11 @@ test("an unreachable hub fails the gate closed with exit 3, and a record says it
   expect(gate.output.split("\n")[0]).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
   expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: hub unreachable (hub hedge-hub unreachable over SSH (ssh: connect to host hedge-hub port 22: Connection refused)): No sandbox");
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: hub hedge-hub unreachable over SSH");
-  rmSync(join(pr.pullRequest, "reviews"), { recursive: true });
-  expect((await pr.hedge("gate")).output.split("\n")[0]).toBe("Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set");
+  const fresh = await checkout();
+  await fresh.commit("feature.txt", "new\n");
+  await fresh.hedge("require", "--none", "--reason", "docs only");
+  hubAt(fresh, false);
+  expect((await fresh.hedge("gate")).output.split("\n")[0]).toBe("Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set");
 });
 
 test("in mode auto the gate counts an agent's acceptance on a graded PR, a critical one included, and lapses it on an ungraded PR", async () => {

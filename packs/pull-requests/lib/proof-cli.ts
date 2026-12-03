@@ -864,7 +864,9 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   await voidPasses();
   await appendOnce(ledger, decision);
   await voidPasses();
-  context.print(levelLine(await levelAt(head, context)));
+  const after = await levelAt(head, context);
+  if (!("ungraded" in after) && after.pinned) throw new Error(`The review level of ${refText(head)} is pinned at ${after.level} by its first read, which another command reserved while this one recorded ${level}. The ${level} decision ${decision.id} changes nothing on this PR`);
+  context.print(levelLine(after));
   context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
   return 0;
 }
@@ -1206,7 +1208,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
   let decides: Promise<ReviewAutonomy> | undefined;
   const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => bodyOf(head, context.run)));
-  const scopeCut = async () => fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && !/^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*no cut\b/i.test(recorded.answer.trim()) && covers(recorded, head)).map(({ question }) => question);
+  const scopeCut = async () => fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && !/^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*no cut[\s.!]*"?$/i.test(recorded.answer.trim()) && covers(recorded, head)).map(({ question }) => question);
   const rest = { autonomy, scopeCut };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");

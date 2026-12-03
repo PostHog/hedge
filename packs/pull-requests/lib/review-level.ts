@@ -24,8 +24,9 @@ const alertMarker = /^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i;
 const declaration = /^[\s>*_\p{Extended_Pictographic}\uFE0F]*Merge risk:\**\s*(low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu;
 
 export function gradeOf(callout: string) {
-  const first = callout.split("\n").find((line) => line.trim() !== "" && !alertMarker.test(line));
-  return first === undefined ? undefined : declaration.exec(first)?.[1]?.toLowerCase();
+  const [first, second] = callout.split("\n").filter((line) => line.trim() !== "");
+  const line = first !== undefined && alertMarker.test(first) ? second !== undefined && /^\s*>/.test(second) ? second : undefined : first;
+  return line === undefined ? undefined : declaration.exec(line)?.[1]?.toLowerCase();
 }
 
 export function derivedLevel(body: string | undefined): ReviewLevel {

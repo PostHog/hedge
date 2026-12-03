@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
@@ -70,6 +70,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf("<!-- merge-risk -->\n<!-- Merge risk: low -->\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n```md\n**Merge risk: low**\n```\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n> **Merge risk: high**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade high, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
 
@@ -119,8 +120,35 @@ test("the first read pins the level: a regrade, a level set, a raced or respelle
   expect((await pr.hedge("level")).output).toBe(pinned);
   expect(JSON.parse((await pr.hedge("gate", "--json")).output).reviewLevel).toBe("low");
 
+  expect((await pr.hedge("level", "--repo", "Example/Product", "--pr", "42")).output).toBe(pinned);
+  const round = join(pr.pullRequest, "reviews/1/round.json");
+  const { pin: _, ...beforeThePin } = JSON.parse(readFileSync(round, "utf8"));
+  writeFileSync(round, JSON.stringify(beforeThePin));
+  expect((await pr.hedge("level")).output).toBe("Review level: low (set by 🤖 on 2026-10-25: seam check, pinned at the PR's first read)");
+
   hubAt(pr, false);
   expect((await pr.hedge("level")).output).toBe(pinned);
+});
+
+function firstReadElsewhere(pr: Checkout, level: string) {
+  const round = join(pr.home, ".local/state/hedge/proof/Example/Product/42/reviews/1");
+  mkdirSync(round, { recursive: true });
+  writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level, source: "derived: merge-risk grade high, Tier non-critical" } }));
+}
+
+test("a first read that another command reserves while a review resolves its level, or while a level set records one, wins, and the other command fails", async () => {
+  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
+  const hub = hubAt(pr);
+  inMode(pr, "auto");
+  hub.state.afterAppend = () => { firstReadElsewhere(pr, "high"); hub.state.afterAppend = undefined; };
+  await expect(pr.hedge("level", "set", "low", "--reason", "seam check")).rejects.toThrow("The review level of example/product#42 is pinned at high by its first read, which another command reserved while this one recorded low");
+
+  const other = await pullRequestAt(graded("non-critical", "medium"));
+  const otherHub = hubAt(other.pr);
+  inMode(other.pr, "auto");
+  otherHub.state.afterRead = () => { firstReadElsewhere(other.pr, "high"); };
+  await expect(other.pr.hedge("review")).rejects.toThrow("which another command reserved while this one resolved medium");
+  expect(existsSync(join(other.pr.pullRequest, "reviews/1"))).toBe(false);
 });
 
 test("a level set voids a pass at the local head and a pass at a different pushed head", async () => {

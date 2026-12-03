@@ -92,7 +92,7 @@ test("in mode supervised the cut is the user's card answer, and a No cut answer 
   expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
   await expect(read()).rejects.toThrow(cutRule);
 
-  pr.choose("Cut it to the plain name", question);
+  pr.choose("No cut to the parser. Remove the fallback branch.", question);
   expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
   expect((await read()).code).toBe(0);
 });

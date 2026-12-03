@@ -137,10 +137,27 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
 export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"))).names.length;
 
 export async function pinnedLevel(home: string, identity: ProofIdentity): Promise<Pin | undefined> {
-  const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const rounds = await Promise.all((await reviewNames(reviews)).map((name) => readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(reviews, name, "round.json"), undefined)));
-  const pinned = rounds.filter((round) => isPin(round?.pin)).sort((a, b) => (a!.startedAt ?? "").localeCompare(b!.startedAt ?? ""));
-  return pinned[0]?.pin as Pin | undefined;
+  pullRequestDirectory(home, identity);
+  const [owner, name] = identity.repository.split("/") as [string, string];
+  const spelled = async (directory: string, wanted: string) => (await entries(directory)).filter((entry) => entry.toLowerCase() === wanted.toLowerCase()).map((entry) => join(directory, entry));
+  const repositories = (await Promise.all((await spelled(ledgerRoot(home), owner)).map((directory) => spelled(directory, name)))).flat();
+  const rounds = (await Promise.all(repositories.map(async (repository) => {
+    const reviews = join(repository, String(identity.pr), "reviews");
+    return Promise.all((await reviewNames(reviews)).map((round) => pinOf(join(reviews, round))));
+  }))).flat();
+  return rounds.filter((round) => round !== undefined).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]?.pin;
+}
+
+async function pinOf(directory: string) {
+  const round = await readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(directory, "round.json"), undefined);
+  const planned = (await readJson<{ level?: unknown } | undefined>(join(directory, "panel.json"), undefined).catch(() => undefined))?.level;
+  const pin = isPin(round?.pin) ? round.pin : isPin(planned) ? { level: planned.level, source: planned.source } : undefined;
+  return round && pin && { startedAt: round.startedAt ?? "", pin };
+}
+
+async function requireSamePin(home: string, identity: ProofIdentity, pin: Pin | undefined) {
+  const pinned = pin && await pinnedLevel(home, identity);
+  if (pinned && pinned.level !== pin.level) throw new Error(`The review level of ${identity.repository}#${identity.pr} is pinned at ${pinned.level} by its first read, which another command reserved while this one resolved ${pin.level}. Run this command again`);
 }
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
@@ -277,6 +294,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     return { ...await permitReview(home, identity, stop, decision, permit, agent), ...conflictRead ? { conflictRead: true as const } : {} };
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { pastBudget, conflictRead }) => {
+    await requireSamePin(home, identity, stamping.pin);
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     const taken = new Set([...await reviewNames(reviews), ...(await entries(droppedDirectory(reviews))).filter((entry) => droppedEntry.test(entry)).map(droppedName)]);
     let read = 1;
@@ -324,6 +342,7 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     return permitReview(home, identity, spent >= capOf(permit.limits) && !lowPanel ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
+    await requireSamePin(home, identity, stamping.pin);
     await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
     return { round, id: String(round), directory: join(reviews, String(round)) };
   });
