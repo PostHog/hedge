@@ -256,7 +256,7 @@ function tierIn(callout: string | undefined): Tier {
 function unfenced(callout: string) {
   let fence: string | undefined;
   return callout.split("\n").filter((line) => {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const marker = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
     if (fence === undefined) { if (marker) fence = marker; return !marker; }
     if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
     return false;
