@@ -155,9 +155,9 @@ async function pinOf(directory: string) {
   return round && pin && { startedAt: round.startedAt ?? "", pin };
 }
 
-async function requireSamePin(home: string, identity: ProofIdentity, pin: Pin | undefined) {
-  const pinned = pin && await pinnedLevel(home, identity);
-  if (pinned && pinned.level !== pin.level) throw new Error(`The review level of ${identity.repository}#${identity.pr} is pinned at ${pinned.level} by its first read, which another command reserved while this one resolved ${pin.level}. Run this command again`);
+async function requireSamePin(identity: ProofIdentity, pin: Pin | undefined, pinNow: (() => Promise<string>) | undefined) {
+  const now = pin && await pinNow?.();
+  if (now !== undefined && now !== pin!.level) throw new Error(`The review level of ${identity.repository}#${identity.pr} is ${now} now: another command set or pinned it while this one resolved ${pin!.level}. Run this command again`);
 }
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
@@ -239,7 +239,7 @@ export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
 export type ScopeCut = () => Promise<string[]>;
-export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean };
+export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<string>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean };
 export type Reserved = { round: number | "final"; id: string; directory: string };
 type Permit = { limits: ReadLimits; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut };
 
@@ -247,7 +247,7 @@ async function reserveDecided(reviews: string, name: string, record: object, dec
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
 }
 
-type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin };
+type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<string> };
 type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: () => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge };
 
 async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined) {
@@ -294,7 +294,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     return { ...await permitReview(home, identity, stop, decision, permit, agent), ...conflictRead ? { conflictRead: true as const } : {} };
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { pastBudget, conflictRead }) => {
-    await requireSamePin(home, identity, stamping.pin);
+    await requireSamePin(identity, stamping.pin, stamping.pinNow);
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     const taken = new Set([...await reviewNames(reviews), ...(await entries(droppedDirectory(reviews))).filter((entry) => droppedEntry.test(entry)).map(droppedName)]);
     let read = 1;
@@ -323,8 +323,8 @@ export async function startReview(home: string, identity: ProofIdentity, request
   if (base !== undefined && scope === "full") throw new Error("--scope full reads the diff from the merge base. Drop --base");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
-  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge });
-  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin } });
+  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge });
+  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow } });
 }
 
 type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
@@ -342,7 +342,7 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     return permitReview(home, identity, spent >= capOf(permit.limits) && !lowPanel ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
-    await requireSamePin(home, identity, stamping.pin);
+    await requireSamePin(identity, stamping.pin, stamping.pinNow);
     await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
     return { round, id: String(round), directory: join(reviews, String(round)) };
   });

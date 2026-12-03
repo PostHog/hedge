@@ -69,7 +69,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
   expect((await levelOf("<!-- merge-risk -->\n<!-- Merge risk: low -->\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n```md\n**Merge risk: low**\n```\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
-  expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n> **Merge risk: high**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade high, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n> **Merge risk: high**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
@@ -147,8 +147,16 @@ test("a first read that another command reserves while a review resolves its lev
   const otherHub = hubAt(other.pr);
   inMode(other.pr, "auto");
   otherHub.state.afterRead = () => { firstReadElsewhere(other.pr, "high"); };
-  await expect(other.pr.hedge("review")).rejects.toThrow("which another command reserved while this one resolved medium");
+  await expect(other.pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is high now: another command set or pinned it while this one resolved medium");
   expect(existsSync(join(other.pr.pullRequest, "reviews/1"))).toBe(false);
+
+  const third = await pullRequestAt(graded("non-critical", "medium"));
+  const thirdHub = hubAt(third.pr);
+  inMode(third.pr, "auto");
+  const set = { type: "decide", decision: { id: "d-raced", at: "2026-10-25T11:59:00.000Z", class: "review", mark: "🤖", question: "Which review level does example/product#42 get?", answer: "high", rejected: "Keep medium", reason: "set while the review ran", scope: { prs: ["example/product#42"] }, where: { thread: "t", machine: "m" } } };
+  thirdHub.state.afterRead = () => { appendFileSync(join(thirdHub.remote, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(set)}\n`); thirdHub.state.afterRead = undefined; };
+  await expect(third.pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is high now: another command set or pinned it while this one resolved medium");
+  expect(existsSync(join(third.pr.pullRequest, "reviews/1"))).toBe(false);
 });
 
 test("a level set voids a pass at the local head and a pass at a different pushed head", async () => {
@@ -228,14 +236,9 @@ test("at review level high three failing final reads in a row hold the next read
   await expect(pr.hedge("review", "--scope", "final", "--base", base)).rejects.toThrow("Final reads final-1, final-2 and final-3 each found a blocker or major the PR introduced");
 });
 
-function gitWithoutWriteTree(pr: Checkout) {
-  const git = Bun.which("git")!;
-  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "git"), `#!/bin/sh\ncase "$*" in *merge-tree*--write-tree*) echo "usage: git merge-tree <base-tree> <branch1> <branch2>" >&2; exit 129;; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
-}
-
-test.each([["", false], [" on Git before 2.38, which has no merge-tree --write-tree", true]])("a merge of the base that resolves a conflict gets a read that leaves the cap's last read free, and a merge without a conflict spends one%s", async (_, oldGit) => {
+test.each([["", false], [" with Git's colour forced on", true]])("a merge of the base that resolves a conflict gets a read that leaves the cap's last read free, and a merge without a conflict spends one%s", async (_, coloured) => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "low"));
-  if (oldGit) gitWithoutWriteTree(pr);
+  if (coloured) await pr.git("config", "color.ui", "always");
   const { reviewed } = await panel(pr);
   await pr.advanceBase("feature.ts", "hello\n");
   await pr.git("merge", "-q", "-m", "Merge main", "refs/remotes/origin/main").catch(() => undefined);

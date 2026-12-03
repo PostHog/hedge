@@ -88,9 +88,11 @@ test("in mode supervised the cut is the user's card answer, and a No cut answer 
   expect(refused).toContain(`and offers No cut as an option`);
   const question = `Cut the greeting parser of example/product#42 ${refused.match(/after final-3 \(findings [0-9a-f]{12}\)\?/)![0]}`;
 
-  pr.choose("No cut", question);
-  expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
-  await expect(read()).rejects.toThrow(cutRule);
+  for (const refusal of ["No cut", "No cut (Recommended)"]) {
+    pr.choose(refusal, question);
+    expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
+    await expect(read()).rejects.toThrow(cutRule);
+  }
 
   pr.choose("No cut to the parser. Remove the fallback branch.", question);
   expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
