@@ -22,10 +22,13 @@ export function levelName(value: string | undefined): Level {
 const declarationLine = /^[^\p{L}\p{N}]*Merge risk:/iu;
 
 export function gradeOf(callout: string) {
-  let fenced = false;
+  let fence: string | undefined;
   const declarations = callout.split("\n").filter((line) => {
-    if (/^[\s>]*(```|~~~)/.test(line)) fenced = !fenced;
-    return !fenced && declarationLine.test(line);
+    const marker = /^[\s>]*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && !fence) fence = marker;
+    else if (marker && marker[0] === fence![0] && marker.length >= fence!.length) fence = undefined;
+    else return !fence && declarationLine.test(line);
+    return false;
   });
   if (declarations.length !== 1) return undefined;
   return /^[^\p{L}\p{N}]*Merge risk:\**\s*(low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu.exec(declarations[0]!)?.[1]?.toLowerCase();
