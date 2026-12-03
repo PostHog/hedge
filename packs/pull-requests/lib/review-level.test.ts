@@ -63,6 +63,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low or high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low** or **high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low** · **Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: medium** · two-way door, merge risk is limited to retries\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk:** low, maybe High · two-way door\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> 🟡 **Merge risk: medium** · two-way door, low rollback cost\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
   expect((await levelOf("<!-- merge-risk -->\n> 🟡 **Merge risk: medium** · two-way door\n> - **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
@@ -387,4 +388,21 @@ test("the merge card and the receipt carry the review level, the reads and the m
   const receipt = await pr.hedge("receipt");
   expect(receipt.output).toContain("Review level low · reads 1 · 30 min");
   expect(pr.githubBody()).toContain("Review level low · reads 1 · 30 min");
+});
+
+test("a pin held only by a dropped final read still holds the level", async () => {
+  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "medium"));
+  const { reviewed } = await panel(pr);
+  const panelRound = join(pr.pullRequest, "reviews/1/round.json");
+  const { pin, ...earlier } = JSON.parse(readFileSync(panelRound, "utf8"));
+  expect(pin).toMatchObject({ level: "medium" });
+  writeFileSync(panelRound, JSON.stringify(earlier));
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(major("greet 1"));
+  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
+  const dropped = join(pr.pullRequest, "reviews/dropped/final-1-00000000-0000-4000-8000-000000000000");
+  mkdirSync(dirname(dropped), { recursive: true });
+  renameSync(join(pr.pullRequest, "reviews/final-1"), dropped);
+  pr.pullRequestState({ body: graded("non-critical", "high") });
+  expect((await pr.hedge("level")).output).toContain("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
 });
