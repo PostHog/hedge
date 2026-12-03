@@ -156,18 +156,26 @@ export async function balance(options: Balance): Promise<void> {
   }
   if (options.dryRun) return;
   const failures: Error[] = [];
+  const vanished = new Set<string>();
   for (const credential of changed) {
     try {
       await call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, priority: planned.get(credential.name) }) });
     } catch (error) {
       const failure = error as Error;
       options.log(`${label(credential)}: priority not updated: ${failure.message}`);
-      if (!(failure instanceof ManagementError && failure.status === 404)) failures.push(failure);
+      if (failure instanceof ManagementError && failure.status === 404) vanished.add(credential.name);
+      else failures.push(failure);
     }
   }
-  for (const credential of credentials.filter((item) => item.quotaCooldown && hasCapacity(item))) {
-    await call("reset-quota", { method: "POST", body: JSON.stringify({ auth_index: credential.authIndex }) });
-    options.log(`${label(credential)}: cleared quota cooldown after live usage confirmed capacity`);
+  for (const credential of credentials.filter((item) => item.quotaCooldown && hasCapacity(item) && !vanished.has(item.name))) {
+    try {
+      await call("reset-quota", { method: "POST", body: JSON.stringify({ auth_index: credential.authIndex }) });
+      options.log(`${label(credential)}: cleared quota cooldown after live usage confirmed capacity`);
+    } catch (error) {
+      const failure = error as Error;
+      options.log(`${label(credential)}: quota cooldown not cleared: ${failure.message}`);
+      if (!(failure instanceof ManagementError && failure.status === 404)) failures.push(failure);
+    }
   }
   const samples = options.ledger ? ledgerSamples(all, options.now) : [];
   if (samples.length) await call("quota-ledger/samples", { method: "POST", body: JSON.stringify({ samples }) }).catch((error: Error) => options.log(`quota history not recorded: ${error.message}`));
@@ -187,15 +195,14 @@ function codexWindowId(seconds: number | undefined): string | undefined {
   return undefined;
 }
 
-const hasRetry = (file: { next_retry_after?: unknown }) => typeof file.next_retry_after === "string" && file.next_retry_after.trim().length > 0;
+const hasRetry = (file: { next_retry_after?: unknown }) => typeof file.next_retry_after === "string" && !Number.isNaN(Date.parse(file.next_retry_after));
 
 /** The proxy keeps the last error message after a login works again, so only a subscription that is also failing counts as expired. */
 export function loginExpired(file: { status?: string; unavailable?: boolean; status_message?: unknown; next_retry_after?: unknown }): boolean {
   if (file.status !== "error" && file.unavailable !== true) return false;
   const code = statusType(file);
   if (typeof code === "string" && terminalExpiredCodes.has(code)) return true;
-  if (code === "unauthorized") return !hasRetry(file);
-  return typeof file.status_message === "string" && /\binvalid[_ ]grant\b/i.test(file.status_message);
+  return code === "unauthorized" && !hasRetry(file);
 }
 
 function quotaCooldown(file: AuthFile): boolean {
@@ -226,10 +233,7 @@ function blocked(file: AuthFile): string | false {
   if (!file.unavailable || quotaCooldown(file)) return false;
   const status = statusType(file);
   const reasons = (file.cooldowns ?? []).filter(({ reason }) => reason !== "quota" && reason !== "credential_quota").map(({ reason }) => knownBlock(reason));
-  if (loginExpired(file)) {
-    const signIn = typeof status === "string" && knownBlocks.has(status) ? status : "invalid_grant";
-    if (!reasons.includes(signIn)) reasons.unshift(signIn);
-  }
+  if (loginExpired(file) && typeof status === "string" && knownBlocks.has(status) && !reasons.includes(status)) reasons.unshift(status);
   return reasons.length ? [...new Set(reasons)].join(", ") : knownBlock(status);
 }
 
