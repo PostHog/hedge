@@ -206,6 +206,15 @@ test("a high level the user set never reads the reviews under another spelling o
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
 
+test("covered reads under another spelling count from their reservations alone, so an unreadable findings file there blocks nothing", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium", levelCard);
+  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  await unreadableUnderAnotherSpelling(pr);
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+});
+
 test("a review the user's level does not cover never reads the reviews under another spelling of the repository", async () => {
   const { pr } = await supervisedAt("high");
   await unreadableUnderAnotherSpelling(pr);

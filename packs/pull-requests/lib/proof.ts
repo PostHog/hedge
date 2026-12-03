@@ -114,7 +114,7 @@ function finalReadPhase(value: string): FinalReadPhase {
   return value as FinalReadPhase;
 }
 
-type Spent = { spent: number; agent: number; covered: number; names: string[]; reservations: string[]; finished: string[] };
+type Spent = { spent: number; agent: number; names: string[]; reservations: string[]; finished: string[] };
 type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; pastBudget?: boolean; levelCovered?: boolean; decision?: { mark?: string } };
 const reservationOf = ({ reservationId, startedAt, commit, scope, phase }: ReservedAs) => JSON.stringify([reservationId, startedAt, commit, scope, phase]);
 
@@ -128,10 +128,10 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
     const round = await readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined);
     if (!round) return undefined;
     const finished = await savedFindings(join(reviews, name)) !== undefined;
-    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead, agent: round.pastBudget === true && round.decision?.mark === "🤖", covered: round.pastBudget === true && round.levelCovered === true };
+    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead, agent: round.pastBudget === true && round.decision?.mark === "🤖" };
   }));
   const present = rounds.filter((round) => round !== undefined).sort((a, b) => a.name.localeCompare(b.name));
-  return { spent: present.filter(({ spends }) => spends).length, agent: present.filter(({ agent }) => agent).length, covered: present.filter(({ covered }) => covered).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
+  return { spent: present.filter(({ spends }) => spends).length, agent: present.filter(({ agent }) => agent).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
 export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"))).names.length;
@@ -142,6 +142,8 @@ async function spellingsOf(home: string, identity: ProofIdentity) {
   const names = (await Promise.all((await matching(ledgerRoot(home), owner!)).map((directory) => matching(directory, name!)))).flat();
   return [...new Set([pullRequestDirectory(home, identity), ...names.map((directory) => join(directory, String(identity.pr)))])];
 }
+
+const coveredIn = async (reviews: string, dropping: string[]) => (await Promise.all((await reviewNames(reviews)).filter((name) => !dropping.includes(name)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round?.pastBudget === true && round.levelCovered === true).length;
 
 const coversReads = ({ limits }: Permit) => limits.userSet === true && limits.level === "medium";
 
@@ -154,7 +156,7 @@ async function coveredReads(home: string, identity: ProofIdentity, dropping: str
     const inode = await stat(reviews, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
     if (!inode || seen.has(inode)) continue;
     seen.add(inode);
-    covered += (await reviewsSpent(reviews, directory === own ? dropping : [])).covered;
+    covered += await coveredIn(reviews, directory === own ? dropping : []);
   }
   return covered;
 }
