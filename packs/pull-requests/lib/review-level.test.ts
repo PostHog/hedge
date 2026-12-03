@@ -103,6 +103,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**. Later high.\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\nAn example:\n\n    **Tier:** non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\nAn example:\n\n    **Tier:**\n    non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n\u00a0**Tier:** non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
   expect((await levelOf("<!-- merge-risk -->\n> 🟢 **Merge risk: low**\n>\n> ```\n> **Tier:** non-critical\n> ```\n>\n> **Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n- an example:\n  ```\n  **Tier:** non-critical\n  ```\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n1. ~~~\n   **Tier:** non-critical\n   ~~~\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
@@ -433,7 +434,7 @@ test("a pin held only by a final read the CLI dropped still holds the level", as
   const read = await pr.hedge("review", "--scope", "final", "--base", reviewed);
 
   expect(read.output).toContain("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
-  expect(existsSync(join(pr.pullRequest, "reviews/final-1"))).toBe(false);
+  expect((await pr.hedge("show")).output).toMatch(/final read 1 on [0-9a-f]{7} dropped at [0-9a-f]{7}/);
 });
 
 test("a callout with a long run of blank lines derives its level in one pass", () => {
