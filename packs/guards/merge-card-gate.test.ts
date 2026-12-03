@@ -132,10 +132,12 @@ test("a card for a closed PR is refused, a PR GitHub does not show goes out unch
   expect(readFileSync(join(unseen.home, cardLog), "utf8")).toContain("GitHub shows this machine no PR example/product#9");
 });
 
-test("a question that offers Keep it open in any spelling and a Merge choice is a merge card, and its choices must be the ones the recorder takes; an incident override is no merge card", async () => {
+test("a question that offers Keep it open in any spelling and names a PR or offers a Merge choice is a merge card, and its choices must be the ones the recorder takes; an incident override is no merge card", async () => {
   expect(await reason(ask(`Merge example/product#9 at ${head}?`, [{ label: "Merge", description: "x" }, { label: "Keep it open(Recommended)", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
   expect(await reason(ask(`Ship example/product#9 at ${head}?`, [{ label: "Yes, merge it", description: "x" }, { label: "**keep it open**", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
-  expect(await reason(ask("Close example/product#9 or keep it?", [{ label: "Close it", description: "x" }, { label: "Keep it open", description: "y" }]))).toBeUndefined();
+  expect(await reason(ask(exact, [{ label: "Land it", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
+  expect(await reason(ask("Close the preview or keep it?", [{ label: "Close it", description: "x" }, { label: "Keep it open", description: "y" }]))).toBeUndefined();
+  expect(await reason(ask("Page the on-call?", [{ label: "Escalate emergency", description: "x" }, { label: "Keep it open", description: "y" }]))).toBeUndefined();
   const unspaced = [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }];
   expect(await reason(ask(exact, unspaced))).toContain("Ask exactly the question");
   expect(await reason(ask(exact, [{ label: "Merge now", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain("Ask exactly the question");

@@ -623,7 +623,8 @@ export type CardCheck = { refusal?: string; unchecked?: string };
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
 const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => recorded(choice).includes(normalized(label)));
 const letters = (label: string) => label.toLowerCase().replace(/[^a-z]/g, "").replace(/recommended$/, "");
-export const isCardAsk = (ask: CardAsk) => ask.options.some((label) => letters(label) === letters(keepOpenChoice)) && ask.options.some((label) => letters(label).includes(letters(mergeCardChoice)));
+const mergeWord = new RegExp(`\\b${mergeCardChoice}\\b`, "i");
+export const isCardAsk = (ask: CardAsk) => ask.options.some((label) => letters(label) === letters(keepOpenChoice)) && (prRefs(ask.question).length > 0 || ask.options.some((label) => mergeWord.test(label)));
 const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 
 const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
