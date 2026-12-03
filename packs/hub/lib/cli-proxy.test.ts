@@ -270,7 +270,8 @@ test("the doctor passes but warns about each subscription whose login expired, b
     { name: "claude-alice@example.com.json", auth_index: "aaaabbbbcccc", provider: "claude", status: "error", status_message: expired },
     { name: "three.json", provider: "claude", status: "error", status_message: "usage read timed out for alice" },
     { name: "codex-bob@example.com-team.json", provider: "codex", unavailable: true, status_message: expired },
-    { name: "codex-revoked.json", auth_index: "7ee001be3290", provider: "codex", status: "error", unavailable: true, status_message: "unauthorized" },
+    { name: "codex-revoked.json", auth_index: "112233445566", provider: "codex", status: "error", unavailable: true, status_message: "unauthorized" },
+    { name: "codex-retrying.json", auth_index: "99aa11bb22cc", provider: "codex", status: "error", unavailable: true, status_message: "unauthorized", next_retry_after: "2026-12-03T12:00:00Z" },
     { name: "old.json", provider: "claude", disabled: true, status: "error", status_message: expired },
   ];
   const doctor = hubMachine({ home, plan: "both" }, { credentials, models: ["claude-sonnet-5-5", "gpt-6.1-sol"] });
@@ -281,10 +282,10 @@ test("the doctor passes but warns about each subscription whose login expired, b
   expect(warnings).toEqual([
     `CLI proxy: Warning: the Claude subscription aaaabbbb cannot refresh its login, so the proxy cannot use it and the balancer cannot read its usage. Sign it in again with: ${login("claude")}. Or disable it in the management panel.`,
     `CLI proxy: Warning: the Codex subscription ${hashed} cannot refresh its login, so the proxy cannot use it and the balancer cannot read its usage. Sign it in again with: ${login("codex")}. Or disable it in the management panel.`,
-    `CLI proxy: Warning: the Codex subscription 7ee001be cannot refresh its login, so the proxy cannot use it and the balancer cannot read its usage. Sign it in again with: ${login("codex")}. Or disable it in the management panel.`,
+    `CLI proxy: Warning: the Codex subscription 11223344 cannot refresh its login, so the proxy cannot use it and the balancer cannot read its usage. Sign it in again with: ${login("codex")}. Or disable it in the management panel.`,
   ]);
   for (const leak of ["alice", "bob", "carol", "dave", "example.com"]) expect(doctor.printed.join("\n")).not.toContain(leak);
-  expect(doctor.printed.join("\n")).toContain("with 4 of your own Claude subscriptions and 0 Codex subscriptions");
+  expect(doctor.printed.join("\n")).toContain("with 4 of your own Claude subscriptions and 1 Codex subscription");
 });
 
 test("too few subscriptions that work is a To do, which counts none whose login expired, in the doctor and in accounts", async () => {

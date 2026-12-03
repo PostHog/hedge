@@ -27,27 +27,6 @@ test("the subscription whose weekly quota resets first gets the highest priority
   expect(Object.fromEntries(ranked)).toEqual({ "soon.json": 3, "mid.json": 2, "late.json": 1, "full.json": 0, "unread.json": 0 });
 });
 
-test("Codex priorities rank paid subscriptions above free plans, each ordered by earliest reset", () => {
-  const monthly = (utilization: number, resetsInDays: number, freePlan?: boolean) => ({
-    scoped: [{ id: "monthly", utilization, resetsAt: now + resetsInDays * day }],
-    ...(freePlan ? { freePlan: true } : {}),
-  });
-  const ranked = priorities([
-    credential("free-soon.json", { provider: "codex", usage: monthly(20, 1, true) }),
-    credential("paid-late.json", { provider: "codex", usage: weekly(10, 7) }),
-    credential("paid-soon.json", { provider: "codex", usage: weekly(40, 5) }),
-    credential("paid-monthly.json", { provider: "codex", usage: monthly(30, 3) }),
-    credential("spent.json", { provider: "codex", usage: weekly(100, 2) }),
-  ]);
-  expect(Object.fromEntries(ranked)).toEqual({
-    "paid-monthly.json": 4,
-    "paid-soon.json": 3,
-    "paid-late.json": 2,
-    "free-soon.json": 1,
-    "spent.json": 0,
-  });
-});
-
 test("a full five-hour or model window makes a subscription exhausted, and a missing weekly window makes it unknown", () => {
   expect(quotaStatus(credential("a", { usage: { ...weekly(10, 1), fiveHour: { utilization: 100 } } }))).toBe("exhausted");
   expect(quotaStatus(credential("a", { usage: { ...weekly(10, 1), scoped: [{ utilization: 100 }] } }))).toBe("exhausted");
@@ -184,13 +163,15 @@ test("balance ranks Codex subscriptions separately from Claude with paid plans a
     { name: "free.json", provider: "codex", auth_index: "5", priority: 0 },
     { name: "team.json", provider: "codex", auth_index: "6", priority: 0 },
     { name: "promax.json", provider: "codex", auth_index: "7", priority: 0 },
-    { name: "spent.json", provider: "codex", auth_index: "8", priority: 2 },
+    { name: "paid-monthly.json", provider: "codex", auth_index: "8", priority: 0 },
+    { name: "spent.json", provider: "codex", auth_index: "9", priority: 2 },
   ];
   const codexUsage = {
     "5": { plan_type: "free", rate_limit: { allowed: true, limit_reached: false, primary_window: { used_percent: 25, limit_window_seconds: 2_592_000, reset_at: seconds(1) }, secondary_window: null } },
     "6": { plan_type: "team", rate_limit: { allowed: true, limit_reached: false, primary_window: { used_percent: 10, limit_window_seconds: 18_000, reset_at: seconds(0.2) }, secondary_window: { used_percent: 0, limit_window_seconds: 604_800, reset_at: seconds(7) } } },
     "7": { plan_type: "promax", rate_limit: { allowed: true, limit_reached: false, primary_window: { used_percent: 2, limit_window_seconds: 604_800, reset_at: seconds(6) }, secondary_window: null } },
-    "8": { plan_type: "pro", rate_limit: codexLimit(100, 100, { allowed: false, limit_reached: true }) },
+    "8": { plan_type: "team", rate_limit: { allowed: true, limit_reached: false, primary_window: { used_percent: 30, limit_window_seconds: 2_592_000, reset_at: seconds(3) }, secondary_window: null } },
+    "9": { plan_type: "pro", rate_limit: codexLimit(100, 100, { allowed: false, limit_reached: true }) },
   };
   const dry = managementApi({ strategy: "fill-first", files, codexUsage });
   const dryLines: string[] = [];
@@ -199,7 +180,8 @@ test("balance ranks Codex subscriptions separately from Claude with paid plans a
     "Codex subscription 5: priority 0 -> 1, 30d 25% resets in 1d 0h, 5h unknown",
     "Codex subscription 6: priority 0 -> 2, 7d 0% resets in 7d 0h, 5h 10% resets in 5h",
     "Codex subscription 7: priority 0 -> 3, 7d 2% resets in 6d 0h, 5h unknown",
-    "Codex subscription 8: priority 2 -> 0, 7d 100% resets in 3d 0h, 5h 100% resets in 2h",
+    "Codex subscription 8: priority 0 -> 4, 30d 30% resets in 3d 0h, 5h unknown",
+    "Codex subscription 9: priority 2 -> 0, 7d 100% resets in 3d 0h, 5h 100% resets in 2h",
   ]);
   expect(dry.calls.filter((call) => call.path === "auth-files/fields")).toEqual([]);
 
@@ -209,8 +191,46 @@ test("balance ranks Codex subscriptions separately from Claude with paid plans a
     { name: "free.json", priority: 1 },
     { name: "team.json", priority: 2 },
     { name: "promax.json", priority: 3 },
+    { name: "paid-monthly.json", priority: 4 },
     { name: "spent.json", priority: 0 },
   ]);
+});
+
+test("Claude subscriptions keep weekly-only reset ordering even when a five-hour reset is known without a weekly reset", async () => {
+  const iso = (days: number) => new Date(now + days * day).toISOString();
+  const files = [
+    { name: "no-weekly-reset.json", provider: "claude", auth_index: "1", priority: 0 },
+    { name: "known-weekly-reset.json", provider: "claude", auth_index: "2", priority: 0 },
+  ];
+  const usage = {
+    "1": { seven_day: { utilization: 10, resets_at: null }, five_hour: { utilization: 5, resets_at: iso(0.1) } },
+    "2": { seven_day: { utilization: 20, resets_at: iso(5) } },
+  };
+  const { fetch, calls } = managementApi({ strategy: "fill-first", files, usage });
+  await balance({ fetch, managementKey, now, dryRun: false, log: () => {} });
+  expect(calls.filter((call) => call.path === "auth-files/fields").map((call) => call.body)).toEqual([
+    { name: "no-weekly-reset.json", priority: 1 },
+    { name: "known-weekly-reset.json", priority: 2 },
+  ]);
+});
+
+test("a vanished credential during priority updates logs the failure without skipping unrelated cooldown recovery or ledger writes", async () => {
+  const files = [
+    { name: "claude.json", provider: "claude", auth_index: "2", priority: 1, unavailable: true, cooldowns: [{ reason: "quota" }] },
+    { name: "gone-codex.json", provider: "codex", auth_index: "5", priority: 0 },
+  ];
+  const api = managementApi({ strategy: "fill-first", files });
+  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith("auth-files/fields") && JSON.parse(String(init?.body)).name === "gone-codex.json") {
+      return new Response("not found", { status: 404 });
+    }
+    return api.fetch(input, init);
+  };
+  const lines: string[] = [];
+  await balance({ fetch, managementKey, now, dryRun: false, ledger: true, log: (line) => lines.push(line) });
+  expect(lines).toContain("Codex subscription 5: priority not updated: The CLI proxy management API auth-files/fields returned 404.");
+  expect(api.calls.filter((call) => call.path === "reset-quota").map((call) => call.body)).toEqual([{ auth_index: "2" }]);
+  expect(api.calls.some((call) => call.path === "quota-ledger/samples")).toBe(true);
 });
 
 test("a Codex subscription that hit its limit stays in its cooldown, and one whose live usage shows capacity has its cooldown cleared", async () => {
@@ -289,10 +309,16 @@ test("balance tells an expired login apart from usage it could not read, ranks t
   expect(lines.join("\n")).not.toContain("alice");
 });
 
-test("a plain-text unauthorized status on a failing Codex credential counts as an expired login and a sign-in block, not once active again", async () => {
+test("terminal unauthorized and revocation codes mark a failing Codex credential as expired and sign-in blocked, while retryable 401s, active rows, prose mentions, and non-string messages do not", async () => {
   const files = [
     { name: "revoked.json", provider: "codex", auth_index: "5", priority: 0, status: "error", unavailable: true, status_message: "unauthorized", cooldowns: [] },
-    { name: "recovered.json", provider: "codex", auth_index: "6", priority: 0, status: "active", unavailable: false, status_message: "unauthorized" },
+    { name: "retrying.json", provider: "codex", auth_index: "6", priority: 0, status: "error", unavailable: true, status_message: "unauthorized", next_retry_after: "2026-11-05T12:30:00Z", cooldowns: [{ reason: "unauthorized" }] },
+    { name: "recovered.json", provider: "codex", auth_index: "7", priority: 0, status: "active", unavailable: false, status_message: "unauthorized" },
+    { name: "refresh-invalid.json", provider: "codex", auth_index: "8", priority: 0, status: "error", unavailable: true, status_message: "unauthorized (refresh token invalid)", cooldowns: [] },
+    { name: "structured-revoked.json", provider: "codex", auth_index: "9", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "invalid_request_error", code: "token_revoked" } }), cooldowns: [] },
+    { name: "reused.json", provider: "codex", auth_index: "10", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "invalid_request_error", code: "refresh_token_reused" } }), cooldowns: [] },
+    { name: "prose.json", provider: "codex", auth_index: "11", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "api_error", message: "see token_revoked docs" } }), cooldowns: [] },
+    { name: "malformed.json", provider: "codex", auth_index: "12", priority: 0, status: "error", unavailable: true, status_message: { broken: true }, cooldowns: [] },
   ];
   const { fetch } = managementApi({ strategy: "fill-first", files, codexUsage: {} });
   const lines: string[] = [];
@@ -300,7 +326,19 @@ test("a plain-text unauthorized status on a failing Codex credential counts as a
   expect(lines).toEqual([
     "Codex subscription 5: priority 0, usage unreadable: its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command",
     "Codex subscription 6: priority 0, usage unreadable",
+    "Codex subscription 7: priority 0, usage unreadable",
+    "Codex subscription 8: priority 0, usage unreadable: its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command",
+    "Codex subscription 9: priority 0, usage unreadable: its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command",
+    "Codex subscription 10: priority 0, usage unreadable: its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command",
+    "Codex subscription 11: priority 0, usage unreadable",
+    "Codex subscription 12: priority 0, usage unreadable",
     "Codex subscription 5: blocked (unauthorized). The proxy skips it until you sign it in again on the hub.",
+    "Codex subscription 6: blocked (unauthorized). The proxy skips it until the block clears.",
+    "Codex subscription 8: blocked (refresh_token_invalidated). The proxy skips it until you sign it in again on the hub.",
+    "Codex subscription 9: blocked (token_revoked). The proxy skips it until you sign it in again on the hub.",
+    "Codex subscription 10: blocked (refresh_token_reused). The proxy skips it until you sign it in again on the hub.",
+    "Codex subscription 11: blocked (api_error). The proxy skips it until the block clears.",
+    "Codex subscription 12: blocked (unavailable). The proxy skips it until the block clears.",
   ]);
 });
 

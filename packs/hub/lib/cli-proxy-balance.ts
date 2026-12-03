@@ -13,13 +13,13 @@ export type UsageWindow = { id?: string; utilization: number; resetsAt?: number 
 /** `extraUsage` is true when the account keeps answering past its windows and bills the overage. */
 export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean; freePlan?: boolean };
 export type Provider = "claude" | "codex";
-export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; loginExpired?: true; paused?: true };
+export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; retrying?: true; loginExpired?: true; paused?: true };
 /** `pausedPath` lists the subscriptions the balancer turned off, so it turns on only those again. */
 export type Balance = { fetch: Fetch; managementKey: string; now: number; dryRun: boolean; ledger?: boolean; pausedPath?: string; allowExtraUsage?: ReadonlySet<string>; log(line: string): void };
 export type LedgerSample = { at: number; auth: string; provider: Provider; window: string; remaining: number; resets_at?: number };
 export type BalanceDeps = { home: string; env?: Record<string, string | undefined>; fetch: Fetch; now(): number; ledger: boolean; log(line: string): void };
 
-type AuthFile = { name: string; provider?: string; disabled?: boolean; priority?: number; auth_index?: string; unavailable?: boolean; status?: string; status_message?: string; cooldowns?: { reason?: string }[]; id_token?: { chatgpt_account_id?: unknown } };
+type AuthFile = { name: string; provider?: string; disabled?: boolean; priority?: number; auth_index?: string; unavailable?: boolean; status?: string; status_message?: unknown; next_retry_after?: unknown; cooldowns?: { reason?: string }[]; id_token?: { chatgpt_account_id?: unknown } };
 type RawWindow = { utilization?: number | null; resets_at?: string | null } | null | undefined;
 type CodexWindow = { used_percent?: number; reset_at?: number; limit_window_seconds?: number } | null | undefined;
 type CodexLimit = { allowed?: boolean; limit_reached?: boolean; primary_window?: CodexWindow; secondary_window?: CodexWindow } | undefined;
@@ -33,8 +33,8 @@ export const managementPattern = /^MANAGEMENT_PASSWORD=([0-9a-f]{64})\n$/;
 const usageUrl = "https://api.anthropic.com/api/oauth/usage";
 const codexUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
 const providerNames: Record<Provider, string> = { claude: "Claude", codex: "Codex" };
-const signInBlocks = ["invalid_grant", "unauthorized", "authentication_error", "permission_error", "refresh_token_invalidated", "token_revoked"];
-const expiredCodes = new Set(["invalid_grant", "unauthorized", "refresh_token_invalidated", "token_revoked"]);
+const signInBlocks = ["invalid_grant", "unauthorized", "authentication_error", "permission_error", "refresh_token_invalidated", "refresh_token_reused", "token_revoked"];
+const terminalExpiredCodes = new Set(["invalid_grant", "refresh_token_invalidated", "refresh_token_reused", "token_revoked"]);
 const waitBlocks = ["transient_error", "transient_rate_limit", "cloudflare_challenge", "overloaded_error", "api_error", "model_not_supported", "not_found", "unknown"];
 const knownBlocks = new Set([...signInBlocks, ...waitBlocks, "payment_required"]);
 const accountPattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -63,7 +63,10 @@ const label = ({ name, authIndex, provider }: Credential) => `${providerNames[pr
 const hasCapacity = (credential: Credential) => quotaStatus(credential) === "available";
 const planTier = ({ usage }: Credential) => (usage?.freePlan ? 1 : 0);
 const monthlyWindow = (usage?: Usage) => usage?.scoped.find((window) => window.id === "monthly");
-const resetTime = ({ usage }: Credential) => usage?.sevenDay?.resetsAt ?? monthlyWindow(usage)?.resetsAt ?? usage?.fiveHour?.resetsAt ?? Number.POSITIVE_INFINITY;
+const resetTime = ({ provider, usage }: Credential) =>
+  provider === "codex"
+    ? (usage?.sevenDay?.resetsAt ?? monthlyWindow(usage)?.resetsAt ?? usage?.fiveHour?.resetsAt ?? Number.POSITIVE_INFINITY)
+    : (usage?.sevenDay?.resetsAt ?? Number.POSITIVE_INFINITY);
 
 export function priorities(credentials: Credential[]): Map<string, number> {
   const ladder = credentials.filter(hasCapacity).sort((a, b) => planTier(a) - planTier(b) || resetTime(a) - resetTime(b) || a.name.localeCompare(b.name));
@@ -109,7 +112,7 @@ export async function balance(options: Balance): Promise<void> {
   const all = await Promise.all(enabled.map(async (file): Promise<Credential> => {
     const provider = file.provider as Provider;
     const usage = provider === "codex" ? await readCodexUsage(call, file.auth_index!, codexAccount(file)) : await readUsage(call, file.auth_index!);
-    return { name: file.name, authIndex: file.auth_index!, provider, priority: file.priority ?? 0, quotaCooldown: quotaCooldown(file), blocked: blocked(file), usage, ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}) };
+    return { name: file.name, authIndex: file.auth_index!, provider, priority: file.priority ?? 0, quotaCooldown: quotaCooldown(file), blocked: blocked(file), usage, ...(hasRetry(file) ? { retrying: true as const } : {}), ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}) };
   }));
   const { pause, resume } = options.pausedPath ? pauseChanges(all, options.allowExtraUsage) : { pause: [], resume: [] };
   for (const credential of pause) options.log(`${label(credential)}: paused, a window is full and it bills extra usage past it`);
@@ -143,10 +146,13 @@ export async function balance(options: Balance): Promise<void> {
     for (const credential of all.filter((item) => !credentials.includes(item))) options.log(describe(credential, undefined, options.now));
   }
   for (const credential of credentials) {
-    if (credential.blocked) options.log(`${label(credential)}: blocked (${credential.blocked}). The proxy skips it ${until(credential.blocked)}.`);
+    if (credential.blocked) options.log(`${label(credential)}: blocked (${credential.blocked}). The proxy skips it ${until(credential.blocked, credential.retrying)}.`);
   }
   if (options.dryRun) return;
-  for (const credential of changed) await call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, priority: planned.get(credential.name) }) });
+  for (const credential of changed) {
+    await call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, priority: planned.get(credential.name) }) })
+      .catch((error: Error) => options.log(`${label(credential)}: priority not updated: ${error.message}`));
+  }
   for (const credential of credentials.filter((item) => item.quotaCooldown && hasCapacity(item))) {
     await call("reset-quota", { method: "POST", body: JSON.stringify({ auth_index: credential.authIndex }) });
     options.log(`${label(credential)}: cleared quota cooldown after live usage confirmed capacity`);
@@ -168,13 +174,15 @@ function codexWindowId(seconds: number | undefined): string | undefined {
   return undefined;
 }
 
+const hasRetry = (file: { next_retry_after?: unknown }) => typeof file.next_retry_after === "string" && file.next_retry_after.trim().length > 0;
+
 /** The proxy keeps the last error message after a login works again, so only a subscription that is also failing counts as expired. */
-export function loginExpired(file: { status?: string; unavailable?: boolean; status_message?: string }): boolean {
+export function loginExpired(file: { status?: string; unavailable?: boolean; status_message?: unknown; next_retry_after?: unknown }): boolean {
   if (file.status !== "error" && file.unavailable !== true) return false;
-  const message = file.status_message ?? "";
-  if (/invalid[_ ]grant|refresh_token_invalidated|token_revoked/i.test(message)) return true;
   const code = statusType(file);
-  return typeof code === "string" && expiredCodes.has(code);
+  if (typeof code === "string" && terminalExpiredCodes.has(code)) return true;
+  if (code === "unauthorized") return !hasRetry(file);
+  return typeof file.status_message === "string" && /\binvalid[_ ]grant\b/i.test(file.status_message);
 }
 
 function quotaCooldown(file: AuthFile): boolean {
@@ -183,16 +191,19 @@ function quotaCooldown(file: AuthFile): boolean {
   return statusType(file) === "rate_limit_error";
 }
 
-function statusType(file: { status_message?: string }): unknown {
-  const raw = (file.status_message ?? "").trim();
+function statusType(file: { status_message?: unknown }): unknown {
+  if (typeof file.status_message !== "string") return undefined;
+  const raw = file.status_message.trim();
   if (!raw) return undefined;
   try {
     const parsed = JSON.parse(raw) as { error?: unknown };
     if (typeof parsed?.error === "string") return parsed.error;
     const error = parsed?.error as { type?: unknown; code?: unknown } | undefined;
-    return error?.type ?? error?.code;
+    const known = [error?.code, error?.type].find((value) => typeof value === "string" && (knownBlocks.has(value) || value === "rate_limit_error"));
+    return known ?? error?.type ?? error?.code;
   } catch {
     const plain = raw.toLowerCase();
+    if (plain === "unauthorized (refresh token invalid)") return "refresh_token_invalidated";
     return knownBlocks.has(plain) || plain === "rate_limit_error" ? plain : undefined;
   }
 }
@@ -205,9 +216,9 @@ function blocked(file: AuthFile): string | false {
   return reasons.length ? [...new Set(reasons)].join(", ") : knownBlock(statusType(file));
 }
 
-function until(codes: string): string {
+function until(codes: string, retrying = false): string {
   const list = codes.split(", ");
-  if (list.some((code) => signInBlocks.includes(code))) return "until you sign it in again on the hub";
+  if (list.some((code) => signInBlocks.includes(code) && !(code === "unauthorized" && retrying))) return "until you sign it in again on the hub";
   if (list.includes("payment_required")) return "until its plan's billing is fixed";
   return "until the block clears";
 }
