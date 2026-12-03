@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import type { DecisionState } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, inRepoMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, inRepoMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
 import { reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
@@ -90,7 +90,7 @@ async function mergeGuard(pr: Checkout) {
 
 const later = (pr: Checkout) => { pr.clock.now = new Date(pr.clock.now.getTime() + 60_000); };
 
-test("a level set in mode auto records a 🤖 decision, wins over the derived level, voids every earlier gate pass, and never grades an ungraded PR", async () => {
+test("a level set in mode auto records a 🤖 decision, wins over the derived level, voids the gate pass at the head before it records the level, and never grades an ungraded PR", async () => {
   const { pr } = await pullRequestAt(graded("non-critical", "medium"));
   fakeModel(pr, "REVIEWER", clean);
   await panel(pr, false);
@@ -124,6 +124,15 @@ test("a level set in mode auto records a 🤖 decision, wins over the derived le
   pr.pullRequestState({ body: "<!-- merge-risk -->\n**Tier:** non-critical\n<!-- /merge-risk -->\n" });
   await expect(pr.hedge("level", "set", "low", "--reason", "too high")).rejects.toThrow("Reviews run once the PR is graded");
   expect(ledgerDecisions(pr).at(-1)).toMatchObject({ answer: "high" });
+});
+
+test("a level set voids the gate pass before it records the level, so a hub that drops the next write leaves no level beside an old pass", async () => {
+  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
+  const hub = hubAt(pr);
+  inMode(pr, "auto");
+  hub.state.afterAppend = () => { hub.state.hub = "drops appends"; };
+  await expect(pr.hedge("level", "set", "low", "--reason", "seam check")).rejects.toThrow("Not recorded");
+  expect((await pr.hedge("level")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
 });
 
 test("at review level low the first read is one combined lens, the second checks the fixes, and a third read is refused with the Known-issues step, --agent and --override alike", async () => {

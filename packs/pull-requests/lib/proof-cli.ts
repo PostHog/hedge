@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
-import { AnswerTaken, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
+import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
 import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
@@ -331,8 +331,8 @@ the PR body: high when the grade is high or the Tier is critical, low when the g
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. It never grades an ungraded PR.
-While the hub is unreachable hedge cannot read a set level, so it reviews at high. Setting a level voids every
-earlier gate pass of the PR, so run hedge proof gate and hedge proof receipt again. The gate fails while no panel
+While the hub is unreachable hedge cannot read a set level, so it reviews at high. Setting a level voids the gate
+pass of the head and of the pushed head first, so run hedge proof gate and hedge proof receipt again. The gate fails while no panel
 ran a lens the level asks for, and at high while a finding has a known answer.`,
     examples: ["hedge proof level", "hedge proof level set low --reason 'one typo in the docs'"],
     options: ["--reason"],
@@ -847,9 +847,13 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   const level = levelName(words[1]);
   const before = await gradedLevel(head, context);
   const ledger = ledgerOf(context);
-  await appendOnce(ledger, await decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before.level}`, reason: required(options, "--reason", "level") }, context, ledger));
+  const decision = await decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before.level}`, reason: required(options, "--reason", "level") }, context, ledger);
+  const pushed = readPullRequest(head, context.run).head;
+  const at = (context.now?.() ?? new Date()).toISOString();
+  await appendHeard(ledger, ...[...new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])].map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+  await appendOnce(ledger, decision);
   context.print(levelLine(await levelAt(head, context)));
-  context.print(`gate: a level set voids every earlier gate pass of ${head.repository}#${head.pr}. Run hedge proof gate and hedge proof receipt again`);
+  context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
   return 0;
 }
 

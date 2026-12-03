@@ -48,9 +48,6 @@ const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undef
   return set && { level: set.answer as Level, source: `set by ${set.mark} on ${set.at.slice(0, 10)}: ${set.reason ?? set.question}` };
 };
 
-export const levelChangedAt = (decisions: DecisionState[], ref: PrRef) =>
-  Math.max(-Infinity, ...decisions.filter((decision) => decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref)).flatMap((decision) => [decision.at, decision.voided?.at, decision.reversed?.at]).filter((at) => at !== undefined).map((at) => Date.parse(at)));
-
 export function reviewLevel(body: string | undefined, decisions: DecisionState[], ref: PrRef): ReviewLevel {
   const derived = derivedLevel(body);
   return "ungraded" in derived ? derived : setLevelOf(decisions, ref) ?? derived;
