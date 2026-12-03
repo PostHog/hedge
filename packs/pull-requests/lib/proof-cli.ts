@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { askGap, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
+import { askGap, readsOf, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -26,7 +26,7 @@ import { reviewPrompt } from "./proof-review.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, topLevel } from "./proof-checkout.ts";
-import { finalGate, panelBelow, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { levelLenses, levelLine, levelName, levelQuestion, levelValue, reviewLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -334,10 +334,9 @@ the PR body: high when the grade is high or the Tier is critical, low when the g
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. It never grades an ungraded PR.
-While the hub is unreachable hedge cannot read a set level, so no review runs. Setting a level voids the gate
-pass of the head and of the pushed head before and after it records the level, so a gate that started before
-the level counts no pass; run hedge proof gate and hedge proof receipt again. The gate fails while every panel
-ran at a lower level, and at high while a finding has a known answer.`,
+While the hub is unreachable hedge cannot read a set level, so no review runs. A level is set before the first
+read of the PR, so every read runs at it. Setting a level voids the gate pass of the head and of the pushed head
+before and after it records the level; run hedge proof gate and hedge proof receipt again.`,
     examples: ["hedge proof level", "hedge proof level set low --reason 'one typo in the docs'"],
     options: ["--reason"],
     run: async ({ options, files }, identity, context) => {
@@ -823,7 +822,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && (!await panelCommit(context.home, head) || await panelBelow(context.home, head, level.level) !== undefined), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
   return { ...reserved, scope, base, from, phase: options.get("--phase") };
 }
 
@@ -852,6 +851,8 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   if (words.length !== 2 || words[0] !== "set") throw usageError("level", "Pass set and one level: hedge proof level set <low|medium|high> --reason '<why>'");
   const level = levelName(words[1]);
   const before = await gradedLevel(head, context);
+  const reads = await readsOf(context.home, head);
+  if (reads) throw new Error(`${refText(head)} has ${reads} read${reads > 1 ? "s" : ""} already, at review level ${before.level}. A level is set before the first read, so every read runs at it; to change how far the review goes now, grade the PR again with merge-risk`);
   const ledger = ledgerOf(context);
   const decision = await decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before.level}`, reason: required(options, "--reason", "level") }, context, ledger);
   const pushed = readPullRequest(head, context.run).head;
