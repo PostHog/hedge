@@ -9,12 +9,14 @@ export const diffCap = 300_000;
 
 export const baseRule = "Behaviour that the base branch has too is not a blocker or a major: mark such a finding minor, start its problem with [base], and cite the base line. Every other finding is one the PR introduced.";
 
-export const answeredRule = "A finding that repeats an earlier one answered rejected or known is not a blocker or a major: mark it minor and start its problem with [answered <round>.<n>], the earlier finding's name. A finding that repeats one answered fixed keeps its severity: the fix did not hold.";
+export const answeredRule = "A finding that repeats an earlier one answered rejected or known, while that answer still holds at this commit, is not a blocker or a major: mark it minor and start its problem with [answered <round>.<n>], the earlier finding's name; a TESTS item that repeats one starts with the same tag. When the answer no longer holds, keep the severity. When one problem has several answers, the newest counts, and a repeat of one answered fixed keeps its severity: the fix did not hold.";
+
+export const historyCap = 40_000;
 
 export const earlierAnswersBlock = (answered: string) => `Earlier reads of this PR found these findings, each named <round>.<n> and followed by the author's answer. The answers are claims to check too.
 
 <earlier-answers>
-${answered}
+${capped(answered, historyCap)}
 </earlier-answers>
 
 ${answeredRule}`;

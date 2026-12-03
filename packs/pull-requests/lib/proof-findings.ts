@@ -172,12 +172,10 @@ export function answeredFindings(findings: string, responses: string) {
   return { findings: items.map(({ text, note, test }, index) => ({ text, ...note ? { note } : {}, ...test ? { test } : {}, ...answers.has(index + 1) ? { answer: answers.get(index + 1)! } : {} })), other: other.join("\n") };
 }
 
-const answerLead = /^\s*(?:[-*]\s+)?\d+[.):]\s+\**(?:fixed|rejected|known)\b\**:?\s*/i;
-
 export type FinishedRead = { name: string; findings: string; responses?: string };
 
 export const earlierAnswers = (reads: FinishedRead[]) => reads.flatMap(({ name, findings, responses }) => responses === undefined ? [] : answeredFindings(findings, responses).findings.flatMap(({ text, answer }, index) =>
-  answer ? [`${name}.${index + 1} ${answer.verdict}: ${text.split("\n").join(" ")}\n  answer: ${answer.text.replace(answerLead, "").split("\n").join(" ")}`] : [])).join("\n");
+  answer ? [`${name}.${index + 1} ${answer.verdict}: ${text.replaceAll("\n", " ")}\n  answer: ${answer.text.replace(answerItem, "").replace(/^\**:?\s*/, "").replaceAll("\n", " ")}`.replace(/<(\/?)earlier-answers/gi, "‹$1earlier-answers")] : [])).join("\n");
 
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
@@ -192,7 +190,9 @@ export const unlistedKnown = (findings: string, responses: string, listed: strin
     return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (!test && flooredItem(text));
+const answeredTag = /\[answered [^\]\s]+\.\d+\]/i;
+
+const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (test ? answeredTag.test(text) : flooredItem(text));
 
 export const unanswered = (findings: string, responses: string) =>
   answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding) ? [] : [index + 1]);
