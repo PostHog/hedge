@@ -342,7 +342,7 @@ async function doctor(machine: ProxyMachine, paths: Layout): Promise<void> {
   const reason = typeof models === "string" ? models : pooledAgents.map((provider) => (enabled(provider) ? unserved(models, provider) : undefined)).find(Boolean);
   if (reason) throw new Error(reason);
   const beside = machine.plan === "both" ? ` and ${subscriptions(enabled("codex"), "codex")}` : "";
-  const balancer = agent === "claude" ? "puts the one whose weekly quota resets first on top" : "frees each one whose quota cooldown its live usage disproves";
+  const balancer = machine.plan === "codex" || machine.plan === "both" ? "puts the one whose quota resets first on top, with paid Codex plans ahead of free ones" : "puts the one whose weekly quota resets first on top";
   machine.print(`CLI proxy: CLIProxyAPI ${machine.release.version} runs at ${proxyUrl}, loopback only, with ${count} of your own ${subscription[agent]} subscriptions${beside}. Every 5 minutes the balancer ${balancer}.`);
   if (short) machine.print(`CLI proxy: To do: ${short}`);
   for (const file of expired) {
@@ -600,7 +600,7 @@ async function plan(machine: ProxyMachine, paths: Layout): Promise<void> {
     ? `  Serve the management panel ${machine.panel.page.version} at ${panelUrl}, loopback only, with ${machine.panel.historyDays} days of quota history from the quota-ledger plugin ${machine.panel.plugin.version}.`
     : "  Keep the management panel off. Turn on the Proxy panel workflow to serve it.");
   const agent = pooled(machine.plan);
-  machine.print(agent === "claude" ? "  Every 5 minutes, hedge cli-proxy-balance puts the subscription whose weekly quota resets first on top." : "  Every 5 minutes, hedge cli-proxy-balance frees each subscription whose quota cooldown its live usage disproves.");
+  machine.print(machine.plan === "codex" || machine.plan === "both" ? "  Every 5 minutes, hedge cli-proxy-balance puts the subscription whose quota resets first on top, with paid Codex plans ahead of free ones." : "  Every 5 minutes, hedge cli-proxy-balance puts the subscription whose weekly quota resets first on top.");
   machine.print(`  Add at least ${machine.accounts ?? 2} of your own ${subscription[agent]} subscriptions with: ${loginCommand(paths, agent)}`);
 }
 
