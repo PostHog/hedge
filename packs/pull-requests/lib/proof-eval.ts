@@ -14,7 +14,9 @@ export type EvalRun = { at: string; reviewer: string; judge: string; promptHash:
 
 export const evalsPath = (home: string) => join(ledgerRoot(home), "evals.jsonl");
 
-export const promptTemplateHash = () => hashOf([reviewPrompt({ scope: "", from: "", commit: "", diff: "", diffFile: "", crossFamily: false, title: "", body: "", rubric: "", references: [], reviewRules: "" })]);
+const emptyPrompt = { scope: "", from: "", commit: "", diff: "", diffFile: "", crossFamily: false, title: "", body: "", rubric: "", references: [], reviewRules: "" };
+
+export const promptTemplateHash = () => hashOf([reviewPrompt(emptyPrompt), reviewPrompt({ ...emptyPrompt, answered: "-" })]);
 
 type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 export type EvalIO = {

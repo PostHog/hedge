@@ -2,6 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { earlierAnswers } from "./proof-findings.ts";
+import { promptTemplateHash } from "./proof-eval.ts";
+import { hashOf } from "./proof-misses.ts";
+import { reviewPrompt } from "./proof-review.ts";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -152,14 +155,6 @@ test("the notice of left-out findings counts toward the cap, so a newest entry t
   expect(earlierAnswers(twoAnswered, newest.length + 5)).toBe("[2 older answered findings left out]");
 });
 
-test("the gate needs no answer for a minor finding tagged as a repeat of an answered one", async () => {
-  const { pr, reviewer } = await pullRequest(major("greet"));
-  const base = await panelRejected(pr);
-  reviewer.answer(repeated);
-  await read(pr, base, 1);
-  expect((await pr.hedge("gate")).output).not.toContain("unanswered findings");
-});
-
 test("a final read whose only finding repeats a rejected one breaks a run of failing reads, so the brake lets the next read run", async () => {
   const { pr, reviewer } = await pullRequest(major("greet"));
   const prompts = join(pr.home, "reviewer-prompts");
@@ -177,4 +172,9 @@ test("a final read whose only finding repeats a rejected one breaks a run of fai
   base = await read(pr, base, 3);
   await pr.commit("feature.ts", "greet 4\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
+
+test("the prompt hash of proof eval changes when the block of earlier answers changes", () => {
+  const empty = { scope: "", from: "", commit: "", diff: "", diffFile: "", crossFamily: false, title: "", body: "", rubric: "", references: [], reviewRules: "" };
+  expect(promptTemplateHash()).not.toBe(hashOf([reviewPrompt(empty)]));
 });

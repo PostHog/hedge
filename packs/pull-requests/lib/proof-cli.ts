@@ -91,8 +91,8 @@ the loop ends at the first read that finds no blocker or major the PR introduced
 cap: of a HEAD whose commits since the last read are only clean base merges and quiet commits, past what the gate
 carries, that change files of the PR.`;
 
-const earlierHelp = `Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1,
-and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
+const earlierHelp = `Every read by one reviewer, a final read included, gets the earlier findings with their answers, each named
+<round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
 rejected or known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and
 the read can count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity.
 Each finding and answer is cut at 2,000 characters. When any of them carries a secret, the read gets none of them.`;
@@ -1079,7 +1079,7 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
   const from = reserved.from!;
   const pr = pullRequestDetails(head, run);
   const owed = await readOwed(home, head);
-  const settled = historyOf(await reviewRecords(home, head));
+  const settled = (await reviewRecords(home, head)).filter((review) => review.responses).map((review) => `${review.label}:\n${review.responses!.trim()}`).join("\n\n");
   const { files: changedFiles, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
