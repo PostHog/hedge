@@ -111,9 +111,13 @@ test("on a stack, a card goes out only with the exact card of each lower layer t
   expect(await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerMerged] })).toBeUndefined();
 });
 
-test("a card for a closed PR is refused, and the PR it names first is the one it checks", async () => {
+test("a card for a closed PR is refused, a PR GitHub does not show goes out unchecked, and the card checks the PR it opens with or its only PR", async () => {
   expect(await reason(ask(exact), { pulls: { 9: { ...top, open: false } } })).toContain("example/product#9 is not an open PR on GitHub");
   expect(await reason(ask(`Merge example/product#9 at ${head}? It follows [#8](https://github.com/example/product/pull/8).`))).toContain(`Ask exactly the question "${exact}"`);
+  expect(await reason(ask(`For context, example/old#7 must land first. Merge [example/product#9](https://github.com/example/product/pull/9) at ${head}?`))).toContain("names more than one PR and does not start with the one to merge");
+  const unseen = where({ pulls: {} });
+  expect(await reason(ask(exact), unseen)).toBeUndefined();
+  expect(readFileSync(join(unseen.home, cardLog), "utf8")).toContain("GitHub shows this machine no PR example/product#9");
 });
 
 test("a card whose choices the recorder would refuse is refused, and only an incident override pair is no merge card", async () => {
@@ -138,6 +142,9 @@ test("the hook entry routes the question tools of Claude and Codex to the card c
   expect(await answer("codex", codexCall(["Merge it now?"]))).toContain("its question names no PR");
   expect(await answer("codex", { ...codexCall(["Merge it now?"]), tool_name: "mcp__t3__request_user_input" })).toContain("its question names no PR");
   expect(await answer("codex", { tool_name: "Bash", tool_input: { command: "echo Merge it now?" } })).toBe("");
+  const sameId = codexCall([exact, lowerExact]);
+  sameId.tool_input.questions.forEach((question) => { question.id = "merge"; });
+  expect(await answer("codex", sameId)).toContain("two questions in the call share an id");
 });
 
 test("a card goes out unchecked when the hub or GitHub does not answer in time, and the log says so", async () => {

@@ -618,7 +618,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
 }
 
-export type CardAsk = { question: string; options: string[]; multiSelect: boolean };
+export type CardAsk = { question: string; options: string[]; multiSelect: boolean; id?: string };
 export type CardCheck = { refusal?: string; unchecked?: string };
 
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
@@ -629,13 +629,16 @@ const asksOverride = (ask: CardAsk) => ask.options.length === 2 && offers(ask, o
 export const isCardAsk = (ask: CardAsk) => !asksOverride(ask) && ((offersLoosely(ask, mergeCardChoice) && offersLoosely(ask, keepOpenChoice)) || opensLikeCard(ask.question));
 const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 
+const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
+  .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
+
 function askedPr(question: string): { repository: string; pr: number } | undefined {
-  const found = [/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i.exec(question), /(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/.exec(question)]
-    .filter((match) => match !== null).sort((a, b) => a.index - b.index)[0];
-  return found ? { repository: found[1]!, pr: Number(found[2]) } : undefined;
+  const refs = prRefs(question);
+  if (opensLikeCard(question)) return refs[0];
+  return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
 }
 
-const fits = (question: string) => question.length < answeredCap;
+const fits = (question: string) => question.length <= answeredCap;
 const cardLifts = (decisions: DecisionState[], layer: Layer, gaps: string[], ask: CardAsk) => fits(ask.question) && choicesFit(ask) && isMergeCard(ask.question, layer, layer.head) && gaps.every((id) => cardNames(decisions, id, ask.question));
 const cardTemplate = `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`;
 const choicesText = `two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}"`;
@@ -643,9 +646,10 @@ type HeldLayer = { layer: Layer; gaps: string[] };
 
 async function checkCard(ask: CardAsk, asks: CardAsk[], io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
   const ref = askedPr(ask.question);
-  if (!ref) return { refusal: `Hedge blocked this merge card: its question names no PR as owner/repo#n or by its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the exact question. A merge card asks exactly \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
+  if (!ref) return { refusal: `Hedge blocked this merge card: its question ${prRefs(ask.question).length ? "names more than one PR and does not start with the one to merge" : "names no PR as owner/repo#n or by its URL"}. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the exact question. A merge card asks exactly \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
   const pull = await io.pull(ref.repository, ref.pr);
-  if (!pull?.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
+  if (!pull) return { unchecked: `GitHub shows this machine no PR ${ref.repository}#${ref.pr}` };
+  if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
   const events = await io.ledger();
   const decisions = fold(events);
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
@@ -686,13 +690,17 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   const io = { ...given, pull: once(given.pull), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
   const unchecked: string[] = [];
+  const cards = asks.filter(isCardAsk);
+  const ids = asks.flatMap((ask) => ask.id === undefined ? [] : [ask.id]);
+  if (cards.length && new Set(ids).size < ids.length) return { refusal: "Hedge blocked this merge card: two questions in the call share an id, and T3 keeps one answer per id. Give each question its own id." };
   const check = async (ask: CardAsk) => {
     try {
       const found = await checkCard(ask, asks, io, exempt, person);
       if (found.refusal) refusals.push(found.refusal);
+      if (found.unchecked) unchecked.push(found.unchecked);
     } catch (error) { unchecked.push((error as Error).message); }
   };
-  if (!await Promise.race([Promise.all(asks.filter(isCardAsk).map(check)).then(() => true), deadline.then(() => false)])) unchecked.push("the check did not finish in time");
+  if (!await Promise.race([Promise.all(cards.map(check)).then(() => true), deadline.then(() => false)])) unchecked.push("the check did not finish in time");
   return { ...refusals.length ? { refusal: refusals.join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };
 }
 
