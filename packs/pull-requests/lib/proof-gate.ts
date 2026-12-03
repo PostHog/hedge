@@ -72,13 +72,13 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
   const reason = judged.code === 0 ? "pass" : judged.reason?.replace(/\s*[\r\n]+\s*/g, " ").trim() || `exit ${judged.code} without a named check`;
-  const level = reviewLevel((pull as PullRequest | undefined)?.body, Array.isArray(checked.decisions) ? checked.decisions : [], head);
+  const level = Array.isArray(checked.decisions) ? reviewLevel((pull as PullRequest | undefined)?.body, checked.decisions, head) : undefined;
   const gate = {
     code: judged.code,
     reason,
-    lines: [levelLine(level), ...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
+    lines: [level ? levelLine(level) : "Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set", ...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: levelValue(level), reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
+    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: level ? levelValue(level) : "unknown", reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
   if (!pull) return gate;
   const read = pull as PullRequest;

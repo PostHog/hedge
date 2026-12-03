@@ -194,6 +194,7 @@ test("an unreachable hub fails the gate closed with exit 3, and a record says it
 
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(3);
+  expect(gate.output.split("\n")[0]).toBe("Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set");
   expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: hub unreachable (hub hedge-hub unreachable over SSH (ssh: connect to host hedge-hub port 22: Connection refused)): No sandbox");
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: hub hedge-hub unreachable over SSH");
 });

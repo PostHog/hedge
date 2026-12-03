@@ -19,19 +19,12 @@ export function levelName(value: string | undefined): Level {
   return value as Level;
 }
 
-const declarationLine = /^[^\p{L}\p{N}]*Merge risk:/iu;
+const alertMarker = /^\s*>\s*\[!\w+\]\s*$/;
+const declaration = /^[\s>*_\p{Extended_Pictographic}\uFE0F]*Merge risk:\**\s*(low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu;
 
 export function gradeOf(callout: string) {
-  let fence: string | undefined;
-  const declarations = callout.split("\n").filter((line) => {
-    const marker = /^[\s>]*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker && !fence) fence = marker;
-    else if (marker && marker[0] === fence![0] && marker.length >= fence!.length) fence = undefined;
-    else return !fence && declarationLine.test(line);
-    return false;
-  });
-  if (declarations.length !== 1) return undefined;
-  return /^[^\p{L}\p{N}]*Merge risk:\**\s*(low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu.exec(declarations[0]!)?.[1]?.toLowerCase();
+  const first = callout.split("\n").find((line) => line.trim() !== "" && !alertMarker.test(line));
+  return first === undefined ? undefined : declaration.exec(first)?.[1]?.toLowerCase();
 }
 
 export function derivedLevel(body: string | undefined): ReviewLevel {
