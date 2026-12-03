@@ -39,7 +39,7 @@ function cardAsks(input: Record<string, unknown> = {}): CardAsk[] {
   return questions.flatMap((item) => {
     if (typeof item?.question !== "string") return [];
     const options = Array.isArray(item.options) ? item.options.flatMap((option) => typeof option?.label === "string" ? [option.label as string] : typeof option === "string" ? [option] : []) : [];
-    return [{ question: item.question, options, multiSelect: item.multiSelect === true, ...typeof item.id === "string" ? { id: item.id } : {} }];
+    return [{ question: item.question, options, multiSelect: item.multiSelect === true }];
   });
 }
 

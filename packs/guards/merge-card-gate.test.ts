@@ -102,11 +102,12 @@ const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, b
 const claudeCall = (questions: string[]) => ({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question, at) => ({ question, header: `Merge ${at + 1}`, options, multiSelect: false })) } });
 const codexCall = (questions: string[]) => ({ tool_name: "request_user_input", tool_input: { questions: questions.map((question, at) => ({ id: `merge_${at + 1}`, header: "Merge", question, options })) } });
 
-test("on a stack, a card goes out only with the exact card of each lower layer that holds a gap, in the same call or recorded before", async () => {
+test("on a stack, a card goes out only once each lower layer that holds a gap has its own card recorded", async () => {
   const lowerCard = `ask "${lowerExact}" and record it with \`hedge decision record --mark 👤 --class merge --pr example/product#8 --condition '${lowerHead}: merge card'\``;
-  expect(await reason(ask(`Merge example/product#9 at ${head}?`), stacked)).toContain(`Each lower layer that holds a gap needs its own card, in this call or recorded before it: ${lowerCard}`);
+  expect(await reason(ask(`Merge example/product#9 at ${head}?`), stacked)).toContain(`Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lowerCard}`);
   expect(await reason(ask(exact), stacked)).toContain(`the card for example/product#9 is right, but the merge hook also holds a lower layer`);
-  expect(await reason(claudeCall([exact, lowerExact]) as ReturnType<typeof ask>, stacked)).toBeUndefined();
+  expect(await reason(claudeCall([exact, lowerExact]) as ReturnType<typeof ask>, stacked)).toContain("asked alone and recorded before this one");
+  expect(await reason(ask(lowerExact), stacked)).toBeUndefined();
   const lowerMerged: LedgerEvent = { type: "decide", decision: { id: "c-low", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question: lowerExact, answer: "Merge", scope: { prs: ["example/product#8"], condition: `${lowerHead}: merge card` }, where: { thread, message: "m-low", machine: "hub" } } };
   expect(await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerMerged] })).toBeUndefined();
 });
@@ -145,10 +146,6 @@ test("the hook entry routes the question tools of Claude and Codex to the card c
   expect(await answer("codex", codexCall(["Merge it now?"]))).toContain("its question names no PR");
   expect(await answer("codex", { ...codexCall(["Merge it now?"]), tool_name: "mcp__t3__request_user_input" })).toContain("its question names no PR");
   expect(await answer("codex", { tool_name: "Bash", tool_input: { command: "echo Merge it now?" } })).toBe("");
-  const sameId = codexCall([exact, lowerExact]);
-  sameId.tool_input.questions.forEach((question, at) => { question.id = at ? " merge " : "merge"; });
-  expect(await answer("codex", sameId)).toContain("two questions in the call share an id");
-  expect(await answer("claude", claudeCall([exact, exact]))).toContain("two questions in the call share an id or the same text");
 });
 
 test("a card goes out unchecked when the hub or GitHub does not answer in time, and the log says so", async () => {

@@ -617,7 +617,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
 }
 
-export type CardAsk = { question: string; options: string[]; multiSelect: boolean; id?: string };
+export type CardAsk = { question: string; options: string[]; multiSelect: boolean };
 export type CardCheck = { refusal?: string; unchecked?: string };
 
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
@@ -639,7 +639,7 @@ const cardTemplate = `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/p
 const choicesText = `two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}"`;
 type HeldLayer = { layer: Layer; gaps: string[] };
 
-async function checkCard(ask: CardAsk, asks: CardAsk[], io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
+async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
   const ref = askedPr(ask.question);
   if (!ref) return { refusal: `Hedge blocked this merge card: its question ${prRefs(ask.question).length ? "names more than one PR" : "names no PR"}, and a merge card names exactly one, as owner/repo#n or by its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the exact question. A merge card asks exactly \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
   const pull = await io.pull(ref.repository, ref.pr);
@@ -669,12 +669,11 @@ async function checkCard(ask: CardAsk, asks: CardAsk[], io: GateIO, exempt: stri
   const tooLong = [{ layer: top, gaps }, ...lower].map(exactFor).find((question) => !fits(question));
   if (tooLong) return { refusal: `Hedge blocked this merge card: the exact question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.` };
   const recordFor = ({ repository, pr, head }: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${repository}#${pr} --condition '${head}: merge card'\``;
-  const missing = lower.filter((held) => !asks.some((other) => cardLifts(decisions, held.layer, held.gaps, other)));
-  const stack = missing.length ? ` Each lower layer that holds a gap needs its own card, in this call or recorded before it: ${missing.map((held) => `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`).join("; ")}.` : "";
+  const stack = lower.length ? ` Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lower.map((held) => `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`).join("; ")}.` : "";
   if (!cardLifts(decisions, top, gaps, ask)) {
     return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count. Ask exactly the question "${exact}" with ${choicesText}, and put any context in your message before the card. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
   }
-  if (missing.length) return { refusal: `Hedge blocked this merge card: the card for ${name} is right, but the merge hook also holds a lower layer of its stack, so ${person} would be asked again.${stack}` };
+  if (lower.length) return { refusal: `Hedge blocked this merge card: the card for ${name} is right, but the merge hook also holds a lower layer of its stack, so ${person} would be asked again.${stack}` };
   return {};
 }
 
@@ -686,11 +685,9 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   const refusals: string[] = [];
   const unchecked: string[] = [];
   const cards = asks.filter(isCardAsk);
-  const ids = asks.map((ask) => (ask.id ?? ask.question).trim());
-  if (cards.length && new Set(ids).size < ids.length) return { refusal: "Hedge blocked this merge card: two questions in the call share an id or the same text, and T3 keeps one answer for each. Give each question its own id and text." };
   const check = async (ask: CardAsk) => {
     try {
-      const found = await checkCard(ask, asks, io, exempt, person);
+      const found = await checkCard(ask, io, exempt, person);
       if (found.refusal) refusals.push(found.refusal);
       if (found.unchecked) unchecked.push(found.unchecked);
     } catch (error) { unchecked.push((error as Error).message); }

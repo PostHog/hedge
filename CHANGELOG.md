@@ -12,9 +12,8 @@
 - The check uses the merge hook's own test and held decisions at the PR's
   head on GitHub, so a card it lets through lifts the hold when the user
   chooses "Merge". Before a gate pass at the head, it says to run
-  `hedge proof gate` first. On a stack, the card goes out only with the exact
-  card of each lower layer that holds a gap, in the same call or recorded
-  before it. A card names exactly one PR. A card for a closed PR is refused,
+  `hedge proof gate` first. On a stack, the card goes out only once each
+  lower layer that holds a gap has its own card asked and recorded. A card names exactly one PR. A card for a closed PR is refused,
   and an incident override card is not checked.
 - The merge hook and `hedge decision record` still check the exact card, as
   before. When the hub or GitHub does not answer in time, or GitHub shows no
