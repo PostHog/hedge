@@ -20,7 +20,7 @@ export function levelName(value: string | undefined): Level {
   return value as Level;
 }
 
-const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?(\*\*)?Merge risk:\1?\s*(?<grade>low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu;
+const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?(\*\*)?Merge risk:\1?\s*(?<grade>low|medium|high|none)(?![\w/-])(?!.*\b(?:low|medium|high|none)\b)/iu;
 
 export function gradeOf(callout: string) {
   const first = callout.split("\n").find((line) => line.trim() !== "");
