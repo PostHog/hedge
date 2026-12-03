@@ -103,7 +103,8 @@ function managementApi(state: { strategy?: string; usage?: Record<string, unknow
     return new Response("Unsupported management request", { status: 400 });
   };
   const subscriptions = () => fetch("http://127.0.0.1:8317/v0/management/auth-files").then((response) => response.json()) as Promise<{ files: Record<string, unknown>[] }>;
-  return { fetch, calls, subscriptions, resumedAtPriority };
+  const storedPriorities = () => subscriptions().then(({ files: rows }) => Object.fromEntries(rows.map((row) => [row.name, row.priority])));
+  return { fetch, calls, subscriptions, storedPriorities, resumedAtPriority };
 }
 
 test("balance sets fill-first routing, ranks Claude and Codex subscriptions by reset, and clears a cooldown that live usage disproves", async () => {
@@ -187,13 +188,13 @@ test("balance ranks Codex subscriptions separately from Claude with paid plans a
 
   const live = managementApi({ strategy: "fill-first", files, codexUsage });
   await balance({ fetch: live.fetch, managementKey, now, dryRun: false, log: () => {} });
-  expect(live.calls.filter((call) => call.path === "auth-files/fields").map((call) => call.body)).toEqual([
-    { name: "free.json", priority: 1 },
-    { name: "team.json", priority: 2 },
-    { name: "promax.json", priority: 3 },
-    { name: "paid-monthly.json", priority: 4 },
-    { name: "spent.json", priority: 0 },
-  ]);
+  expect(await live.storedPriorities()).toEqual({
+    "free.json": 1,
+    "team.json": 2,
+    "promax.json": 3,
+    "paid-monthly.json": 4,
+    "spent.json": 0,
+  });
 });
 
 test("Claude subscriptions keep weekly-only reset ordering even when a five-hour reset is known without a weekly reset", async () => {
@@ -206,12 +207,12 @@ test("Claude subscriptions keep weekly-only reset ordering even when a five-hour
     "1": { seven_day: { utilization: 10, resets_at: null }, five_hour: { utilization: 5, resets_at: iso(0.1) } },
     "2": { seven_day: { utilization: 20, resets_at: iso(5) } },
   };
-  const { fetch, calls } = managementApi({ strategy: "fill-first", files, usage });
+  const { fetch, storedPriorities } = managementApi({ strategy: "fill-first", files, usage });
   await balance({ fetch, managementKey, now, dryRun: false, log: () => {} });
-  expect(calls.filter((call) => call.path === "auth-files/fields").map((call) => call.body)).toEqual([
-    { name: "no-weekly-reset.json", priority: 1 },
-    { name: "known-weekly-reset.json", priority: 2 },
-  ]);
+  expect(await storedPriorities()).toEqual({
+    "no-weekly-reset.json": 1,
+    "known-weekly-reset.json": 2,
+  });
 });
 
 test("Codex subscriptions with only five-hour windows rank by earliest five-hour reset", async () => {
@@ -223,12 +224,12 @@ test("Codex subscriptions with only five-hour windows rank by earliest five-hour
     "5": { plan_type: "team", rate_limit: { allowed: true, limit_reached: false, primary_window: { used_percent: 10, limit_window_seconds: 18_000, reset_at: seconds(0.2) }, secondary_window: null } },
     "6": { plan_type: "team", rate_limit: { allowed: true, limit_reached: false, primary_window: { used_percent: 20, limit_window_seconds: 18_000, reset_at: seconds(0.05) }, secondary_window: null } },
   };
-  const { fetch, calls } = managementApi({ strategy: "fill-first", files, codexUsage });
+  const { fetch, storedPriorities } = managementApi({ strategy: "fill-first", files, codexUsage });
   await balance({ fetch, managementKey, now, dryRun: false, log: () => {} });
-  expect(calls.filter((call) => call.path === "auth-files/fields").map((call) => call.body)).toEqual([
-    { name: "a-late.json", priority: 1 },
-    { name: "b-soon.json", priority: 2 },
-  ]);
+  expect(await storedPriorities()).toEqual({
+    "a-late.json": 1,
+    "b-soon.json": 2,
+  });
 });
 
 test("a Codex subscription that hit its limit stays in its cooldown, and one whose live usage shows capacity has its cooldown cleared", async () => {
@@ -276,12 +277,13 @@ test("the Codex usage call names the subscription's ChatGPT account, so a login 
   expect(calls.filter((call) => call.path === "reset-quota").map((call) => call.body)).toEqual([{ auth_index: "5" }]);
 });
 
-test("unreadable Codex usage is logged as unreadable and clears no cooldown", async () => {
-  const files = [{ name: "odd.json", provider: "codex", auth_index: "5", priority: 0, unavailable: true, cooldowns: [{ reason: "quota" }] }];
-  const { fetch, calls } = managementApi({ strategy: "fill-first", files, codexUsage: { "5": { rate_limit: { allowed: true } } } });
+test("unreadable Codex usage is demoted to priority 0, logged as unreadable, and clears no cooldown", async () => {
+  const files = [{ name: "odd.json", provider: "codex", auth_index: "5", priority: 3, unavailable: true, cooldowns: [{ reason: "quota" }] }];
+  const { fetch, calls, storedPriorities } = managementApi({ strategy: "fill-first", files, codexUsage: { "5": { rate_limit: { allowed: true } } } });
   const lines: string[] = [];
   await balance({ fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
-  expect(lines).toEqual(["Codex subscription 5: priority 0, usage unreadable"]);
+  expect(lines).toEqual(["Codex subscription 5: priority 3 -> 0, usage unreadable"]);
+  expect(await storedPriorities()).toEqual({ "odd.json": 0 });
   expect(calls.filter((call) => call.path === "reset-quota")).toEqual([]);
 });
 
