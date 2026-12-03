@@ -902,7 +902,7 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
 }
 
 async function setByThisAnswer(error: unknown, head: ProofIdentity, level: Level, ledger: ReturnType<typeof ledgerOf>) {
-  const id = error instanceof AnswerTaken ? /^That answer is already recorded as decision (\S+)\. One answer /.exec(error.message)?.[1] : undefined;
+  const id = error instanceof AnswerTaken ? error.recorded : undefined;
   if (!id) return false;
   const current = levelDecisionOf(fold(await ledger.read()), head);
   return current?.id === id && answeredLevel(current.answer) === level;
