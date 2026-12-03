@@ -30,7 +30,7 @@ import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remot
 import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
-import { agentReads, levelCardChoice, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
+import { agentReads, answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
 import type { ThreadWords } from "./proof-answers.ts";
 import { modelFor } from "../../base/lib/models.ts";
@@ -886,8 +886,7 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
     const before = await gradedLevel(head, context);
     if (before.pinned) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
     const ledger = ledgerOf(context);
-    const recorded = before.level === level && before.source.startsWith("set by ");
-    const decided = recorded ? undefined : await levelDecision(head, level, before.level, options, context, ledger);
+    const decided = await levelDecision(head, level, before.level, options, context, ledger);
     const voidPasses = () => {
       const pushed = readPullRequest(head, context.run).head;
       const at = (context.now?.() ?? new Date()).toISOString();
@@ -902,6 +901,13 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   return 0;
 }
 
+async function setByThisAnswer(error: unknown, head: ProofIdentity, level: Level, ledger: ReturnType<typeof ledgerOf>) {
+  const id = error instanceof AnswerTaken ? /already recorded as decision (d-[0-9a-f]+)/.exec(error.message)?.[1] : undefined;
+  if (!id) return false;
+  const current = levelDecisionOf(fold(await ledger.read()), head);
+  return current?.id === id && answeredLevel(current.answer) === level;
+}
+
 async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {
   const message = options.get("--message");
   if (message !== undefined) {
@@ -909,7 +915,8 @@ async function levelDecision(head: ProofIdentity, level: Level, before: Level, o
       if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to the level card counts: ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high`);
       const chosen = levelCardChoice(answer.answered, answer.words, head);
       if (chosen !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
-    } }, context, ledger);
+    } }, context, ledger).catch(async (error: unknown) => { if (await setByThisAnswer(error, head, level, ledger)) return undefined; throw error; });
+    if (!heard) return undefined;
     return { ...heard, question: levelQuestion(head), answer: `${heard.answer.slice(0, 10)} "${level}"` };
   }
   if ((await context.modes(head.repository)).mode === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high, then run hedge proof level set <their level> --message <id> with the id of their answer`);

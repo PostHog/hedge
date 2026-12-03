@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { localLedger } from "./decision-ledger.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -48,10 +49,23 @@ test("a level set run again with the same answer, after its decision landed, voi
   const { pr } = await supervisedAt("low");
   pr.choose("Medium (Recommended)", levelCard);
   expect((await pr.hedge("level", "set", "medium", "--message", "request-1:0")).code).toBe(0);
+  const head = await pr.git("rev-parse", "HEAD");
+  const voids = async () => (await localLedger(pr.home).read()).filter((event) => event.type === "gate" && event.commit === head && !event.passed).length;
+  const before = await voids();
   const again = await pr.hedge("level", "set", "medium", "--message", "request-1:0");
   expect(again.output).toMatch(setLine("medium"));
-  expect(again.output).toContain("voids its gate pass");
+  expect(await voids()).toBeGreaterThan(before);
   expect((await pr.decide("list", "--class", "review")).output.match(/Which review level does example\/product#42 get\?/g)).toHaveLength(1);
+});
+
+test("the user's answer to the level card is recorded even when an agent set that level before", async () => {
+  const { pr } = await supervisedAt("low");
+  inMode(pr, "auto");
+  expect((await pr.hedge("level", "set", "medium", "--reason", "the change is small")).code).toBe(0);
+  inMode(pr, "supervised");
+  pr.choose("Medium (Recommended)", levelCard);
+  const set = await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  expect(set.output).toMatch(setLine("medium"));
 });
 
 test("in mode supervised level set refuses a reason of the agent's own and names the card to ask", async () => {
