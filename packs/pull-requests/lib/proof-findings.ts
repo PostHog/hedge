@@ -174,8 +174,16 @@ export function answeredFindings(findings: string, responses: string) {
 
 export type FinishedRead = { name: string; findings: string; responses?: string };
 
-export const earlierAnswers = (reads: FinishedRead[]) => reads.flatMap(({ name, findings, responses }) => responses === undefined ? [] : answeredFindings(findings, responses).findings.flatMap(({ text, answer }, index) =>
-  answer ? [`${name}.${index + 1} ${answer.verdict}: ${text.replaceAll("\n", " ")}\n  answer: ${answer.text.replace(answerItem, "").replace(/^\**:?\s*/, "").replaceAll("\n", " ")}`.replace(/<(\/?)earlier-answers/gi, "‹$1earlier-answers")] : [])).join("\n");
+const flat = (text: string) => text.replaceAll("\n", " ").replace(/<(\/?)earlier-answers/gi, "‹$1earlier-answers");
+
+export function earlierAnswers(reads: FinishedRead[], redact: (text: string) => string, cap: number) {
+  const entries = reads.flatMap(({ name, findings, responses }) => responses === undefined ? [] : answeredFindings(findings, responses).findings.flatMap(({ text, test, answer }, index) =>
+    answer ? [`${name}.${index + 1} ${answer.verdict}: ${test ? "TESTS: " : ""}${flat(redact(text))}\n  answer: ${flat(redact(answer.text.replace(answerItem, "").replace(/^\**:?\s*/, "")))}`] : []));
+  let kept = entries.length;
+  let size = 0;
+  while (kept > 0 && size + entries[kept - 1]!.length + 1 <= cap) size += entries[--kept]!.length + 1;
+  return [...kept ? [`[${kept} older answered findings left out]`] : [], ...entries.slice(kept)].join("\n");
+}
 
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
@@ -190,7 +198,7 @@ export const unlistedKnown = (findings: string, responses: string, listed: strin
     return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-const answeredTag = /\[answered [^\]\s]+\.\d+\]/i;
+const answeredTag = /^\s*(?:[-*]|\d+[.)])\s+(?:[^\s|]+:\d[^\s|]*\s*(?:\|\s*)?)?\[answered [^\]\s]+\.\d+\]/i;
 
 const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (test ? answeredTag.test(text) : flooredItem(text));
 

@@ -22,7 +22,7 @@ import { prodShapeResult, receiptClose, receiptOpen } from "./proof-receipt.ts";
 import { runReceipt } from "./proof-receipt-command.ts";
 import { receiptBudget } from "./proof-receipt-page.ts";
 import { publisherSeam } from "./proof-receipt-publisher.ts";
-import { capped, historyCap, reviewPrompt } from "./proof-review.ts";
+import { historyCap, reviewPrompt } from "./proof-review.ts";
 import { replaceSecrets } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
@@ -92,7 +92,7 @@ cap: of a HEAD whose commits since the last read are only clean base merges and 
 carries, that change files of the PR.`;
 
 const earlierHelp = `Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1, with secrets
-redacted and the list cut at ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered rejected or
+redacted and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered rejected or
 known minor, with [answered <round>.<n>], while the answer still holds; such a finding or TESTS item needs no answer, and
 the read can count as clean. A repeat of a fixed finding keeps its severity.`;
 
@@ -770,7 +770,7 @@ function printReview(header: object, findings: string, anchors: string, print: C
 
 const redacted = (text: string) => replaceSecrets(text, (kind, value) => `[redacted ${kind}]${"\n".repeat(value.split("\n").length - 1)}`);
 
-const historyOf = (records: Awaited<ReturnType<typeof reviewRecords>>) => earlierAnswers(records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings: redacted(findings), responses: responses === undefined ? undefined : redacted(responses) })));
+const historyOf = (records: Awaited<ReturnType<typeof reviewRecords>>) => earlierAnswers(records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses })), redacted, historyCap);
 
 async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: Family, context: CommandContext) {
   const { print, home, cwd, env, run } = context;
@@ -1074,7 +1074,7 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
   const from = reserved.from!;
   const pr = pullRequestDetails(head, run);
   const owed = await readOwed(home, head);
-  const settled = capped(historyOf(await reviewRecords(home, head)), historyCap);
+  const settled = historyOf(await reviewRecords(home, head));
   const { files: changedFiles, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });

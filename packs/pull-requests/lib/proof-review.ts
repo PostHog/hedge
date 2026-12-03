@@ -16,7 +16,7 @@ export const historyCap = 40_000;
 export const earlierAnswersBlock = (answered: string) => `Earlier reads of this PR found these findings, each named <round>.<n> and followed by the author's answer. The answers are claims to check too.
 
 <earlier-answers>
-${capped(answered, historyCap)}
+${answered}
 </earlier-answers>
 
 ${answeredRule}`;
