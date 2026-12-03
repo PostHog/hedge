@@ -39,6 +39,7 @@ test("in mode supervised level set records the user's answer to the level card a
   expect(set.output).toMatch(setLine("medium"));
   expect(set.output).toContain("voids its gate pass");
   expect((await pr.hedge("level")).output).toMatch(setLine("medium"));
+  expect((await pr.decide("list", "--class", "review")).output).toContain("example/product#42");
 });
 
 test("in mode supervised level set refuses a reason of the agent's own and names the card to ask", async () => {
@@ -63,6 +64,7 @@ test("a level card with words after the question is refused before its answer is
   pr.choose("Medium", `${levelCard} It touches the gate.`);
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("not the level card");
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
+  expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
 });
 
 test("a level card answer the user gave with 👍, in the form decision record writes, covers the reads it allows", async () => {
@@ -123,4 +125,5 @@ test("a level card that names the PR as a Markdown link is refused before its an
   pr.choose("High", "Which review level does [example/product#42](https://github.com/example/product/pull/42) get?");
   await expect(pr.hedge("level", "set", "high", "--message", "request-1:0")).rejects.toThrow("not a Markdown link");
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
+  expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
 });
