@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
 import type { Mode } from "../pull-requests/lib/mode.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { cardLog, mergeCardGate, mergeGate } from "./hooks/merge-gate.ts";
+import { cardLog, hook, mergeCardGate, mergeGate } from "./hooks/merge-gate.ts";
 import type { GateIO, IntentIO, Pull } from "./lib/merge-gate.ts";
 
 const temp = tempDirs();
@@ -97,10 +97,41 @@ test("a card names only what the hook still holds: nothing in mode full, and not
   expect(await reason(ask(mergeCardQuestion(ref, head, ["d-other for live-run"])), { ledger: [gap(), gap("d-other"), both, first] })).toBeUndefined();
 });
 
-test("on a stack, the refusal names each lower layer that holds a gap and needs its own card", async () => {
-  const pulls = { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, branch: "lower" } };
-  const refused = await reason(ask(`Merge example/product#9 at ${head}?`), { pulls, ledger: [gap(), pass(), gap("d-low", 8), pass("d-low", 8, lowerHead)] });
-  expect(refused).toContain("Each lower layer that holds a gap needs its own card: example/product#8 at bbbbbbbbbbbb (🤖 d-low for live-run)");
+const lowerExact = mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead, ["d-low for live-run"]);
+const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, branch: "lower" } }, ledger: [gap(), pass(), gap("d-low", 8), pass("d-low", 8, lowerHead)] };
+const both = (questions: string[]) => ({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question) => ({ question, options })) } });
+
+test("on a stack, a card goes out only with the exact card of each lower layer that holds a gap, in the same call", async () => {
+  const lowerCard = `ask "${lowerExact}" and record it with \`hedge decision record --mark 👤 --class merge --pr example/product#8 --condition '${lowerHead}: merge card'\``;
+  expect(await reason(ask(`Merge example/product#9 at ${head}?`), stacked)).toContain(`Each lower layer that holds a gap needs its own card in the same call: ${lowerCard}`);
+  expect(await reason(ask(exact), stacked)).toContain(`the card for example/product#9 is right, but the merge hook also holds a lower layer`);
+  expect(await reason(both([exact, lowerExact]) as ReturnType<typeof ask>, stacked)).toBeUndefined();
+});
+
+test("a card for a closed PR is refused, and the PR it names first is the one it checks", async () => {
+  expect(await reason(ask(exact), { pulls: { 9: { ...top, open: false } } })).toContain("example/product#9 is not an open PR on GitHub");
+  expect(await reason(ask(`Merge example/product#9 at ${head}? It follows [#8](https://github.com/example/product/pull/8).`))).toContain(`Ask exactly the question "${exact}"`);
+});
+
+test("a card whose choices the recorder would refuse is refused, and an incident override is no merge card", async () => {
+  expect(await reason(ask(exact, [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain("Ask exactly the question");
+  const override = `Merge [example/product#9](https://github.com/example/product/pull/9) at ${head} without a gate pass (gate-override)? The incident cannot wait.`;
+  expect(await reason(ask(override, [{ label: "Override the gate", description: "x" }, { label: "Keep the gate closed", description: "y" }]), { ledger: [] })).toBeUndefined();
+});
+
+test("in an exempt repository a gap whose decision was voided holds no card, as in the merge hook", async () => {
+  const voided: LedgerEvent = { type: "void", id: "d-agent", reason: "wrong PR", at: "2026-11-16T09:30:00Z" };
+  expect(await reason(ask(mergeCardQuestion(ref, head)), { ledger: [gap(), pass(), voided], exempt: "example/*" })).toBeUndefined();
+  expect(await reason(ask(mergeCardQuestion(ref, head)), { ledger: [gap(), pass(), voided] })).toContain(`Ask exactly the question "${exact}"`);
+});
+
+test("the hook entry routes the question tools of Claude and Codex to the card check", async () => {
+  const home = temp.make("merge-card-hook-");
+  const loose = (tool: string) => JSON.stringify(ask("Merge it now?", options, tool));
+  for (const tool of ["AskUserQuestion", "request_user_input", "mcp__t3__request_user_input"]) {
+    expect((await hook("claude", async () => loose(tool), home)).stdout).toContain("its question names no PR");
+  }
+  expect((await hook("codex", async () => loose("Bash"), home)).stdout).toBe("");
 });
 
 test("a card goes out unchecked when the hub or GitHub does not answer in time, and the log says so", async () => {
@@ -110,4 +141,11 @@ test("a card goes out unchecked when the hub or GitHub does not answer in time, 
     expect(existsSync(join(at.home, cardLog))).toBe(true);
     expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("merge card went out unchecked");
   }
+});
+
+test("when one card cannot be checked, a refusal of another card in the same call still stands", async () => {
+  const at = where({ hubDown: true });
+  const call = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Merge it now?", options }, { question: `Merge example/product#9 at ${head}?`, options }] } };
+  expect(await reason(call as ReturnType<typeof ask>, at)).toContain("its question names no PR");
+  expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("the hub did not answer");
 });

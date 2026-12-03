@@ -50,7 +50,6 @@ function logUnchecked(home: string, why: string) {
   } catch {}
 }
 
-/** Refuses a question card that asks the person to merge but that the merge hook would not count, so they answer one card per merge. */
 export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denial | undefined> {
   const asks = cardAsks(call.tool_input);
   if (!asks.length) return undefined;
