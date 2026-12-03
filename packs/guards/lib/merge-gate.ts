@@ -553,8 +553,7 @@ const heldLayer = (decisions: DecisionState[], layer: Layer, gaps: string[]) => 
 
 
 const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}`;
-const keepClosedChoice = "Keep the gate closed";
-const overrideHint = (person: string) => `For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "${keepClosedChoice}", and record the answer `
+const overrideHint = (person: string) => `For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "${overrideChoice}" and "Keep the gate closed", and record the answer `
   + `with \`hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 
 const heldReason = (held: string[], person: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
@@ -624,23 +623,15 @@ export type CardCheck = { refusal?: string; unchecked?: string };
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
 const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => recorded(choice).includes(normalized(label)));
 const offersLoosely = (ask: CardAsk, choice: string) => ask.options.some((label) => normalized(label.replace(/\s*\(recommended\)\s*$/i, "")) === normalized(choice));
-const opensLikeCard = (question: string) => /^\s*merge\s+(?:\[[^\]]*#\d+\]\(|[\w.-]+\/[\w.-]+#\d+|<?https:\/\/github\.com\/)/i.test(question);
-const asksOverride = (ask: CardAsk) => ask.options.length === 2 && offers(ask, overrideChoice) && offers(ask, keepClosedChoice);
-export const isCardAsk = (ask: CardAsk) => !asksOverride(ask) && ((offersLoosely(ask, mergeCardChoice) && offersLoosely(ask, keepOpenChoice)) || opensLikeCard(ask.question));
+export const isCardAsk = (ask: CardAsk) => offersLoosely(ask, mergeCardChoice) && offersLoosely(ask, keepOpenChoice);
 const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 
 const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
   .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
 
-const refKey = ({ repository, pr }: { repository: string; pr: number }) => `${repository.toLowerCase()}#${pr}`;
-
 function askedPr(question: string): { repository: string; pr: number } | undefined {
   const refs = prRefs(question);
-  const link = /^\s*merge\s+\[([^\]]*)\]\(([^)]*)\)/i.exec(question);
-  const [label, target] = link ? [prRefs(link[1]!)[0], prRefs(link[2]!)[0]] : [];
-  if (label && target && refKey(label) !== refKey(target)) return undefined;
-  if (opensLikeCard(question)) return refs[0];
-  return new Set(refs.map(refKey)).size === 1 ? refs[0] : undefined;
+  return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
 }
 
 const fits = (question: string) => question.length <= answeredCap;
@@ -651,7 +642,7 @@ type HeldLayer = { layer: Layer; gaps: string[] };
 
 async function checkCard(ask: CardAsk, asks: CardAsk[], io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
   const ref = askedPr(ask.question);
-  if (!ref) return { refusal: `Hedge blocked this merge card: its question ${prRefs(ask.question).length ? "names more than one PR and does not start with the one to merge" : "names no PR as owner/repo#n or by its URL"}. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the exact question. A merge card asks exactly \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
+  if (!ref) return { refusal: `Hedge blocked this merge card: its question ${prRefs(ask.question).length ? "names more than one PR" : "names no PR"}, and a merge card names exactly one, as owner/repo#n or by its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the exact question. A merge card asks exactly \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
   const pull = await io.pull(ref.repository, ref.pr);
   if (!pull) return { unchecked: `GitHub shows this machine no PR ${ref.repository}#${ref.pr}` };
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };

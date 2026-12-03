@@ -66,11 +66,11 @@ test("a card in other words is refused before the user sees it, with the exact q
   }
 });
 
-test("a card with the right words but other choices, several choices, or multi-select is refused", async () => {
+test("a card with the right words but a third choice, multi-select or past the cap is refused, and a question without both card choices is no card", async () => {
   expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Later", description: "z" }]))).toContain("Ask exactly the question");
   expect(await reason(ask(exact, options, "AskUserQuestion", { multiSelect: true }))).toContain("Ask exactly the question");
   expect(await reason(ask(`${exact}${" ".repeat(1000)}`))).toContain("Ask exactly the question");
-  expect(await reason(ask(exact, [{ label: "Yes", description: "x" }, { label: "No", description: "y" }]))).toContain("Ask exactly the question");
+  expect(await reason(ask(exact, [{ label: "Yes", description: "x" }, { label: "No", description: "y" }]))).toBeUndefined();
 });
 
 test("a card that names no PR is refused with the template, and other questions go out", async () => {
@@ -111,21 +111,23 @@ test("on a stack, a card goes out only with the exact card of each lower layer t
   expect(await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerMerged] })).toBeUndefined();
 });
 
-test("a card for a closed PR is refused, a PR GitHub does not show goes out unchecked, and the card checks the PR it opens with or its only PR", async () => {
+test("a card for a closed PR is refused, a PR GitHub does not show goes out unchecked, and a card that names several PRs gets the template", async () => {
   expect(await reason(ask(exact), { pulls: { 9: { ...top, open: false } } })).toContain("example/product#9 is not an open PR on GitHub");
-  expect(await reason(ask(`Merge example/product#9 at ${head}? It follows [#8](https://github.com/example/product/pull/8).`))).toContain(`Ask exactly the question "${exact}"`);
-  expect(await reason(ask(`Merge [example/docs#7](https://github.com/example/product/pull/9) at ${head}?`))).toContain("names more than one PR");
-  expect(await reason(ask(`For context, example/old#7 must land first. Merge [example/product#9](https://github.com/example/product/pull/9) at ${head}?`))).toContain("names more than one PR and does not start with the one to merge");
+  for (const question of [`Merge example/product#9 at ${head}? It follows [#8](https://github.com/example/product/pull/8).`, `Merge [example/docs#7](https://github.com/example/product/pull/9) at ${head}?`, `For context, example/old#7 must land first. Merge [example/product#9](https://github.com/example/product/pull/9) at ${head}?`]) {
+    const refused = await reason(ask(question));
+    expect(refused).toContain("its question names more than one PR, and a merge card names exactly one");
+    expect(refused).not.toContain("hedge decision record");
+  }
   const unseen = where({ pulls: {} });
   expect(await reason(ask(exact), unseen)).toBeUndefined();
   expect(readFileSync(join(unseen.home, cardLog), "utf8")).toContain("GitHub shows this machine no PR example/product#9");
 });
 
-test("a card whose choices the recorder would refuse is refused, and only an incident override pair is no merge card", async () => {
+test("a card whose choices the recorder would refuse is refused, and an incident override is no merge card", async () => {
   const unspaced = [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }];
   expect(await reason(ask(exact, unspaced))).toContain("Ask exactly the question");
   expect(await reason(ask("Ready to merge example/product#9?", unspaced))).toContain("Ask exactly the question");
-  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Override the gate", description: "y" }]))).toContain("Ask exactly the question");
+  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Ask exactly the question");
   const override = `Merge [example/product#9](https://github.com/example/product/pull/9) at ${head} without a gate pass (gate-override)? The incident cannot wait.`;
   expect(await reason(ask(override, [{ label: "Override the gate", description: "x" }, { label: "Keep the gate closed", description: "y" }]), { ledger: [] })).toBeUndefined();
 });

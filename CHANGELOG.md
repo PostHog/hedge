@@ -5,8 +5,8 @@
 ### A merge card asks once
 
 - The merge hook now checks a merge card before the user sees it. When a
-  question offers "Merge" and "Keep it open", or opens like a merge card, and
-  the merge hook would not count the answer, Hedge refuses the question and
+  question offers "Merge" and "Keep it open", and the merge hook would not
+  count the answer, Hedge refuses the question and
   gives the agent the exact question and choices to ask. The user answers one
   card per merge instead of a second card after a refused record.
 - The check uses the merge hook's own test and held decisions at the PR's
@@ -14,8 +14,8 @@
   chooses "Merge". Before a gate pass at the head, it says to run
   `hedge proof gate` first. On a stack, the card goes out only with the exact
   card of each lower layer that holds a gap, in the same call or recorded
-  before it. A card for a closed PR is refused, and an incident override card
-  is not checked.
+  before it. A card names exactly one PR. A card for a closed PR is refused,
+  and an incident override card is not checked.
 - The merge hook and `hedge decision record` still check the exact card, as
   before. When the hub or GitHub does not answer in time, or GitHub shows no
   such PR to this machine, the card goes out unchecked, the merge hook still
