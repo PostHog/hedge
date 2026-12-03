@@ -622,7 +622,7 @@ export type CardCheck = { refusal?: string; unchecked?: string };
 
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
 const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => recorded(choice).includes(normalized(label)));
-const offersLoosely = (ask: CardAsk, choice: string) => ask.options.some((label) => normalized(label.replace(/\s*\(recommended\)\s*$/i, "")) === normalized(choice));
+const offersLoosely = (ask: CardAsk, choice: string) => ask.options.some((label) => normalized(label).replace(/\s*\(recommended\)$/, "") === normalized(choice));
 export const isCardAsk = (ask: CardAsk) => offersLoosely(ask, mergeCardChoice) && offersLoosely(ask, keepOpenChoice);
 const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 
@@ -687,7 +687,7 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   const refusals: string[] = [];
   const unchecked: string[] = [];
   const cards = asks.filter(isCardAsk);
-  const ids = asks.map((ask) => ask.id ?? ask.question.trim());
+  const ids = asks.map((ask) => (ask.id ?? ask.question).trim());
   if (cards.length && new Set(ids).size < ids.length) return { refusal: "Hedge blocked this merge card: two questions in the call share an id or the same text, and T3 keeps one answer for each. Give each question its own id and text." };
   const check = async (ask: CardAsk) => {
     try {

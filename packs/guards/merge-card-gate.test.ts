@@ -127,6 +127,7 @@ test("a card whose choices the recorder would refuse is refused, and an incident
   const unspaced = [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }];
   expect(await reason(ask(exact, unspaced))).toContain("Ask exactly the question");
   expect(await reason(ask("Ready to merge example/product#9?", unspaced))).toContain("Ask exactly the question");
+  expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: "**Merge (Recommended)**", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
   expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Ask exactly the question");
   const override = `Merge [example/product#9](https://github.com/example/product/pull/9) at ${head} without a gate pass (gate-override)? The incident cannot wait.`;
   expect(await reason(ask(override, [{ label: "Override the gate", description: "x" }, { label: "Keep the gate closed", description: "y" }]), { ledger: [] })).toBeUndefined();
@@ -146,7 +147,7 @@ test("the hook entry routes the question tools of Claude and Codex to the card c
   expect(await answer("codex", { ...codexCall(["Merge it now?"]), tool_name: "mcp__t3__request_user_input" })).toContain("its question names no PR");
   expect(await answer("codex", { tool_name: "Bash", tool_input: { command: "echo Merge it now?" } })).toBe("");
   const sameId = codexCall([exact, lowerExact]);
-  sameId.tool_input.questions.forEach((question) => { question.id = "merge"; });
+  sameId.tool_input.questions.forEach((question, at) => { question.id = at ? " merge " : "merge"; });
   expect(await answer("codex", sameId)).toContain("two questions in the call share an id");
   expect(await answer("claude", claudeCall([exact, exact]))).toContain("two questions in the call share an id or the same text");
 });
