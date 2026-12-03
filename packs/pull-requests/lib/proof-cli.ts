@@ -91,8 +91,8 @@ the loop ends at the first read that finds no blocker or major the PR introduced
 cap: of a HEAD whose commits since the last read are only clean base merges and quiet commits, past what the gate
 carries, that change files of the PR.`;
 
-const earlierHelp = `Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1, with secrets
-redacted and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered rejected or
+const earlierHelp = `Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1, each entry
+of a read that carries a secret masked whole, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered rejected or
 known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and the read can
 count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity. Each entry is
 cut at 4,000 characters.`;
@@ -770,12 +770,9 @@ function printReview(header: object, findings: string, anchors: string, print: C
 }
 
 function redactorOf({ findings, responses }: FinishedRead) {
-  const found: [string, string][] = [];
-  const record = `${findings}\n${responses ?? ""}`;
-  replaceSecrets(record, (kind, value) => { found.push([kind, value]); return ""; });
-  const whole = found.find(([, value]) => value === record);
-  if (whole) return () => `[redacted ${whole[0]}]`;
-  return (text: string) => found.filter(([, value]) => value.trim()).reduce((masked, [kind, value]) => masked.replaceAll(value, `[redacted ${kind}]`), replaceSecrets(text, (kind) => `[redacted ${kind}]`));
+  let secret: string | undefined;
+  replaceSecrets(`${findings}\n${responses ?? ""}`, (kind) => { secret ??= kind; return ""; });
+  return (text: string) => secret ? `[redacted ${secret}]` : text;
 }
 
 const historyOf = (records: Awaited<ReturnType<typeof reviewRecords>>) => earlierAnswers(records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses })), redactorOf, historyCap);

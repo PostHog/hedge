@@ -149,7 +149,7 @@ test("the earlier answers label an answered TESTS item as TESTS", async () => {
   expect(reviewer.prompts().at(-1)).toContain("final-1.1 rejected: TESTS: - feature.test.ts:1 | the test reads a private field | rewrite\n  answer: the field is the public seam");
 });
 
-test("a secret that the record shows on a line of its own is masked in every finding that quotes it", async () => {
+test("a read whose record carries a secret, even one seen only on a line of its own, shows each of its entries masked whole", async () => {
   const token = ["Ab3dE6gH9j", "kL2mN5pQ8rS1tU4vW7xY0z"].join("-");
   const { pr, reviewer } = await pullRequest(`FINDINGS:\n- feature.ts:1 | major | Correctness | the log prints the session token:\n  ${token}\n  | drop it | anchor: greet\n- feature.ts:1 | major | Correctness | the header sends ${token} too | drop it | anchor: greet\nCOVERED: feature.ts\n`);
   await pr.hedge("review");
@@ -161,7 +161,7 @@ test("a secret that the record shows on a line of its own is masked in every fin
 
   const prompt = reviewer.prompts().at(-1)!;
   expect(prompt).not.toContain(token);
-  expect(prompt).toContain("the header sends [redacted Coder session token] too");
+  expect(prompt).toContain("1.2 rejected: [redacted Coder session token]\n  answer: [redacted Coder session token]");
 });
 
 test("an answered finding longer than the cap is cut, so the entries before it still fit", async () => {
