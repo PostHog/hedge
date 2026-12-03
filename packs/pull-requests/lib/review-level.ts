@@ -66,10 +66,12 @@ export function reviewLevel(body: string | undefined, decisions: DecisionState[]
   return "ungraded" in derived ? derived : setLevelOf(decisions, ref) ?? derived;
 }
 
+const setByUser = (pin: Pin) => pin.user === true || /^set by (?:👤|👍) /u.test(pin.source);
+
 export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: PrRef, pin: Pin | undefined): ReviewLevel | undefined {
   const derived = derivedLevel(body);
   if ("ungraded" in derived) return derived;
-  if (pin) return { level: pin.level, source: pin.source, ...pin.user === true ? { user: true as const } : {}, pinned: true };
+  if (pin) return { level: pin.level, source: pin.source, ...setByUser(pin) ? { user: true as const } : {}, pinned: true };
   return decisions && reviewLevel(body, decisions, ref);
 }
 
