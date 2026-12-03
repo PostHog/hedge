@@ -1,4 +1,4 @@
-import { calloutMarkup, covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
+import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
@@ -20,6 +20,7 @@ export function levelName(value: string | undefined): Level {
   return value as Level;
 }
 
+const calloutMarkup = /^ {0,3}(?:`{3,}|~{3,})|<!--/m;
 const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?\*\*Merge risk: (?<grade>low|medium|high|none)(?<note>[^*]*)\*\*(?<rest>.*)$/iu;
 const gradeWord = /(?<![\w-])(?:low|medium|high|none)(?![\w-])/i;
 const plainNote = (note: string) => note === "" || /^(?:[.,](?: |$)| \()/u.test(note);

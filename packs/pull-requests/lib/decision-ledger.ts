@@ -248,10 +248,8 @@ export function isOneWayDoor(callout: string) {
   return /\bone-way door\b/i.test(declaration) || rollbackCostHigh.test(callout) || oneWayDoorBullet.test(callout);
 }
 
-export const calloutMarkup = /^ {0,3}(?:`{3,}|~{3,})|<!--/m;
-
 export function tierOf(body: string): Tier {
   const callout = riskCalloutOf(body);
-  const line = callout && !calloutMarkup.test(callout) && /^[\s>*-]*\**Tier\**:\**\s*\**\s*(non-critical|critical)\b/im.exec(callout);
+  const line = callout && /^[\s>*-]*\**Tier\**:\**\s*\**\s*(non-critical|critical)\b/im.exec(callout);
   return line ? line[1]!.toLowerCase() as Tier : "ungraded";
 }
