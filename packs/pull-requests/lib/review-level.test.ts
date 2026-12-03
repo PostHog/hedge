@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameS
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
-import { reviewLevel } from "./review-level.ts";
+import { derivedLevel, reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
 
@@ -102,6 +102,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**, test files only\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**. Later high.\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\nAn example:\n\n    **Tier:** non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\nAn example:\n\n    **Tier:**\n    non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
   expect((await levelOf("<!-- merge-risk -->\n> 🟢 **Merge risk: low**\n>\n> ```\n> **Tier:** non-critical\n> ```\n>\n> **Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n- an example:\n  ```\n  **Tier:** non-critical\n  ```\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n1. ~~~\n   **Tier:** non-critical\n   ~~~\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
@@ -433,4 +434,8 @@ test("a pin held only by a final read the CLI dropped still holds the level", as
 
   expect(read.output).toContain("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
   expect(existsSync(join(pr.pullRequest, "reviews/final-1"))).toBe(false);
+});
+
+test("a callout with a long run of blank lines derives its level in one pass", () => {
+  expect(derivedLevel(`<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical${"\n".repeat(128_000)}<!-- /merge-risk -->\n`)).toMatchObject({ level: "low" });
 });

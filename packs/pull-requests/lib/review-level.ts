@@ -21,7 +21,7 @@ export function levelName(value: string | undefined): Level {
 }
 
 const calloutMarkup = /`{3,}|~{3,}|<!--/;
-const tierLine = /^[\s>*-]*\**Tier\**:\**\s*\**\s*(?:non-critical|critical)\b/gim;
+const tierLabel = /^[ \t>*-]*\**Tier\**:/i;
 const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?\*\*Merge risk: (?<grade>low|medium|high|none)(?<note>[^*]*)\*\*(?<rest>.*)$/iu;
 const gradeWord = /(?<![\w-])(?:low|medium|high|none)(?![\w-])/i;
 const plainNote = (note: string) => note === "" || /^(?:[.,](?: |$)| \()/u.test(note);
@@ -38,7 +38,7 @@ export function derivedLevel(body: string | undefined): ReviewLevel {
   const callout = riskCalloutOf(body);
   if (callout === undefined) return { ungraded: "the PR body has no merge-risk callout" };
   if (calloutMarkup.test(callout)) return { ungraded: "the merge-risk callout holds a code fence or an HTML comment; take them out" };
-  if ((callout.match(tierLine) ?? []).length > 1) return { ungraded: "the merge-risk callout has more than one Tier line; keep only the real one" };
+  if (callout.split("\n").filter((line) => tierLabel.test(line)).length > 1) return { ungraded: "the merge-risk callout has more than one Tier line; keep only the real one" };
   const grade = gradeOf(callout);
   const tier = tierOf(body);
   const missing = [...grade ? [] : ["grade"], ...tier === "ungraded" ? ["Tier line"] : []];
