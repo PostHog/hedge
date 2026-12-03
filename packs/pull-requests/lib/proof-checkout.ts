@@ -135,7 +135,7 @@ export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = f
     if (!reviewedSide || !baseSide || more.length) return undefined;
     bases ??= baseRefs(identity, run);
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
-    const remerge = run(["git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
+    const remerge = run(["env", "LC_ALL=C", "git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
     if (remerge.code !== 0) return undefined;
     return !remerge.stdout.trim() || (conflicted && /^remerge CONFLICT /m.test(remerge.stdout)) ? reviewedSide : undefined;
   };

@@ -261,9 +261,15 @@ test("at review level high three failing final reads in a row hold the next read
   await expect(pr.hedge("review", "--scope", "final", "--base", base)).rejects.toThrow("Final reads final-1, final-2 and final-3 each found a blocker or major the PR introduced");
 });
 
-test.each([["", false], [" with Git's colour forced on", true]])("a merge of the base that resolves a conflict gets a read that leaves the cap's last read free, and a merge without a conflict spends one%s", async (_, coloured) => {
+function germanGit(pr: Checkout) {
+  const real = Bun.which("git")!;
+  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "git"), `#!/bin/sh\ncase " $* " in *" --remerge-diff "*) [ "$LC_ALL" = C ] || { "${real}" "$@" | sed 's/^remerge CONFLICT /remerge KONFLIKT /'; exit 0; } ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+}
+
+test.each([["", "plain"], [" with Git's colour forced on", "coloured"], [" under a Git that speaks German", "german"]])("a merge of the base that resolves a conflict gets a read that leaves the cap's last read free, and a merge without a conflict spends one%s", async (_, git) => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "low"));
-  if (coloured) await pr.git("config", "color.ui", "always");
+  if (git === "coloured") await pr.git("config", "color.ui", "always");
+  if (git === "german") germanGit(pr);
   const { reviewed } = await panel(pr);
   await pr.advanceBase("feature.ts", "hello\n");
   await pr.git("merge", "-q", "-m", "Merge main", "refs/remotes/origin/main").catch(() => undefined);
