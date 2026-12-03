@@ -629,6 +629,12 @@ describe("an old standing-order row in the ledger", () => {
     const granted: LedgerEvent = { type: "mode", mode: "full", for: conductor, words: '2026-11-27 "mode full"', thread: conductor, message: "m-mode", machine: "hub", at: "2026-11-27T06:30:00Z" };
     expect(await mergeIn("auto", [gap, pass, order, granted])).toBeUndefined();
   });
+
+  test("a merge card lifts no gap a gate pass names that the ledger has no decision for", async () => {
+    const ghost: LedgerEvent = { ...gatePass(9, head), agentGaps: ["d-ghost"], seenGaps: ["d-ghost"] } as LedgerEvent;
+    expect(await mergeIn("auto", [ghost, card])).toContain("(🤖 d-ghost) itself");
+    expect(await mergeIn("auto", [gap, pass, card])).toBeUndefined();
+  });
 });
 
 describe("the PreToolUse hook", () => {
@@ -702,6 +708,10 @@ describe("the PreToolUse hook", () => {
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, `${head}0`))])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 19 }, head))])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head), "2026-11-16T07:59:59Z")])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head), "2026-11-16T08:00:00Z")])).toBeDefined();
+    expect(await merge([word("Merge"), agentGap("own/tooling")])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [own/tooling#9](https://github.com/own/other/pull/9) at ${head}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head}z?`)])).toBeDefined();
   });
 
   test("the person's gate override for the head lifts the hold on a gap an agent accepted, though its card names no gap", async () => {

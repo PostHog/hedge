@@ -125,6 +125,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: "{}" }, github });
   };
   const mergeWord = async (at: string, choice = "Merge", question = cardQuestion(at)) => {
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
     pr.choose(choice, question);
     return pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${at}: merge card`);
   };
@@ -145,6 +146,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     await expect(mergeWord(head, "Later")).rejects.toThrow('The user chose "Later", not "Merge" or "Keep it open"');
     await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow("is not the merge card: it must name example/product#42 and its full head sha");
     await expect(mergeWord(head, "Merge", `Merge example/product#4 at ${head}?`)).rejects.toThrow("is not the merge card");
+    await expect(mergeWord(head, "Merge", `Merge [example/product#42](https://github.com/example/other/pull/42) at ${head}?`)).rejects.toThrow("is not the merge card");
     await expect(mergeWord(head.toUpperCase(), "Keep it open")).rejects.toThrow("A merge card answer needs --condition '<full 40-character lowercase head sha>: merge card'");
     expect((await mergeWord("c".repeat(40))).code).toBe(0);
     expect(await mergeOn("example/*")).toBeDefined();
@@ -153,7 +155,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     expect(await mergeOn("example/*")).toBeUndefined();
     await pr.hedge("require", "--kinds", "live-run");
     await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
-    pr.clock.now = new Date(Date.parse("2026-10-25T12:01:00Z"));
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
     await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--question", "Accept the live-run gap? example/product#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The hook runs in its own tests");
     expect(await mergeOn("example/*")).toBeDefined();
   } finally { rmSync(other, { recursive: true, force: true }); }
@@ -247,6 +249,7 @@ test("a Merge answer is the merge word of the thread that asked: it tells that t
   const enqueueFrom = async (thread: string) => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: thread }, github, threads: async () => topLevel }))?.hookSpecificOutput.permissionDecisionReason;
   const recordMerge = async (question: string, ...thread: string[]) => {
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
     pr.choose("Merge", question);
     const recorded = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`, ...thread);
     return recorded.output.split("\n").at(-1);
@@ -283,6 +286,7 @@ test("a merge word lifts every gap an agent accepted at its head before the answ
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github }))?.hookSpecificOutput.permissionDecisionReason;
   const card = async () => {
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
     pr.choose("Merge", cardQuestion(head));
     expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
   };
@@ -294,7 +298,7 @@ test("a merge word lifts every gap an agent accepted at its head before the answ
   expect(await merge()).toBeUndefined();
   await pr.hedge("require", "--kinds", "ui-walk");
   await pr.hedge("gap", "--kind", "ui-walk", "--reason", "No browser");
-  pr.clock.now = new Date(Date.parse("2026-10-25T12:01:00Z"));
+  pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
   const third = await accept("ui-walk");
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(await merge()).toContain(`(🤖 ${third} for ui-walk) itself`);

@@ -518,13 +518,17 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
 
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
-const acceptedBefore = (decisions: DecisionState[], id: string, card: DecisionState) => {
-  const gap = decisions.find((decision) => decision.id === id);
-  return !gap || Date.parse(gap.at) <= Date.parse(card.at);
-};
+type Rows = Map<string, number>;
+const rowsOf = (events: LedgerEvent[]): Rows => new Map(events.flatMap((event, row) => event.type === "decide" ? [[event.decision.id, row] as const] : []));
 
-const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
-  : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((card) => mergeWordAt(card, layer, thread) && acceptedBefore(decisions, id, card)));
+function acceptedBefore(decisions: DecisionState[], rows: Rows, id: string, card: DecisionState) {
+  const gap = decisions.find((decision) => decision.id === id);
+  const [gapRow, cardRow] = [rows.get(id), rows.get(card.id)];
+  return gap !== undefined && gapRow !== undefined && cardRow !== undefined && gapRow < cardRow && Date.parse(gap.at) < Date.parse(card.at);
+}
+
+const heldGaps = (results: GateResult[], decisions: DecisionState[], rows: Rows, layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
+  : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((card) => mergeWordAt(card, layer, thread) && acceptedBefore(decisions, rows, id, card)));
 
 const heldSince = (decision: DecisionState, layer: Layer) => namesLayer(decision, layer) ? keptOpenSince(decision) : undefined;
 const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
@@ -576,7 +580,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
   const held: string[] = [];
   const modeOf = async (repository: string): Promise<Mode> => io.mode ? io.mode(repository, events ?? []) : "supervised";
   const hold = (results: GateResult[], layer: Layer, mode: Mode) => {
-    if (mode !== "full") held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, layer, io.thread)));
+    if (mode !== "full") held.push(...heldLayer(decisions, layer, heldGaps(results, decisions, rowsOf(events ?? []), layer, io.thread)));
   };
   const readLedger = async () => {
     if (events !== undefined || hubError !== undefined) return;
