@@ -9,6 +9,7 @@ import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
 import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, failureOf, modelAnalyst, modelAsk, reasonOf, render, type Analyst, type Spawn } from "./analyze.ts";
 import { dreamCommand, dreamPeers, type DreamIo } from "./command.ts";
+import { dreamPeerSsh } from "./collect.ts";
 import { remoteLauncher } from "../../../../src/hub/ssh.ts";
 
 const temp = tempDirs();
@@ -98,6 +99,7 @@ test("collect reads the hub, every peer over SSH with the engine launcher, and t
   expect(files).toEqual(["box-a-claude-s-1-20261104120000.json", "hub-host-claude-h-1-20261105030000.json"]);
   expect(JSON.parse(readFileSync(join(run, "digests", files[0]!), "utf8")).entries.map((entry: { text: string }) => entry.text)).toEqual(["Fix it", "Fixed.", "More"]);
   expect(said.join("\n")).toContain("Not reached: devbox-2 (exit 255: ssh: connect timed out); box-b (exit 1)");
+  expect(said.filter((text) => text.includes("trying once more"))).toEqual(["Hedge dream: ssh to devbox-2 exited 255, trying once more."]);
 });
 
 test("collect tries a peer once more when its first SSH connect fails, as the first connect to a Coder peer after an idle spell can outlast ConnectTimeout", async () => {
@@ -106,9 +108,13 @@ test("collect tries a peer once more when its first SSH connect fails, as the fi
   const { io: dream, said, peerCalls } = io(home, { peers: () => ["devbox-1"], onPeer: async (alias, command) => (peerCalls.push(`${alias}: ${command}`), answers.shift()!) });
   expect(await dreamCommand(["collect"], dream)).toBe(0);
   expect(peerCalls.length).toBe(2);
-  expect(said).toContain("Hedge dream: devbox-1 did not connect (exit 255), trying once more.");
+  expect(said).toContain("Hedge dream: ssh to devbox-1 exited 255, trying once more.");
   expect(said.join("\n")).not.toContain("Not reached");
   expect(readFileSync(join(home, ".local/state/hedge/dream/2026-11-05/collect.md"), "utf8")).toContain("Reached: hub-host (0 sessions), devbox-1 (1 sessions).");
+});
+
+test("collect gives a Coder peer 30 seconds to connect, as its first connect after an idle spell sets up the tailnet", () => {
+  expect(dreamPeerSsh("devbox-1", "echo hi")).toEqual(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "devbox-1", "bash -lc 'echo hi'"]);
 });
 
 test("collect does not try a peer again when the remote command itself fails", async () => {

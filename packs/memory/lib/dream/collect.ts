@@ -16,6 +16,7 @@ export type CollectIo = {
 
 const day = 86_400_000;
 const sshConnectFailed = 255;
+export const dreamPeerSsh = (alias: string, command: string) => ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", alias, `bash -lc ${quote(command)}`];
 export const dateOf = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 export function dreamPeers(hub: string, devboxes: string[], self: string): string[] {
@@ -70,7 +71,7 @@ async function gather(since: number, run: string, io: CollectIo) {
   const reachPeer = async (alias: string) => {
     const answer = await io.onPeer(alias, remote);
     if (answer.code !== sshConnectFailed) return answer;
-    io.say(`Hedge dream: ${alias} did not connect (exit ${sshConnectFailed}), trying once more.`);
+    io.say(`Hedge dream: ssh to ${alias} exited ${sshConnectFailed}, trying once more.`);
     return io.onPeer(alias, remote);
   };
   for (const alias of io.peers) {
