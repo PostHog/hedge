@@ -26,7 +26,7 @@ import { reviewPrompt } from "./proof-review.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, topLevel } from "./proof-checkout.ts";
-import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { finalGate, missingLenses, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { levelLenses, levelLine, levelName, levelQuestion, levelValue, reviewLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -317,8 +317,11 @@ ${overrideHelp}`,
     examples: ["hedge proof review", "hedge proof review --lens security", "hedge proof review --scope final --base 1a2b3c4", "hedge proof review --lens team-billing --knowledge team-billing=perspective.md", "hedge proof review --wait"],
     options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--standing", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
     run: async (parsed, identity, context) => {
+      if (parsed.flags.has("--wait")) {
+        await gradedLevel(identity(), context, false);
+        return waitForReview(parsed.options, identity(), context);
+      }
       const level = await gradedLevel(identity(), context);
-      if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       context.print(levelLine(level));
       if (await panelRequested(parsed, identity(), context)) return runPanel(parsed, identity(), context, level);
       return runReview(parsed.options, identity(), context, level);
@@ -331,7 +334,7 @@ the PR body: high when the grade is high or the Tier is critical, low when the g
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. It never grades an ungraded PR.
-While the hub is unreachable hedge cannot read a set level, so it reviews at high. Setting a level voids the gate
+While the hub is unreachable hedge cannot read a set level, so no review runs. Setting a level voids the gate
 pass of the head and of the pushed head first, so run hedge proof gate and hedge proof receipt again. The gate fails while no panel
 ran a lens the level asks for, and at high while a finding has a known answer.`,
     examples: ["hedge proof level", "hedge proof level set low --reason 'one typo in the docs'"],
@@ -685,7 +688,7 @@ ${overrideHelp}`,
     run: async ({ options }, identity, context) => {
       const head = identity();
       requireCheckoutOfPull(options, head, context.run);
-      const { round, id, directory } = await unrecordedRound(options, head, context) ?? await reserveRound(options, head, context, "author", await gradedLevel(head, context));
+      const { round, id, directory } = await unrecordedRound(options, head, context) ?? await reserveRound(options, head, context, "author", () => gradedLevel(head, context));
       await roundStep(directory, context, async () => {
         await takeOverride(directory, options, head, context);
         await recordRound(directory, context);
@@ -793,7 +796,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
 async function reserveHedgeReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel, panel = false) {
   const scope = options.get("--scope") ?? "full";
   if (["fixes", "final"].includes(scope) && !options.has("--base")) throw usageError("review", "--scope fixes and --scope final need --base with the commit of the latest finished review");
-  return reserveRound(options, head, context, "hedge", level, panel);
+  return reserveRound(options, head, context, "hedge", async () => level, panel);
 }
 
 const onHistoryOf = (head: ProofIdentity, run: Run) => (commit: string) => commit === head.commit || run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
@@ -805,7 +808,7 @@ function requireCheckoutOfPull(options: Map<string, string>, head: ProofIdentity
   throw new Error(`HEAD ${short(head.commit)} is not on ${head.repository}#${head.pr}, whose head on GitHub is ${short(pull.head)}. Run the review in that PR's checkout, push HEAD to the PR first, or pass --commit with the commit to review`);
 }
 
-async function reserveRound(options: Map<string, string>, head: ProofIdentity, context: CommandContext, capturedBy: CapturedBy, level: GradedLevel, panel = false) {
+async function reserveRound(options: Map<string, string>, head: ProofIdentity, context: CommandContext, capturedBy: CapturedBy, levelNow: () => Promise<GradedLevel>, panel = false) {
   const pull = pullWithHeadOf(head, context.run);
   await settleStrandedRounds(head, context);
   const scope = options.get("--scope") ?? "full";
@@ -813,12 +816,13 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const lastRead = scope === "final" && (options.get("--phase") ?? "review") === "review";
   const from = lastRead ? await panelCommit(context.home, head) ?? base : rangeStart(scope, base, head, context.run);
   const { decision, ...permit } = await decisionOf(options, head, context);
+  const level = await levelNow();
   if (level.level === "low" && capturedBy === "hedge" && !panel && !decision && !await panelCommit(context.home, head)) throw new Error("A PR at review level low gets one read, and it is the panel: run hedge proof review, which runs its combined lens");
   const limits = limitsOf(level.level, context);
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && (!await panelCommit(context.home, head) || (await missingLenses(context.home, head, level.level)).length > 0), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
   return { ...reserved, scope, base, from, phase: options.get("--phase") };
 }
 
@@ -826,17 +830,18 @@ type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 
 const limitsOf = (level: Level, { env }: CommandContext) => ({ level, ceiling: numberSetting("pull-requests.reviewCeiling", env) });
 
-async function levelAt(head: ProofIdentity, context: CommandContext) {
-  const decisions = await readDecisions(ledgerOf(context));
+async function levelAt(head: ProofIdentity, context: CommandContext, setLevels = true) {
+  const decisions = setLevels ? await readDecisions(ledgerOf(context)) : [];
   let body: string | Error;
   try { body = readPullRequest(head, context.run).body; } catch (error) { body = error as Error; }
   if (body instanceof Error) return { ungraded: `the PR body cannot be read (${body.message})` };
   const level = reviewLevel(body, Array.isArray(decisions) ? decisions : [], head);
-  return Array.isArray(decisions) || "ungraded" in level ? level : { level: "high" as const, source: `the hub is unreachable, so hedge cannot read a level set in the decision ledger and reviews at high; ${level.source}` };
+  if (!Array.isArray(decisions) && !("ungraded" in level)) throw new Error(`hedge cannot read the decision ledger (${decisions.unreachable}), so it cannot tell whether a level is set for ${refText(head)}. Run this command again once the ledger can be read`);
+  return level;
 }
 
-async function gradedLevel(head: ProofIdentity, context: CommandContext): Promise<GradedLevel> {
-  const level = await levelAt(head, context);
+async function gradedLevel(head: ProofIdentity, context: CommandContext, setLevels = true): Promise<GradedLevel> {
+  const level = await levelAt(head, context, setLevels);
   if (!("ungraded" in level)) return level;
   const next = level.ungraded.startsWith("the PR body cannot be read") ? "Run this command again once gh reads the PR" : "Reviews run once the PR is graded: add the merge-risk callout with its grade and Tier line, then run this command again";
   throw new Error(`${levelLine(level)}. ${next}`);

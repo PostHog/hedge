@@ -581,7 +581,7 @@ test("review-finish and --wait on a round that is not reserved say so", async ()
   await expect(pr.hedge("review", "--wait", "--round", "3")).rejects.toThrow("Review round 3 is not reserved. Reserve it with review-start first");
 });
 
-test("while the hub is down, a round at an older commit whose decision is not recorded keeps its reservation, and a review that records no decision still runs", async () => {
+test("while the hub is down, a round at an older commit whose decision is not recorded keeps its reservation, and a review waits for the hub, which may hold a set level", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
@@ -595,12 +595,13 @@ test("while the hub is down, a round at an older commit whose decision is not re
   hub.state.hub = "down";
   fakeModel(pr, "REVIEWER", "No findings.");
 
+  await expect(pr.hedge("review", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("so it cannot tell whether a level is set for example/product#42. Run this command again once the ledger can be read");
+  expect(readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8")).toBe(stranded);
+  hub.state.hub = "up";
   const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
   expect(review.code).toBe(0);
-  expect(review.output.split("\n")[0]).toStartWith("Review level: high (the hub is unreachable, so hedge cannot read a level set in the decision ledger and reviews at high; derived: merge-risk grade medium, Tier non-critical)");
   expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
   expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/2/round.json"), "utf8"))).toMatchObject({ commit: head });
-  expect(readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8")).toBe(stranded);
 });
 
 test("a rerun whose decision is already in the ledger appends it no second time", async () => {

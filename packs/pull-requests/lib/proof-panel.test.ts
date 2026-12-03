@@ -695,7 +695,7 @@ test("a panel whose decision never reached the ledger starts no lens while the h
   hub.state.hub = "down";
 
   await expect(pr.hedge("review", "--wait")).rejects.toThrow("Run the same command again once the hub is back");
-  await expect(pr.hedge(...overrideReview)).rejects.toThrow("Run the same command again once the hub is back");
+  await expect(pr.hedge(...overrideReview)).rejects.toThrow("Run this command again once the ledger can be read");
   expect(existsSync(join(pr.pullRequest, "reviews/1/lenses/correctness.prompt.md"))).toBe(true);
   expect(reviewer.prompts()).toEqual([]);
 

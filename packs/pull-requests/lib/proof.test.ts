@@ -336,7 +336,7 @@ test("in mode auto at the review ceiling an agent runs one more round on its own
   const reason = "Round 1 asked for the rename as a nit; keep the reverted name and review the fix.";
   pr.pullRequestState({ body: ungradedBody });
 
-  await expect(pr.hedge(...third, "--agent", reason)).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
+  await expect(pr.hedge(...third, "--agent", reason)).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD");
   await expect(pr.hedge("standing", "--kind", "review", "--until", "2026-11-26", "--rule", "Decide review rounds yourself until the date.")).rejects.toThrow("A standing rule no longer takes review");
   await expect(pr.hedge(...third)).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);

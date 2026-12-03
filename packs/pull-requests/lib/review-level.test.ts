@@ -115,7 +115,7 @@ test("a level set in mode auto records a 🤖 decision, wins over the derived le
   later(pr);
   const high = await pr.hedge("gate");
   expect(high.code).toBe(1);
-  expect(high.output).toContain("review: review level high needs the design, anti-overengineering, security lenses, which no panel of this PR ran");
+  expect(high.output).toContain("review: review level high needs the design, anti-overengineering, security lenses, which no panel of the whole PR ran");
 
   pr.pullRequestState({ body: "Greets new members." });
   expect((await pr.hedge("level")).output).toBe("Review level: ungraded: the PR body has no merge-risk callout");
@@ -180,14 +180,28 @@ test("at review level high the panel adds the security lens, no ceiling stops a 
   await expect(pr.hedge("respond", "--round", "final-1", "responses.md")).rejects.toThrow("At review level high no cap ends the reads");
 });
 
-test("a known answer given at review level medium fails the gate once the level is high", async () => {
-  const { pr } = await pullRequestAt(graded("non-critical", "medium"), 1);
+test("raising the level to high asks for its missing lenses over the whole PR, which the panel then runs, and fails the gate on a known answer given at medium", async () => {
+  const knownIssues = "\n## Known issues\n\n- major: feature.ts:1 the greeting drops the name\n";
+  const { pr, reviewer } = await pullRequestAt(`${graded("non-critical", "medium")}${knownIssues}`, 1);
   await panel(pr, false);
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues\n2. known: listed under Known issues\n3. known: listed under Known issues\n");
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  expect((await pr.hedge("gate")).output).not.toContain("no finding takes a known answer");
+  expect((await pr.hedge("gate")).code).toBe(0);
+
+  later(pr);
   expect((await pr.hedge("level", "set", "high", "--reason", "touches the budget")).code).toBe(0);
-  expect((await pr.hedge("gate")).output).toContain("known issues: at review level high no finding takes a known answer, and 1 answers one known");
+  later(pr);
+  const missing = await pr.hedge("gate");
+  expect(missing.code).toBe(1);
+  expect(missing.output).toContain("review: review level high needs the design, anti-overengineering, security lenses, which no panel of the whole PR ran. Run hedge proof review");
+  reviewer.answer(clean);
+  const second = await pr.hedge("review");
+  expect(jsonLine(second.output)).toMatchObject({ round: 2 });
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  later(pr);
+  const known = await pr.hedge("gate");
+  expect(known.code).toBe(1);
+  expect(known.output.split("\n").at(-1)).toBe("gate: fail (exit 1): known issues: at review level high no finding takes a known answer, and 1 answers one known. Fix or reject each, and answer it again with hedge proof respond");
 });
 
 test("at review level high three failing final reads in a row hold the next read for a scope cut", async () => {

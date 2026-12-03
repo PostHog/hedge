@@ -59,7 +59,7 @@ for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a PR whose 
   pr.pullRequestState({ body: "## Problem\n\nThe greeting drops the name.\n" });
 
   const refused = await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.").then(() => "", (error: Error) => error.message);
-  expect(refused).toBe("Review level: ungraded: the PR body has no merge-risk callout. Reviews run once the PR is graded: add the merge-risk callout with its grade and Tier line, then run this command again");
+  expect(refused).toBe("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.")).code).toBe(0);
 });
@@ -69,9 +69,7 @@ test("in mode full, a PR whose body GitHub does not return at the ceiling is tol
   pr.pullRequestState({ unreadable: "gh: API rate limit exceeded for user ID 1. (HTTP 403)" });
 
   const unread = await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.").then(() => "", (error: Error) => error.message);
-  expect(unread).toContain("Review level: ungraded: the PR body cannot be read (");
-  expect(unread).toContain("gh: API rate limit exceeded for user ID 1. (HTTP 403)");
-  expect(unread).toEndWith("Run this command again once gh reads the PR");
+  expect(unread).toBe("example/product#42: hedge cannot read the PR body from GitHub (gh api repos/example/product/pulls/42 failed (gh: API rate limit exceeded for user ID 1. (HTTP 403))), so it cannot tell its Tier line. Run this command again once gh reads the PR");
 });
 
 test("on end, a gap prints the agent's own decision, and the ledger takes it", async () => {

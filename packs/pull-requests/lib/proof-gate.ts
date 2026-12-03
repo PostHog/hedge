@@ -17,7 +17,7 @@ import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import type { Modes } from "./mode.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
-import { levelLenses, levelLine, levelValue, reviewLevel, type ReviewLevel } from "./review-level.ts";
+import { levelLenses, levelLine, levelValue, reviewLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { answeredFindings } from "./proof-findings.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { readPlan, withRoundLock, type RoundLock } from "./proof-panel.ts";
@@ -95,16 +95,21 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
 
 const lensName = (lens: string) => lens.replace(/:.*$/, "");
 
+export async function missingLenses(home: string, head: ProofIdentity, level: Level) {
+  const reviews = join(pullRequestDirectory(home, head), "reviews");
+  const ran = new Set<string>();
+  for (const { name } of (await finishedReviews(home, head)).filter(({ panel, scope }) => panel && scope === "full")) {
+    for (const { name: lens } of (await readPlan(join(reviews, name)))?.lenses ?? []) for (const one of lens === "combined" ? levelLenses.low : [lens]) ran.add(lensName(one));
+  }
+  return ran.size ? levelLenses[level].map(lensName).filter((lens) => !ran.has(lens)) : [];
+}
+
 async function levelShortfall(home: string, head: ProofIdentity, level: ReviewLevel) {
   if ("ungraded" in level) return [];
   const reviews = join(pullRequestDirectory(home, head), "reviews");
   const finished = await finishedReviews(home, head);
-  const ran = new Set<string>();
-  for (const { name } of finished.filter(({ panel }) => panel)) {
-    for (const { name: lens } of (await readPlan(join(reviews, name)))?.lenses ?? []) for (const one of lens === "combined" ? levelLenses.low : [lens]) ran.add(lensName(one));
-  }
-  const missing = ran.size ? levelLenses[level.level].map(lensName).filter((lens) => !ran.has(lens)) : [];
-  const lenses = missing.length ? [`review: review level ${level.level} needs the ${missing.join(", ")} lens${missing.length > 1 ? "es" : ""}, which no panel of this PR ran. Run hedge proof review ${missing.map((lens) => `--lens ${lens}`).join(" ")} --agent '<your reason>', or with the user's --override`] : [];
+  const missing = await missingLenses(home, head, level.level);
+  const lenses = missing.length ? [`review: review level ${level.level} needs the ${missing.join(", ")} lens${missing.length > 1 ? "es" : ""}, which no panel of the whole PR ran. Run hedge proof review, which runs the panel of the level over the whole PR`] : [];
   if (level.level !== "high") return lenses;
   const known: string[] = [];
   for (const { name } of finished) {
