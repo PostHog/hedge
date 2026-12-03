@@ -147,12 +147,14 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow("is not the merge card: it must name example/product#42 and its full head sha");
     await expect(mergeWord(head, "Merge", `Merge example/product#4 at ${head}?`)).rejects.toThrow("it must name example/product#42 and its full head sha");
     await expect(mergeWord(head, "Merge", `Merge example/product#42 at ${head.slice(0, 12)}?`)).rejects.toThrow("is not the merge card");
+    await expect(mergeWord(head, "Merge", `Merge [example/product#42](https://github.com/example/product/pull/4) at ${head}? It follows [#42](https://github.com/example/product/pull/42).`)).rejects.toThrow("its first link to a PR must be example/product#42");
+    await expect(mergeWord(head, "Merge", `Merge example/product#42? Compare https://github.com/example/product/compare/main...${head} and [the commit](https://github.com/example/product/commit/${head}).`)).rejects.toThrow("outside any link");
     const capped = `Merge https://github.com/example/product/pull/42 at ${head}? `;
     await expect(mergeWord(head, "Merge", capped.padEnd(1000, "x"))).rejects.toThrow("characters or longer, so T3's reader may have cut it");
     await expect(mergeWord(head.toUpperCase(), "Keep it open")).rejects.toThrow("A merge card answer needs --condition '<full 40-character lowercase head sha>: merge card'");
     expect((await mergeWord("c".repeat(40))).code).toBe(0);
     expect(await mergeOn("example/*")).toBeDefined();
-    expect((await mergeWord(head)).code).toBe(0);
+    expect((await mergeWord(head, "Merge", `Ship [#42](https://github.com/example/product/pull/42), [${head}](https://github.com/example/product/commit/${head})? It follows [#41](https://github.com/example/product/pull/41).`)).code).toBe(0);
     expect(await mergeOn("")).toBeUndefined();
     expect(await mergeOn("example/*")).toBeUndefined();
     await pr.hedge("require", "--kinds", "live-run");

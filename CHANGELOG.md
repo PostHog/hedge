@@ -6,7 +6,9 @@
 
 - `hedge decision record` takes a merge card whose question names the pull
   request and its full head SHA, in any words, as it does for a gate
-  override. The merge hook trusts the recorded answer, its mark, its head and
+  override. The SHA counts only outside a link, and the first link to a pull
+  request or issue must lead to this pull request, since the user opens the
+  pull request from that link. The merge hook trusts the recorded answer, its mark, its head and
   its thread, and no longer reads the question text, nor needs the id of each
   gap an agent accepted.
 - The user's "Merge" lifts every gap an agent accepted at that head before
