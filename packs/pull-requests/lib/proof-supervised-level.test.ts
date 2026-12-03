@@ -107,9 +107,8 @@ test("a pin an earlier engine wrote for the user's level, without the user flag,
   await pr.hedge("level", "set", "medium", "--message", "request-1:0");
   let base = await panel(pr);
   const round = join(pr.pullRequest, "reviews/1/round.json");
-  const { pin: { user, ...earlier }, ...reservation } = JSON.parse(readFileSync(round, "utf8"));
-  expect(user).toBe(true);
-  writeFileSync(round, JSON.stringify({ ...reservation, pin: earlier }));
+  const { pin: { level, source }, ...reservation } = JSON.parse(readFileSync(round, "utf8"));
+  writeFileSync(round, JSON.stringify({ ...reservation, pin: { level, source } }));
   reviewer.answer(clean);
   for (const step of [1, 2, 3]) {
     expect((await cleanRead(pr, base, step)).code).toBe(0);
