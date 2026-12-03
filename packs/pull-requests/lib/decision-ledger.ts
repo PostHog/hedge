@@ -253,13 +253,15 @@ function tierIn(callout: string | undefined): Tier {
   return line ? line[1]!.toLowerCase() as Tier : "ungraded";
 }
 
+const fencedLine = "(fenced)";
+
 function unfenced(callout: string) {
   let fence: string | undefined;
-  return callout.split("\n").filter((line) => {
+  return callout.split("\n").map((line) => {
     const marker = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
-    if (fence === undefined) { if (marker) fence = marker; return !marker; }
+    if (fence === undefined) { if (marker) fence = marker; return marker ? fencedLine : line; }
     if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
-    return false;
+    return fencedLine;
   }).join("\n");
 }
 
