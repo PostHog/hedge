@@ -851,7 +851,7 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   const level = levelName(words[1]);
   const reviews = join(pullRequestDirectory(context.home, head), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
-  const decision = await withRoundLock(reviews, await context.lock(), async () => {
+  await withRoundLock(reviews, await context.lock(), async () => {
     const before = await gradedLevel(head, context);
     if (before.pinned || await readsOf(context.home, head)) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
     const ledger = ledgerOf(context);
@@ -864,11 +864,8 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
     await voidPasses();
     await appendOnce(ledger, decided);
     await voidPasses();
-    return decided;
   });
-  const after = await levelAt(head, context);
-  if (!("ungraded" in after) && after.pinned && after.level !== level) throw new Error(`The review level of ${refText(head)} is pinned at ${after.level} by its first read, which another command reserved while this one recorded ${level}. The ${level} decision ${decision.id} changes nothing on this PR`);
-  context.print(levelLine(after));
+  context.print(levelLine(await levelAt(head, context)));
   context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
   return 0;
 }

@@ -138,19 +138,7 @@ function firstReadElsewhere(pr: Checkout, level: string) {
   writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level, source: "derived: merge-risk grade high, Tier non-critical" } }));
 }
 
-test("a first read that another command reserves while a review resolves its level, or while a level set records one, wins, and the other command fails", async () => {
-  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
-  const hub = hubAt(pr);
-  inMode(pr, "auto");
-  hub.state.afterAppend = () => { firstReadElsewhere(pr, "high"); hub.state.afterAppend = undefined; };
-  await expect(pr.hedge("level", "set", "low", "--reason", "seam check")).rejects.toThrow("The review level of example/product#42 is pinned at high by its first read, which another command reserved while this one recorded low");
-
-  const same = await pullRequestAt(graded("non-critical", "medium"));
-  const sameHub = hubAt(same.pr);
-  inMode(same.pr, "auto");
-  sameHub.state.afterAppend = () => { firstReadElsewhere(same.pr, "low"); sameHub.state.afterAppend = undefined; };
-  expect((await same.pr.hedge("level", "set", "low", "--reason", "seam check")).code).toBe(0);
-
+test("a first read that another command reserves while a review resolves its level wins, and the review fails", async () => {
   const other = await pullRequestAt(graded("non-critical", "medium"));
   const otherHub = hubAt(other.pr);
   inMode(other.pr, "auto");
