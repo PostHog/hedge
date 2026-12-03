@@ -597,6 +597,7 @@ test("while the hub is down, a round at an older commit whose decision is not re
 
   const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
   expect(review.code).toBe(0);
+  expect(review.output.split("\n")[0]).toStartWith("Review level: high (the hub is unreachable, so hedge cannot read a level set in the decision ledger and reviews at high; derived: merge-risk grade medium, Tier non-critical)");
   expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
   expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/2/round.json"), "utf8"))).toMatchObject({ commit: head });
   expect(readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8")).toBe(stranded);
@@ -716,7 +717,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(1);
   const lines = [summary.owed.line, ...summary.kinds.map((kind: { line: string }) => kind.line), summary.review.line, summary.head.line, summary.ci.line, summary.lapsedLine].filter(Boolean);
-  expect(gate.output.split("\n")).toEqual([`Review level: high (derived: merge-risk grade ${summary.reviewLevel === "high" ? "low" : "?"}, Tier critical)`, ...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
+  expect(gate.output.split("\n")).toEqual(["Review level: high (derived: merge-risk grade low, Tier critical)", ...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
   expect(lineOf(gate.output, "cross-version:")).toBe(`cross-version: gap from ${head.slice(0, 7)}, not accepted (🤖 decision ${lapsed} lapsed: the user keeps it owed, decision ${kept}): No older client to run`);
 });
 

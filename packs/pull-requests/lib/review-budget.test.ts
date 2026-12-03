@@ -1106,7 +1106,6 @@ test("at the ceiling a merge of the base that resolves a conflict gets its own f
   expect(await pr.git("rev-parse", "HEAD")).not.toBe(after);
 
   expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-2"`);
-  expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/final-2/round.json"), "utf8")).conflictRead).toBe(true);
   await finishWith(pr, "final-2", "No findings.\n");
   await pr.commit("feature.txt", "greet each member\n");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"))).rejects.toThrow("The review budget of 2 reads at review level medium is spent");

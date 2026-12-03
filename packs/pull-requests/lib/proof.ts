@@ -134,7 +134,7 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
   return { spent: present.filter(({ spends }) => spends).length, agent: present.filter(({ agent }) => agent).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
-export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewNames(join(pullRequestDirectory(home, identity), "reviews"))).length;
+export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"))).names.length;
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
 
@@ -255,10 +255,11 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
     const retry = async () => {
-      if (unfinished) return "";
+      if (unfinished || (spent >= cap && permit.limits.level === "low")) return "";
       const decidesAtEnd = await permit.autonomy?.() === "end";
-      const agentMayRead = spent < cap || decidesAtEnd;
-      return decidesAtEnd ? " To read it anyway, pass --agent '<your reason>'" : ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
+      const agentMayRead = spent < cap || (decidesAtEnd && agent < agentReads);
+      if (decidesAtEnd) return agentMayRead ? " To read it anyway, pass --agent '<your reason>'" : "";
+      return ` To read it anyway, pass ${agentMayRead ? "--agent '<your reason>', or " : ""}the user's --override`;
     };
     if (emptyRange?.()) throw new Error(nothingToRead(from ?? base, carried));
     if (!decision && carried) throw new Error(`HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}${await retry()}`);
@@ -312,7 +313,7 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     const opened = round > 1 && scope === "full" && first;
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
-    return permitReview(home, identity, !first && spent >= capOf(permit.limits) ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
+    return permitReview(home, identity, spent >= capOf(permit.limits) ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
     await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
@@ -573,7 +574,7 @@ async function storeFindings(directory: string, identity: ProofIdentity, round: 
   await writeJson(join(directory, "round.json"), { ...await readReservation(directory) ?? reservation, reviewer, capturedBy, ...usage ? { usage } : {} });
 }
 
-export async function respondToReview(home: string, identity: ProofIdentity, round: RoundId, responses: string, limits: ReadLimits | undefined) {
+export async function respondToReview(home: string, identity: ProofIdentity, round: RoundId, responses: string, limitsNow: () => Promise<ReadLimits>) {
   const bytes = await readFile(responses);
   if (!bytes.toString().trim()) throw new Error(`${responses} is empty. Answer each finding: fixed in which commit, or rejected and why`);
   const directory = await roundDirectory(home, identity, round);
@@ -586,10 +587,11 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
   const missing = unanswered(findings, bytes.toString());
   if (missing.length) throw new Error(`Answer findings ${missing.join(", ")} too: one line each, numbered by the list below, such as "${missing[0]}. fixed in 1a2b3c4: <how>", "${missing[0]}. rejected: <why>", or, at the review budget, "${missing[0]}. known: <why>" for a finding listed under Known issues. Minor and nit findings need no answer; a TESTS item gets a test-only rewrite or delete\n${answerNumbers(findings)}`);
   if (answeredFindings(findings, bytes.toString()).findings.some(({ answer }) => answer?.verdict === "known")) {
-    const cap = limits ? capOf(limits) : Infinity;
-    if (cap === Infinity) throw new Error(`${limits ? `At review level ${limits.level}` : "On an ungraded PR"} no cap ends the reads, so no finding takes a known answer. Fix or reject it, or cut the scope`);
+    const limits = await limitsNow();
+    const cap = capOf(limits);
+    if (cap === Infinity) throw new Error(`At review level ${limits.level} no cap ends the reads, so no finding takes a known answer. Fix or reject it, or cut the scope`);
     const { spent } = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"));
-    if (spent < cap) throw new Error(`Answer a finding "known" only once the review budget of ${cap} reads at review level ${limits!.level} is spent; ${spent} ran. Fix or reject it now`);
+    if (spent < cap) throw new Error(`Answer a finding "known" only once the review budget of ${cap} reads at review level ${limits.level} is spent; ${spent} ran. Fix or reject it now`);
   }
   const destination = join(directory, "responses.md");
   const temporary = `${destination}.${crypto.randomUUID()}`;

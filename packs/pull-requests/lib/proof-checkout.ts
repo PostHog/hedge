@@ -127,7 +127,7 @@ export function remotesOf(repository: string, run: Run) {
   return remotes.filter((remote) => onGithub.test(run(["git", "remote", "get-url", remote]).stdout.trim()));
 }
 
-export function cleanBaseMerge(identity: ProofIdentity, run: Run, resolved = false): CleanBaseMerge {
+export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = false): CleanBaseMerge {
   let bases: string[] | undefined;
   return (commit) => {
     const parents = run(["git", "rev-list", "--parents", "-n", "1", commit]);
@@ -135,7 +135,7 @@ export function cleanBaseMerge(identity: ProofIdentity, run: Run, resolved = fal
     if (!reviewedSide || !baseSide || more.length) return undefined;
     bases ??= baseRefs(identity, run);
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
-    if (resolved) return reviewedSide;
+    if (conflicted) return run(["git", "merge-tree", "--write-tree", "--no-messages", reviewedSide, baseSide]).code === 1 ? reviewedSide : undefined;
     const remerge = run(["git", "show", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
     return remerge.code === 0 && !remerge.stdout.trim() ? reviewedSide : undefined;
   };

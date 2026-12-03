@@ -317,8 +317,8 @@ ${overrideHelp}`,
     examples: ["hedge proof review", "hedge proof review --lens security", "hedge proof review --scope final --base 1a2b3c4", "hedge proof review --lens team-billing --knowledge team-billing=perspective.md", "hedge proof review --wait"],
     options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--standing", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
     run: async (parsed, identity, context) => {
-      if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       const level = await gradedLevel(identity(), context);
+      if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       context.print(levelLine(level));
       if (await panelRequested(parsed, identity(), context)) return runPanel(parsed, identity(), context, level);
       return runReview(parsed.options, identity(), context, level);
@@ -331,7 +331,9 @@ the PR body: high when the grade is high or the Tier is critical, low when the g
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. It never grades an ungraded PR.
-Setting a level voids the gate pass of the head, so run hedge proof gate and hedge proof receipt again.`,
+While the hub is unreachable hedge cannot read a set level, so it reviews at high. Setting a level voids every
+earlier gate pass of the PR, so run hedge proof gate and hedge proof receipt again. The gate fails while no panel
+ran a lens the level asks for, and at high while a finding has a known answer.`,
     examples: ["hedge proof level", "hedge proof level set low --reason 'one typo in the docs'"],
     options: ["--reason"],
     run: async ({ options, files }, identity, context) => {
@@ -387,8 +389,7 @@ each answer against HEAD.`,
       const { print, home, cwd } = context;
       if (files.length !== 1) throw usageError("respond", "Pass one responses file");
       const head = identity();
-      const level = await levelAt(head, context);
-      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), "ungraded" in level ? undefined : limitsOf(level.level, context)));
+      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf((await gradedLevel(head, context)).level, context)));
       return 0;
     },
   },
@@ -580,7 +581,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
-      else for (const line of [...gate.levelLine ? [gate.levelLine] : [], ...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card] : [], gate.verdict]) print(line);
+      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card] : [], gate.verdict]) print(line);
       return gate.code;
     },
   },
@@ -831,7 +832,7 @@ async function levelAt(head: ProofIdentity, context: CommandContext) {
   try { body = readPullRequest(head, context.run).body; } catch (error) { body = error as Error; }
   if (body instanceof Error) return { ungraded: `the PR body cannot be read (${body.message})` };
   const level = reviewLevel(body, Array.isArray(decisions) ? decisions : [], head);
-  return Array.isArray(decisions) || "ungraded" in level ? level : { ...level, source: `${level.source}; a level set in the decision ledger is not read while the hub is unreachable` };
+  return Array.isArray(decisions) || "ungraded" in level ? level : { level: "high" as const, source: `the hub is unreachable, so hedge cannot read a level set in the decision ledger and reviews at high; ${level.source}` };
 }
 
 async function gradedLevel(head: ProofIdentity, context: CommandContext): Promise<GradedLevel> {
@@ -842,16 +843,13 @@ async function gradedLevel(head: ProofIdentity, context: CommandContext): Promis
 }
 
 async function setLevel(head: ProofIdentity, words: string[], options: Map<string, string>, context: CommandContext) {
-  if (words.length !== 2) throw usageError("level", "Pass set and one level: hedge proof level set <low|medium|high> --reason '<why>'");
+  if (words.length !== 2 || words[0] !== "set") throw usageError("level", "Pass set and one level: hedge proof level set <low|medium|high> --reason '<why>'");
   const level = levelName(words[1]);
-  const before = await levelAt(head, context);
+  const before = await gradedLevel(head, context);
   const ledger = ledgerOf(context);
-  const decision = await decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${levelValue(before)}`, reason: required(options, "--reason", "level") }, context, ledger);
-  await appendOnce(ledger, decision);
-  const pushed = pullOf(head, context.run)?.head;
-  for (const commit of new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])) await ledger.append({ type: "gate", repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at: (context.now?.() ?? new Date()).toISOString() });
+  await appendOnce(ledger, await decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before.level}`, reason: required(options, "--reason", "level") }, context, ledger));
   context.print(levelLine(await levelAt(head, context)));
-  context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
+  context.print(`gate: a level set voids every earlier gate pass of ${head.repository}#${head.pr}. Run hedge proof gate and hedge proof receipt again`);
   return 0;
 }
 

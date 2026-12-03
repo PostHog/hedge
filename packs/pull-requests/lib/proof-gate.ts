@@ -7,7 +7,7 @@ import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledge
 import { ciOf, readPullRequest, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
-import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
+import { finishedReviews, askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
 import { receiptMarker } from "./proof-receipt.ts";
@@ -17,14 +17,15 @@ import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import type { Modes } from "./mode.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
-import { levelLine, levelValue, reviewLevel } from "./review-level.ts";
+import { levelLenses, levelLine, levelValue, reviewLevel, type ReviewLevel } from "./review-level.ts";
+import { answeredFindings } from "./proof-findings.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
-import { withRoundLock, type RoundLock } from "./proof-panel.ts";
+import { readPlan, withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
-export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; levelLine?: string; cardOf?: () => string; seenGaps?: string[] };
+export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[] };
 
 type Checked = Awaited<ReturnType<typeof proofGate>>;
 type Judged = { code: number; lines: string[]; covered: string; judge: JudgeSummary; reason?: string };
@@ -73,13 +74,15 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
   const reason = judged.code === 0 ? "pass" : judged.reason?.replace(/\s*[\r\n]+\s*/g, " ").trim() || `exit ${judged.code} without a named check`;
   const level = reviewLevel((pull as PullRequest | undefined)?.body, Array.isArray(checked.decisions) ? checked.decisions : [], head);
+  const short = await levelShortfall(home, head, level);
+  const code = judged.code === 0 && short.length ? 1 : judged.code;
+  const why = judged.code === 0 && short.length ? short[0]! : reason;
   const gate = {
-    code: judged.code,
-    reason,
-    lines: [...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
-    verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: levelValue(level), reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
-    levelLine: levelLine(level),
+    code,
+    reason: why,
+    lines: [levelLine(level), ...checked.lines, ...short, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
+    verdict: verdictOf(code, why, `${checked.summary}; judge: ${judged.covered}`),
+    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code, judge: judged.judge, growth, reviewLevel: levelValue(level), reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
   };
   if (!pull) return gate;
   const read = pull as PullRequest;
@@ -88,6 +91,28 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
+}
+
+const lensName = (lens: string) => lens.replace(/:.*$/, "");
+
+async function levelShortfall(home: string, head: ProofIdentity, level: ReviewLevel) {
+  if ("ungraded" in level) return [];
+  const reviews = join(pullRequestDirectory(home, head), "reviews");
+  const finished = await finishedReviews(home, head);
+  const ran = new Set<string>();
+  for (const { name } of finished.filter(({ panel }) => panel)) {
+    for (const { name: lens } of (await readPlan(join(reviews, name)))?.lenses ?? []) for (const one of lens === "combined" ? levelLenses.low : [lens]) ran.add(lensName(one));
+  }
+  const missing = ran.size ? levelLenses[level.level].map(lensName).filter((lens) => !ran.has(lens)) : [];
+  const lenses = missing.length ? [`review: review level ${level.level} needs the ${missing.join(", ")} lens${missing.length > 1 ? "es" : ""}, which no panel of this PR ran. Run hedge proof review ${missing.map((lens) => `--lens ${lens}`).join(" ")} --agent '<your reason>', or with the user's --override`] : [];
+  if (level.level !== "high") return lenses;
+  const known: string[] = [];
+  for (const { name } of finished) {
+    const findings = await readFile(join(reviews, name, "findings.md"), "utf8");
+    const responses = await readFile(join(reviews, name, "responses.md"), "utf8").catch(() => "");
+    if (answeredFindings(findings, responses).findings.some(({ answer }) => answer?.verdict === "known")) known.push(name);
+  }
+  return [...lenses, ...known.length ? [`known issues: at review level high no finding takes a known answer, and ${known.join(", ")} answer${known.length > 1 ? "" : "s"} one known. Fix or reject each, and answer it again with hedge proof respond`] : []];
 }
 
 const verdictOf = (code: number, reason: string, covered: string) =>

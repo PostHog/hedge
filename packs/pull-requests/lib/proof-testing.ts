@@ -451,11 +451,13 @@ export async function reviewHeadFixed(pr: Checkout, location: string, anchor: st
   return head;
 }
 
-export function markPanel(pr: Checkout, round: string) {
+const everyLens = ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"];
+
+export function markPanel(pr: Checkout, round: string, lenses = everyLens) {
   const directory = join(pr.pullRequest, "reviews", round);
   mkdirSync(join(directory, "lenses"), { recursive: true });
-  writeFileSync(join(directory, "lenses/correctness.json"), JSON.stringify({ state: "done", attempts: 1 }));
-  writeFileSync(join(directory, "panel.json"), JSON.stringify({ lenses: [{ name: "correctness", title: "Correctness", family: "gpt", model: "gpt-6.1-sol" }], changedFiles: [], cwd: pr.repository, readable: [] }));
+  for (const name of lenses) writeFileSync(join(directory, `lenses/${name}.json`), JSON.stringify({ state: "done", attempts: 1 }));
+  writeFileSync(join(directory, "panel.json"), JSON.stringify({ lenses: lenses.map((name) => ({ name, title: name, family: "gpt", model: "gpt-6.1-sol" })), changedFiles: [], cwd: pr.repository, readable: [] }));
   const reservation = join(directory, "round.json");
   writeFileSync(reservation, JSON.stringify({ ...JSON.parse(readFileSync(reservation, "utf8")), capturedBy: "hedge" }));
 }

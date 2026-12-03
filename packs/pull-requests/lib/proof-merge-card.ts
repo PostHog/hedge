@@ -2,6 +2,7 @@ import { isOneWayDoor, refText, riskCalloutOf, type DecisionState, type PrRef } 
 import type { PullRequest, Run } from "./pr-ci.ts";
 import { acceptor } from "./proof-end-table.ts";
 import { knownIssues, summaryGaps, type ProofSummary } from "./proof.ts";
+import { gradeOf } from "./review-level.ts";
 
 export type Timeline = { opened?: string; ready?: string; draft?: true };
 type CardInput = { ref: PrRef; summary: ProofSummary; body: string; timeline: Timeline; held?: string[] };
@@ -34,8 +35,7 @@ function timesText({ opened, ready, draft }: Timeline, now?: Date) {
 function gradeText(body: string) {
   const callout = riskCalloutOf(body);
   if (callout === undefined) return "ungraded";
-  const declaration = callout.split("\n").find((line) => /Merge risk:/i.test(line)) ?? "";
-  const grade = /Merge risk:\**\s*(low|medium|high)\b/i.exec(declaration)?.[1]?.toLowerCase() ?? "no grade";
+  const grade = gradeOf(callout) ?? "no grade";
   return `${grade}, ${isOneWayDoor(callout) ? "one-way door" : "two-way door"}`;
 }
 

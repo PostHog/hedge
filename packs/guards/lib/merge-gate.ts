@@ -5,6 +5,7 @@ import { fold, gateOverride, sameThread, live, keepOpenChoice, isMergeCard, kept
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
+import { levelChangedAt } from "../../pull-requests/lib/review-level.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
 import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "./shell-words.ts";
@@ -579,7 +580,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     if (events !== undefined || hubError !== undefined) return;
     try { events = await io.ledger(); decisions = fold(events); } catch (error) { hubError = (error as Error).message; }
   };
-  const resultsAt = (layer: Layer) => events ? sharedResults(events, layer) : [];
+  const resultsAt = (layer: Layer) => events ? sharedResults(events, layer).filter(({ at }) => at > levelChangedAt(decisions, { repository: layer.repository, pr: layer.pr })) : [];
   try {
     for (const target of intent.targets) {
       for (const layer of await layersOf(target, io)) {
