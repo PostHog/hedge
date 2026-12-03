@@ -45,8 +45,8 @@ function cardAsks(input: Record<string, unknown> = {}): CardAsk[] {
 
 function logUnchecked(home: string, why: string) {
   try {
-    mkdirSync(join(home, ".local/state/hedge/logs"), { recursive: true });
-    appendFileSync(join(home, cardLog), `${new Date().toISOString()} merge card went out unchecked: ${why}\n`);
+    mkdirSync(join(home, ".local/state/hedge/logs"), { recursive: true, mode: 0o700 });
+    appendFileSync(join(home, cardLog), `${new Date().toISOString()} merge card went out unchecked: ${why.split("\n")[0]!.slice(0, 160)}\n`, { mode: 0o600 });
   } catch {}
 }
 

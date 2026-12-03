@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
 import type { Mode } from "../pull-requests/lib/mode.ts";
@@ -110,6 +110,10 @@ test("on a stack, a card goes out only once each lower layer that holds a gap ha
   expect(await reason(ask(lowerExact), stacked)).toBeUndefined();
   const lowerMerged: LedgerEvent = { type: "decide", decision: { id: "c-low", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question: lowerExact, answer: "Merge", scope: { prs: ["example/product#8"], condition: `${lowerHead}: merge card` }, where: { thread, message: "m-low", machine: "hub" } } };
   expect(await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerMerged] })).toBeUndefined();
+  const lowerKept: LedgerEvent = { type: "decide", decision: { id: "c-keep", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question: lowerExact, answer: "Keep it open", scope: { prs: ["example/product#8"], condition: `${lowerHead}: merge card` }, where: { thread, message: "m-keep", machine: "hub" } } };
+  const kept = await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerKept] });
+  expect(kept).toContain(`example/product#8 is held by the user's "Keep it open" (c-keep): ask the user what should change before you ask its card again`);
+  expect(kept).not.toContain(lowerExact);
 });
 
 test("a card for a closed PR is refused, a PR GitHub does not show goes out unchecked, and a card that names several PRs gets the template", async () => {
@@ -124,9 +128,10 @@ test("a card for a closed PR is refused, a PR GitHub does not show goes out unch
   expect(readFileSync(join(unseen.home, cardLog), "utf8")).toContain("GitHub shows this machine no PR example/product#9");
 });
 
-test("a card is read by the choices the recorder takes, bold or recommended, and an incident override is no merge card", async () => {
+test("a question that offers Keep it open is a merge card, and its choices must be the ones the recorder takes; an incident override is no merge card", async () => {
   const unspaced = [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }];
-  expect(await reason(ask(exact, unspaced))).toBeUndefined();
+  expect(await reason(ask(exact, unspaced))).toContain("Ask exactly the question");
+  expect(await reason(ask(exact, [{ label: "Merge now", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain("Ask exactly the question");
   expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: "**Merge (Recommended)**", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
   expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Ask exactly the question");
   const override = `Merge [example/product#9](https://github.com/example/product/pull/9) at ${head} without a gate pass (gate-override)? The incident cannot wait.`;
@@ -154,6 +159,7 @@ test("a card goes out unchecked when the hub or GitHub does not answer in time, 
     expect(await reason(ask(`Merge example/product#9 at ${head}?`), at)).toBeUndefined();
     expect(existsSync(join(at.home, cardLog))).toBe(true);
     expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("merge card went out unchecked");
+    expect(statSync(join(at.home, cardLog)).mode & 0o777).toBe(0o600);
   }
 });
 

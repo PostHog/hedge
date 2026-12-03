@@ -622,8 +622,8 @@ export type CardCheck = { refusal?: string; unchecked?: string };
 
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
 const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => recorded(choice).includes(normalized(label)));
-export const isCardAsk = (ask: CardAsk) => offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
-const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && isCardAsk(ask);
+export const isCardAsk = (ask: CardAsk) => offers(ask, keepOpenChoice);
+const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && isCardAsk(ask);
 
 const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
   .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
@@ -638,6 +638,11 @@ const cardLifts = (decisions: DecisionState[], layer: Layer, gaps: string[], ask
 const cardTemplate = `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`;
 const choicesText = `two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}"`;
 type HeldLayer = { layer: Layer; gaps: string[] };
+
+function keptOpen(decisions: DecisionState[], layer: Layer, thread: string | undefined) {
+  const hold = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
+  return hold && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, thread) && Date.parse(decision.at) > hold.since) ? hold.id : undefined;
+}
 
 async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
   const ref = askedPr(ask.question);
@@ -669,7 +674,12 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   const tooLong = [{ layer: top, gaps }, ...lower].map(exactFor).find((question) => !fits(question));
   if (tooLong) return { refusal: `Hedge blocked this merge card: the exact question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.` };
   const recordFor = ({ repository, pr, head }: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${repository}#${pr} --condition '${head}: merge card'\``;
-  const stack = lower.length ? ` Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lower.map((held) => `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`).join("; ")}.` : "";
+  const lowerCard = (held: HeldLayer) => {
+    const kept = keptOpen(decisions, held.layer, io.thread);
+    const ref = `${held.layer.repository}#${held.layer.pr}`;
+    return kept ? `${ref} is held by ${person}'s "${keepOpenChoice}" (${kept}): ask ${person} what should change before you ask its card again` : `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`;
+  };
+  const stack = lower.length ? ` Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lower.map(lowerCard).join("; ")}.` : "";
   if (!cardLifts(decisions, top, gaps, ask)) {
     return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count. Ask exactly the question "${exact}" with ${choicesText}, and put any context in your message before the card. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
   }
