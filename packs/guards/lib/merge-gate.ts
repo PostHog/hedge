@@ -635,7 +635,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     return `Hedge blocked this merge: the merge gate could not check it (${(error as Error).message}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
   }
   if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))]);
-  if (!missing.length) return held.length ? heldReason(held, person) : orphans.length ? orphanReason(orphans) : undefined;
+  if (!missing.length) return orphans.length ? orphanReason(orphans) : held.length ? heldReason(held, person) : undefined;
   return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. `
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
 }
