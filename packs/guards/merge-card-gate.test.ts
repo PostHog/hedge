@@ -136,7 +136,7 @@ test("a question that offers Keep it open is a merge card, and its choices must 
   const unspaced = [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }];
   expect(await reason(ask(exact, unspaced))).toContain("Ask exactly the question");
   expect(await reason(ask(exact, [{ label: "Merge now", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain("Ask exactly the question");
-  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open(Recommended)", description: "y" }]))).toContain("Ask exactly the question");
+  expect(await reason(ask("Open the preview?", [{ label: "Close it", description: "x" }, { label: "Keep it open in a new tab", description: "y" }]))).toBeUndefined();
   expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: "**Merge (Recommended)**", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
   expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Ask exactly the question");
   const override = `Merge [example/product#9](https://github.com/example/product/pull/9) at ${head} without a gate pass (gate-override)? The incident cannot wait.`;
@@ -166,6 +166,7 @@ test("a card goes out unchecked when the hub or GitHub does not answer in time, 
     expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("merge card went out unchecked");
     expect(statSync(join(at.home, cardLog)).mode & 0o777).toBe(0o600);
     if (setup.hubDown) expect(readFileSync(join(at.home, cardLog), "utf8")).not.toContain("the hub did not answer");
+    if (setup.hubDown) expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("a read of the hub, GitHub or T3 failed");
   }
 });
 
@@ -175,4 +176,19 @@ test("when one card cannot be checked or stalls, a refusal of another card in th
   expect(existsSync(join(at.home, cardLog))).toBe(false);
   const stalled = where({ hang: true });
   expect(await reason(claudeCall([`Merge example/product#9 at ${head}?`, "Merge it now?"]) as ReturnType<typeof ask>, { ...stalled, deadline: new Promise<void>((done) => setImmediate(done)) })).toContain("its question names no PR");
+});
+
+test("a card of exactly T3's 1,000-character cap goes out, and one character more is refused", async () => {
+  const sized = (length: number) => {
+    const short = mergeCardQuestion(ref, head, ["d-long for x"]);
+    const kind = "x".repeat(length - short.length + 1);
+    const base = gap("d-long") as Extract<LedgerEvent, { type: "decide" }>;
+    const long: LedgerEvent = { type: "decide", decision: { ...base.decision, scope: { prs: ["example/product#9"], kinds: [kind] } } };
+    return { question: mergeCardQuestion(ref, head, [`d-long for ${kind}`]), ledger: [long, pass("d-long")] };
+  };
+  const fitting = sized(1000);
+  expect(fitting.question.length).toBe(1000);
+  expect(await reason(ask(fitting.question), { ledger: fitting.ledger })).toBeUndefined();
+  const over = sized(1001);
+  expect(await reason(ask(over.question), { ledger: over.ledger })).toContain("is 1001 characters, and T3 keeps 1000");
 });
