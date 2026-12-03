@@ -317,10 +317,7 @@ ${overrideHelp}`,
     examples: ["hedge proof review", "hedge proof review --lens security", "hedge proof review --scope final --base 1a2b3c4", "hedge proof review --lens team-billing --knowledge team-billing=perspective.md", "hedge proof review --wait"],
     options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--standing", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
     run: async (parsed, identity, context) => {
-      if (parsed.flags.has("--wait")) {
-        if (!parsed.options.has("--round") && await unfinishedReview(context.home, identity(), "hedge")) await gradedLevel(identity(), context, false);
-        return waitForReview(parsed.options, identity(), context);
-      }
+      if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       const level = await gradedLevel(identity(), context);
       context.print(levelLine(level));
       if (await panelRequested(parsed, identity(), context)) return runPanel(parsed, identity(), context, level);
@@ -831,19 +828,19 @@ type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 
 const limitsOf = (level: Level, { env }: CommandContext) => ({ level, ceiling: numberSetting("pull-requests.reviewCeiling", env) });
 
-async function levelAt(head: ProofIdentity, context: CommandContext, setLevels = true): Promise<ReviewLevel> {
+async function levelAt(head: ProofIdentity, context: CommandContext): Promise<ReviewLevel> {
   let body: string | Error;
   try { body = readPullRequest(head, context.run).body; } catch (error) { body = error as Error; }
   if (body instanceof Error) return { ungraded: `the PR body cannot be read (${body.message})` };
   const pin = await pinnedLevel(context.home, head);
-  const decisions = setLevels && !pin ? await readDecisions(ledgerOf(context)) : [];
+  const decisions = pin ? [] : await readDecisions(ledgerOf(context));
   const level = effectiveLevel(body, Array.isArray(decisions) ? decisions : undefined, head, pin);
   if (level) return level;
   throw new Error(`hedge cannot read the decision ledger (${(decisions as { unreachable: string }).unreachable}), so it cannot tell whether a level is set for ${refText(head)}. Run this command again once the ledger can be read`);
 }
 
-async function gradedLevel(head: ProofIdentity, context: CommandContext, setLevels = true): Promise<GradedLevel> {
-  const level = await levelAt(head, context, setLevels);
+async function gradedLevel(head: ProofIdentity, context: CommandContext): Promise<GradedLevel> {
+  const level = await levelAt(head, context);
   if (!("ungraded" in level)) return level;
   const next = level.ungraded.startsWith("the PR body cannot be read") ? "Run this command again once gh reads the PR" : "Reviews run once the PR is graded: add the merge-risk callout with its grade and Tier line, then run this command again";
   throw new Error(`${levelLine(level)}. ${next}`);

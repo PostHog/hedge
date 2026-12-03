@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
@@ -71,6 +71,10 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf("<!-- merge-risk -->\n```md\n**Merge risk: low**\n```\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n> **Merge risk: high**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n    **Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n\t**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n>     **Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n   **Merge risk:** low\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
 
@@ -92,11 +96,6 @@ test("a level set in mode auto before the first read records a 🤖 decision tha
   expect(ledgerDecisions(pr).at(-1)).toMatchObject({ class: "review", mark: "🤖", answer: "low", reason: "seam check", scope: { prs: ["example/product#42"] } });
   const started = await pr.hedge("review");
   expect(jsonLine(started.output).lenses).toEqual([{ name: "combined", family: "gpt" }]);
-  rmSync(join(pr.pullRequest, "reviews/1/findings.md"));
-  pr.pullRequestState({ body: "Greets new members." });
-  await expect(pr.hedge("review", "--wait")).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(JSON.parse((await pr.hedge("gate", "--json")).output).reviewLevel).toBe("low");
   await expect(pr.hedge("level", "set", "high", "--reason", "touches the budget")).rejects.toThrow("The review level of example/product#42 is pinned at low by its first read");
 
