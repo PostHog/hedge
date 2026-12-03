@@ -886,14 +886,15 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
     const before = await gradedLevel(head, context);
     if (before.pinned) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
     const ledger = ledgerOf(context);
-    const decided = await levelDecision(head, level, before.level, options, context, ledger);
+    const recorded = before.level === level && before.source.startsWith("set by ");
+    const decided = recorded ? undefined : await levelDecision(head, level, before.level, options, context, ledger);
     const voidPasses = () => {
       const pushed = readPullRequest(head, context.run).head;
       const at = (context.now?.() ?? new Date()).toISOString();
       return appendHeard(ledger, ...[...new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])].map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
     };
     await voidPasses();
-    await appendOnce(ledger, decided);
+    if (decided) await appendOnce(ledger, decided);
     await voidPasses();
   });
   context.print(levelLine(await levelAt(head, context)));

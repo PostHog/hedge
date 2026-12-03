@@ -44,6 +44,16 @@ test("in mode supervised level set records the user's answer to the level card a
   expect((await pr.decide("list", "--class", "review")).output).toContain("example/product#42");
 });
 
+test("a level set run again with the same answer, after its decision landed, voids the gate passes again and records nothing twice", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium (Recommended)", levelCard);
+  expect((await pr.hedge("level", "set", "medium", "--message", "request-1:0")).code).toBe(0);
+  const again = await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  expect(again.output).toMatch(setLine("medium"));
+  expect(again.output).toContain("voids its gate pass");
+  expect((await pr.decide("list", "--class", "review")).output.match(/Which review level does example\/product#42 get\?/g)).toHaveLength(1);
+});
+
 test("in mode supervised level set refuses a reason of the agent's own and names the card to ask", async () => {
   const { pr } = await supervisedAt("low");
   await expect(pr.hedge("level", "set", "medium", "--reason", "the change is small")).rejects.toThrow(`the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelCard}"`);
