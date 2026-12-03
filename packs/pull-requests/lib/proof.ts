@@ -138,7 +138,7 @@ export const readsOf = async (home: string, identity: ProofIdentity) => (await r
 
 async function spellingsOf(home: string, identity: ProofIdentity) {
   const [owner, name] = identity.repository.toLowerCase().split("/");
-  const matching = async (directory: string, part: string) => (await readdir(directory).catch(() => [] as string[])).filter((entry) => entry.toLowerCase() === part).map((entry) => join(directory, entry));
+  const matching = async (directory: string, part: string) => (await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; })).filter((entry) => entry.toLowerCase() === part).map((entry) => join(directory, entry));
   const names = (await Promise.all((await matching(ledgerRoot(home), owner!)).map((directory) => matching(directory, name!)))).flat();
   return [...new Set([pullRequestDirectory(home, identity), ...names.map((directory) => join(directory, String(identity.pr)))])];
 }

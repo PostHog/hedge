@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
@@ -83,7 +83,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   pr.pullRequestState({ body: "<!-- merge-risk -->\n**Merge risk: low**\n\n```md\n**Tier:** non-critical\n```\n\n**Tier:** critical\n<!-- /merge-risk -->\n" });
   expect(JSON.parse((await pr.hedge("gate", "--json").catch((error) => ({ output: String(error.message).split("\n").find((line) => line.startsWith("{")) ?? "" }))).output).tier).toBe("critical");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```not `a` fence\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
-  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!--\n```\n-->\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!--\n```\n-->\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no Tier line");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
 
@@ -157,6 +157,17 @@ test("a round from an earlier engine carries no pin, so a level set before the f
   writeFileSync(join(round, "round.json"), JSON.stringify({ repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD"), round: 1, scope: "full", capturedBy: "hedge", startedAt: "2026-10-24T12:00:00.000Z" }));
   writeFileSync(join(round, "findings.md"), "No findings.\n");
   expect((await pr.hedge("level", "set", "high", "--reason", "set after the update")).output).toContain("Review level: high (set by 🤖 on 2026-10-25: set after the update)");
+});
+
+test("a spelling of the repository that cannot be listed fails the level, and never reads as a PR without a pin", async () => {
+  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
+  fakeModel(pr, "REVIEWER", clean);
+  await panel(pr, false);
+  const hidden = join(pr.home, ".local/state/hedge/proof/Example");
+  mkdirSync(hidden, { recursive: true });
+  chmodSync(hidden, 0);
+  try { await expect(pr.hedge("level")).rejects.toThrow("EACCES"); }
+  finally { chmodSync(hidden, 0o700); }
 });
 
 function firstReadElsewhere(pr: Checkout, level: string) {

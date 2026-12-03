@@ -263,4 +263,4 @@ function unfenced(callout: string) {
   }).join("\n");
 }
 
-export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(callout.replace(/<!--[\s\S]*?-->/g, ""))); };
+export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(callout)); };
