@@ -354,8 +354,8 @@ Base: origin/<base>. Head: <sha>.
 
 <output of git diff origin/<base>...<sha>>
 
-Settled: <ledger entries that are fixed, rejected, or decided>. Raise one
-again only when the code under it changed.
+Settled: <ledger entries that are fixed, rejected, or decided>.
+Raise one again only when the code under it changed.
 
 Context (every lens except Design and Anti-Overengineering):
 PR description: <current body, without its merge-risk callout>

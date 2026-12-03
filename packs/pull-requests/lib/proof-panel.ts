@@ -115,7 +115,7 @@ export function lensBrief(guide: PanelGuide, lens: Lens, input: BriefInput) {
   if (!diffLine.test(guide.brief)) throw briefDrift("<output of git diff ...>");
   const marker = "\u0000diff\u0000";
   const seen = new Set<string>();
-  const template = (lens.context ? guide.brief : guide.brief.replace(/^Context \([^\n]*(?:\n[^\n]+)*\n\n?/m, "")).replace(/ Raise one\s+again only when the code under it changed\./, "");
+  const template = (lens.context ? guide.brief : guide.brief.replace(/^Context \([^\n]*(?:\n[^\n]+)*\n\n?/m, "")).replace(/\s+Raise\s+one\s+again\s+only\s+when\s+the\s+code\s+under\s+it\s+changed\./, "");
   const filled = template.replace(diffLine, marker).replace(/<([^<>]+)>/g, (whole, inner: string) => {
     const key = oneLine(inner);
     if (!(key in fills)) return whole;

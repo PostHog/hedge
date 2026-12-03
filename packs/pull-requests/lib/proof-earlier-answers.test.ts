@@ -156,12 +156,24 @@ test("a long finding and its answer are each cut, so the answer still shows and 
   expect(prompt).toMatch(/final-1\.1 rejected: [^\n]* \[cut\]\n  answer: a long account [^\n]* \[cut\]\n<\/earlier-answers>/);
 });
 
-test("the notice of left-out findings counts toward the cap", () => {
-  const reads = [{ name: "1", findings: "- a.ts:1 | major | Correctness | p | f\n- a.ts:2 | major | Correctness | q | g\n", responses: "1. rejected: x\n2. rejected: y\n" }];
-  const whole = earlierAnswers(reads, 1_000_000);
-  const capped = earlierAnswers(reads, whole.length - 1);
-  expect(capped).toStartWith("[");
-  expect(capped.length).toBeLessThanOrEqual(whole.length - 1);
+const twoAnswered = [{ name: "1", findings: "- a.ts:1 | major | Correctness | p | f\n- a.ts:2 | major | Correctness | q | g\n", responses: "1. rejected: x\n2. rejected: y\n" }];
+
+test("a history that fits the cap exactly keeps every answered finding", () => {
+  const whole = earlierAnswers(twoAnswered, 1_000_000);
+  expect(earlierAnswers(twoAnswered, whole.length)).toBe(whole);
+});
+
+test("the notice of left-out findings counts toward the cap, so a newest entry that fits only alone is left out too", () => {
+  const newest = earlierAnswers(twoAnswered, 1_000_000).split("\n").slice(2).join("\n");
+  expect(earlierAnswers(twoAnswered, newest.length + 5)).toBe("[2 older answered findings left out]");
+});
+
+test("the gate needs no answer for a minor finding tagged as a repeat of an answered one", async () => {
+  const { pr, reviewer } = await pullRequest(major("greet"));
+  const base = await panelRejected(pr);
+  reviewer.answer(repeated);
+  await read(pr, base, 1);
+  expect((await pr.hedge("gate")).output).not.toContain("unanswered findings");
 });
 
 test("a final read whose only finding repeats a rejected one breaks a run of failing reads, so the brake lets the next read run", async () => {
