@@ -632,10 +632,15 @@ const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 
 const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
   .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
 
+const refKey = ({ repository, pr }: { repository: string; pr: number }) => `${repository.toLowerCase()}#${pr}`;
+
 function askedPr(question: string): { repository: string; pr: number } | undefined {
   const refs = prRefs(question);
+  const link = /^\s*merge\s+\[([^\]]*)\]\(([^)]*)\)/i.exec(question);
+  const [label, target] = link ? [prRefs(link[1]!)[0], prRefs(link[2]!)[0]] : [];
+  if (label && target && refKey(label) !== refKey(target)) return undefined;
   if (opensLikeCard(question)) return refs[0];
-  return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
+  return new Set(refs.map(refKey)).size === 1 ? refs[0] : undefined;
 }
 
 const fits = (question: string) => question.length <= answeredCap;
@@ -691,8 +696,8 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   const refusals: string[] = [];
   const unchecked: string[] = [];
   const cards = asks.filter(isCardAsk);
-  const ids = asks.flatMap((ask) => ask.id === undefined ? [] : [ask.id]);
-  if (cards.length && new Set(ids).size < ids.length) return { refusal: "Hedge blocked this merge card: two questions in the call share an id, and T3 keeps one answer per id. Give each question its own id." };
+  const ids = asks.map((ask) => ask.id ?? ask.question.trim());
+  if (cards.length && new Set(ids).size < ids.length) return { refusal: "Hedge blocked this merge card: two questions in the call share an id or the same text, and T3 keeps one answer for each. Give each question its own id and text." };
   const check = async (ask: CardAsk) => {
     try {
       const found = await checkCard(ask, asks, io, exempt, person);

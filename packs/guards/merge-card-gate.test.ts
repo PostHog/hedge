@@ -114,6 +114,7 @@ test("on a stack, a card goes out only with the exact card of each lower layer t
 test("a card for a closed PR is refused, a PR GitHub does not show goes out unchecked, and the card checks the PR it opens with or its only PR", async () => {
   expect(await reason(ask(exact), { pulls: { 9: { ...top, open: false } } })).toContain("example/product#9 is not an open PR on GitHub");
   expect(await reason(ask(`Merge example/product#9 at ${head}? It follows [#8](https://github.com/example/product/pull/8).`))).toContain(`Ask exactly the question "${exact}"`);
+  expect(await reason(ask(`Merge [example/docs#7](https://github.com/example/product/pull/9) at ${head}?`))).toContain("names more than one PR");
   expect(await reason(ask(`For context, example/old#7 must land first. Merge [example/product#9](https://github.com/example/product/pull/9) at ${head}?`))).toContain("names more than one PR and does not start with the one to merge");
   const unseen = where({ pulls: {} });
   expect(await reason(ask(exact), unseen)).toBeUndefined();
@@ -145,6 +146,7 @@ test("the hook entry routes the question tools of Claude and Codex to the card c
   const sameId = codexCall([exact, lowerExact]);
   sameId.tool_input.questions.forEach((question) => { question.id = "merge"; });
   expect(await answer("codex", sameId)).toContain("two questions in the call share an id");
+  expect(await answer("claude", claudeCall([exact, exact]))).toContain("two questions in the call share an id or the same text");
 });
 
 test("a card goes out unchecked when the hub or GitHub does not answer in time, and the log says so", async () => {
