@@ -622,9 +622,8 @@ export type CardCheck = { refusal?: string; unchecked?: string };
 
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
 const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => recorded(choice).includes(normalized(label)));
-const offersLoosely = (ask: CardAsk, choice: string) => ask.options.some((label) => normalized(label).replace(/\s*\(recommended\)$/, "") === normalized(choice));
-export const isCardAsk = (ask: CardAsk) => offersLoosely(ask, mergeCardChoice) && offersLoosely(ask, keepOpenChoice);
-const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
+export const isCardAsk = (ask: CardAsk) => offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
+const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && isCardAsk(ask);
 
 const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
   .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));

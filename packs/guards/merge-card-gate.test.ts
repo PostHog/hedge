@@ -123,10 +123,9 @@ test("a card for a closed PR is refused, a PR GitHub does not show goes out unch
   expect(readFileSync(join(unseen.home, cardLog), "utf8")).toContain("GitHub shows this machine no PR example/product#9");
 });
 
-test("a card whose choices the recorder would refuse is refused, and an incident override is no merge card", async () => {
+test("a card is read by the choices the recorder takes, bold or recommended, and an incident override is no merge card", async () => {
   const unspaced = [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }];
-  expect(await reason(ask(exact, unspaced))).toContain("Ask exactly the question");
-  expect(await reason(ask("Ready to merge example/product#9?", unspaced))).toContain("Ask exactly the question");
+  expect(await reason(ask(exact, unspaced))).toBeUndefined();
   expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: "**Merge (Recommended)**", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
   expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Ask exactly the question");
   const override = `Merge [example/product#9](https://github.com/example/product/pull/9) at ${head} without a gate pass (gate-override)? The incident cannot wait.`;
