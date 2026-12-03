@@ -49,7 +49,7 @@ const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
 export function levelCardChoice(question: string, choice: string, ref: PrRef) {
   if (plain(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR as plain owner/repo#n, not a Markdown link, and the options low, medium and high`);
-  const level = /^(low|medium|high)(?:\s*\(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
+  const level = /^(low|medium|high)(?: \(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
   if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
   return level;
 }

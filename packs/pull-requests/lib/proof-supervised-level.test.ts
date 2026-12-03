@@ -53,6 +53,12 @@ test("in mode supervised level set refuses a card answered with another level", 
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "High", not "medium"`);
 });
 
+test("in mode supervised level set refuses a choice that joins the level and its recommended mark", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium(Recommended)", levelCard);
+  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "Medium(Recommended)", which names no level`);
+});
+
 test("in mode supervised level set refuses another PR's card", async () => {
   const { pr } = await supervisedAt("low");
   pr.choose("Medium", "Which review level does example/product#7 get?");
@@ -118,6 +124,26 @@ test("reads the agent ran on its own reasons in mode auto leave the user's cover
     base = await pr.git("rev-parse", "HEAD");
   }
   await expect(cleanRead(pr, base, 6)).rejects.toThrow(roundCard);
+});
+
+test("reads the user's level covered leave the agent its own 3 reads past the budget after a switch to mode auto", async () => {
+  const { pr, reviewer } = await supervisedAt("medium");
+  pr.choose("Medium", levelCard);
+  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
+  let base = await panel(pr);
+  reviewer.answer(clean);
+  for (const step of [1, 2, 3]) {
+    expect((await cleanRead(pr, base, step)).code).toBe(0);
+    base = await pr.git("rev-parse", "HEAD");
+  }
+  inMode(pr, "auto");
+  for (const step of [4, 5, 6]) {
+    await pr.commit("feature.ts", `greet ${step}\n`);
+    expect((await pr.hedge("review", "--scope", "final", "--base", base, "--agent", "one more look")).code).toBe(0);
+    base = await pr.git("rev-parse", "HEAD");
+  }
+  await pr.commit("feature.ts", "greet 7\n");
+  await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "one more look")).rejects.toThrow("3 reads past the budget ran on the agent's reasons");
 });
 
 test("a level card that names the PR as a Markdown link is refused before its answer is used", async () => {
