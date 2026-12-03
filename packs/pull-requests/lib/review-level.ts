@@ -1,4 +1,4 @@
-import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
+import { calloutMarkup, covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
@@ -35,6 +35,7 @@ export function derivedLevel(body: string | undefined): ReviewLevel {
   if (body === undefined) return { ungraded: "the PR body cannot be read" };
   const callout = riskCalloutOf(body);
   if (callout === undefined) return { ungraded: "the PR body has no merge-risk callout" };
+  if (calloutMarkup.test(callout)) return { ungraded: "the merge-risk callout holds a code fence or an HTML comment; take them out" };
   const grade = gradeOf(callout);
   const tier = tierOf(body);
   const missing = [...grade ? [] : ["grade"], ...tier === "ungraded" ? ["Tier line"] : []];

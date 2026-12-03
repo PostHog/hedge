@@ -248,36 +248,10 @@ export function isOneWayDoor(callout: string) {
   return /\bone-way door\b/i.test(declaration) || rollbackCostHigh.test(callout) || oneWayDoorBullet.test(callout);
 }
 
-function tierIn(callout: string | undefined): Tier {
-  const line = callout && /^[\s>*-]*\**Tier\**:\**\s*\**\s*(non-critical|critical)\b/im.exec(callout);
+export const calloutMarkup = /^ {0,3}(?:`{3,}|~{3,})|<!--/m;
+
+export function tierOf(body: string): Tier {
+  const callout = riskCalloutOf(body);
+  const line = callout && !calloutMarkup.test(callout) && /^[\s>*-]*\**Tier\**:\**\s*\**\s*(non-critical|critical)\b/im.exec(callout);
   return line ? line[1]!.toLowerCase() as Tier : "ungraded";
 }
-
-const fencedLine = "(fenced)";
-
-function unfenced(callout: string) {
-  let fence: string | undefined;
-  let comment = false;
-  return callout.split("\n").map((text) => {
-    let line = text;
-    if (comment) {
-      const closed = line.indexOf("-->");
-      if (closed === -1) return fencedLine;
-      comment = false;
-      line = line.slice(closed + 3);
-    }
-    const marker = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
-    if (fence !== undefined) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
-      return fencedLine;
-    }
-    if (marker) { fence = marker; return fencedLine; }
-    const visible = line.replace(/<!--[\s\S]*?-->/g, "");
-    const opened = visible.indexOf("<!--");
-    if (opened === -1) return visible;
-    comment = true;
-    return visible.slice(0, opened);
-  }).join("\n");
-}
-
-export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(callout)); };
