@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
-import { answerNumbers, earlierAnswers } from "./proof-findings.ts";
+import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
@@ -93,8 +93,9 @@ carries, that change files of the PR.`;
 
 const earlierHelp = `Every read gets the earlier findings with their answers, each named <round>.<n>, such as final-2.1, with secrets
 redacted and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered rejected or
-known minor, with [answered <round>.<n>], while the answer still holds; such a finding or TESTS item needs no answer, and
-the read can count as clean. A repeat of a fixed finding keeps its severity.`;
+known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and the read can
+count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity. Each entry is
+cut at 4,000 characters.`;
 
 const subcommands: Record<string, Subcommand> = {
   path: {
@@ -768,9 +769,13 @@ function printReview(header: object, findings: string, anchors: string, print: C
   return 0;
 }
 
-const redacted = (text: string) => replaceSecrets(text, (kind, value) => `[redacted ${kind}]${"\n".repeat(value.split("\n").length - 1)}`);
+function redactorOf({ findings, responses }: FinishedRead) {
+  const found: [string, string][] = [];
+  replaceSecrets(`${findings}\n${responses ?? ""}`, (kind, value) => { found.push([kind, value]); return ""; });
+  return (text: string) => found.filter(([, value]) => value.trim()).reduce((masked, [kind, value]) => masked.replaceAll(value, `[redacted ${kind}]`), replaceSecrets(text, (kind) => `[redacted ${kind}]`));
+}
 
-const historyOf = (records: Awaited<ReturnType<typeof reviewRecords>>) => earlierAnswers(records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses })), redacted, historyCap);
+const historyOf = (records: Awaited<ReturnType<typeof reviewRecords>>) => earlierAnswers(records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses })), redactorOf, historyCap);
 
 async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: Family, context: CommandContext) {
   const { print, home, cwd, env, run } = context;

@@ -176,9 +176,17 @@ export type FinishedRead = { name: string; findings: string; responses?: string 
 
 const flat = (text: string) => text.replaceAll("\n", " ").replace(/<(\/?)earlier-answers/gi, "‹$1earlier-answers");
 
-export function earlierAnswers(reads: FinishedRead[], redact: (text: string) => string, cap: number) {
-  const entries = reads.flatMap(({ name, findings, responses }) => responses === undefined ? [] : answeredFindings(findings, responses).findings.flatMap(({ text, test, answer }, index) =>
-    answer ? [`${name}.${index + 1} ${answer.verdict}: ${test ? "TESTS: " : ""}${flat(redact(text))}\n  answer: ${flat(redact(answer.text.replace(answerItem, "").replace(/^\**:?\s*/, "")))}`] : []));
+const entryCap = 4_000;
+
+const cut = (text: string, cap: number) => text.length > cap ? `${text.slice(0, cap)} [cut]` : text;
+
+export function earlierAnswers(reads: FinishedRead[], redactorOf: (read: FinishedRead) => (text: string) => string, cap: number) {
+  const entries = reads.flatMap((read) => {
+    if (read.responses === undefined) return [];
+    const redact = redactorOf(read);
+    return answeredFindings(read.findings, read.responses).findings.flatMap(({ text, test, answer }, index) =>
+      answer ? [cut(`${read.name}.${index + 1} ${answer.verdict}: ${test ? "TESTS: " : ""}${flat(redact(text))}\n  answer: ${flat(redact(answer.text.replace(answerItem, "").replace(/^\**:?\s*/, "")))}`, entryCap)] : []);
+  });
   let kept = entries.length;
   let size = 0;
   while (kept > 0 && size + entries[kept - 1]!.length + 1 <= cap) size += entries[--kept]!.length + 1;
@@ -198,9 +206,7 @@ export const unlistedKnown = (findings: string, responses: string, listed: strin
     return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-const answeredTag = /^\s*(?:[-*]|\d+[.)])\s+(?:[^\s|]+:\d[^\s|]*\s*(?:\|\s*)?)?\[answered [^\]\s]+\.\d+\]/i;
-
-const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (test ? answeredTag.test(text) : flooredItem(text));
+const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (!test && flooredItem(text));
 
 export const unanswered = (findings: string, responses: string) =>
   answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding) ? [] : [index + 1]);

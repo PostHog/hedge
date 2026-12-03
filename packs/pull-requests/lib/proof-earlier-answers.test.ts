@@ -80,8 +80,11 @@ test("a quoted closing tag in an earlier finding cannot end the block of earlier
 });
 
 test("past the cap the prompt keeps the newest answered findings and says how many older ones it left out", async () => {
-  const { pr, reviewer } = await pullRequest(major("greet"));
-  let base = await panelRejected(pr, "a long reason ".repeat(600));
+  const { pr, reviewer } = await pullRequest(major("greet").replace("COVERED", "- feature.ts:2 | major | Correctness | the farewell drops the name | part by name | anchor: greet\nCOVERED"));
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  await respond(pr, "1", Array.from({ length: 12 }, (_, index) => `${index + 1}. rejected: ${"a long reason ".repeat(300)}\n`).join(""));
+  let base = await pr.git("rev-parse", "HEAD");
   reviewer.answer(major("greet 1"));
   base = await read(pr, base, 1);
   await respond(pr, "final-1", "1. fixed in 1a2b3c4: the greeting names the member\n");
@@ -89,23 +92,49 @@ test("past the cap the prompt keeps the newest answered findings and says how ma
 
   const prompt = reviewer.prompts().at(-1)!;
   expect(prompt).toContain("final-1.1 fixed: ");
-  expect(prompt).toMatch(/<earlier-answers>\n\[\d older answered findings left out\]\n1\.\d rejected: /);
+  expect(prompt).toMatch(/<earlier-answers>\n\[\d older answered findings left out\]\n1\.\d+ rejected: /);
   expect(prompt).not.toContain("\n1.1 rejected: ");
 });
 
-test("a TESTS item tagged as a repeat of an answered one needs no answer, and an untagged one still does", async () => {
+test("a TESTS item tagged as a repeat still needs an answer, and the history labels it TESTS", async () => {
   const { pr, reviewer } = await pullRequest(major("greet"));
   const base = await panelRejected(pr);
-  reviewer.answer("No findings.\n\nTESTS:\n- feature.test.ts:1 [answered 1.1] the test reads a private field\n- feature.test.ts:2 the test mocks the greeter\n- feature.test.ts:3 the test repeats what [answered 1.1] said, about a new file\n");
+  reviewer.answer("No findings.\n\nTESTS:\n- feature.test.ts:1 [answered 1.1] the test reads a private field\n");
   await read(pr, base, 1);
   const held = await pr.hedge("gate");
-  expect(held.code).toBe(1);
-  expect(held.output).toContain("final read 1 has unanswered findings 2, 3;");
-  await respond(pr, "final-1", "1. rejected: as 1.1\n2. fixed in 1a2b3c4: the test calls greet\n3. fixed in 1a2b3c4: the new test calls greet\n");
+  expect(held.output).toContain("final read 1 has unanswered findings 1;");
+  await respond(pr, "final-1", "1. rejected: the field is the public seam\n");
   reviewer.answer("No findings.\n");
   await read(pr, await pr.git("rev-parse", "HEAD"), 2);
   expect(reviewer.prompts().at(-1)).toContain("final-1.1 rejected: TESTS: - feature.test.ts:1 [answered 1.1] the test reads a private field");
-  expect((await pr.hedge("gate")).code).toBe(0);
+});
+
+test("a secret that the record shows on a line of its own is masked in every finding that quotes it", async () => {
+  const token = ["Ab3dE6gH9j", "kL2mN5pQ8rS1tU4vW7xY0z"].join("-");
+  const { pr, reviewer } = await pullRequest(`FINDINGS:\n- feature.ts:1 | major | Correctness | the log prints the session token:\n  ${token}\n  | drop it | anchor: greet\n- feature.ts:1 | major | Correctness | the header sends ${token} too | drop it | anchor: greet\nCOVERED: feature.ts\n`);
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const numbers = [...(await pr.hedge("show", "--round", "1")).output.matchAll(/^(\d+)\. /gm)].map(([, number]) => number);
+  await respond(pr, "1", numbers.map((number) => `${number}. rejected: the token is fake\n`).join(""));
+  reviewer.answer("No findings.\n");
+  await read(pr, await pr.git("rev-parse", "HEAD"), 1);
+
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt).not.toContain(token);
+  expect(prompt).toContain("the header sends [redacted Coder session token] too");
+});
+
+test("an answered finding longer than the cap is cut, so the entries before it still fit", async () => {
+  const { pr, reviewer } = await pullRequest(major("greet"));
+  let base = await panelRejected(pr);
+  reviewer.answer(major("greet 1"));
+  base = await read(pr, base, 1);
+  await respond(pr, "final-1", `1. fixed in 1a2b3c4: ${"a long account ".repeat(4_000)}\n`);
+  await read(pr, base, 2);
+
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt).toContain("\n1.1 rejected: ");
+  expect(prompt).toMatch(/final-1\.1 fixed: [\s\S]* \[cut\]\n<\/earlier-answers>/);
 });
 
 test("a final read whose only finding repeats a rejected one breaks a run of failing reads, so the brake lets the next read run", async () => {
