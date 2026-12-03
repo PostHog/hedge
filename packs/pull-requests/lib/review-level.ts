@@ -2,7 +2,7 @@ import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type 
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
-export type Pin = { level: Level; source: string };
+export type Pin = { level: Level; source: string; user?: true };
 export type ReviewLevel = (Pin & { pinned?: boolean }) | { ungraded: string };
 export type ReadLimits = { level: Level; ceiling: number; userSet?: boolean };
 
@@ -43,11 +43,20 @@ export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(
 
 const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
 
-const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)(?: \(Recommended\))?")$/i.exec(answer.trim())?.slice(1).find(Boolean)?.toLowerCase() as Level | undefined;
+export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
+
+const unlinked = (text: string) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim().toLowerCase();
+
+export function levelCardChoice(question: string, choice: string, ref: PrRef) {
+  if (unlinked(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR plain or as a Markdown link, and the options low, medium and high`);
+  const level = /^(low|medium|high)(?:\s*\(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
+  if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
+  return level;
+}
 
 const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
   const set = decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
-  return set && { level: answeredLevel(set.answer)!, source: `set by ${set.mark} on ${set.at.slice(0, 10)}: ${set.reason ?? set.question}` };
+  return set && { level: answeredLevel(set.answer)!, source: `set by ${set.mark} on ${set.at.slice(0, 10)}: ${set.reason ?? set.question}`, ...set.mark === "🤖" ? {} : { user: true as const } };
 };
 
 export function reviewLevel(body: string | undefined, decisions: DecisionState[], ref: PrRef): ReviewLevel {
@@ -58,7 +67,7 @@ export function reviewLevel(body: string | undefined, decisions: DecisionState[]
 export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: PrRef, pin: Pin | undefined): ReviewLevel | undefined {
   const derived = derivedLevel(body);
   if ("ungraded" in derived) return derived;
-  if (pin) return { level: pin.level, source: pin.source, pinned: true };
+  if (pin) return { level: pin.level, source: pin.source, ...pin.user === true ? { user: true as const } : {}, pinned: true };
   return decisions && reviewLevel(body, decisions, ref);
 }
 

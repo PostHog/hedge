@@ -114,7 +114,7 @@ function finalReadPhase(value: string): FinalReadPhase {
   return value as FinalReadPhase;
 }
 
-type Spent = { spent: number; agent: number; names: string[]; reservations: string[]; finished: string[] };
+type Spent = { spent: number; agent: number; covered: number; names: string[]; reservations: string[]; finished: string[] };
 type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; pastBudget?: boolean; levelCovered?: boolean; decision?: { mark?: string } };
 const reservationOf = ({ reservationId, startedAt, commit, scope, phase }: ReservedAs) => JSON.stringify([reservationId, startedAt, commit, scope, phase]);
 
@@ -128,10 +128,10 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
     const round = await readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined);
     if (!round) return undefined;
     const finished = await savedFindings(join(reviews, name)) !== undefined;
-    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead, agent: round.pastBudget === true && (round.decision?.mark === "🤖" || round.levelCovered === true) };
+    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead, agent: round.pastBudget === true && round.decision?.mark === "🤖", covered: round.pastBudget === true && round.levelCovered === true };
   }));
   const present = rounds.filter((round) => round !== undefined).sort((a, b) => a.name.localeCompare(b.name));
-  return { spent: present.filter(({ spends }) => spends).length, agent: present.filter(({ agent }) => agent).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
+  return { spent: present.filter(({ spends }) => spends).length, agent: present.filter(({ agent }) => agent).length, covered: present.filter(({ covered }) => covered).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
 export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"))).names.length;
@@ -156,9 +156,9 @@ async function pinOf(directory: string) {
   return round && isPin(round.pin) ? { startedAt: round.startedAt ?? "", pin: round.pin } : undefined;
 }
 
-async function requireSamePin(identity: ProofIdentity, pin: Pin | undefined, pinNow: (() => Promise<string>) | undefined) {
+async function requireSamePin(identity: ProofIdentity, pin: Pin | undefined, pinNow: (() => Promise<Pin>) | undefined) {
   const now = pin && await pinNow?.();
-  if (now !== undefined && now !== pin!.level) throw new Error(`The review level of ${identity.repository}#${identity.pr} is ${now} now: another command set or pinned it while this one resolved ${pin!.level}. Run this command again`);
+  if (now && (now.level !== pin!.level || (now.user === true) !== (pin!.user === true))) throw new Error(`The review level of ${identity.repository}#${identity.pr} is ${now.level}${now.user ? ", set by the user," : ""} now: another command set or pinned it while this one resolved ${pin!.level}${pin!.user ? ", set by the user" : ""}. Run this command again`);
 }
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
@@ -217,7 +217,7 @@ async function requireCut(home: string, identity: ProofIdentity, stop: Stop | un
   if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), suffix, await autonomy?.() === "end"));
 }
 
-async function permitReview(home: string, identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, permit: Permit, agent: number): Promise<Permitted> {
+async function permitReview(home: string, identity: ProofIdentity, stop: Stop | undefined, decision: DecisionMark | undefined, permit: Permit, agent: number, covered: number): Promise<Permitted> {
   await requireCut(home, identity, stop, permit);
   if (!stop) return {};
   if (permit.limits.level === "low") throw new Error(lowSpent(stop));
@@ -225,7 +225,7 @@ async function permitReview(home: string, identity: ProofIdentity, stop: Stop | 
   const decides = await permit.autonomy?.();
   if (decides === "ungraded") throw new Error(addTier(stop));
   if (typeof decides === "object") throw new Error(unreadBody(stop, decides.unread));
-  if (decides !== "end" && permit.limits.userSet && agent < agentReads) return { pastBudget: true, levelCovered: true };
+  if (decides !== "end" && permit.limits.userSet && covered < agentReads) return { pastBudget: true, levelCovered: true };
   if (decides !== "end") throw new Error(askUser(identity, stop));
   if (agent >= agentReads) throw new Error(agentSpent(stop));
   if (!decision) throw new Error(decideAlone(stop));
@@ -241,7 +241,7 @@ export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
 export type ScopeCut = () => Promise<string[]>;
-export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<string>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean };
+export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean };
 export type Reserved = { round: number | "final"; id: string; directory: string };
 type Permit = { limits: ReadLimits; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut };
 
@@ -249,7 +249,7 @@ async function reserveDecided(reviews: string, name: string, record: object, dec
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
 }
 
-type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<string> };
+type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<Pin> };
 type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: () => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge };
 
 async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined) {
@@ -269,7 +269,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const counted = await finishedReviews(home, identity);
     return { ...await reviewsSpent(reviews, dropping), reviews: counted, dropping };
   };
-  const permitRead = async ({ spent, agent, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
+  const permitRead = async ({ spent, agent, covered, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
     const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit);
     const latest = finished.at(-1);
     if (!latest) throw new Error("A final read needs a finished earlier review");
@@ -293,7 +293,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const quiet = onlyQuietSince(identity, counted, cleanBaseMerge, quietCommit);
     const conflictRead = !quiet && onlyQuietSince(identity, counted, baseMerge, quietCommit);
     const stop = conflictRead || spent < cap ? undefined : carried ? budgetSpent(permit.limits) : quiet ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
-    return { ...await permitReview(home, identity, stop, decision, permit, agent), ...conflictRead ? { conflictRead: true as const } : {} };
+    return { ...await permitReview(home, identity, stop, decision, permit, agent, covered), ...conflictRead ? { conflictRead: true as const } : {} };
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { pastBudget, conflictRead, levelCovered }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
@@ -333,7 +333,7 @@ type RoundStart = { scope: string; base?: string; from?: string; forkBase?: stri
 
 async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
   const snapshot = async () => ({ ...await reviewsSpent(reviews), round: await nextRound(reviews) });
-  const permitRound = async ({ round, spent, agent }: Awaited<ReturnType<typeof snapshot>>) => {
+  const permitRound = async ({ round, spent, agent, covered }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);
     const first = await opening();
@@ -341,7 +341,7 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
     const lowPanel = first && permit.limits.level === "low";
-    return permitReview(home, identity, spent >= capOf(permit.limits) && !lowPanel ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
+    return permitReview(home, identity, spent >= capOf(permit.limits) && !lowPanel ? budgetSpent(permit.limits) : undefined, decision, permit, agent, covered);
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget, levelCovered }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
