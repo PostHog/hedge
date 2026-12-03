@@ -54,7 +54,7 @@ type Subcommand = {
 };
 
 const coveredReadsHelp = `A level the user set on the level card, or with 👍, covers the reads it allows: at medium the ${agentReads} reads past
-the ceiling run without --override, then the next asks.`;
+the ceiling run without --override, then the next asks. Like every review budget, hedge counts them in this home.`;
 
 const overrideHelp = `In mode auto or full (hedge mode show), --agent runs each review or final read past the review ceiling. In
 mode supervised only the user's --override runs another review or final read past it, except the reads a level the user
@@ -90,10 +90,10 @@ The PR's review level, which hedge proof level prints, sets where the loop stops
 included, in every phase; a dropped read and a final read of a merge of the base that resolved a conflict count for
 nothing. Low: two reads, the combined panel and one final read of its fixes; then no read runs, --agent and --override
 alike, so revert a later production fix and list the finding it fixed under Known issues. Medium: the setting
-pull-requests.reviewCeiling, then only the user's --override, or the agent's --agent at most 3 times. High: no cap;
-the loop ends at the first read that finds no blocker or major the PR introduced. One final read still runs at the
-cap: of a HEAD whose commits since the last read are only clean base merges and quiet commits, past what the gate
-carries, that change files of the PR.`;
+pull-requests.reviewCeiling, then the reads a level the user set covers, the user's --override, or the agent's --agent
+at most 3 times. High: no cap; the loop ends at the first read that finds no blocker or major the PR introduced. One
+final read still runs at the cap: of a HEAD whose commits since the last read are only clean base merges and quiet
+commits, past what the gate carries, that change files of the PR.`;
 
 const earlierHelp = `Every read by one reviewer, a final read included, gets the earlier findings with their answers, each named
 <round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
