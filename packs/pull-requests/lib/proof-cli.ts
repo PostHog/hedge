@@ -902,7 +902,7 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
 }
 
 async function setByThisAnswer(error: unknown, head: ProofIdentity, level: Level, ledger: ReturnType<typeof ledgerOf>) {
-  const id = error instanceof AnswerTaken ? /already recorded as decision (d-[0-9a-f]+)/.exec(error.message)?.[1] : undefined;
+  const id = error instanceof AnswerTaken ? /^That answer is already recorded as decision (\S+)\. One answer /.exec(error.message)?.[1] : undefined;
   if (!id) return false;
   const current = levelDecisionOf(fold(await ledger.read()), head);
   return current?.id === id && answeredLevel(current.answer) === level;
@@ -917,7 +917,7 @@ async function levelDecision(head: ProofIdentity, level: Level, before: Level, o
       if (chosen !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
     } }, context, ledger).catch(async (error: unknown) => { if (await setByThisAnswer(error, head, level, ledger)) return undefined; throw error; });
     if (!heard) return undefined;
-    return { ...heard, question: levelQuestion(head), answer: `${heard.answer.slice(0, 10)} "${level}"` };
+    return { ...heard, question: levelQuestion(head), answer: `${heard.at.slice(0, 10)} "${level}"` };
   }
   if ((await context.modes(head.repository)).mode === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high, then run hedge proof level set <their level> --message <id> with the id of their answer`);
   return decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before}`, reason: required(options, "--reason", "level") }, context, ledger);

@@ -68,6 +68,14 @@ test("the user's answer to the level card is recorded even when an agent set tha
   expect(set.output).toMatch(setLine("medium"));
 });
 
+test("a level card answer whose time T3 gives in another form still sets the level", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium (Recommended)", levelCard);
+  const words = pr.reader.words!;
+  pr.reader.words = async (thread) => (await words(thread)).map((word) => ({ ...word, at: "2026-12-3 08:00:00 GMT" }));
+  expect((await pr.hedge("level", "set", "medium", "--message", "request-1:0")).output).toMatch(setLine("medium"));
+});
+
 test("in mode supervised level set refuses a reason of the agent's own and names the card to ask", async () => {
   const { pr } = await supervisedAt("low");
   await expect(pr.hedge("level", "set", "medium", "--reason", "the change is small")).rejects.toThrow(`the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelCard}"`);
