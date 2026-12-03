@@ -30,9 +30,9 @@ import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remot
 import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
-import { agentReads, answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
+import { agentReads, levelCardChoice, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
-import { t3ThreadWords, type ThreadWords } from "./proof-answers.ts";
+import type { ThreadWords } from "./proof-answers.ts";
 import { modelFor } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
 import { bunScript } from "../../../src/runner/bun.ts";
@@ -344,9 +344,8 @@ non-critical, and medium otherwise. A callout without a grade or a Tier line lea
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
 ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
-of their answer with --message, and --thread when they answered in another thread. The card may name the PR as a
-Markdown link; hedge records the level as a 👤 decision with the card's plain question. A retry with the same --message
-finishes what a failed run left. ${coveredReadsHelp} It never grades an ungraded PR.
+of their answer with --message, and --thread when they answered in another thread. The card names the PR as
+plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. ${coveredReadsHelp} It never grades an ungraded PR.
 Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
@@ -885,34 +884,21 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   await mkdir(reviews, { recursive: true, mode: 0o700 });
   await withLevelLock(reviews, head, context, async () => {
     const before = await gradedLevel(head, context);
-    const recorded = await recordedLevelAnswer(head, level, options, context);
-    if (before.pinned && (!recorded || before.level !== level)) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
+    if (before.pinned) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
     const ledger = ledgerOf(context);
-    const decided = recorded ?? await levelDecision(head, level, before.level, options, context, ledger);
+    const decided = await levelDecision(head, level, before.level, options, context, ledger);
     const voidPasses = () => {
       const pushed = readPullRequest(head, context.run).head;
       const at = (context.now?.() ?? new Date()).toISOString();
       return appendHeard(ledger, ...[...new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])].map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
     };
     await voidPasses();
-    if (!recorded) await appendOnce(ledger, decided);
+    await appendOnce(ledger, decided);
     await voidPasses();
   });
   context.print(levelLine(await levelAt(head, context)));
   context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
   return 0;
-}
-
-async function recordedLevelAnswer(head: ProofIdentity, level: Level, options: Map<string, string>, context: CommandContext) {
-  const message = options.get("--message");
-  const thread = options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
-  if (message === undefined || !thread) return undefined;
-  const decisions = await readDecisions(ledgerOf(context));
-  if (!Array.isArray(decisions)) return undefined;
-  const effective = levelDecisionOf(decisions, head);
-  if (effective?.where.message !== message || answeredLevel(effective.answer) !== level) return undefined;
-  const words = await (context.threadWords ?? t3ThreadWords(context.home))(thread);
-  return words.some((word) => word.id === message && word.thread === effective.where.thread) ? effective : undefined;
 }
 
 async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {

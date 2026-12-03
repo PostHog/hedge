@@ -43,23 +43,18 @@ export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(
 
 const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
 
-export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)(?:\s*\(recommended\))?")$/i.exec(answer.trim())?.slice(1).find(Boolean)?.toLowerCase() as Level | undefined;
+const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)(?:\s*\(recommended\))?")$/i.exec(answer.trim())?.slice(1).find(Boolean)?.toLowerCase() as Level | undefined;
 
-const linksTo = (label: string, destination: string) => {
-  const ref = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(label.trim());
-  return ref !== null && destination.toLowerCase() === `https://github.com/${ref[1]}/pull/${ref[2]}`.toLowerCase();
-};
-
-const unlinked = (text: string) => text.replace(/\[([^\]]+)\]\(([^)]*)\)/g, (link, label: string, destination: string) => linksTo(label, destination) ? label : link).replace(/\s+/g, " ").trim().toLowerCase();
+const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
 export function levelCardChoice(question: string, choice: string, ref: PrRef) {
-  if (unlinked(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR plain or as a Markdown link, and the options low, medium and high`);
+  if (plain(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR as plain owner/repo#n, not a Markdown link, and the options low, medium and high`);
   const level = /^(low|medium|high)(?:\s*\(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
   if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
   return level;
 }
 
-export const levelDecisionOf = (decisions: DecisionState[], ref: PrRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
+const levelDecisionOf = (decisions: DecisionState[], ref: PrRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
 
 const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
   const set = levelDecisionOf(decisions, ref);
