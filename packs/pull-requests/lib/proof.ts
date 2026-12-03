@@ -285,7 +285,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
   const snapshot = async () => {
     const dropping = await droppableReads(reviews, identity, dropUnanswered);
     const counted = await finishedReviews(home, identity);
-    return { ...await reviewsSpent(reviews, dropping), covered: await coveredReads(home, identity, dropping), reviews: counted, dropping };
+    return { ...await reviewsSpent(reviews, dropping), covered: permit.limits.userSet ? await coveredReads(home, identity, dropping) : 0, reviews: counted, dropping };
   };
   const permitRead = async ({ spent, agent, covered, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
     const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit);
@@ -350,7 +350,7 @@ export async function startReview(home: string, identity: ProofIdentity, request
 type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
 
 async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
-  const snapshot = async () => ({ ...await reviewsSpent(reviews), covered: await coveredReads(home, identity), round: await nextRound(reviews) });
+  const snapshot = async () => ({ ...await reviewsSpent(reviews), covered: permit.limits.userSet ? await coveredReads(home, identity) : 0, round: await nextRound(reviews) });
   const permitRound = async ({ round, spent, agent, covered }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);

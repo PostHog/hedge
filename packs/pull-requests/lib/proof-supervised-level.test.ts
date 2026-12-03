@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localLedger } from "./decision-ledger.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, settings, type Checkout } from "./proof-testing.ts";
@@ -187,6 +187,17 @@ test("covered reads under another spelling of the repository count toward the sa
   reviewer.answer(clean);
   await pr.commit("feature.ts", "greet 5\n");
   await expect(pr.hedge("review", "--scope", "final", "--base", respelledBase, ...respelled)).rejects.toThrow(roundCard.replace("example/product", "Example/Product"));
+});
+
+test("a review the user's level does not cover never reads the reviews under another spelling of the repository", async () => {
+  const { pr } = await supervisedAt("high");
+  const respelled = join(pr.pullRequest, "../../../Example/Product/42/reviews/1");
+  mkdirSync(respelled, { recursive: true });
+  writeFileSync(join(respelled, "round.json"), "{}");
+  writeFileSync(join(respelled, "findings.md"), "FINDINGS:\n(none)\n");
+  chmodSync(join(respelled, "findings.md"), 0);
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
 
 test("in mode supervised a derived level asks for a card at the first read past the ceiling, as before", async () => {
