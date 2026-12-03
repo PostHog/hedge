@@ -442,7 +442,7 @@ line, starts "merge card:": the merge-risk grade and door, the review rounds and
 review budget, each gap with who accepted it and why, after "held:" each 🤖 decision as the merge-gate hook names it (in the gate's line only), each item under Known issues, and the minutes from opened to
 ready and from ready to now; --json carries it as mergeCard. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card whose
-question names the PR by its URL, or as owner/repo#n in a question with no link, and its full head sha, such as "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?", recorded with
+question names the PR and its full head sha, such as "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?", recorded with
 hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full head sha>: merge card'. The answer lifts the hold only in
 the T3 thread that asked it, so that thread merges or enqueues the PR. Own tooling
 and repositories that skip the gate are held too. --wait

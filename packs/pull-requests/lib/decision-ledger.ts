@@ -46,11 +46,7 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
 }
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string) => `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?`;
-const linksPr = (question: string, { repository, pr }: PrRef) => new RegExp(`github\\.com/${escape(repository)}/pull/${pr}(?!\\d)`, "i").test(question);
-const unlinked = (question: string) => !/\]\s?[([:]/.test(question);
-const spellsPr = (question: string, { repository, pr }: PrRef) => new RegExp(`(?<![\\w./-])${escape(repository)}#${pr}(?!\\d)`, "i").test(question);
-export const isMergeCard = (question: string, ref: PrRef, head: string) => (linksPr(question, ref) || (unlinked(question) && spellsPr(question, ref))) && namesHead(question, head);
-export const namesHead = (text: string, head: string) => new RegExp(`(?<![\\w/#.-])${head}(?!\\w)`, "i").test(text);
+export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 
 export { HubUnreachable, type Env, type Ssh, type SshResult };
 

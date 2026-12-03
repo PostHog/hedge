@@ -144,9 +144,9 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     }
     finally { rmSync(bare, { recursive: true, force: true }); }
     await expect(mergeWord(head, "Later")).rejects.toThrow('The user chose "Later", not "Merge" or "Keep it open"');
-    await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow("is not the merge card: it must name example/product#42 by its URL, or as example/product#42 in a question with no link, and its full head sha");
-    await expect(mergeWord(head, "Merge", `Merge [example/product#42](https://github.com/example/product/pull/4) at ${head}?`)).rejects.toThrow("is not the merge card");
-    await expect(mergeWord(head, "Merge", `Merge [example/product#42](https://github.com/example/product/pull/4) at ${head}? See [the plan](https://example.com).`)).rejects.toThrow("is not the merge card");
+    await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow("is not the merge card: it must name example/product#42 and its full head sha");
+    await expect(mergeWord(head, "Merge", `Merge example/product#4 at ${head}?`)).rejects.toThrow("it must name example/product#42 and its full head sha");
+    await expect(mergeWord(head, "Merge", `Merge example/product#42 at ${head.slice(0, 12)}?`)).rejects.toThrow("is not the merge card");
     const capped = `Merge https://github.com/example/product/pull/42 at ${head}? `;
     await expect(mergeWord(head, "Merge", capped.padEnd(1000, "x"))).rejects.toThrow("characters or longer, so T3's reader may have cut it");
     await expect(mergeWord(head.toUpperCase(), "Keep it open")).rejects.toThrow("A merge card answer needs --condition '<full 40-character lowercase head sha>: merge card'");
