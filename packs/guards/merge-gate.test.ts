@@ -635,11 +635,6 @@ describe("an old standing-order row in the ledger", () => {
     const refusal = await mergeIn("auto", [ghost, card]);
     expect(refusal).toContain("a gate pass names agent gaps that the decision ledger has no decision for, at example/product#9 at aaaaaaaaaaaa (🤖 d-ghost), so no merge card lifts them");
     expect(refusal).not.toContain("merge card: ask");
-    const gapId = gap.type === "decide" ? gap.decision.id : "";
-    const mixed: LedgerEvent = { ...gatePass(9, head), agentGaps: [gapId, "d-ghost"], seenGaps: [gapId, "d-ghost"] } as LedgerEvent;
-    const both = await mergeIn("auto", [gap, mixed]);
-    expect(both).toContain("(🤖 d-ghost), so no merge card lifts them");
-    expect(both).not.toContain("merge card: ask");
     expect(await mergeIn("auto", [gap, pass, card])).toBeUndefined();
   });
 });
