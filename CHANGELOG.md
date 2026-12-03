@@ -5,8 +5,8 @@
 ### A merge card asks once
 
 - A merge card counts when its question names the pull request and its head
-  SHA, at least its first 7 characters, in any words, and links no other pull
-  request. `hedge decision record` and the merge hook no longer need one
+  SHA, at least its first 7 characters, in any words, and no link that names
+  it but leads to another pull request. `hedge decision record` and the merge hook no longer need one
   exact question, nor the id of each gap an agent accepted.
 - The user's "Merge" lifts every gap an agent accepted at that head before
   the answer: earlier in the ledger and earlier in time. A gap an agent
