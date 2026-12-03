@@ -111,6 +111,7 @@ test("collect tries a peer once more when its first SSH connect fails, as the fi
   expect(said).toContain("Hedge dream: ssh to devbox-1 exited 255, trying once more.");
   expect(said.join("\n")).not.toContain("Not reached");
   expect(readFileSync(join(home, ".local/state/hedge/dream/2026-11-05/collect.md"), "utf8")).toContain("Reached: hub-host (0 sessions), devbox-1 (1 sessions).");
+  expect(readdirSync(join(home, ".local/state/hedge/dream/2026-11-05/digests")).filter((name) => name.startsWith("devbox-1-claude-s-1-"))).toHaveLength(1);
 });
 
 test("collect gives a Coder peer 30 seconds to connect, as its first connect after an idle spell sets up the tailnet", () => {
@@ -118,7 +119,8 @@ test("collect gives a Coder peer 30 seconds to connect, as its first connect aft
 });
 
 test("collect does not try a peer again when the remote command itself fails", async () => {
-  const { io: dream, said, peerCalls } = io(hubHome(), { peers: () => ["devbox-1"], onPeer: async (alias, command) => (peerCalls.push(`${alias}: ${command}`), { code: 1, stdout: "", stderr: "hedge: not found" }) });
+  const answers: Result[] = [{ code: 1, stdout: "", stderr: "hedge: not found" }, ok(line(digest({ machine: "devbox-1" })))];
+  const { io: dream, said, peerCalls } = io(hubHome(), { peers: () => ["devbox-1"], onPeer: async (alias, command) => (peerCalls.push(`${alias}: ${command}`), answers.shift()!) });
   expect(await dreamCommand(["collect"], dream)).toBe(0);
   expect(peerCalls.length).toBe(1);
   expect(said.join("\n")).toContain("Not reached: devbox-1 (exit 1: hedge: not found)");
