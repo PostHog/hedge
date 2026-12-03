@@ -771,7 +771,10 @@ function printReview(header: object, findings: string, anchors: string, print: C
 
 function redactorOf({ findings, responses }: FinishedRead) {
   const found: [string, string][] = [];
-  replaceSecrets(`${findings}\n${responses ?? ""}`, (kind, value) => { found.push([kind, value]); return ""; });
+  const record = `${findings}\n${responses ?? ""}`;
+  replaceSecrets(record, (kind, value) => { found.push([kind, value]); return ""; });
+  const whole = found.find(([, value]) => value === record);
+  if (whole) return () => `[redacted ${whole[0]}]`;
   return (text: string) => found.filter(([, value]) => value.trim()).reduce((masked, [kind, value]) => masked.replaceAll(value, `[redacted ${kind}]`), replaceSecrets(text, (kind) => `[redacted ${kind}]`));
 }
 
