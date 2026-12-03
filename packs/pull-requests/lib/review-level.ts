@@ -22,14 +22,13 @@ export function levelName(value: string | undefined): Level {
 
 const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?\*\*Merge risk: (?<grade>low|medium|high|none)(?<note>[^*]*)\*\*(?<rest>.*)$/iu;
 const gradeWord = /(?<![\w-])(?:low|medium|high|none)(?![\w-])/i;
-const plainNote = (note: string) => note === "" || (/^(?:[.,](?: |$)| \()/u.test(note) && !gradeWord.test(note));
-const secondGrade = new RegExp(`(?:Merge risk:|\\*\\*)\\W*${gradeWord.source}`, "i");
-const plainRest = (rest: string, note: string) => rest === "" || ((/^(?: · |: | \()/u.test(rest) || (note.endsWith(".") && rest.startsWith(" "))) && !secondGrade.test(rest));
+const plainNote = (note: string) => note === "" || /^(?:[.,](?: |$)| \()/u.test(note);
+const plainRest = (rest: string, note: string) => rest === "" || /^(?: · |: | \()/u.test(rest) || (note.endsWith(".") && rest.startsWith(" "));
 
 export function gradeOf(callout: string) {
   const first = callout.split("\n").find((line) => line.trim() !== "");
   const declared = first === undefined ? undefined : declaration.exec(first.trimEnd())?.groups;
-  return declared && plainNote(declared.note!) && plainRest(declared.rest!, declared.note!) ? declared.grade!.toLowerCase() : undefined;
+  return declared && plainNote(declared.note!) && plainRest(declared.rest!, declared.note!) && !gradeWord.test(declared.note! + declared.rest!) ? declared.grade!.toLowerCase() : undefined;
 }
 
 export function derivedLevel(body: string | undefined): ReviewLevel {

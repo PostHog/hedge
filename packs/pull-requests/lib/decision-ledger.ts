@@ -265,4 +265,6 @@ function unfenced(callout: string) {
   }).join("\n");
 }
 
-export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(callout)); };
+const uncommented = (callout: string) => callout.replace(/<!--[\s\S]*?-->/g, (comment) => comment.split("\n").map(() => fencedLine).join("\n"));
+
+export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(uncommented(callout))); };
