@@ -604,7 +604,7 @@ describe("an old standing-order row in the ledger", () => {
   };
   const card: LedgerEvent = {
     type: "decide", decision: {
-      id: "d-card", at: "2026-11-27T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "example/product", pr: 9 }, head, ["d-agent for live-run"]), answer: '2026-11-27 "Merge"',
+      id: "d-card", at: "2026-11-27T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "example/product", pr: 9 }, head), answer: '2026-11-27 "Merge"',
       scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread: conductor, message: "m-card", machine: "hub" },
     },
   };
@@ -688,21 +688,20 @@ describe("the PreToolUse hook", () => {
     expect(await merge([agentGap("own/tooling"), pass(["d-agent"], ["d-agent"])])).toBeDefined();
     expect(await merge([agentGap("example/product")])).toBeUndefined();
     expect((await merge([agentGap("example/product")], false))?.hookSpecificOutput.permissionDecisionReason).toContain("could not check it (GitHub answered 502)");
-    const word = (answer: string, gaps = "d-agent for live-run"): LedgerEvent => ({
+    const word = (answer: string, question = mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head), at = "2026-11-16T09:00:00Z"): LedgerEvent => ({
       type: "decide", decision: {
-        id: `w-${answer}-${gaps}`, at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head, [gaps]), answer: `2026-11-16 "${answer}"`,
+        id: `w-${answer}-${question}-${at}`, at, class: "merge", mark: "👤", question, answer: `2026-11-16 "${answer}"`,
         scope: { prs: ["own/tooling#9"], condition: `${head}: merge card` }, where: { thread: "t", message: `m-${answer}`, machine: "hub" },
       },
     });
     expect(await merge([agentGap("own/tooling"), word("Merge")])).toBeUndefined();
     expect(await merge([agentGap("own/tooling"), word('"Merge"')])).toBeUndefined();
     expect(await merge([agentGap("own/tooling"), word("Keep it open")])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", "d-other for live-run")])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", "d-agent")])).toBeDefined();
-    const mistyped = word("Merge");
-    if (mistyped.type === "decide") mistyped.decision.question = mergeCardQuestion({ repository: "own/tooling", pr: 9 }, `${head}0`, ["d-agent for live-run"]);
-    expect(await merge([agentGap("own/tooling"), mistyped])).toBeDefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", "d-agent2 for live-run")])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Ready to merge [tooling#9](https://github.com/own/tooling/pull/9) at ${head}? The judge gap is accepted, and Trunk takes it from here.`)])).toBeUndefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head.slice(0, 12)}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, `${head}0`))])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 19 }, head))])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head), "2026-11-16T07:59:59Z")])).toBeDefined();
   });
 
   test("the person's gate override for the head lifts the hold on a gap an agent accepted, though its card names no gap", async () => {
@@ -798,7 +797,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
   test("T3's merge tool is held on a gap an agent accepted, as gh pr merge is, until the person's merge card names it", async () => {
     const github = { "repos/example/product/pulls/9": pull(head) };
     const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/product#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["example/product#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
-    const card: LedgerEvent = { type: "decide", decision: { id: "w-merge", at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "example/product", pr: 9 }, head, ["d-agent for live-run"]), answer: '2026-11-16 "Merge"', scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread: "t", message: "m-w", machine: "hub" } } };
+    const card: LedgerEvent = { type: "decide", decision: { id: "w-merge", at: "2026-11-16T09:00:00Z", class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "example/product", pr: 9 }, head), answer: '2026-11-16 "Merge"', scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread: "t", message: "m-w", machine: "hub" } } };
     const t3Merge = { repository: "example/product", number: 9, expectedHeadSha: head };
     const held = machine(github, [pass("example/product", 9, head), gap]);
     const refusal = await held(merging(9, "example/product"));
@@ -1542,7 +1541,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownFull, ledger: [card(t1, { id: "early" }), card(t2, { id: "hold", answer: "Keep it open (Recommended)" })] })).toContain(held);
     expect(await merge({ grants: ownFull, ledger: [hold, card(t2, { commit: older })] })).toContain(held);
     const unrelated = card(t2, { id: "unrelated" });
-    if (unrelated.type === "decide") unrelated.decision.question = `Resolve the review thread on example/product#9 at ${head}? It came from example/merge-bot.`;
+    if (unrelated.type === "decide") unrelated.decision.question = "Resolve the review thread on example/product#9? It came from example/merge-bot.";
     expect(await merge({ grants: ownFull, ledger: [hold, unrelated] })).toContain(held);
     const late = card("2026-11-16T11:00:00Z", { id: "late", answer: "Keep it open" });
     for (const ledger of [[late, card("not a time", { id: "bad", answer: "Keep it open" }), hold, card(t2)], [card("not a time", { id: "bad", answer: "Keep it open" }), card(t2)]]) expect(await merge({ grants: ownFull, ledger })).toContain("Robin's \"Keep it open\" for example/product#9 (bad) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger");
