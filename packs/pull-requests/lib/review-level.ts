@@ -24,7 +24,7 @@ const declarationLine = /^[^\p{L}\p{N}]*Merge risk:/iu;
 export function gradeOf(callout: string) {
   const declarations = callout.split("\n").filter((line) => declarationLine.test(line));
   if (declarations.length !== 1) return undefined;
-  return /^[^\p{L}\p{N}]*Merge risk:[*_]*\s*(low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu.exec(declarations[0]!)?.[1]?.toLowerCase();
+  return /^[^\p{L}\p{N}]*Merge risk:\**\s*(low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu.exec(declarations[0]!)?.[1]?.toLowerCase();
 }
 
 export function derivedLevel(body: string | undefined): ReviewLevel {

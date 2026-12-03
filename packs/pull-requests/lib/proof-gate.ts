@@ -17,7 +17,7 @@ import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import type { Modes } from "./mode.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
-import { levelLenses, levelLine, levelValue, reviewLevel, type Level, type ReviewLevel } from "./review-level.ts";
+import { levelLine, levels, levelValue, reviewLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { answeredFindings } from "./proof-findings.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { readPlan, withRoundLock, type RoundLock } from "./proof-panel.ts";
@@ -93,23 +93,24 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }
 
-const lensName = (lens: string) => lens.replace(/:.*$/, "");
-
-export async function missingLenses(home: string, head: ProofIdentity, level: Level) {
+export async function panelBelow(home: string, head: ProofIdentity, level: Level) {
   const reviews = join(pullRequestDirectory(home, head), "reviews");
-  const ran = new Set<string>();
-  for (const { name } of (await finishedReviews(home, head)).filter(({ panel, scope }) => panel && scope === "full")) {
-    for (const { name: lens } of (await readPlan(join(reviews, name)))?.lenses ?? []) for (const one of lens === "combined" ? levelLenses.low : [lens]) ran.add(lensName(one));
+  const ran: Level[] = [];
+  for (const { name } of (await finishedReviews(home, head)).filter(({ panel }) => panel)) {
+    const planned = (await readPlan(join(reviews, name)))?.level;
+    if (!planned || "ungraded" in planned) return undefined;
+    ran.push(planned.level);
   }
-  return ran.size ? levelLenses[level].map(lensName).filter((lens) => !ran.has(lens)) : [];
+  const highest = ran.toSorted((a, b) => levels.indexOf(a) - levels.indexOf(b)).at(-1);
+  return highest && levels.indexOf(highest) < levels.indexOf(level) ? highest : undefined;
 }
 
 async function levelShortfall(home: string, head: ProofIdentity, level: ReviewLevel) {
   if ("ungraded" in level) return [];
   const reviews = join(pullRequestDirectory(home, head), "reviews");
   const finished = await finishedReviews(home, head);
-  const missing = await missingLenses(home, head, level.level);
-  const lenses = missing.length ? [`review: review level ${level.level} needs the ${missing.join(", ")} lens${missing.length > 1 ? "es" : ""}, which no panel of the whole PR ran. Run hedge proof review, which runs the panel of the level over the whole PR`] : [];
+  const below = await panelBelow(home, head, level.level);
+  const lenses = below ? [`review: the panel ran at review level ${below}, and the PR is at ${level.level} now. Run hedge proof review, which runs the panel of level ${level.level} over the whole PR`] : [];
   if (level.level !== "high") return lenses;
   const known: string[] = [];
   for (const { name } of finished) {

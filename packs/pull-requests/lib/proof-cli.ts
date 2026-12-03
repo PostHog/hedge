@@ -26,7 +26,7 @@ import { reviewPrompt } from "./proof-review.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, topLevel } from "./proof-checkout.ts";
-import { finalGate, missingLenses, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { finalGate, panelBelow, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { levelLenses, levelLine, levelName, levelQuestion, levelValue, reviewLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -335,8 +335,9 @@ non-critical, and medium otherwise. A callout without a grade or a Tier line lea
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. It never grades an ungraded PR.
 While the hub is unreachable hedge cannot read a set level, so no review runs. Setting a level voids the gate
-pass of the head and of the pushed head first, so run hedge proof gate and hedge proof receipt again. The gate fails while no panel
-ran a lens the level asks for, and at high while a finding has a known answer.`,
+pass of the head and of the pushed head before and after it records the level, so a gate that started before
+the level counts no pass; run hedge proof gate and hedge proof receipt again. The gate fails while every panel
+ran at a lower level, and at high while a finding has a known answer.`,
     examples: ["hedge proof level", "hedge proof level set low --reason 'one typo in the docs'"],
     options: ["--reason"],
     run: async ({ options, files }, identity, context) => {
@@ -822,7 +823,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && (!await panelCommit(context.home, head) || (await missingLenses(context.home, head, level.level)).length > 0), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && (!await panelCommit(context.home, head) || await panelBelow(context.home, head, level.level) !== undefined), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: async (reviews, step) => withRoundLock(reviews, await context.lock(), step), now });
   return { ...reserved, scope, base, from, phase: options.get("--phase") };
 }
 
@@ -854,9 +855,13 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
   const ledger = ledgerOf(context);
   const decision = await decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before.level}`, reason: required(options, "--reason", "level") }, context, ledger);
   const pushed = readPullRequest(head, context.run).head;
-  const at = (context.now?.() ?? new Date()).toISOString();
-  await appendHeard(ledger, ...[...new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])].map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+  const voidPasses = () => {
+    const at = (context.now?.() ?? new Date()).toISOString();
+    return appendHeard(ledger, ...[...new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])].map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+  };
+  await voidPasses();
   await appendOnce(ledger, decision);
+  await voidPasses();
   context.print(levelLine(await levelAt(head, context)));
   context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
   return 0;
