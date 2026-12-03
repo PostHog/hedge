@@ -149,7 +149,7 @@ async function coveredReads(home: string, identity: ProofIdentity, dropping: str
   let covered = 0;
   for (const directory of await spellingsOf(home, identity)) {
     const reviews = join(directory, "reviews");
-    const inode = await stat(reviews).then(({ dev, ino }) => `${dev}:${ino}`, () => undefined);
+    const inode = await stat(reviews).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
     if (!inode || seen.has(inode)) continue;
     seen.add(inode);
     covered += (await reviewsSpent(reviews, directory === own ? dropping : [])).covered;
