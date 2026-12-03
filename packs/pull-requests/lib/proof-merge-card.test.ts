@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { mergeCardQuestion } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inRepoMode, type Checkout } from "./proof-testing.ts";
 
@@ -154,6 +154,34 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
     await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--question", "Accept the live-run gap? example/product#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The hook runs in its own tests");
     expect(await mergeOn("example/*")).toBeDefined();
+  } finally { rmSync(other, { recursive: true, force: true }); }
+});
+
+test("the card the precheck lets through is the one the recorder takes and the merge hook counts, read from the ledger on disk", async () => {
+  const { pr, head, id } = await agentAcceptedGap();
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const other = join(tmpdir(), `merge-card-precheck-${process.pid}-${Date.now()}`);
+  mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(other, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": "" }));
+  const where = { home: other, env: { HEDGE_SETTINGS: "{}" }, github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined } };
+  const copyLedger = () => writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
+  const precheck = async (question: string) => (await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question, header: "Merge", options: [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }], multiSelect: false }] } }, where))?.hookSpecificOutput.permissionDecisionReason;
+  const record = (question: string) => {
+    pr.choose("Merge", question);
+    return pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
+  };
+  const merges = async () => { copyLedger(); return !(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, where)); };
+  try {
+    copyLedger();
+    const loose = `Merge example/product#42 at ${head}? CI is green.`;
+    const exact = /Ask exactly the question "(.*?)" with two single-select options/.exec(await precheck(loose) ?? "")?.[1];
+    expect(exact).toBe(cardQuestion(head, [`${id} for prod-shape`]));
+    expect(await precheck(exact!)).toBeUndefined();
+    expect(await precheck(cardQuestion(head))).toContain(`Ask exactly the question "${exact}"`);
+    await expect(record(loose)).rejects.toThrow("is not the merge card");
+    expect(await merges()).toBe(false);
+    expect((await record(exact!)).code).toBe(0);
+    expect(await merges()).toBe(true);
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
