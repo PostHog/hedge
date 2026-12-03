@@ -22,7 +22,7 @@ async function threeFailingReads() {
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("non-critical") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
   for (const read of [1, 2, 3]) base = await readWithBlocker(pr, read, base);
@@ -68,7 +68,7 @@ test("a read whose finding the author rejects breaks the run of reads", async ()
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("non-critical") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
   base = await readWithBlocker(pr, 1, base);

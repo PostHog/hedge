@@ -7,7 +7,7 @@ import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledge
 import { ciOf, readPullRequest, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
-import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
+import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
 import { receiptMarker } from "./proof-receipt.ts";
@@ -17,13 +17,14 @@ import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import type { Modes } from "./mode.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
+import { levelLine, levelValue, reviewLevel } from "./review-level.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
-export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[] };
+export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; levelLine?: string; cardOf?: () => string; seenGaps?: string[] };
 
 type Checked = Awaited<ReturnType<typeof proofGate>>;
 type Judged = { code: number; lines: string[]; covered: string; judge: JudgeSummary; reason?: string };
@@ -71,12 +72,14 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const stale = shown && shown.head !== head.commit ? [`receipt: the PR body shows the receipt of ${shown.head.slice(0, 7)}, not HEAD ${head.commit.slice(0, 7)}. Refresh it with hedge proof receipt`] : [];
   const growth = await measureGrowth(home, head, run, pull?.baseSha);
   const reason = judged.code === 0 ? "pass" : judged.reason?.replace(/\s*[\r\n]+\s*/g, " ").trim() || `exit ${judged.code} without a named check`;
+  const level = reviewLevel((pull as PullRequest | undefined)?.body, Array.isArray(checked.decisions) ? checked.decisions : [], head);
   const gate = {
     code: judged.code,
     reason,
     lines: [...checked.lines, ...judged.lines, ...stale, ...unmeasured(head, run, pull, growth, landed)],
     verdict: verdictOf(judged.code, reason, `${checked.summary}; judge: ${judged.covered}`),
-    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth },
+    summary: { ...checked.proofSummary, ...removed ? { decisions: removed.line } : {}, code: judged.code, judge: judged.judge, growth, reviewLevel: levelValue(level), reads: await readsOf(home, head), gatedAt: (now?.() ?? new Date()).toISOString() },
+    levelLine: levelLine(level),
   };
   if (!pull) return gate;
   const read = pull as PullRequest;

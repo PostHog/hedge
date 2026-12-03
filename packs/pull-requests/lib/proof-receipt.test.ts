@@ -76,7 +76,7 @@ test("the body section shows each owed proof, the review and the judge in the te
   const section = block(body);
   expect(body.replace(section, "")).toBe(template.replace("- [x] I ticked this box\n\n", "- [x] I ticked this box\n\n\n\n"));
   expect(section.split("\n").slice(1, -1)).toEqual([
-    expect.stringMatching(/^\*\*Merge card:\*\* medium, two-way door · 1 round · gaps: cross-version \(👤 the user d-[0-9a-f]+\) · no known issues · minutes not known$/),
+    expect.stringMatching(/^\*\*Merge card:\*\* medium, two-way door · Review level medium · reads 1 · n\/a · gaps: cross-version \(👤 the user d-[0-9a-f]+\) · no known issues · minutes not known$/),
     "",
     "| Proof | What ran | Result | Commit |",
     "| --- | --- | --- | --- |",
@@ -600,7 +600,7 @@ test("a commit with only reused evidence is listed by when the reuse was recorde
 test("evidence reused and then carried across a base merge shows the lines and notes of the commit that ran it", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
-  pr.pullRequestState({ body: "Adds the greeting." });
+  pr.pullRequestState({ body: `Adds the greeting.\n\n${graded("non-critical", "medium")}` });
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "live-run");
   writeFileSync(join(pr.repository, "run.log"), "delivered\n");

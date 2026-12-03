@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### A review level sets how far the review loop goes
+
+- `hedge proof level` prints the review level of a pull request: low,
+  medium or high, and where it comes from. Hedge derives it from the
+  merge-risk callout: high when the grade is high or the Tier is critical,
+  low when the grade is low or none and the Tier is non-critical, and medium
+  otherwise. A callout without a grade or a Tier line leaves the pull
+  request ungraded, and no review runs until it is graded.
+- `hedge proof level set <level> --reason '<why>'` records the level as a 🤖
+  review decision in mode auto or full. The set level wins over the derived
+  one, and it voids the gate pass of the head.
+- `hedge proof review` and `hedge proof gate` print the level line first, and
+  `hedge proof gate --json` carries `reviewLevel`. The merge card and the
+  receipt carry `Review level <level> · reads <n> · <m> min`.
+- Every read counts against the level's cap, clean reads included, in every
+  phase. A read of a merge of the base that resolves a conflict gets its own
+  read and counts for nothing. Low: the combined panel and one final read,
+  then no read runs, `--agent` and `--override` alike. Medium: the
+  `pull-requests.reviewCeiling` reads, then at most 3 `--agent` reads. High:
+  the panel adds the security lens, no cap ends the reads, and the loop ends
+  at the first read that finds no blocker or major the pull request
+  introduced. The scope-cut brake after 3 failing final reads now runs before
+  every budget check.
+- The review tiers by authored lines and the `pull-requests.triage` setting
+  are gone.
+
 ### A push waits for its review round
 
 - With the shell guards on, Hedge refuses a `git push` of a branch while its

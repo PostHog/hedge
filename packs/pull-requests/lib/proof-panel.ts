@@ -8,13 +8,13 @@ import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, revie
 import type { ModelRow } from "../../base/lib/models.ts";
 import { baseRule, capped, diffCap, reviewedDiff } from "./proof-review.ts";
 import { quote } from "../../hub/lib/machine.ts";
-import type { ReviewTier } from "./proof-checkout.ts";
+import type { ReviewLevel } from "./review-level.ts";
 
 export type PanelGuide = { brief: string; lenses: Map<string, { title: string; text: string }>; freshEyes: Set<string>; security: Set<string>; contextFree: Set<string> };
 export type Lens = { name: string; title: string; family?: Family; row: ModelRow; security: boolean; text: string; knowledge: string; context: boolean };
 export type BriefInput = { title: string; body: string; base: string; from: string; commit: string; diff: string; diffFile: string; note: string; settled: string; owed: string; rubric: string };
 export type Cast = { family?: Family; model: string; row: ModelRow; security?: true };
-export type Plan = { lenses: ({ name: string; title: string } & Cast)[]; changedFiles: string[]; from?: string; cwd: string; readable: string[]; tier?: ReviewTier; arguments?: string[] };
+export type Plan = { lenses: ({ name: string; title: string } & Cast)[]; changedFiles: string[]; from?: string; cwd: string; readable: string[]; level?: ReviewLevel; arguments?: string[] };
 type LensStatus = { state: "queued" | "running" | "done" | "failed"; attempts: number; startedAt?: string; finishedAt?: string; cause?: string; usage?: Usage };
 export type StartTime = (pid: number) => Promise<string | undefined>;
 export type LockOwner = { pid: number; now: () => Date; startTime: StartTime };

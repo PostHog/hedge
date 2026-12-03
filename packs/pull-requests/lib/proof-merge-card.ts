@@ -1,6 +1,6 @@
 import { isOneWayDoor, refText, riskCalloutOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 import type { PullRequest, Run } from "./pr-ci.ts";
-import { acceptor, roundsCell } from "./proof-end-table.ts";
+import { acceptor } from "./proof-end-table.ts";
 import { knownIssues, summaryGaps, type ProofSummary } from "./proof.ts";
 
 export type Timeline = { opened?: string; ready?: string; draft?: true };
@@ -39,10 +39,8 @@ function gradeText(body: string) {
   return `${grade}, ${isOneWayDoor(callout) ? "one-way door" : "two-way door"}`;
 }
 
-const reads = (summary: ProofSummary) => {
-  const cell = roundsCell(summary.growth);
-  return cell === "not measured" ? "reads not measured" : cell;
-};
+const levelText = ({ reviewLevel, reads }: ProofSummary, { opened }: Timeline, until: string | undefined) =>
+  `Review level ${reviewLevel ?? "n/a"} · reads ${reads ?? "n/a"} · ${opened && until ? minutes(opened, until) : "n/a"}`;
 
 const listedIssues = (body: string) => knownIssues(body).map((line) => line.replace(/^[-*]\s+/, ""));
 
@@ -50,7 +48,7 @@ export function mergeCardLine({ ref, summary, body, timeline, held = [] }: CardI
   const gaps = summaryGaps(summary).map(({ kind, gap }) => `${kind} (${acceptor(gap)})${gap.reason ? `: ${gap.reason.replace(/\s+/g, " ")}` : ""}`);
   const issues = listedIssues(body);
   return `merge card: ${refText(ref)}: ${[
-    gradeText(body), reads(summary), `gaps: ${gaps.join("; ") || "none"}`, ...held.length ? [`held: ${held.join(", ")}`] : [],
+    gradeText(body), levelText(summary, timeline, now.toISOString()), `gaps: ${gaps.join("; ") || "none"}`, ...held.length ? [`held: ${held.join(", ")}`] : [],
     issues.length ? `${issues.length} known issue${issues.length === 1 ? "" : "s"}: ${issues.join("; ")}` : "no known issues",
     timesText(timeline, now),
   ].join(" · ")}`;
@@ -60,7 +58,7 @@ export function mergeCardBlock({ summary, body, timeline }: Omit<CardInput, "ref
   const gaps = summaryGaps(summary).map(({ kind, gap }) => `${kind} (${acceptor(gap)})`);
   const issues = listedIssues(body).length;
   return `**Merge card:** ${[
-    gradeText(body), reads(summary), `gaps: ${gaps.join(", ") || "none"}`,
+    gradeText(body), levelText(summary, timeline, summary.gatedAt), `gaps: ${gaps.join(", ") || "none"}`,
     issues ? `${issues} known issue${issues === 1 ? "" : "s"}` : "no known issues",
     timesText(timeline),
   ].join(" · ")}`;

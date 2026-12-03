@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, panelGuide, acceptGap, answerFixed, hubAt, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout } from "./proof-testing.ts";
+import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, panelGuide, acceptGap, answerFixed, hubAt, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
 import { askModel } from "./proof-models.ts";
 import { processStart, readPlan, withSlot, type PanelIO } from "./proof-panel.ts";
 
@@ -18,7 +18,7 @@ test("hedge proof review --lens runs each PANEL.md lens on its lane's family, an
   await expect(pr.hedge("review", "--lens", "team")).rejects.toThrow("--knowledge <perspective>=<file");
 
   const started = await pr.hedge("review", "--lens", "fresh-eyes", "--lens", "correctness", "--lens", "design:same", "--knowledge", "correctness=incidents.md");
-  expect(JSON.parse(started.output.split("\n")[0]!)).toMatchObject({ round: 1, lenses: [{ name: "fresh-eyes", family: "claude" }, { name: "correctness", family: "gpt" }, { name: "design", family: "claude" }, { name: "risk", family: "gpt" }] });
+  expect(reviewJson(started.output)).toMatchObject({ round: 1, lenses: [{ name: "fresh-eyes", family: "claude" }, { name: "correctness", family: "gpt" }, { name: "design", family: "claude" }, { name: "risk", family: "gpt" }] });
   const [freshEyes, correctness, design] = reviewer.prompts();
   for (const prompt of [freshEyes, correctness, design]) for (const part of ["Goal: Greet new members", "+greet the new member", "- Keep things simple."]) expect(prompt).toContain(part);
   expect(freshEyes).toContain("Lens: Fresh eyes\n\nRead it as a senior engineer");
@@ -432,7 +432,7 @@ test("the gate needs a finished --lens panel round: a single reviewer never cove
   await answerFixed(single, "1");
   const refused = await single.hedge("gate");
   expect(refused.code).toBe(1);
-  expect(refused.output).toContain("review: no finished panel round on the PR; 1 single-reviewer review(s) do not count. Run hedge proof review, which runs the lenses of the PR's review tier");
+  expect(refused.output).toContain("review: no finished panel round on the PR; 1 single-reviewer review(s) do not count. Run hedge proof review, which runs the lenses of the PR's review level");
   const before = await single.git("rev-parse", "HEAD");
   await single.commit("feature.txt", "greet the member\n");
   fakeModel(single, "REVIEWER", clean);
@@ -646,7 +646,7 @@ test("a panel that fails to plan gives its round back, so the same command plans
 
   writeFileSync(guide, panelGuide);
   const started = await pr.hedge("review", "--lens", "correctness");
-  expect(JSON.parse(started.output.split("\n")[0]!)).toMatchObject({ round: 1 });
+  expect(reviewJson(started.output)).toMatchObject({ round: 1 });
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
 
@@ -663,7 +663,7 @@ test("a panel the user's override starts but that fails to plan keeps the answer
 
   writeFileSync(guide, panelGuide);
   const started = await review();
-  expect(JSON.parse(started.output.split("\n")[0]!)).toMatchObject({ round: 1 });
+  expect(reviewJson(started.output)).toMatchObject({ round: 1 });
 });
 
 const overrideReview = ["review", "--lens", "correctness", "--override", `2026-10-25 "Run one more round"`];
@@ -871,7 +871,7 @@ test("a review at a newer commit leaves alone the panel round that a command at 
 
   const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
   expect(review.code).toBe(0);
-  expect(JSON.parse(review.output.split("\n")[0]!)).toMatchObject({ round: 2, id: "2" });
+  expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
   hub.releaseAppends();
   expect((await first).code).toBe(0);
   expect((await pr.hedge("review", "--wait", "--round", "final")).code).toBe(0);
@@ -955,10 +955,10 @@ test("a Security lane lens runs on the security row of the model table at its ef
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
 
-test("a Read tier review of Codex's PR casts its combined lens on the Codex row, not on a review-codex row of another T3 provider, whichever lens comes first", async () => {
+test("a review at level low of Codex's PR casts its combined lens on the Codex row, not on a review-codex row of another T3 provider, whichever lens comes first", async () => {
   for (const moved of [["correctness:same"], ["correctness:other", "risk:same"]]) {
     const pr = await checkout();
-    pr.pullRequestState({ body: "Greets new members." });
+    pr.pullRequestState({ body: `Greets new members.\n\n${graded("non-critical", "low")}` });
     await pr.commit("README.md", "Greet new members.\n");
     pr.env.CLAUDE_CODE_SESSION_ID = undefined;
     pr.env.CODEX_THREAD_ID = "codex-thread";

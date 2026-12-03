@@ -337,7 +337,6 @@
   "settings pull-requests.receiptHeading \"Testing\"",
   "settings pull-requests.reviewCeiling 3",
   "settings pull-requests.reviewTimeoutMinutes 20",
-  "settings pull-requests.triage \"off\"",
   "settings slack.captureEmoji \"brain\"",
   "settings slack.emoji \"t3code\"",
   "steps base claude-cli",

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { askClasses, ledgerPath, type AskClass, type ModeGrant } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, finishRound, graded, inMode, inRepoMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, finishRound, graded, inMode, inRepoMode, ledgerDecisions, ungradedBody, type Checkout } from "./proof-testing.ts";
 import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
@@ -64,7 +64,7 @@ test.each<[Mode, AskClass]>([["auto", "design"], ["auto", "scope"], ["full", "de
 });
 
 test.each<[Mode, string]>([["supervised", supervisedRefusal], ["auto", ungradedRefusal], ["full", ungradedRefusal]])("mode %s refuses the agent's own decision on an ungraded PR", async (mode, refusal) => {
-  const pr = await startedIn(mode);
+  const pr = await startedIn(mode, ungradedBody);
 
   await expect(decideAlone(pr, "status")).rejects.toThrow(refusal);
   expect(ledgerDecisions(pr)).toEqual([]);

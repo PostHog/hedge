@@ -1,14 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, reviewHeadFixed, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, reviewHeadFixed, settings, verdict, reviewJson, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
 const short = (commit: string) => commit.slice(0, 7);
 const reviews = (pr: Checkout) => join(pr.pullRequest, "reviews");
 const finalRead = (pr: Checkout, base: string) => pr.hedge("review", "--scope", "final", "--base", base);
-const firstLine = (output: string) => JSON.parse(output.split("\n")[0]!) as { round: string; id: string };
+const firstLine = (output: string) => reviewJson(output) as { round: string; id: string };
 
 async function prWithStrayRead(strayGreeting?: string) {
   const pr = await checkout();
@@ -53,7 +53,7 @@ test("at the review ceiling, a final read from the latest review on HEAD's histo
 
   const read = await finalRead(pr, fixed).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 2 reviews is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
+  expect(read).toStartWith(`The review budget of 2 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
   expect(read).toContain(`When they choose "Stop here": Revert each commit of the PR since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
@@ -64,7 +64,7 @@ test("at the review ceiling, a final read from the other branch's latest review 
 
   const read = await finalRead(pr, stray).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 2 reviews is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
+  expect(read).toStartWith(`The review budget of 2 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
   expect(read).toContain(`When they choose "Stop here": Revert each commit of the PR since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });

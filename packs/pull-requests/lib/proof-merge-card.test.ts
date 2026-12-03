@@ -31,7 +31,7 @@ test("a passing gate prints the merge card line: grade and door, reads, each gap
   const { pr, id } = await agentAcceptedGap();
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
-  expect(gate.output.split("\n")).toContain(`merge card: example/product#42: medium, two-way door · 1 round · gaps: prod-shape (🤖 agent ${id}): ${reason} · held: ${id} for prod-shape · 2 known issues: major: feature.txt:1 The greeting repeats on reload.; major: feature.txt:2 The farewell is missing. · 120 min opened to ready, 60 min ready to card`);
+  expect(gate.output.split("\n")).toContain(`merge card: example/product#42: medium, two-way door · Review level medium · reads 1 · 180 min · gaps: prod-shape (🤖 agent ${id}): ${reason} · held: ${id} for prod-shape · 2 known issues: major: feature.txt:1 The greeting repeats on reload.; major: feature.txt:2 The farewell is missing. · 120 min opened to ready, 60 min ready to card`);
   expect(gate.output.split("\n").at(-1)).toStartWith("gate: pass");
 });
 
@@ -105,7 +105,7 @@ test("the receipt writes the merge card block into the PR body without the minut
   expect((await pr.hedge("gate")).code).toBe(0);
   const receipt = await pr.hedge("receipt");
   expect(receipt.code).toBe(0);
-  expect(pr.githubBody()).toContain(`**Merge card:** medium, two-way door · 1 round · gaps: prod-shape (🤖 agent ${id}) · 2 known issues · 120 min opened to ready\n`);
+  expect(pr.githubBody()).toContain(`**Merge card:** medium, two-way door · Review level medium · reads 1 · 180 min · gaps: prod-shape (🤖 agent ${id}) · 2 known issues · 120 min opened to ready\n`);
   expect(receipt.output).toContain("· 120 min opened to ready, 60 min ready to card");
   expect(receipt.output).not.toContain("held:");
   expect(pr.githubBody()).not.toContain("held:");

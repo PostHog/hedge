@@ -9,7 +9,7 @@ const lines = (count: number, word: string) => Array.from({ length: count }, (_,
 
 async function firstRound(pr: Checkout, findings: string[], responses: string[]) {
   await pr.commit("feature.ts", lines(10, "greet"));
-  pr.pullRequestState({ body: graded("non-critical") });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
   expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), findings.join("\n") + "\n");
   expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
