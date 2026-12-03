@@ -519,7 +519,11 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
 type Rows = Map<string, number>;
-const rowsOf = (events: LedgerEvent[]): Rows => new Map(events.flatMap((event, row) => event.type === "decide" ? [[event.decision.id, row] as const] : []));
+function rowsOf(events: LedgerEvent[]): Rows {
+  const rows: Rows = new Map();
+  events.forEach((event, row) => { if (event.type === "decide" && !rows.has(event.decision.id)) rows.set(event.decision.id, row); });
+  return rows;
+}
 
 function acceptedBefore(decisions: DecisionState[], rows: Rows, id: string, card: DecisionState) {
   const gap = decisions.find((decision) => decision.id === id);

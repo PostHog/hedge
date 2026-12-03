@@ -46,13 +46,23 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
 }
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string) => `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?`;
-const links = /\[([^\]]*)\]\(([^)\s]*)\)/g;
+const inlineLinks = /\[([^\]]*)\]\(\s*<?([^\s)>]*)>?[^)]*\)/g;
+const definitions = /^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?/gm;
+const referenceLinks = /\[([^\]]*)\](?:\s?\[([^\]]*)\])?/g;
 const pullUrl = /github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)/i;
+function linkTargets(question: string) {
+  const defined = new Map([...question.matchAll(definitions)].map(([, name = "", target = ""]) => [name.trim().toLowerCase(), target]));
+  const references = [...question.replace(inlineLinks, "").matchAll(referenceLinks)].flatMap(([, label = "", name]) => {
+    const target = defined.get((name || label).trim().toLowerCase());
+    return target === undefined ? [] : [[label, target] as const];
+  });
+  return [...[...question.matchAll(inlineLinks)].map(([, label = "", target = ""]) => [label, target] as const), ...references];
+}
 function linksElsewhere(target: string, { repository, pr }: PrRef) {
   const [, owner, repo, number] = pullUrl.exec(target) ?? [];
   return number !== undefined && (`${owner}/${repo}`.toLowerCase() !== repository.toLowerCase() || Number(number) !== pr);
 }
-const mislinked = (question: string, ref: PrRef) => [...question.matchAll(links)].some(([, label = "", target = ""]) => namesPr(label, ref) && linksElsewhere(target, ref));
+const mislinked = (question: string, ref: PrRef) => linkTargets(question).some(([label, target]) => namesPr(label, ref) && linksElsewhere(target, ref));
 export const isMergeCard = (question: string, ref: PrRef, head: string) => namesPr(question, ref) && !mislinked(question, ref) && namesHead(question, head);
 export const namesHead = (text: string, head: string) => [...text.matchAll(/(?<!\w)[0-9a-f]{7,40}(?!\w)/gi)].some(([token]) => head.toLowerCase().startsWith(token.toLowerCase()));
 
