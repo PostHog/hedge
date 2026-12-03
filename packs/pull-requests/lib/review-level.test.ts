@@ -102,6 +102,8 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect(JSON.parse((await pr.hedge("gate", "--json").catch((error) => ({ output: String(error.message).split("\n").find((line) => line.startsWith("{")) ?? "" }))).output).tier).toBe("critical");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```not `a` fence\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!--\n```\n-->\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```html\n<!-- an example\n```\n\n**Tier:** critical\n\n<!-- a note -->\n\n```\n**Tier:** non-critical\n```\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!-- a note\n--> **Tier:** critical\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
 

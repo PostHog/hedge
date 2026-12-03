@@ -257,14 +257,27 @@ const fencedLine = "(fenced)";
 
 function unfenced(callout: string) {
   let fence: string | undefined;
-  return callout.split("\n").map((line) => {
+  let comment = false;
+  return callout.split("\n").map((text) => {
+    let line = text;
+    if (comment) {
+      const closed = line.indexOf("-->");
+      if (closed === -1) return fencedLine;
+      comment = false;
+      line = line.slice(closed + 3);
+    }
     const marker = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
-    if (fence === undefined) { if (marker) fence = marker; return marker ? fencedLine : line; }
-    if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
-    return fencedLine;
+    if (fence !== undefined) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
+      return fencedLine;
+    }
+    if (marker) { fence = marker; return fencedLine; }
+    const visible = line.replace(/<!--[\s\S]*?-->/g, "");
+    const opened = visible.indexOf("<!--");
+    if (opened === -1) return visible;
+    comment = true;
+    return visible.slice(0, opened);
   }).join("\n");
 }
 
-const uncommented = (callout: string) => callout.replace(/<!--[\s\S]*?-->/g, (comment) => comment.split("\n").map(() => fencedLine).join("\n"));
-
-export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(uncommented(callout))); };
+export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(callout)); };
