@@ -123,14 +123,6 @@ test("the first read pins the level: a regrade, a level set, a raced or respelle
   expect((await pr.hedge("level")).output).toBe(pinned);
   expect(JSON.parse((await pr.hedge("gate", "--json")).output).reviewLevel).toBe("low");
 
-  const round = join(pr.pullRequest, "reviews/1/round.json");
-  const { pin: _, ...beforeThePin } = JSON.parse(readFileSync(round, "utf8"));
-  writeFileSync(round, JSON.stringify(beforeThePin));
-  expect((await pr.hedge("level")).output).toBe(pinned);
-  renameSync(join(pr.pullRequest, "reviews/1/panel.json"), join(pr.pullRequest, "reviews/1/panel.staged.json"));
-  expect((await pr.hedge("level")).output).toBe(pinned);
-  renameSync(join(pr.pullRequest, "reviews/1/panel.staged.json"), join(pr.pullRequest, "reviews/1/panel.json"));
-
   hubAt(pr, false);
   expect((await pr.hedge("level")).output).toBe(pinned);
   pr.pullRequestState({ unreadable: "API rate limit exceeded" });
@@ -185,6 +177,23 @@ test("a level set voids a pass at the local head and a pass at a different pushe
   expect(await passes()).toEqual([true, true]);
   expect((await pr.hedge("level", "set", "low", "--reason", "seam check")).code).toBe(0);
   expect(await passes()).toEqual([false, false]);
+});
+
+test("a level set voids a pass at a head pushed while it records the level", async () => {
+  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
+  const hub = hubAt(pr);
+  inMode(pr, "auto");
+  const moved = "c".repeat(40);
+  const hubLedger = join(hub.remote, ".local/state/hedge/decisions.jsonl");
+  const events = () => readFileSync(hubLedger, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  hub.state.afterAppend = () => {
+    if (!events().some((event) => event.type === "decide")) return;
+    hub.state.afterAppend = undefined;
+    pr.githubHead(moved);
+    appendFileSync(hubLedger, `${JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: moved, passed: true, machine: "box", at: "2026-10-25T11:59:00.000Z" })}\n`);
+  };
+  expect((await pr.hedge("level", "set", "low", "--reason", "seam check")).code).toBe(0);
+  expect(events().filter((event) => event.type === "gate" && event.commit === moved).at(-1)).toMatchObject({ passed: false });
 });
 
 test("a level set voids the gate pass before it records the level, so a hub that drops the next write leaves no level beside an old pass", async () => {

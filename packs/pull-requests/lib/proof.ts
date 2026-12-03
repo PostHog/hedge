@@ -144,10 +144,7 @@ export async function pinnedLevel(home: string, identity: ProofIdentity): Promis
 
 async function pinOf(directory: string) {
   const round = await readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(directory, "round.json"), undefined);
-  const planOf = (file: string) => readJson<{ level?: unknown } | undefined>(join(directory, file), undefined).catch(() => undefined);
-  const planned = ((await planOf("panel.json")) ?? (await planOf("panel.staged.json")))?.level;
-  const pin = isPin(round?.pin) ? round.pin : isPin(planned) ? { level: planned.level, source: planned.source } : undefined;
-  return round && pin && { startedAt: round.startedAt ?? "", pin };
+  return round && isPin(round.pin) ? { startedAt: round.startedAt ?? "", pin: round.pin } : undefined;
 }
 
 async function requireSamePin(identity: ProofIdentity, pin: Pin | undefined, pinNow: (() => Promise<string>) | undefined) {
