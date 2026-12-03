@@ -704,7 +704,9 @@ describe("the PreToolUse hook", () => {
     expect(await merge([agentGap("own/tooling"), word('"Merge"')])).toBeUndefined();
     expect(await merge([agentGap("own/tooling"), word("Keep it open")])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", `Ready to merge [tooling#9](https://github.com/own/tooling/pull/9) at ${head}? The judge gap is accepted, and Trunk takes it from here.`)])).toBeUndefined();
-    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head.slice(0, 12)}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head.slice(0, 7)}?`)])).toBeUndefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${head.slice(0, 6)}?`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 at ${older.slice(0, 12)}?`)])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, `${head}0`))])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 19 }, head))])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", mergeCardQuestion({ repository: "own/tooling", pr: 9 }, head), "2026-11-16T07:59:59Z")])).toBeDefined();

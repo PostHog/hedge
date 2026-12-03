@@ -144,7 +144,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     }
     finally { rmSync(bare, { recursive: true, force: true }); }
     await expect(mergeWord(head, "Later")).rejects.toThrow('The user chose "Later", not "Merge" or "Keep it open"');
-    await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow("is not the merge card: it must name example/product#42 and its full head sha");
+    await expect(mergeWord(head, "Merge", "Merge example/product#42?")).rejects.toThrow("is not the merge card: it must name example/product#42 and its head sha");
     await expect(mergeWord(head, "Merge", `Merge example/product#4 at ${head}?`)).rejects.toThrow("is not the merge card");
     await expect(mergeWord(head, "Merge", `Merge [example/product#42](https://github.com/example/other/pull/42) at ${head}?`)).rejects.toThrow("is not the merge card");
     await expect(mergeWord(head.toUpperCase(), "Keep it open")).rejects.toThrow("A merge card answer needs --condition '<full 40-character lowercase head sha>: merge card'");

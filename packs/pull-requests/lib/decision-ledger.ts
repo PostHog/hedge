@@ -49,7 +49,7 @@ export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string) => `M
 const pullUrls = /github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)/gi;
 const linksElsewhere = (question: string, { repository, pr }: PrRef) => [...question.matchAll(pullUrls)].some(([, owner, repo, number]) => `${owner}/${repo}`.toLowerCase() !== repository.toLowerCase() || Number(number) !== pr);
 export const isMergeCard = (question: string, ref: PrRef, head: string) => namesPr(question, ref) && !linksElsewhere(question, ref) && namesHead(question, head);
-export const namesHead = (text: string, head: string) => new RegExp(`(?<!\\w)${head}(?!\\w)`, "i").test(text);
+export const namesHead = (text: string, head: string) => [...text.matchAll(/(?<!\w)[0-9a-f]{7,40}(?!\w)/gi)].some(([token]) => head.toLowerCase().startsWith(token.toLowerCase()));
 
 export { HubUnreachable, type Env, type Ssh, type SshResult };
 

@@ -4,13 +4,17 @@
 
 ### A merge card asks once
 
-- A merge card counts when its question names the pull request and its full
-  head SHA, in any words. `hedge decision record` and the merge hook no
-  longer need one exact question, nor the id of each gap an agent accepted.
+- A merge card counts when its question names the pull request and its head
+  SHA, at least its first 7 characters, in any words, and links no other pull
+  request. `hedge decision record` and the merge hook no longer need one
+  exact question, nor the id of each gap an agent accepted.
 - The user's "Merge" lifts every gap an agent accepted at that head before
-  the answer. A gap an agent accepts after the answer still holds the merge
-  until a new card. The answer still counts only in the T3 thread that asked
-  it, and a push still leaves it behind.
+  the answer: earlier in the ledger and earlier in time. A gap an agent
+  accepts after the answer, or one the ledger has no decision for, still
+  holds the merge until a new card. The answer still counts only in the T3
+  thread that asked it, and a push still leaves it behind.
+- A machine on an older engine does not count a card in the new form, so the
+  user is asked again there until it runs `hedge update`.
 
 ### A push waits for its review round
 
