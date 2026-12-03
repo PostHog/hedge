@@ -20,17 +20,25 @@ export function levelName(value: string | undefined): Level {
   return value as Level;
 }
 
-const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?(\*\*)?Merge risk:\1?\s*(?<grade>low|medium|high|none)(?![\w/-])(?![^*·|]*\b(?:low|medium|high|none)\b)/iu;
+const calloutMarkup = /`{3,}|~{3,}|<!--/;
+const tierLabel = /^[\s>*-]*Tier\**:/i;
+const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?\*\*Merge risk: (?<grade>low|medium|high|none)(?<note>[^*]*)\*\*(?<rest>.*)$/iu;
+const gradeWord = /(?<![\w-])(?:low|medium|high|none)(?![\w-])/i;
+const plainNote = (note: string) => note === "" || /^(?:[.,](?: |$)| \()/u.test(note);
+const plainRest = (rest: string, note: string) => rest === "" || /^(?:[.,;]?(?: · |: | \()|[.,;](?: |$))/u.test(rest) || (note.endsWith(".") && rest.startsWith(" "));
 
 export function gradeOf(callout: string) {
   const first = callout.split("\n").find((line) => line.trim() !== "");
-  return first === undefined ? undefined : declaration.exec(first)?.groups?.grade?.toLowerCase();
+  const declared = first === undefined ? undefined : declaration.exec(first.trimEnd())?.groups;
+  return declared && plainNote(declared.note!) && plainRest(declared.rest!, declared.note!) && !gradeWord.test(declared.note! + declared.rest!) ? declared.grade!.toLowerCase() : undefined;
 }
 
 export function derivedLevel(body: string | undefined): ReviewLevel {
   if (body === undefined) return { ungraded: "the PR body cannot be read" };
   const callout = riskCalloutOf(body);
   if (callout === undefined) return { ungraded: "the PR body has no merge-risk callout" };
+  if (calloutMarkup.test(callout)) return { ungraded: "the merge-risk callout holds a code fence or an HTML comment; take them out" };
+  if (callout.split("\n").filter((line) => tierLabel.test(line)).length > 1) return { ungraded: "the merge-risk callout has more than one Tier line; keep only the real one" };
   const grade = gradeOf(callout);
   const tier = tierOf(body);
   const missing = [...grade ? [] : ["grade"], ...tier === "ungraded" ? ["Tier line"] : []];

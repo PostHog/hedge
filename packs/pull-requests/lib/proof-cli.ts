@@ -1230,7 +1230,10 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
   let decides: Promise<ReviewAutonomy> | undefined;
   const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => bodyOf(head, context.run)));
-  const scopeCut = async () => fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && (recorded.mark === "🤖" || /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut\b/i.test(recorded.answer.trim())) && covers(recorded, head)).map(({ question }) => question);
+  const scopeCut = async () => {
+    const agentCuts = await mode() !== "supervised";
+    return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && (recorded.mark === "🤖" ? agentCuts : /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut\b/i.test(recorded.answer.trim())) && covers(recorded, head)).map(({ question }) => question);
+  };
   const rest = { autonomy, scopeCut };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");

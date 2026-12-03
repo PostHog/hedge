@@ -147,7 +147,11 @@ export const levelLockDirectory = (home: string, identity: ProofIdentity) => joi
 
 export async function pinnedLevel(home: string, identity: ProofIdentity): Promise<Pin | undefined> {
   const reviews = (await spellingsOf(home, identity)).map((directory) => join(directory, "reviews"));
-  const rounds = await Promise.all(reviews.map(async (directory) => Promise.all((await reviewNames(directory)).map((round) => pinOf(join(directory, round)))))).then((all) => all.flat());
+  const rounds = await Promise.all(reviews.map(async (directory) => {
+    const dropped = droppedDirectory(directory);
+    const places = [...(await reviewNames(directory)).map((round) => join(directory, round)), ...(await entries(dropped)).filter((entry) => droppedEntry.test(entry)).map((entry) => join(dropped, entry))];
+    return Promise.all(places.map(pinOf));
+  })).then((all) => all.flat());
   return rounds.filter((round) => round !== undefined).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]?.pin;
 }
 

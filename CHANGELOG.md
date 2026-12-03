@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### A merge card asks once
+
+- The merge hook now checks a merge card before the user sees it. When a
+  question offers the choices "Merge" and "Keep it open", and the merge hook
+  would not count the answer, Hedge refuses the question and gives the agent
+  the exact question and choices to ask. The user answers one
+  card per merge instead of a second card after a refused record.
+- The check uses the merge hook's own test and held decisions at the PR's
+  head on GitHub, so a card it lets through lifts the hold when the user
+  chooses "Merge". Before a gate pass at the head, it says to run
+  `hedge proof gate` first. On a stack, the card goes out only once each
+  lower layer that holds a gap has its own card asked and recorded, and a
+  lower layer the user kept open is named instead of asked again. A card names exactly one PR. A card for a closed PR is refused,
+  and an incident override card is not checked.
+- The merge hook and `hedge decision record` still check the exact card, as
+  before. When the hub or GitHub does not answer in time, or GitHub shows no
+  such PR to this machine, the card goes out unchecked, the merge hook still
+  holds the merge, and a line in `~/.local/state/hedge/logs/merge-card.log`
+  says so.
+- A card can still need a second ask when the head moves or a new gap is
+  held between the question and the record.
+
 ### A review level sets how far the review loop goes
 
 - `hedge proof level` prints the review level of a pull request: low,

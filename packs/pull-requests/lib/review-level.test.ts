@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameS
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
-import { reviewLevel } from "./review-level.ts";
+import { derivedLevel, reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
 
@@ -61,32 +61,56 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf(graded("someday", "low"))).output).toBe("Review level: ungraded: the merge-risk callout has no Tier line");
   expect((await levelOf("Greets new members.\n\n<!-- merge-risk -->\n> **Merge risk: low / medium**\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade and no Tier line");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low or high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low** or **high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low** · **Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: medium** · two-way door, merge risk is limited to retries\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: medium** · Why the merge risk: retries only\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:**\n\n```\nan example\n```\n\nnon-critical follow-up work\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk:** low, maybe High · two-way door\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
-  expect((await levelOf("<!-- merge-risk -->\n> 🟡 **Merge risk: medium** · two-way door, low rollback cost\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n> 🟡 **Merge risk: medium** · two-way door, low rollback cost\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n> 🟡 **Merge risk: medium** · two-way door, small rollback cost\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low** · high\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low** (high)\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!-- an example:\n```\n-->\n**Tier:** critical\n\n```\n**Tier:** non-critical\n```\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n> 🟡 **Merge risk: medium** · two-way door\n> - **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
   expect((await levelOf("<!-- merge-risk -->\n**Alignment:** an earlier estimate said Merge risk: low.\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
-  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: medium**\n\n```\n**Merge risk: low**\n```\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
-  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: medium**\n\n~~~\n```\n**Merge risk: low**\n~~~\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
-  expect((await levelOf("<!-- merge-risk -->\n~~~\n```\n**Merge risk: low**\n~~~\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: medium**\n\n```\n**Merge risk: low**\n```\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: medium**\n\n~~~\n```\n**Merge risk: low**\n~~~\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n~~~\n```\n**Merge risk: low**\n~~~\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk:**_low\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
-  expect((await levelOf("<!-- merge-risk -->\n<!-- Merge risk: low -->\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
-  expect((await levelOf("<!-- merge-risk -->\n```md\n**Merge risk: low**\n```\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n<!-- Merge risk: low -->\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n```md\n**Merge risk: low**\n```\n**Merge risk: high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n> **Merge risk: high**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n> [!WARNING]\n**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n    **Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n\t**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n>     **Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
-  expect((await levelOf("<!-- merge-risk -->\n   **Merge risk:** low\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n   **Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n   **Merge risk:** low\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low · high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n> 🔵 **Merge risk: low, two-way door.** Test files only.\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low.** Or **high**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low** · Why the merge risk: high-volume retries\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n> 🟢 **Merge risk: low** at merge; 🟡 medium once a profile sets it · two-way door\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk:__ low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\n__Merge risk: low__\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
   expect((await levelOf("<!-- merge-risk -->\nMerge risk:** low\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
-  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```md\n**Tier:** non-critical\n```\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no Tier line");
-  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n````\n```\n**Tier:** non-critical\n````\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
-  pr.pullRequestState({ body: "<!-- merge-risk -->\n**Merge risk: low**\n\n```md\n**Tier:** non-critical\n```\n\n**Tier:** critical\n<!-- /merge-risk -->\n" });
-  expect(JSON.parse((await pr.hedge("gate", "--json").catch((error) => ({ output: String(error.message).split("\n").find((line) => line.startsWith("{")) ?? "" }))).output).tier).toBe("critical");
-  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```not `a` fence\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
-  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!--\n```\n-->\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no Tier line");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```md\n**Tier:** non-critical\n```\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n````\n```\n**Tier:** non-critical\n````\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**. Test files only.\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**, test files only\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**. Later high.\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\nAn example:\n\n    **Tier:** non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\nAn example:\n\n    **Tier:**\n    non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n\u00a0**Tier:** non-critical\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has more than one Tier line; keep only the real one");
+  expect((await levelOf("<!-- merge-risk -->\n> 🟢 **Merge risk: low**\n>\n> ```\n> **Tier:** non-critical\n> ```\n>\n> **Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n- an example:\n  ```\n  **Tier:** non-critical\n  ```\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n1. ~~~\n   **Tier:** non-critical\n   ~~~\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```not `a` fence\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!--\n```\n-->\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```html\n<!-- an example\n```\n\n**Tier:** critical\n\n<!-- a note -->\n\n```\n**Tier:** non-critical\n```\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!-- a note\n--> **Tier:** critical\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout holds a code fence or an HTML comment; take them out");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
 
@@ -293,7 +317,7 @@ test("at review level high three failing final reads in a row hold the next read
 
 function germanGit(pr: Checkout) {
   const real = Bun.which("git")!;
-  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "git"), `#!/bin/sh\ncase " $* " in *" --remerge-diff "*) [ "$LC_ALL" = C ] || { "${real}" "$@" | sed 's/^remerge CONFLICT /remerge KONFLIKT /'; exit 0; } ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "git"), `#!/bin/sh\ncase " $* " in *" --remerge-diff "*) [ "$LC_ALL" = C ] || { out=$("${real}" "$@") || exit $?; printf '%s\\n' "$out" | sed 's/^remerge CONFLICT /remerge KONFLIKT /'; exit 0; } ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
 }
 
 test.each([["", "plain"], [" with Git's colour forced on", "coloured"], [" under a Git that speaks German", "german"]])("a merge of the base that resolves a conflict gets a read that leaves the cap's last read free, and a merge without a conflict spends one%s", async (_, git) => {
@@ -385,4 +409,38 @@ test("the merge card and the receipt carry the review level, the reads and the m
   const receipt = await pr.hedge("receipt");
   expect(receipt.output).toContain("Review level low · reads 1 · 30 min");
   expect(pr.githubBody()).toContain("Review level low · reads 1 · 30 min");
+});
+
+test("a pin held only by a final read the CLI dropped still holds the level", async () => {
+  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "medium"));
+  const { reviewed } = await panel(pr);
+  const panelRound = join(pr.pullRequest, "reviews/1/round.json");
+  const { pin: _, ...earlierEngine } = JSON.parse(readFileSync(panelRound, "utf8"));
+  writeFileSync(panelRound, JSON.stringify(earlierEngine));
+  await pr.commit("feature.ts", "greet 1\n");
+  const working = pr.env.HEDGE_PROOF_REVIEWER;
+  pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo 'the reviewer failed' >&2; exit 1";
+  await expect(pr.hedge("review", "--scope", "final", "--base", reviewed)).rejects.toThrow("gave no findings");
+  pr.env.HEDGE_PROOF_REVIEWER = working;
+  pr.pullRequestState({ body: graded("non-critical", "high") });
+  await pr.commit("feature.ts", "greet 2\n");
+  hubAt(pr, "drops appends");
+  pr.choose("Run one more round");
+
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", override)).rejects.toThrow("Not recorded");
+  await pr.commit("feature.ts", "greet 3\n");
+  reviewer.answer(clean);
+
+  const read = await pr.hedge("review", "--scope", "final", "--base", reviewed);
+
+  expect(read.output).toContain("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
+  expect((await pr.hedge("show")).output).toMatch(/final read 1 on [0-9a-f]{7} dropped at [0-9a-f]{7}/);
+});
+
+test("a callout with a long run of blank lines derives its level in one pass", () => {
+  expect(derivedLevel(`<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical${"\n".repeat(128_000)}<!-- /merge-risk -->\n`)).toMatchObject({ level: "low" });
+});
+
+test("a callout with a long line of asterisks derives its level in one pass", () => {
+  expect(derivedLevel(`<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical\n\n${"*".repeat(256_000)}\n<!-- /merge-risk -->\n`)).toMatchObject({ level: "low" });
 });
