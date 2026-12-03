@@ -23,7 +23,7 @@ import { runReceipt } from "./proof-receipt-command.ts";
 import { receiptBudget } from "./proof-receipt-page.ts";
 import { publisherSeam } from "./proof-receipt-publisher.ts";
 import { historyCap, reviewPrompt } from "./proof-review.ts";
-import { replaceSecrets } from "../../base/hooks/secret-guard.ts";
+import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remotesOf, topLevel } from "./proof-checkout.ts";
@@ -772,8 +772,7 @@ function printReview(header: object, findings: string, anchors: string, print: C
 function historyOf(records: Awaited<ReturnType<typeof reviewRecords>>) {
   const reads: FinishedRead[] = records.map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses }));
   const history = earlierAnswers(reads, historyCap);
-  let secret: string | undefined;
-  replaceSecrets([...reads.map(({ findings, responses }) => `${findings}\n${responses ?? ""}`), history].join("\n"), (kind) => { secret ??= kind; return ""; });
+  const secret = [...reads.map(({ findings, responses }) => `${findings}\n${responses ?? ""}`), history].map((text) => secretKinds(text)[0]).find(Boolean);
   return secret ? `[left out: an earlier finding or answer carries a ${secret}]` : history;
 }
 

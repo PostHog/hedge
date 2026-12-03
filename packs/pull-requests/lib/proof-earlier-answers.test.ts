@@ -71,9 +71,11 @@ test("a secret that one read shows on a line of its own stays out of the prompt 
   reviewer.answer(major("greet 1", `the header sends ${token} too`));
   base = await read(pr, base, 1);
   await respond(pr, "final-1", "1. rejected: the token is fake\n");
-  await read(pr, base, 2);
+  const head = await read(pr, base, 2);
 
-  expect(reviewer.prompts().at(-1)).not.toContain(token);
+  const prompt = reviewer.prompts().find((text) => text.includes(`..${head}`))!;
+  expect(prompt).toContain("[left out: an earlier finding or answer carries a Coder session token]");
+  expect(prompt).not.toContain(token);
 });
 
 test("a quoted closing tag in an earlier finding cannot end the block of earlier answers", async () => {
@@ -179,4 +181,24 @@ test("a final read whose only finding repeats a rejected one breaks a run of fai
   base = await read(pr, base, 3);
   await pr.commit("feature.ts", "greet 4\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
+
+test("a read's history stays whole when no read alone carries a secret, even when text of two reads would look like one joined", async () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const { pr, reviewer } = await pullRequest(major("greet"));
+  let base = await panelRejected(pr, `the base drops the name the same way since ${sha}`);
+  reviewer.answer(major("greet 1").replace("COVERED", "- feature.ts:1 | minor | Correctness | the client reads metabase.SESSION | name it | anchor: greet 1\nCOVERED"));
+  base = await read(pr, base, 1);
+  await respond(pr, "final-1", "1. fixed: the greeting names the member\n");
+  await read(pr, base, 2);
+
+  expect(reviewer.prompts().at(-1)).toContain(`final-1.1 fixed: `);
+});
+
+test("the rule for repeats keeps the severity of a finding whose harm grew since its answer", async () => {
+  const { pr, reviewer } = await pullRequest(major("greet"));
+  const base = await panelRejected(pr);
+  reviewer.answer("No findings.\n");
+  await read(pr, base, 1);
+  expect(reviewer.prompts().at(-1)).toContain("When the answer no longer holds, or the finding now does more harm than when it was answered, keep the severity.");
 });
