@@ -67,9 +67,9 @@ test("a level card with words after the question is refused before its answer is
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
 });
 
-test("a level card answer the user gave with 👍, in the form decision record writes, covers the reads it allows", async () => {
+test("a level the user picked with 👍 through decision record covers the reads it allows", async () => {
   const { pr, reviewer } = await supervisedAt("low");
-  pr.choose("Medium (Recommended)", levelCard);
+  pr.choose("medium", levelCard);
   expect((await pr.decide("record", "--mark", "👍", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).code).toBe(0);
   expect((await pr.hedge("level")).output).toContain("Review level: medium (set by 👍");
   let base = await panel(pr);
