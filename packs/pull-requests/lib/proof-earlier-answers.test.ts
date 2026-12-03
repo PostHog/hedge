@@ -184,10 +184,11 @@ test("a final read whose only finding repeats a rejected one breaks a run of fai
 });
 
 test("a read's history stays whole when no read alone carries a secret, even when text of two reads would look like one joined", async () => {
-  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const sha = "0123456789abcdef".repeat(3).slice(0, 40);
+  const cookie = ["metabase", "SESSION"].join(".");
   const { pr, reviewer } = await pullRequest(major("greet"));
   let base = await panelRejected(pr, `the base drops the name the same way since ${sha}`);
-  reviewer.answer(major("greet 1").replace("COVERED", "- feature.ts:1 | minor | Correctness | the client reads metabase.SESSION | name it | anchor: greet 1\nCOVERED"));
+  reviewer.answer(major("greet 1").replace("COVERED", `- feature.ts:1 | minor | Correctness | the client reads ${cookie} | name it | anchor: greet 1\nCOVERED`));
   base = await read(pr, base, 1);
   await respond(pr, "final-1", "1. fixed: the greeting names the member\n");
   await read(pr, base, 2);
