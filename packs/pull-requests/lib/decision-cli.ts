@@ -3,6 +3,7 @@ import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
+import { answeredCap } from "../../base/lib/t3/index.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
@@ -172,6 +173,7 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   return (heard) => {
     const [ref] = scope.prs;
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
+    if (heard.answered.length >= answeredCap) throw new Error(`The question the user answered is ${answeredCap} characters or longer, so T3's reader may have cut it, and it is no merge card. Ask a shorter one that names ${refText(ref)} and its head sha, such as "${mergeCardQuestion(ref, head)}".`);
     if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card: it must name ${refText(ref)} and its head sha ${head}, at least its first 7 characters, such as "${mergeCardQuestion(ref, head)}". Ask them again with such a question. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };

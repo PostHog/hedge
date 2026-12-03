@@ -718,6 +718,8 @@ describe("the PreToolUse hook", () => {
     expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9][pr] at ${head}?\n\n[pr]: https://github.com/own/other/pull/9`)])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9] at ${head}?\n\n[#9]: <https://github.com/own/other/pull/9>`)])).toBeDefined();
     expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9][pr] at ${head}?\n\n[pr]: https://github.com/own/tooling/pull/9`)])).toBeUndefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge [#9][pr] at ${head}?\n\n[pr]: https://github.com/own/other/pull/9\n[pr]: https://github.com/own/tooling/pull/9`)])).toBeDefined();
+    expect(await merge([agentGap("own/tooling"), word("Merge", `Merge own/tooling#9 from ${head.slice(0, 7)}/fork#2?`)])).toBeDefined();
     const repeated = word("Merge");
     expect(await merge([agentGap("own/tooling"), repeated, agentGap("own/tooling")])).toBeUndefined();
     expect(await merge([repeated, agentGap("own/tooling"), repeated])).toBeDefined();
