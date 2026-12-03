@@ -5,7 +5,8 @@
 ### A merge card asks once
 
 - The merge hook now checks a merge card before the user sees it. When a
-  question offers "Keep it open", and the merge hook would not count the
+  question offers "Keep it open" in any spelling and a choice with "merge",
+  and the merge hook would not count the
   answer, Hedge refuses the question and
   gives the agent the exact question and choices to ask. The user answers one
   card per merge instead of a second card after a refused record.
