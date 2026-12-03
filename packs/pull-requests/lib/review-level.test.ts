@@ -83,6 +83,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   pr.pullRequestState({ body: "<!-- merge-risk -->\n**Merge risk: low**\n\n```md\n**Tier:** non-critical\n```\n\n**Tier:** critical\n<!-- /merge-risk -->\n" });
   expect(JSON.parse((await pr.hedge("gate", "--json").catch((error) => ({ output: String(error.message).split("\n").find((line) => line.startsWith("{")) ?? "" }))).output).tier).toBe("critical");
   expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n```not `a` fence\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
+  expect((await levelOf("<!-- merge-risk -->\n**Merge risk: low**\n\n<!--\n```\n-->\n\n**Tier:** critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
   expect((await levelOf("<!-- merge-risk -->\n> [!MADEUP]\n> **Merge risk: low**\n> **Tier:** non-critical\n<!-- /merge-risk -->\n")).output).toBe("Review level: ungraded: the merge-risk callout has no grade");
 });
 
@@ -147,6 +148,15 @@ test("the pin and the level set hold for the PR whatever case names its reposito
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   expect((await pr.hedge("level", ...respelled)).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
   await expect(pr.hedge("level", "set", "high", "--reason", "respelled", ...respelled)).rejects.toThrow("The review level of Example/Product#42 is pinned at medium by its first read");
+});
+
+test("a round from an earlier engine carries no pin, so a level set before the first read after the update still counts", async () => {
+  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
+  const round = join(pr.pullRequest, "reviews/1");
+  mkdirSync(round, { recursive: true });
+  writeFileSync(join(round, "round.json"), JSON.stringify({ repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD"), round: 1, scope: "full", capturedBy: "hedge", startedAt: "2026-10-24T12:00:00.000Z" }));
+  writeFileSync(join(round, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("level", "set", "high", "--reason", "set after the update")).output).toContain("Review level: high (set by 🤖 on 2026-10-25: set after the update)");
 });
 
 function firstReadElsewhere(pr: Checkout, level: string) {
