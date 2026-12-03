@@ -137,20 +137,15 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
 export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"))).names.length;
 
 export async function pinnedLevel(home: string, identity: ProofIdentity): Promise<Pin | undefined> {
-  pullRequestDirectory(home, identity);
-  const [owner, name] = identity.repository.split("/") as [string, string];
-  const spelled = async (directory: string, wanted: string) => (await entries(directory)).filter((entry) => entry.toLowerCase() === wanted.toLowerCase()).map((entry) => join(directory, entry));
-  const repositories = (await Promise.all((await spelled(ledgerRoot(home), owner)).map((directory) => spelled(directory, name)))).flat();
-  const rounds = (await Promise.all(repositories.map(async (repository) => {
-    const reviews = join(repository, String(identity.pr), "reviews");
-    return Promise.all((await reviewNames(reviews)).map((round) => pinOf(join(reviews, round))));
-  }))).flat();
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  const rounds = await Promise.all((await reviewNames(reviews)).map((round) => pinOf(join(reviews, round))));
   return rounds.filter((round) => round !== undefined).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]?.pin;
 }
 
 async function pinOf(directory: string) {
   const round = await readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(directory, "round.json"), undefined);
-  const planned = (await readJson<{ level?: unknown } | undefined>(join(directory, "panel.json"), undefined).catch(() => undefined))?.level;
+  const planOf = (file: string) => readJson<{ level?: unknown } | undefined>(join(directory, file), undefined).catch(() => undefined);
+  const planned = ((await planOf("panel.json")) ?? (await planOf("panel.staged.json")))?.level;
   const pin = isPin(round?.pin) ? round.pin : isPin(planned) ? { level: planned.level, source: planned.source } : undefined;
   return round && pin && { startedAt: round.startedAt ?? "", pin };
 }
@@ -192,7 +187,7 @@ type Permitted = { pastBudget?: true; conflictRead?: true };
 
 const cutAfter = 3;
 const cutAlone = (identity: ProofIdentity, suffix: string, again: string) => `hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again${again}. Ask the user nothing about it.`;
-const cutAsked = (identity: ProofIdentity, suffix: string) => `ask the user with your question tool, in a question that names ${identity.repository}#${identity.pr} and ends with '${suffix.trim()}' and offers No cut as an option, and record their answer with hedge decision record --mark 👤 --class scope --pr ${identity.repository}#${identity.pr}. Then run this command again.`;
+const cutAsked = (identity: ProofIdentity, suffix: string) => `ask the user with your question tool, in a question that names ${identity.repository}#${identity.pr} and ends with '${suffix.trim()}', with each cut as an option that starts with Cut and No cut as another, and record their answer with hedge decision record --mark 👤 --class scope --pr ${identity.repository}#${identity.pr}. Then run this command again.`;
 const cutFirst = (identity: ProofIdentity, stop: Stop | undefined, reads: string[], suffix: string, alone: boolean) => `${stop ? `${stop.lead} ` : ""}Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ${alone ? cutAlone(identity, suffix, stop ? " with --agent '<your reason>'" : "") : cutAsked(identity, suffix)} When no read is worth it: ${stop?.next ?? knownIssuesStep}`;
 const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 

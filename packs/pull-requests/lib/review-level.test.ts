@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
@@ -90,15 +90,19 @@ test("a level set in mode auto before the first read records a 🤖 decision tha
   expect((await pr.hedge("level", "set", "low", "--reason", "seam check")).code).toBe(0);
   expect((await pr.hedge("level")).output).toBe("Review level: low (set by 🤖 on 2026-10-25: seam check)");
   expect(ledgerDecisions(pr).at(-1)).toMatchObject({ class: "review", mark: "🤖", answer: "low", reason: "seam check", scope: { prs: ["example/product#42"] } });
-  const { started } = await panel(pr, false);
+  const started = await pr.hedge("review");
   expect(jsonLine(started.output).lenses).toEqual([{ name: "combined", family: "gpt" }]);
+  rmSync(join(pr.pullRequest, "reviews/1/findings.md"));
+  pr.pullRequestState({ body: "Greets new members." });
+  await expect(pr.hedge("review", "--wait")).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(JSON.parse((await pr.hedge("gate", "--json")).output).reviewLevel).toBe("low");
   await expect(pr.hedge("level", "set", "high", "--reason", "touches the budget")).rejects.toThrow("The review level of example/product#42 is pinned at low by its first read");
 
   pr.pullRequestState({ body: "Greets new members." });
   expect((await pr.hedge("level")).output).toBe("Review level: ungraded: the PR body has no merge-risk callout");
   await expect(pr.hedge("review")).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
-  await expect(pr.hedge("review", "--wait")).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
   pr.pullRequestState({ body: "<!-- merge-risk -->\n**Tier:** non-critical\n<!-- /merge-risk -->\n" });
   await expect(pr.hedge("level", "set", "high", "--reason", "too low")).rejects.toThrow("Reviews run once the PR is graded");
 });
@@ -120,18 +124,22 @@ test("the first read pins the level: a regrade, a level set, a raced or respelle
   expect((await pr.hedge("level")).output).toBe(pinned);
   expect(JSON.parse((await pr.hedge("gate", "--json")).output).reviewLevel).toBe("low");
 
-  expect((await pr.hedge("level", "--repo", "Example/Product", "--pr", "42")).output).toBe(pinned);
   const round = join(pr.pullRequest, "reviews/1/round.json");
   const { pin: _, ...beforeThePin } = JSON.parse(readFileSync(round, "utf8"));
   writeFileSync(round, JSON.stringify(beforeThePin));
-  expect((await pr.hedge("level")).output).toBe("Review level: low (set by 🤖 on 2026-10-25: seam check, pinned at the PR's first read)");
+  expect((await pr.hedge("level")).output).toBe(pinned);
+  renameSync(join(pr.pullRequest, "reviews/1/panel.json"), join(pr.pullRequest, "reviews/1/panel.staged.json"));
+  expect((await pr.hedge("level")).output).toBe(pinned);
+  renameSync(join(pr.pullRequest, "reviews/1/panel.staged.json"), join(pr.pullRequest, "reviews/1/panel.json"));
 
   hubAt(pr, false);
   expect((await pr.hedge("level")).output).toBe(pinned);
+  pr.pullRequestState({ unreadable: "API rate limit exceeded" });
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
 
 function firstReadElsewhere(pr: Checkout, level: string) {
-  const round = join(pr.home, ".local/state/hedge/proof/Example/Product/42/reviews/1");
+  const round = join(pr.pullRequest, "reviews/final-1");
   mkdirSync(round, { recursive: true });
   writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level, source: "derived: merge-risk grade high, Tier non-critical" } }));
 }
@@ -142,6 +150,12 @@ test("a first read that another command reserves while a review resolves its lev
   inMode(pr, "auto");
   hub.state.afterAppend = () => { firstReadElsewhere(pr, "high"); hub.state.afterAppend = undefined; };
   await expect(pr.hedge("level", "set", "low", "--reason", "seam check")).rejects.toThrow("The review level of example/product#42 is pinned at high by its first read, which another command reserved while this one recorded low");
+
+  const same = await pullRequestAt(graded("non-critical", "medium"));
+  const sameHub = hubAt(same.pr);
+  inMode(same.pr, "auto");
+  sameHub.state.afterAppend = () => { firstReadElsewhere(same.pr, "low"); sameHub.state.afterAppend = undefined; };
+  expect((await same.pr.hedge("level", "set", "low", "--reason", "seam check")).code).toBe(0);
 
   const other = await pullRequestAt(graded("non-critical", "medium"));
   const otherHub = hubAt(other.pr);

@@ -85,16 +85,16 @@ test("in mode supervised the cut is the user's card answer, and a No cut answer 
   const read = () => pr.hedge("review-start", "--scope", "final", "--base", base);
   const refused = await read().then(() => "", (error: Error) => error.message);
   expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ask the user with your question tool, in a question that names example/product#42 and ends with 'after final-3 (findings `);
-  expect(refused).toContain(`and offers No cut as an option`);
+  expect(refused).toContain("with each cut as an option that starts with Cut and No cut as another");
   const question = `Cut the greeting parser of example/product#42 ${refused.match(/after final-3 \(findings [0-9a-f]{12}\)\?/)![0]}`;
 
-  for (const refusal of ["No cut", "No cut (Recommended)"]) {
+  for (const refusal of ["No cut", "No cut (Recommended)", "Keep the scope as it is.", "No cut to the parser. Remove the fallback branch."]) {
     pr.choose(refusal, question);
     expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
     await expect(read()).rejects.toThrow(cutRule);
   }
 
-  pr.choose("No cut to the parser. Remove the fallback branch.", question);
+  pr.choose("Cut the fallback branch (Recommended)", question);
   expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
   expect((await read()).code).toBe(0);
 });
