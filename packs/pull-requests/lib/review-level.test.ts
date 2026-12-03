@@ -439,3 +439,7 @@ test("a pin held only by a final read the CLI dropped still holds the level", as
 test("a callout with a long run of blank lines derives its level in one pass", () => {
   expect(derivedLevel(`<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical${"\n".repeat(128_000)}<!-- /merge-risk -->\n`)).toMatchObject({ level: "low" });
 });
+
+test("a callout with a long line of asterisks derives its level in one pass", () => {
+  expect(derivedLevel(`<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical\n\n${"*".repeat(256_000)}\n<!-- /merge-risk -->\n`)).toMatchObject({ level: "low" });
+});

@@ -21,7 +21,7 @@ export function levelName(value: string | undefined): Level {
 }
 
 const calloutMarkup = /`{3,}|~{3,}|<!--/;
-const tierLabel = /^[ \t>*-]*\**Tier\**:/i;
+const tierLabel = /^[ \t>*-]*Tier\**:/i;
 const declaration = /^ {0,3}(?:> ?)?(?:\p{Extended_Pictographic}\uFE0F? ?)?\*\*Merge risk: (?<grade>low|medium|high|none)(?<note>[^*]*)\*\*(?<rest>.*)$/iu;
 const gradeWord = /(?<![\w-])(?:low|medium|high|none)(?![\w-])/i;
 const plainNote = (note: string) => note === "" || /^(?:[.,](?: |$)| \()/u.test(note);
