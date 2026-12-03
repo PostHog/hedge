@@ -30,7 +30,7 @@ await runCommand(() => dreamCommand(Bun.argv.slice(2), {
   print: (text) => void process.stdout.write(text.endsWith("\n") || !text ? text : `${text}\n`),
   say: (line) => console.error(line),
   peers: () => dreamPeers(stringSetting("hub.alias", env), devboxesOf(env, home), hostname()),
-  onPeer: (alias, command) => capture(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", alias, `bash -lc ${quote(command)}`], { timeoutMs: shellLimitMs }),
+  onPeer: (alias, command) => capture(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", alias, `bash -lc ${quote(command)}`], { timeoutMs: shellLimitMs }),
   boxes,
   git: (args) => capture(["git", ...args], { timeoutMs: shellLimitMs }),
   analyst: () => modelAnalyst(modelFor("lookup", env), home, env, boundedSpawn()),

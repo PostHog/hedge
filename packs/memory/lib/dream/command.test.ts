@@ -90,7 +90,7 @@ test("collect reads the hub, every peer over SSH with the engine launcher, and t
   });
   expect(await dreamCommand(["collect", "--since", "3d"], dream)).toBe(0);
   const remote = `sh ${remoteLauncher} dream digest --since '2026-11-02T04:10:00.000Z'`;
-  expect(peerCalls).toEqual([`devbox-1: ${remote}`, `devbox-2: ${remote}`]);
+  expect(peerCalls).toEqual([`devbox-1: ${remote}`, `devbox-2: ${remote}`, `devbox-2: ${remote}`]);
   expect(boxCalls).toEqual([`box-a: bash -lc ${quote(remote)}`, `box-b: bash -lc ${quote(remote)}`]);
   const run = join(home, ".local/state/hedge/dream/2026-11-05");
   expect(printed).toEqual([run]);
@@ -98,6 +98,24 @@ test("collect reads the hub, every peer over SSH with the engine launcher, and t
   expect(files).toEqual(["box-a-claude-s-1-20261104120000.json", "hub-host-claude-h-1-20261105030000.json"]);
   expect(JSON.parse(readFileSync(join(run, "digests", files[0]!), "utf8")).entries.map((entry: { text: string }) => entry.text)).toEqual(["Fix it", "Fixed.", "More"]);
   expect(said.join("\n")).toContain("Not reached: devbox-2 (exit 255: ssh: connect timed out); box-b (exit 1)");
+});
+
+test("collect tries a peer once more when its first SSH connect fails, as the first connect to a Coder peer after an idle spell can outlast ConnectTimeout", async () => {
+  const home = hubHome();
+  const answers: Result[] = [{ code: 255, stdout: "", stderr: "error: connect SSH: context canceled" }, ok(line(digest({ machine: "devbox-1" })))];
+  const { io: dream, said, peerCalls } = io(home, { peers: () => ["devbox-1"], onPeer: async (alias, command) => (peerCalls.push(`${alias}: ${command}`), answers.shift()!) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(peerCalls.length).toBe(2);
+  expect(said).toContain("Hedge dream: devbox-1 did not connect (exit 255), trying once more.");
+  expect(said.join("\n")).not.toContain("Not reached");
+  expect(readFileSync(join(home, ".local/state/hedge/dream/2026-11-05/collect.md"), "utf8")).toContain("Reached: hub-host (0 sessions), devbox-1 (1 sessions).");
+});
+
+test("collect does not try a peer again when the remote command itself fails", async () => {
+  const { io: dream, said, peerCalls } = io(hubHome(), { peers: () => ["devbox-1"], onPeer: async (alias, command) => (peerCalls.push(`${alias}: ${command}`), { code: 1, stdout: "", stderr: "hedge: not found" }) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(peerCalls.length).toBe(1);
+  expect(said.join("\n")).toContain("Not reached: devbox-1 (exit 1: hedge: not found)");
 });
 
 test("collect skips the boxes when the Boxes workflow is off", async () => {
