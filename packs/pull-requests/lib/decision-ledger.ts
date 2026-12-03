@@ -248,9 +248,19 @@ export function isOneWayDoor(callout: string) {
   return /\bone-way door\b/i.test(declaration) || rollbackCostHigh.test(callout) || oneWayDoorBullet.test(callout);
 }
 
-export function tierIn(callout: string | undefined): Tier {
+function tierIn(callout: string | undefined): Tier {
   const line = callout && /^[\s>*-]*\**Tier\**:\**\s*\**\s*(non-critical|critical)\b/im.exec(callout);
   return line ? line[1]!.toLowerCase() as Tier : "ungraded";
 }
 
-export const tierOf = (body: string): Tier => tierIn(riskCalloutOf(body));
+function unfenced(callout: string) {
+  let fence: string | undefined;
+  return callout.split("\n").filter((line) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence === undefined) { if (marker) fence = marker; return !marker; }
+    if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
+    return false;
+  }).join("\n");
+}
+
+export const tierOf = (body: string): Tier => { const callout = riskCalloutOf(body); return tierIn(callout && unfenced(callout)); };
