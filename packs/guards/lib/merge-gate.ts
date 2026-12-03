@@ -622,8 +622,8 @@ export type CardCheck = { refusal?: string; unchecked?: string };
 
 const recorded = (choice: string) => [choice, `${choice} (Recommended)`].map(normalized);
 const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => recorded(choice).includes(normalized(label)));
-export const isCardAsk = (ask: CardAsk) => offers(ask, keepOpenChoice);
-const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && isCardAsk(ask);
+export const isCardAsk = (ask: CardAsk) => ask.options.some((label) => normalized(label).startsWith(normalized(keepOpenChoice)));
+const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2 && offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 
 const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
   .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
@@ -679,7 +679,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     const ref = `${held.layer.repository}#${held.layer.pr}`;
     return kept ? `${ref} is held by ${person}'s "${keepOpenChoice}" (${kept}): ask ${person} what should change before you ask its card again` : `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`;
   };
-  const stack = lower.length ? ` Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lower.map(lowerCard).join("; ")}.` : "";
+  const stack = lower.length ? ` Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lower.toReversed().map(lowerCard).join("; ")}.` : "";
   if (!cardLifts(decisions, top, gaps, ask)) {
     return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count. Ask exactly the question "${exact}" with ${choicesText}, and put any context in your message before the card. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
   }
@@ -700,7 +700,7 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
       const found = await checkCard(ask, io, exempt, person);
       if (found.refusal) refusals.push(found.refusal);
       if (found.unchecked) unchecked.push(found.unchecked);
-    } catch (error) { unchecked.push((error as Error).message); }
+    } catch { unchecked.push("a read of the hub or GitHub failed"); }
   };
   if (!await Promise.race([Promise.all(cards.map(check)).then(() => true), deadline.then(() => false)])) unchecked.push("the check did not finish in time");
   return { ...refusals.length ? { refusal: refusals.join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };

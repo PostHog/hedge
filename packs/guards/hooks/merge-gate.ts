@@ -46,7 +46,7 @@ function cardAsks(input: Record<string, unknown> = {}): CardAsk[] {
 function logUnchecked(home: string, why: string) {
   try {
     mkdirSync(join(home, ".local/state/hedge/logs"), { recursive: true, mode: 0o700 });
-    appendFileSync(join(home, cardLog), `${new Date().toISOString()} merge card went out unchecked: ${why.split("\n")[0]!.slice(0, 160)}\n`, { mode: 0o600 });
+    appendFileSync(join(home, cardLog), `${new Date().toISOString()} merge card went out unchecked: ${why}\n`, { mode: 0o600 });
   } catch {}
 }
 
@@ -55,7 +55,7 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   if (!asks.length) return undefined;
   let settings: GateSettings;
   try { settings = gateSettings(where.home); }
-  catch (error) { logUnchecked(where.home, (error as Error).message); return undefined; }
+  catch { logUnchecked(where.home, "the guard settings could not be read"); return undefined; }
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
   const io = where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github };
   const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, where.deadline);

@@ -114,6 +114,10 @@ test("on a stack, a card goes out only once each lower layer that holds a gap ha
   const kept = await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerKept] });
   expect(kept).toContain(`example/product#8 is held by the user's "Keep it open" (c-keep): ask the user what should change before you ask its card again`);
   expect(kept).not.toContain(lowerExact);
+  const bottomHead = "d".repeat(40);
+  const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [...stacked.ledger, gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
+  const order = (await reason(ask(exact), three))!;
+  expect(order.indexOf("example/product#7")).toBeLessThan(order.indexOf("example/product#8"));
 });
 
 test("a card for a closed PR is refused, a PR GitHub does not show goes out unchecked, and a card that names several PRs gets the template", async () => {
@@ -132,6 +136,7 @@ test("a question that offers Keep it open is a merge card, and its choices must 
   const unspaced = [{ label: "Merge(Recommended)", description: "x" }, { label: "Keep it open", description: "y" }];
   expect(await reason(ask(exact, unspaced))).toContain("Ask exactly the question");
   expect(await reason(ask(exact, [{ label: "Merge now", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain("Ask exactly the question");
+  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open(Recommended)", description: "y" }]))).toContain("Ask exactly the question");
   expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: "**Merge (Recommended)**", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
   expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Ask exactly the question");
   const override = `Merge [example/product#9](https://github.com/example/product/pull/9) at ${head} without a gate pass (gate-override)? The incident cannot wait.`;
@@ -160,6 +165,7 @@ test("a card goes out unchecked when the hub or GitHub does not answer in time, 
     expect(existsSync(join(at.home, cardLog))).toBe(true);
     expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("merge card went out unchecked");
     expect(statSync(join(at.home, cardLog)).mode & 0o777).toBe(0o600);
+    if (setup.hubDown) expect(readFileSync(join(at.home, cardLog), "utf8")).not.toContain("the hub did not answer");
   }
 });
 
