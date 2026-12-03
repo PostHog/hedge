@@ -179,16 +179,24 @@ test("when one card cannot be checked or stalls, a refusal of another card in th
 });
 
 test("a card of exactly T3's 1,000-character cap goes out, and one character more is refused", async () => {
+  const kinds = { "ui-walk": 0, "live-run": 1, "post-deploy-watch": 10 };
   const sized = (length: number) => {
-    const short = mergeCardQuestion(ref, head, ["d-long for x"]);
-    const kind = "x".repeat(length - short.length + 1);
-    const base = gap("d-long") as Extract<LedgerEvent, { type: "decide" }>;
-    const long: LedgerEvent = { type: "decide", decision: { ...base.decision, scope: { prs: ["example/product#9"], kinds: [kind] } } };
-    return { question: mergeCardQuestion(ref, head, [`d-long for ${kind}`]), ledger: [long, pass("d-long")] };
+    const named: { id: string; kind: keyof typeof kinds }[] = [];
+    const question = () => mergeCardQuestion(ref, head, named.map(({ id, kind }) => `${id} for ${kind}`));
+    while (question().length + `, d-00000000 for ui-walk`.length <= length) named.push({ id: `d-${named.length.toString(16).padStart(8, "0")}`, kind: "ui-walk" });
+    for (const kind of ["post-deploy-watch", "live-run"] as const) for (const held of named) if (held.kind === "ui-walk" && question().length + kinds[kind] <= length) held.kind = kind;
+    const gaps = named.map(({ id, kind }): LedgerEvent => {
+      const base = gap(id) as Extract<LedgerEvent, { type: "decide" }>;
+      return { type: "decide", decision: { ...base.decision, scope: { prs: ["example/product#9"], kinds: [kind] } } };
+    });
+    const ids = named.map(({ id }) => id);
+    const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ids, seenGaps: ids };
+    return { question: question(), ledger: [...gaps, gate] };
   };
   const fitting = sized(1000);
   expect(fitting.question.length).toBe(1000);
   expect(await reason(ask(fitting.question), { ledger: fitting.ledger })).toBeUndefined();
   const over = sized(1001);
+  expect(over.question.length).toBe(1001);
   expect(await reason(ask(over.question), { ledger: over.ledger })).toContain("is 1001 characters, and T3 keeps 1000");
 });
