@@ -95,6 +95,7 @@ test("a set level counts for the PR whatever case names its repository, and only
   expect(reviewLevel(body, [set("Which review level does example/product#42 get?", "not low")], ref)).toMatchObject({ level: "medium" });
   expect(reviewLevel(body, [set("Which review level does Example/Product#42 get?", '2026-10-25 "high"')], ref)).toMatchObject({ level: "high" });
   expect(reviewLevel(body, [set("Which review level does Example/Product#42 get?", '2026-10-25 "high, then low"')], ref)).toMatchObject({ level: "medium" });
+  for (const malformed of ['"low', 'low"', '2026-10-25 low"', '2026-10-25 "low']) expect(reviewLevel(body, [set("Which review level does Example/Product#42 get?", malformed)], ref)).toMatchObject({ level: "medium" });
 });
 
 

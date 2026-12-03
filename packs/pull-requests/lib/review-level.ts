@@ -43,7 +43,7 @@ export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(
 
 const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
 
-const answeredLevel = (answer: string) => /^(?:\d{4}-\d{2}-\d{2}\s+)?"?(low|medium|high)"?$/.exec(answer.trim())?.[1] as Level | undefined;
+const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
 
 const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
   const set = decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
