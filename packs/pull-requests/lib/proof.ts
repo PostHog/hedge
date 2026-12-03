@@ -13,7 +13,7 @@ import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
 import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
-import { agentReads, capOf, type ReadLimits } from "./review-level.ts";
+import { agentReads, capOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
 import { endTableNote, gradeOf, shellQuoted, type Autonomy, type ReviewAutonomy } from "./proof-autonomy.ts";
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
@@ -89,12 +89,12 @@ export async function reuseProof(home: string, identity: ProofIdentity, kind: st
 export type LockRound = (directory: string) => Promise<void>;
 export type LockBudget = <T>(reviews: string, step: () => Promise<T>) => Promise<T>;
 
-async function reserve(reviews: string, name: string, record: object, { lock, now, pullHead, panel }: Stamping) {
+async function reserve(reviews: string, name: string, record: object, { lock, now, pullHead, panel, pin }: Stamping) {
   const temporary = join(reviews, `.reservation-${crypto.randomUUID()}`);
   await mkdir(temporary, { mode: 0o700 });
   try {
     await lock?.(temporary);
-    await writeFile(join(temporary, "round.json"), JSON.stringify({ ...record, ...pullHead ? { pullHead } : {}, ...panel ? { panel } : {}, reservationId: crypto.randomUUID(), startedAt: now().toISOString() }) + "\n", { flag: "wx", mode: 0o600 });
+    await writeFile(join(temporary, "round.json"), JSON.stringify({ ...record, ...pullHead ? { pullHead } : {}, ...panel ? { panel } : {}, ...pin ? { pin } : {}, reservationId: crypto.randomUUID(), startedAt: now().toISOString() }) + "\n", { flag: "wx", mode: 0o600 });
     await rename(temporary, join(reviews, name));
     return true;
   } catch (error) {
@@ -136,6 +136,13 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
 
 export const readsOf = async (home: string, identity: ProofIdentity) => (await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"))).names.length;
 
+export async function pinnedLevel(home: string, identity: ProofIdentity): Promise<Pin | undefined> {
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  const rounds = await Promise.all((await reviewNames(reviews)).map((name) => readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(reviews, name, "round.json"), undefined)));
+  const pinned = rounds.filter((round) => isPin(round?.pin)).sort((a, b) => (a!.startedAt ?? "").localeCompare(b!.startedAt ?? ""));
+  return pinned[0]?.pin as Pin | undefined;
+}
+
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);
 
 async function reserveWeighed<T>(reviews: string, lockBudget: LockBudget, snapshot: () => Promise<T>, permit: (weighed: T) => Promise<Permitted>, reserveIt: (weighed: T, permitted: Permitted) => Promise<Reserved>) {
@@ -168,7 +175,7 @@ type Permitted = { pastBudget?: true; conflictRead?: true };
 
 const cutAfter = 3;
 const cutAlone = (identity: ProofIdentity, suffix: string, again: string) => `hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer '<the cut>' --rejected '<another fix>' --reason '<why>'. Then run this command again${again}. Ask the user nothing about it.`;
-const cutAsked = (identity: ProofIdentity, suffix: string) => `ask the user with your question tool, in a question that ends with '${suffix.trim()}', and record their answer with hedge decision record --mark 👤 --class scope --pr ${identity.repository}#${identity.pr}. Then run this command again.`;
+const cutAsked = (identity: ProofIdentity, suffix: string) => `ask the user with your question tool, in a question that names ${identity.repository}#${identity.pr} and ends with '${suffix.trim()}' and offers No cut as an option, and record their answer with hedge decision record --mark 👤 --class scope --pr ${identity.repository}#${identity.pr}. Then run this command again.`;
 const cutFirst = (identity: ProofIdentity, stop: Stop | undefined, reads: string[], suffix: string, alone: boolean) => `${stop ? `${stop.lead} ` : ""}Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ${alone ? cutAlone(identity, suffix, stop ? " with --agent '<your reason>'" : "") : cutAsked(identity, suffix)} When no read is worth it: ${stop?.next ?? knownIssuesStep}`;
 const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
@@ -215,7 +222,7 @@ export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
 export type ScopeCut = () => Promise<string[]>;
-export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean };
+export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: () => boolean };
 export type Reserved = { round: number | "final"; id: string; directory: string };
 type Permit = { limits: ReadLimits; autonomy?: () => Promise<ReviewAutonomy>; scopeCut?: ScopeCut };
 
@@ -223,7 +230,7 @@ async function reserveDecided(reviews: string, name: string, record: object, dec
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
 }
 
-type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean };
+type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin };
 type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: () => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge };
 
 async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined) {
@@ -298,8 +305,8 @@ export async function startReview(home: string, identity: ProofIdentity, request
   if (base !== undefined && scope === "full") throw new Error("--scope full reads the diff from the merge base. Drop --base");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
-  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge });
-  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel } });
+  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge });
+  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin } });
 }
 
 type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
@@ -313,7 +320,8 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     const opened = round > 1 && scope === "full" && first;
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
-    return permitReview(home, identity, spent >= capOf(permit.limits) ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
+    const lowPanel = first && permit.limits.level === "low";
+    return permitReview(home, identity, spent >= capOf(permit.limits) && !lowPanel ? budgetSpent(permit.limits) : undefined, decision, permit, agent);
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
     await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);

@@ -78,3 +78,21 @@ test("a read whose finding the author rejects breaks the run of reads", async ()
 
   expect((await fourthRead(pr, base)).code).toBe(0);
 });
+
+test("in mode supervised the cut is the user's card answer, and a No cut answer keeps the next read held", async () => {
+  const { pr, base } = await threeFailingReads();
+  inMode(pr, "supervised");
+  const read = () => pr.hedge("review-start", "--scope", "final", "--base", base);
+  const refused = await read().then(() => "", (error: Error) => error.message);
+  expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ask the user with your question tool, in a question that names example/product#42 and ends with 'after final-3 (findings `);
+  expect(refused).toContain(`and offers No cut as an option`);
+  const question = `Cut the greeting parser of example/product#42 ${refused.match(/after final-3 \(findings [0-9a-f]{12}\)\?/)![0]}`;
+
+  pr.choose("No cut", question);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
+  await expect(read()).rejects.toThrow(cutRule);
+
+  pr.choose("Cut it to the plain name", question);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
+  expect((await read()).code).toBe(0);
+});

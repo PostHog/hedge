@@ -2,7 +2,8 @@ import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type 
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
-export type ReviewLevel = { level: Level; source: string } | { ungraded: string };
+export type Pin = { level: Level; source: string };
+export type ReviewLevel = (Pin & { pinned?: boolean }) | { ungraded: string };
 export type ReadLimits = { level: Level; ceiling: number };
 
 export const agentReads = 3;
@@ -19,7 +20,7 @@ export function levelName(value: string | undefined): Level {
   return value as Level;
 }
 
-const alertMarker = /^\s*>\s*\[!\w+\]\s*$/;
+const alertMarker = /^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i;
 const declaration = /^[\s>*_\p{Extended_Pictographic}\uFE0F]*Merge risk:\**\s*(low|medium|high|none)(?![\w/-])(?!\s*[/-]\s*(?:low|medium|high|none)\b)/iu;
 
 export function gradeOf(callout: string) {
@@ -53,6 +54,15 @@ export function reviewLevel(body: string | undefined, decisions: DecisionState[]
   return "ungraded" in derived ? derived : setLevelOf(decisions, ref) ?? derived;
 }
 
-export const levelLine = (reading: ReviewLevel) => "ungraded" in reading ? `Review level: ungraded: ${reading.ungraded}` : `Review level: ${reading.level} (${reading.source})`;
+export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: PrRef, pin: Pin | undefined): ReviewLevel | undefined {
+  const derived = derivedLevel(body);
+  if ("ungraded" in derived) return derived;
+  if (pin) return { level: pin.level, source: pin.source, pinned: true };
+  return decisions && reviewLevel(body, decisions, ref);
+}
+
+export const isPin = (value: unknown): value is Pin => typeof value === "object" && value !== null && (levels as readonly unknown[]).includes((value as Pin).level) && typeof (value as Pin).source === "string";
+
+export const levelLine = (reading: ReviewLevel) => "ungraded" in reading ? `Review level: ungraded: ${reading.ungraded}` : `Review level: ${reading.level} (${reading.source}${reading.pinned ? ", pinned at the PR's first read" : ""})`;
 
 export const levelValue = (reading: ReviewLevel) => "ungraded" in reading ? "ungraded" : reading.level;
