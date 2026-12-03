@@ -413,7 +413,7 @@ async function panelDoctor(machine: ProxyMachine, paths: Layout, managementKey: 
   });
 }
 
-type AuthFile = { name?: string; auth_index?: string; provider?: string; disabled?: boolean; unavailable?: boolean; status?: string; status_message?: unknown; next_retry_after?: unknown };
+type AuthFile = { name?: string; auth_index?: string; provider?: string; disabled?: boolean; unavailable?: boolean; status?: string; status_message?: string };
 
 const silent = `The proxy at ${proxyUrl} does not answer.`;
 
