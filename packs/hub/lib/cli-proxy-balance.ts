@@ -41,9 +41,15 @@ const accountPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const strategy = "fill-first";
 const hour = 3_600_000;
 
+class ManagementError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function management(fetch: Fetch, key: string, path: string, init: RequestInit = {}): Promise<unknown> {
   const response = await fetch(`${proxyUrl}/v0/management/${path}`, { ...init, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`The CLI proxy management API ${path} returned ${response.status}.`);
+  if (!response.ok) throw new ManagementError(`The CLI proxy management API ${path} returned ${response.status}.`, response.status);
   return response.json();
 }
 
@@ -146,12 +152,18 @@ export async function balance(options: Balance): Promise<void> {
     for (const credential of all.filter((item) => !credentials.includes(item))) options.log(describe(credential, undefined, options.now));
   }
   for (const credential of credentials) {
-    if (credential.blocked) options.log(`${label(credential)}: blocked (${credential.blocked}). The proxy skips it ${until(credential.blocked, credential.retrying)}.`);
+    if (credential.blocked) options.log(`${label(credential)}: blocked (${credential.blocked}). The proxy skips it ${until(credential.blocked, credential.retrying, credential.loginExpired)}.`);
   }
   if (options.dryRun) return;
+  const failures: Error[] = [];
   for (const credential of changed) {
-    await call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, priority: planned.get(credential.name) }) })
-      .catch((error: Error) => options.log(`${label(credential)}: priority not updated: ${error.message}`));
+    try {
+      await call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, priority: planned.get(credential.name) }) });
+    } catch (error) {
+      const failure = error as Error;
+      options.log(`${label(credential)}: priority not updated: ${failure.message}`);
+      if (!(failure instanceof ManagementError && failure.status === 404)) failures.push(failure);
+    }
   }
   for (const credential of credentials.filter((item) => item.quotaCooldown && hasCapacity(item))) {
     await call("reset-quota", { method: "POST", body: JSON.stringify({ auth_index: credential.authIndex }) });
@@ -159,6 +171,7 @@ export async function balance(options: Balance): Promise<void> {
   }
   const samples = options.ledger ? ledgerSamples(all, options.now) : [];
   if (samples.length) await call("quota-ledger/samples", { method: "POST", body: JSON.stringify({ samples }) }).catch((error: Error) => options.log(`quota history not recorded: ${error.message}`));
+  if (failures.length) throw failures[0];
 }
 
 export function ledgerSamples(credentials: Credential[], now: number): LedgerSample[] {
@@ -186,7 +199,7 @@ export function loginExpired(file: { status?: string; unavailable?: boolean; sta
 }
 
 function quotaCooldown(file: AuthFile): boolean {
-  if (!file.unavailable) return false;
+  if (!file.unavailable || loginExpired(file)) return false;
   if (file.cooldowns?.length) return file.cooldowns.every(({ reason }) => reason === "quota" || reason === "credential_quota");
   return statusType(file) === "rate_limit_error";
 }
@@ -203,7 +216,6 @@ function statusType(file: { status_message?: unknown }): unknown {
     return known ?? error?.type ?? error?.code;
   } catch {
     const plain = raw.toLowerCase();
-    if (plain === "unauthorized (refresh token invalid)") return "refresh_token_invalidated";
     return knownBlocks.has(plain) || plain === "rate_limit_error" ? plain : undefined;
   }
 }
@@ -212,13 +224,18 @@ const knownBlock = (code: unknown) => (typeof code === "string" && knownBlocks.h
 
 function blocked(file: AuthFile): string | false {
   if (!file.unavailable || quotaCooldown(file)) return false;
+  const status = statusType(file);
   const reasons = (file.cooldowns ?? []).filter(({ reason }) => reason !== "quota" && reason !== "credential_quota").map(({ reason }) => knownBlock(reason));
-  return reasons.length ? [...new Set(reasons)].join(", ") : knownBlock(statusType(file));
+  if (loginExpired(file)) {
+    const signIn = typeof status === "string" && knownBlocks.has(status) ? status : "invalid_grant";
+    if (!reasons.includes(signIn)) reasons.unshift(signIn);
+  }
+  return reasons.length ? [...new Set(reasons)].join(", ") : knownBlock(status);
 }
 
-function until(codes: string, retrying = false): string {
+function until(codes: string, retrying = false, expired = false): string {
   const list = codes.split(", ");
-  if (list.some((code) => signInBlocks.includes(code) && !(code === "unauthorized" && retrying))) return "until you sign it in again on the hub";
+  if (expired || list.some((code) => signInBlocks.includes(code) && !(code === "unauthorized" && retrying))) return "until you sign it in again on the hub";
   if (list.includes("payment_required")) return "until its plan's billing is fixed";
   return "until the block clears";
 }

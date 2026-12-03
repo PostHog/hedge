@@ -214,23 +214,47 @@ test("Claude subscriptions keep weekly-only reset ordering even when a five-hour
   ]);
 });
 
-test("a vanished credential during priority updates logs the failure without skipping unrelated cooldown recovery or ledger writes", async () => {
+test("a vanished credential during priority updates logs the 404 without failing the run, while server errors still run independent cooldown recovery and ledger writes before failing", async () => {
   const files = [
     { name: "claude.json", provider: "claude", auth_index: "2", priority: 1, unavailable: true, cooldowns: [{ reason: "quota" }] },
     { name: "gone-codex.json", provider: "codex", auth_index: "5", priority: 0 },
   ];
   const api = managementApi({ strategy: "fill-first", files });
-  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+  const fetch404 = async (input: string | URL | Request, init?: RequestInit) => {
     if (String(input).endsWith("auth-files/fields") && JSON.parse(String(init?.body)).name === "gone-codex.json") {
       return new Response("not found", { status: 404 });
     }
     return api.fetch(input, init);
   };
   const lines: string[] = [];
-  await balance({ fetch, managementKey, now, dryRun: false, ledger: true, log: (line) => lines.push(line) });
+  await balance({ fetch: fetch404, managementKey, now, dryRun: false, ledger: true, log: (line) => lines.push(line) });
   expect(lines).toContain("Codex subscription 5: priority not updated: The CLI proxy management API auth-files/fields returned 404.");
   expect(api.calls.filter((call) => call.path === "reset-quota").map((call) => call.body)).toEqual([{ auth_index: "2" }]);
-  expect(api.calls.some((call) => call.path === "quota-ledger/samples")).toBe(true);
+  const posted = api.calls.filter((call) => call.path === "quota-ledger/samples").map((call) => call.body);
+  expect(posted).toEqual([
+    {
+      samples: [
+        { at: now, auth: "claude.json", provider: "claude", window: "seven-day", remaining: 30, resets_at: now + day },
+        { at: now, auth: "claude.json", provider: "claude", window: "seven-day-opus", remaining: 70, resets_at: now + day },
+        { at: now, auth: "gone-codex.json", provider: "codex", window: "five-hour", remaining: 70, resets_at: seconds(0.1) * 1000 },
+        { at: now, auth: "gone-codex.json", provider: "codex", window: "weekly", remaining: 90, resets_at: seconds(3) * 1000 },
+      ],
+    },
+  ]);
+
+  const api500 = managementApi({ strategy: "fill-first", files });
+  const fetch500 = async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith("auth-files/fields") && JSON.parse(String(init?.body)).name === "gone-codex.json") {
+      return new Response("internal error", { status: 500 });
+    }
+    return api500.fetch(input, init);
+  };
+  const errLines: string[] = [];
+  await expect(balance({ fetch: fetch500, managementKey, now, dryRun: false, ledger: true, log: (line) => errLines.push(line) }))
+    .rejects.toThrow("The CLI proxy management API auth-files/fields returned 500.");
+  expect(errLines).toContain("Codex subscription 5: priority not updated: The CLI proxy management API auth-files/fields returned 500.");
+  expect(api500.calls.filter((call) => call.path === "reset-quota").map((call) => call.body)).toEqual([{ auth_index: "2" }]);
+  expect(api500.calls.filter((call) => call.path === "quota-ledger/samples").map((call) => call.body)).toEqual(posted);
 });
 
 test("a Codex subscription that hit its limit stays in its cooldown, and one whose live usage shows capacity has its cooldown cleared", async () => {
@@ -309,16 +333,17 @@ test("balance tells an expired login apart from usage it could not read, ranks t
   expect(lines.join("\n")).not.toContain("alice");
 });
 
-test("terminal unauthorized and revocation codes mark a failing Codex credential as expired and sign-in blocked, while retryable 401s, active rows, prose mentions, and non-string messages do not", async () => {
+test("terminal unauthorized and structured revocation codes mark a failing Codex credential as expired and sign-in blocked even alongside cooldowns, while retryable 401s, active rows, prose, and non-string messages do not", async () => {
   const files = [
     { name: "revoked.json", provider: "codex", auth_index: "5", priority: 0, status: "error", unavailable: true, status_message: "unauthorized", cooldowns: [] },
     { name: "retrying.json", provider: "codex", auth_index: "6", priority: 0, status: "error", unavailable: true, status_message: "unauthorized", next_retry_after: "2026-11-05T12:30:00Z", cooldowns: [{ reason: "unauthorized" }] },
     { name: "recovered.json", provider: "codex", auth_index: "7", priority: 0, status: "active", unavailable: false, status_message: "unauthorized" },
-    { name: "refresh-invalid.json", provider: "codex", auth_index: "8", priority: 0, status: "error", unavailable: true, status_message: "unauthorized (refresh token invalid)", cooldowns: [] },
-    { name: "structured-revoked.json", provider: "codex", auth_index: "9", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "invalid_request_error", code: "token_revoked" } }), cooldowns: [] },
+    { name: "refresh-invalid.json", provider: "codex", auth_index: "8", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "invalid_request_error", code: "refresh_token_invalidated" } }), cooldowns: [{ reason: "transient_error" }] },
+    { name: "structured-revoked.json", provider: "codex", auth_index: "9", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "invalid_request_error", code: "token_revoked" } }), cooldowns: [{ reason: "quota" }] },
     { name: "reused.json", provider: "codex", auth_index: "10", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "invalid_request_error", code: "refresh_token_reused" } }), cooldowns: [] },
     { name: "prose.json", provider: "codex", auth_index: "11", priority: 0, status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "api_error", message: "see token_revoked docs" } }), cooldowns: [] },
     { name: "malformed.json", provider: "codex", auth_index: "12", priority: 0, status: "error", unavailable: true, status_message: { broken: true }, cooldowns: [] },
+    { name: "plain-prose.json", provider: "codex", auth_index: "13", priority: 0, status: "error", unavailable: true, status_message: "unauthorized (refresh token invalid)", cooldowns: [] },
   ];
   const { fetch } = managementApi({ strategy: "fill-first", files, codexUsage: {} });
   const lines: string[] = [];
@@ -332,13 +357,15 @@ test("terminal unauthorized and revocation codes mark a failing Codex credential
     "Codex subscription 10: priority 0, usage unreadable: its login expired. Sign it in again on the hub; hedge cli-proxy doctor names the command",
     "Codex subscription 11: priority 0, usage unreadable",
     "Codex subscription 12: priority 0, usage unreadable",
+    "Codex subscription 13: priority 0, usage unreadable",
     "Codex subscription 5: blocked (unauthorized). The proxy skips it until you sign it in again on the hub.",
     "Codex subscription 6: blocked (unauthorized). The proxy skips it until the block clears.",
-    "Codex subscription 8: blocked (refresh_token_invalidated). The proxy skips it until you sign it in again on the hub.",
+    "Codex subscription 8: blocked (refresh_token_invalidated, transient_error). The proxy skips it until you sign it in again on the hub.",
     "Codex subscription 9: blocked (token_revoked). The proxy skips it until you sign it in again on the hub.",
     "Codex subscription 10: blocked (refresh_token_reused). The proxy skips it until you sign it in again on the hub.",
     "Codex subscription 11: blocked (api_error). The proxy skips it until the block clears.",
     "Codex subscription 12: blocked (unavailable). The proxy skips it until the block clears.",
+    "Codex subscription 13: blocked (unavailable). The proxy skips it until the block clears.",
   ]);
 });
 
