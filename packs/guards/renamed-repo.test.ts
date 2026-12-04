@@ -125,6 +125,23 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
     expect(await machine(github(), [pass("example/product"), failed("example/old-name", lowerHead)])(enqueue("example/product"))).toBeUndefined();
   });
 
+  test("a failed run under the other name leaves an exempt layer's recorded gaps holding", async () => {
+    const stack = github({
+      "repos/example/product/pulls/9": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lowerHead),
+      "repos/example/product/pulls?state=open&per_page=2&head=example:layer-1": [{ number: 6 }],
+    });
+    const recorded: LedgerEvent = { type: "gate", repository: "example/product", pr: 6, commit: lowerHead, passed: true, machine: "box-2", at: "2026-11-16T08:00:00Z", agentGaps: ["d-voided"], seenGaps: ["d-voided"] };
+    const failedLater: LedgerEvent = { type: "gate", repository: "example/old-name", pr: 6, commit: lowerHead, passed: false, machine: "box-2", at: "2026-11-16T09:00:00Z" };
+    const run = machine(stack, [recorded, failedLater, gap("example/other#3")], { "guards.merge-gate-exempt": "example/product" });
+    expect(await run(enqueue("example/product"))).toContain("an agent accepted proof gaps of example/product#6");
+    expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toContain("example/product#6");
+  });
+
+  test("a merge card is refused when GitHub cannot answer for a name a hold uses", async () => {
+    const run = machine(github({ "repos/example/old-name": { status: 502 } }), [pass("example/product"), gap("example/old-name#9"), decide("d-current", "example/product#9", {})]);
+    expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toContain("GitHub could not confirm which names belong to example/product (GitHub answered 502 for repos/example/old-name)");
+  });
+
   test("a gate pass recorded under the other name does not count, so the gate runs again under this name", async () => {
     expect(await machine(github(), [pass("example/old-name")])(enqueue("example/product"))).toContain("has not passed at the head of example/product#9");
     expect(await machine(github(), [pass("example/product")])(enqueue("example/old-name"))).toContain("has not passed at the head of example/old-name#9");

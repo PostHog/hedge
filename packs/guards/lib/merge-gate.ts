@@ -573,7 +573,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     const events = await read();
     if (events === undefined) return undefined;
     const followed = await followHolds(events, repository, heads, io.repoId);
-    return { events: followed, decisions: fold(followed) };
+    return { events: followed, recorded: events, decisions: fold(followed) };
   };
   const missing: string[] = [];
   const held: string[] = [];
@@ -591,7 +591,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
       for (const layer of layers) {
         const results = sharedResults(view.events, layer);
         const mode = await modeOf(layer.repository, view.events);
-        if (overrideIn(view.decisions, layer) || latestPassed(results, mode !== "supervised")) { hold(view.decisions, results, layer, mode); continue; }
+        if (overrideIn(view.decisions, layer) || latestPassed(results, mode !== "supervised")) { hold(view.decisions, sharedResults(view.recorded, layer), layer, mode); continue; }
         const top = layer.pr === target.pr ? "" : ` (a lower layer of ${target.repository}#${target.pr})`;
         missing.push(`${layer.repository}#${layer.pr}${top} at ${layer.head.slice(0, 12)}: run \`${gateCommand(layer)}\``);
       }
@@ -603,7 +603,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
       const layers = await layersOf(target, io);
       if (!layers.length) continue;
       const view = (await viewOf(target.repository, layers))!;
-      for (const layer of layers) hold(view.decisions, sharedResults(view.events, layer), layer, await modeOf(layer.repository, view.events));
+      for (const layer of layers) hold(view.decisions, sharedResults(view.recorded, layer), layer, await modeOf(layer.repository, view.events));
     }
     if (!missing.length && !held.length) for (const target of direct) {
       if (await read() === undefined) return unreadReason([target.repository]);
@@ -656,7 +656,9 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (!pull) return { unchecked: `GitHub shows this machine no PR ${ref.repository}#${ref.pr}` };
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
-  const events = await followHolds(await io.ledger(), ref.repository, layers, io.repoId);
+  const recorded = await io.ledger();
+  const events = await followHolds(recorded, ref.repository, layers, io.repoId).catch((error: Error) => error);
+  if (events instanceof Error) return { refusal: `Hedge blocked this merge card: GitHub could not confirm which names belong to ${ref.repository} (${events.message}), so the merge hook would refuse the merge too. Ask again when GitHub answers.` };
   const decisions = fold(events);
   const top = layers.find((layer) => layer.pr === ref.pr)!;
   const ungated: string[] = [];
@@ -668,7 +670,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     const skips = isExempt(layer.repository, exempt);
     if (!skips && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.push(`\`${gateCommand(layer)}\``);
     const scans = !skips || decisions.some(agentGap);
-    const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
+    const held = mode === "full" || !scans ? [] : heldGaps(sharedResults(recorded, layer), decisions, layer, io.thread);
     if (layer.pr === top.pr) gaps = held;
     else if (held.length) lower.push({ layer, gaps: held });
   }
