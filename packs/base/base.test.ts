@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { main } from "../../src/cli.ts";
 import { loadPacks } from "../../src/pack/manifest.ts";
 import { apply } from "../../src/reconciler/apply.ts";
 import type { AiPlan, AvailableSource, KnownMachine, Plan, Profile } from "../../src/pack/types.ts";
@@ -159,11 +160,12 @@ describe("the Base pack", () => {
     expect(plan("both", devbox).config.some((entry) => entry.key === "linkedEnvironmentsEnabled")).toBe(true);
   });
 
-  test("links its add-hedge-machine and learn-hedge skills for every agent on a Mac and on a devbox", () => {
+  test("links its add-hedge-machine, hedge, and learn-hedge skills for every agent on a Mac and on a devbox", () => {
     const linked = (result: Plan) => result.files.filter((item) => item.target.startsWith(".agents/skills/"));
     for (const machine of [mac, devbox]) {
       expect(linked(plan("both", machine))).toEqual([
         { target: ".agents/skills/add-hedge-machine", source: join(engine.dir, "packs/base/skills/add-hedge-machine") },
+        { target: ".agents/skills/hedge", source: join(engine.dir, "packs/base/skills/hedge") },
         { target: ".agents/skills/learn-hedge", source: join(engine.dir, "packs/base/skills/learn-hedge") },
       ]);
     }
@@ -181,6 +183,25 @@ describe("the Base pack", () => {
       teamPacks: ownDevboxPacks.filter((pack) => new RegExp(`\\b${pack}\\b`, "i").test(skill)),
       sections: ["### Linux 1. Reach the machine", "## Hedge on a Linux machine", "**A plain Linux machine.**"].map((heading) => guide.includes(heading)),
     }).toEqual({ readsPacks: true, plainFirst: true, coderOnlyWhenUsed: [true], teamPacks: [], sections: [true, true, true] });
+  });
+
+  test("its hedge skill runs only hedge commands that exist, sends each request to a skill Base ships, and links only lessons the engine has", async () => {
+    const skill = readFileSync(join(import.meta.dir, "skills/hedge/SKILL.md"), "utf8");
+    let usage = "";
+    await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
+    const known = new Set(["help", ...[...usage.matchAll(/^ {2}hedge ([a-z][a-z-]*)/gm)].map((match) => match[1]!)]);
+    const spans = [...skill.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!);
+    const commands = spans.flatMap((span) => [...span.matchAll(/(?:^|[^/\w-])hedge ([a-z][a-z-]*)/g)].map((match) => match[1]!));
+    const shipped = (engine.packs.find((pack) => pack.manifest.name === "base")!.manifest.skills ?? []).map((path) => path.split("/").at(-1)!);
+    const routed = [...skill.matchAll(/`packs\/base\/skills\/([a-z-]+)\/SKILL\.md`/g)].map((match) => match[1]!);
+    const lessons = [...skill.matchAll(/https:\/\/posthog\.github\.io\/hedge\/learn\/([a-z-]+)\//g)].map((match) => match[1]!);
+    expect({
+      commands: commands.length > 0 && commands.filter((command) => !known.has(command)),
+      routed: routed.filter((name) => !shipped.includes(name)),
+      routesBoth: ["learn-hedge", "add-hedge-machine"].every((name) => routed.includes(name)),
+      lessons: [...new Set(lessons)].toSorted(),
+      lessonsExist: lessons.every((id) => existsSync(join(engine.dir, "lessons", `${id}.md`))),
+    }).toEqual({ commands: [], routed: [], routesBoth: true, lessons: ["build-your-first-feature", "ship-it", "what-hedge-is"], lessonsExist: true });
   });
 
   test("names no person, host, or private path in anything it writes", () => {

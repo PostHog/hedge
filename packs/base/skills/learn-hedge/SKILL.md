@@ -21,6 +21,7 @@ there:
 | Packs | `packs/*/pack.json`: `title`, `summary`, `day`, `cost`, `risk`, `workflows`, and `skills`. `hedge packs` lists every pack and marks the ones that are on with `✓`. |
 | Presets | `presets.json` |
 | Setup and machines | `SETUP.md`, `docs/`, and `hedge hub status` |
+| Customize Hedge | The profile: its `AGENTS.md` rules, its skills, and its packs. The person changes it in a thread in the `hedge-profile` project in T3 Code, and turns packs and workflows on or off with `hedge packs`. `SETUP.md` step 11 says how. |
 | Words | `GLOSSARY.md`. Use its words, never the words it marks _Avoid_. |
 | Commands | `hedge help` |
 
@@ -37,20 +38,31 @@ When `hedge` is not found, run `~/.local/bin/hedge`.
    - **Without a topic, or "what next?":** the lessons form a chain of
      `next` links. Ask which lessons the person has seen, and recommend the
      first lesson of the chain after those.
+   - **To customize Hedge:** no lesson covers it. Teach that the profile
+     holds their own Hedge. They open a thread in the `hedge-profile`
+     project in T3 Code and say what to change: a rule in the profile's
+     `AGENTS.md`, a new skill to pull in, or a pack or workflow to turn on
+     or off. The agent there makes the change, and every machine takes it.
 
    Ask with your question tool: the recommended lesson first, then two or
    three topics that fit their setup, such as a pack they have on, modes,
-   `/build`, or more machines.
-3. **Show the video**, when the lesson has a cut. Download it and show it
-   inline when your harness can play a local video file:
+   `/build`, more machines, or how to customize Hedge.
+3. **Show the video**, when the lesson has a cut. Download it:
 
    ```sh
    mkdir -p ~/.cache/hedge-lessons && curl -fsSL -o ~/.cache/hedge-lessons/<id>.mp4 https://posthog.github.io/hedge/assets/lessons/<id>.mp4
    ```
 
-   Under it, link the lesson page, `https://posthog.github.io/hedge/learn/<id>/`,
-   which plays it with chapters and captions. To point at one chapter, give
-   its time from `chapters`.
+   Read the home folder with `echo "$HOME"`. Right after the download, send
+   the video with its full path, never with `~`, such as
+   `![<title>](/Users/<login>/.cache/hedge-lessons/<id>.mp4)`, and under it
+   the lesson page, `https://posthog.github.io/hedge/learn/<id>/`, which
+   plays it with chapters and captions. Send both with T3's `send_to_user`
+   tool. Without that tool, put both in the final message of your turn.
+   Never put them only in text before another tool call: T3 Code folds that
+   text, and the person never sees the video. When the download fails, send
+   the page link only. To point at one chapter, give its time from
+   `chapters`.
 4. **Teach chapter by chapter.** For each chapter, say its point in two or
    three sentences, in your own words. Tie it to the person's own setup: a
    pack they have on, their hub, their machines. Then ask one short check
@@ -67,7 +79,8 @@ When `hedge` is not found, run `~/.local/bin/hedge`.
    project: use `t3_thread_launch` when you have it, and link the thread.
    Without it, give the person the prompt to paste into a new thread.
 
-To add a machine or place the hub, use the `add-hedge-machine` skill.
+To add a machine or place the hub, use the `add-hedge-machine` skill. To
+show the whole setup, use the `hedge` skill: `/hedge`.
 
 ## Voice
 
