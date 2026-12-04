@@ -20,12 +20,21 @@ function infoOf(thread: ShellThread): ThreadInfo {
   return { ...(parent ? { parent } : {}), prs };
 }
 
+async function threadsNamed(home: string, named: Set<string>): Promise<Record<string, ThreadInfo> | undefined> {
+  if (!named.size) return {};
+  try {
+    const known = await readT3Threads(home);
+    return known && Object.fromEntries(known.filter((thread) => named.has(thread.id)).map((thread) => [thread.id, infoOf(thread)]));
+  } catch {
+    return undefined;
+  }
+}
+
 export async function sessions(args: string[], deps: SessionsDeps): Promise<number> {
   const rows = readSessions(deps.home, deps.env, sinceOf(args), deps.now());
   const named = new Set(rows.flatMap((row) => (row.thread ? [row.thread] : [])));
-  const known = named.size ? await readT3Threads(deps.home) : [];
-  if (!known) deps.warn("hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests");
-  const threads = known && Object.fromEntries(known.filter((thread) => named.has(thread.id)).map((thread) => [thread.id, infoOf(thread)]));
+  const threads = await threadsNamed(deps.home, named);
+  if (!threads) deps.warn("hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests");
   deps.print(`${JSON.stringify({ sessions: rows, ...(threads ? { threads } : {}) })}\n`);
   return 0;
 }

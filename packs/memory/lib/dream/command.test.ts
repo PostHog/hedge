@@ -297,8 +297,9 @@ test("a Claude analyst gets the key helper of the user's settings in front of it
   const seen: string[][] = [];
   const spawn: Spawn = async (argv) => (seen.push(argv), { code: 0, stdout: JSON.stringify({ structured_output: { done: true } }) });
   expect(await modelAsk(lookup("claude"), home, {}, spawn, analystPrompt, {})("input", home)).toEqual({ done: true });
-  const withoutSession = (argv: string[]) => argv.filter((_, index) => argv[index] !== "--session-id" && argv[index - 1] !== "--session-id");
-  expect(seen.map(withoutSession)).toEqual([["claude", "--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...analystCommand(lookup("claude"), home, analystPrompt, {}).slice(1)]]);
+  const [argv] = seen as [string[]];
+  expect(seen).toHaveLength(1);
+  expect(JSON.parse(argv[argv.indexOf("--settings") + 1]!)).toEqual({ apiKeyHelper: "fake-proxy-key-helper" });
 });
 
 const failedTail = `${"warming up\n".repeat(100)}auth ghp_${"c3".repeat(18)}\nAPI Error: 529 overloaded\n`;

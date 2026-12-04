@@ -71,6 +71,8 @@ test("Claude's and Codex's hooks map each session to its thread, repo, branch, p
     await hook(home, "codex", { ...codex, hook_event_name: "SessionStart", source: "startup" }, { T3CODE_THREAD_ID: loner, HEDGE_COST_THREAD_ID: lane }),
     await hook(home, "codex", read(`sed -n '1,200p' ${home}/.agents/skills/tdd/SKILL.md && cat ~/.codex/skills/.system/imagegen/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
     await hook(home, "codex", read("git diff -- packs/hub/skills/hedge-hub/SKILL.md; rg x /srv/other/.agents/skills/foo/SKILL.md"), { HEDGE_COST_THREAD_ID: lane }),
+    await hook(home, "codex", read(`echo ~/.agents/skills/printed/SKILL.md; ls ${home}/.agents/skills/listed/SKILL.md; cat ~/.agents/skills/backup/SKILL.md.bak; sed -i s/a/b/ ~/.agents/skills/edited/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
+    await hook(home, "codex", { ...codex, hook_event_name: "PostToolUse", tool_name: "shell", tool_input: { command: ["bash", "-lc", "cat \"$HOME/.agents/skills/quoted/SKILL.md\""] } }, { HEDGE_COST_THREAD_ID: lane }),
   ];
   expect(runs).toEqual(runs.map(() => quiet));
   const { code, answer } = await sessions(home, since);
@@ -83,6 +85,7 @@ test("Claude's and Codex's hooks map each session to its thread, repo, branch, p
     { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place },
     { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "tdd" },
     { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "imagegen" },
+    { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "quoted" },
   ]);
   expect(JSON.stringify(answer)).not.toContain("private prompt");
   expect(JSON.stringify(answer)).not.toContain(cwd);
@@ -150,6 +153,9 @@ test("session rows keep 14 days on disk and in what hedge cost sessions reads, a
   expect((await sessions(home, "2026-12-01", start + 15 * day)).answer.sessions.map((row: Row) => row.session)).toEqual(["kept", "late", "latest"]);
   expect((await sessions(home, "2026-12-01", start + 25 * day)).answer.sessions.map((row: Row) => row.session)).toEqual(["late", "latest"]);
   expect((await sessions(home, new Date(start + 15 * day + 1).toISOString(), start + 15 * day)).answer.sessions.map((row: Row) => row.session)).toEqual(["latest"]);
+  await hookAt(home, Date.parse("2026-12-29T00:01:00Z"), { session_id: "next", hook_event_name: "SessionStart" });
+  expect(readdirSync(join(home, ".local/state/hedge/cost/sessions")).sort()).toEqual(["2026-12-16.jsonl", "2026-12-29.jsonl"]);
+  expect((await sessions(home, "2026-12-01", Date.parse("2026-12-29T00:02:00Z"))).answer.sessions.map((row: Row) => row.session)).toEqual(["late", "latest", "next"]);
   for (const args of [["sessions"], ["sessions", "--since"], ["sessions", "--since", "yesterday"], ["sessions", "--from", "2026-12-01"]]) {
     await expect(costCommand(args, { home, env: {}, fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost sessions --since <time>");
   }
@@ -181,14 +187,21 @@ test("hedge cost sessions adds each named thread's parent and linked pull reques
   } finally { await stub.stop(); }
 });
 
+test("hedge cost sessions fails on a day file it cannot read, rather than leave the day out", async () => {
+  const home = machine();
+  await hookAt(home, now, { session_id: "a", hook_event_name: "SessionStart" });
+  chmodSync(join(home, ".local/state/hedge/cost/sessions/2026-12-04.jsonl"), 0o200);
+  await expect(sessions(home, "2026-12-04", now)).rejects.toThrow("EACCES");
+});
+
 test("hedge cost sessions still prints the rows when T3 does not answer or lists no threads", async () => {
   const home = machine();
   await hookAt(home, now, { session_id: "a", hook_event_name: "SessionStart" }, { T3CODE_THREAD_ID: lane });
   const row = { at: now, provider: "claude", session: "a", thread: lane };
   expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row] }, warnings: ["hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests"] });
-  const stub = await withT3(home, { projects: [] } as unknown as ShellSnapshot);
+  const stub = await withT3(home, { projects: [], threads: [null] } as unknown as ShellSnapshot);
   try {
-    expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row], threads: {} }, warnings: [] });
+    expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row] }, warnings: ["hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests"] });
   } finally { await stub.stop(); }
 });
 

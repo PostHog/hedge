@@ -11,7 +11,7 @@ const dayFile = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 
 const stateHome = (home: string, env: Env) => (env.XDG_STATE_HOME && isAbsolute(env.XDG_STATE_HOME) ? env.XDG_STATE_HOME : join(home, ".local/state"));
 export const costDir = (home: string, env: Env) => join(stateHome(home, env), "hedge", "cost");
-export const keptSince = (now: number) => now - keptDays * day;
+export const keptSince = (now: number) => Date.parse(utcDay(now)) - (keptDays - 1) * day;
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 export const costHookPath = (home: string) => join(home, ".config/hedge/hooks/SessionStart/cost-session.ts");
 export const mapsSessions = (home: string) => existsSync(costHookPath(home));
@@ -35,7 +35,7 @@ export function append(path: string, rows: unknown[]) {
 
 export function pruneDays(dir: string, now: number) {
   const oldest = utcDay(keptSince(now));
-  for (const name of readdirSync(dir).filter((file) => dayFile.test(file) && file.slice(0, 10) <= oldest)) rmSync(join(dir, name), { force: true });
+  for (const name of readdirSync(dir).filter((file) => dayFile.test(file) && file.slice(0, 10) < oldest)) rmSync(join(dir, name), { force: true });
 }
 
 function git(cwd: string, args: string[]) {
@@ -61,7 +61,10 @@ export function recordSession(home: string, env: Env, row: SessionRow) {
 
 function rowsIn(path: string): SessionRow[] {
   let text: string;
-  try { text = readFileSync(path, "utf8"); } catch { return []; }
+  try { text = readFileSync(path, "utf8"); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
   return text.split("\n").flatMap((line) => {
     try { return line ? [JSON.parse(line) as SessionRow] : []; } catch { return []; }
   });
