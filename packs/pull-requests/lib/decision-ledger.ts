@@ -48,21 +48,45 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held: string[] = []) =>
   `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
-const prMention = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi;
-export const prMentions = (text: string): PrRef[] => [...text.matchAll(prMention)].map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
+const prMention = /github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)|(?:([\w.-]+)\/)?([\w.-]+)?#(\d+)(?!\d)/gi;
+type PrMention = { repository?: string; name?: string; pr: number };
+const prMentions = (text: string): PrMention[] => [...text.matchAll(prMention)].map((match) => match[1] ? { repository: match[1], pr: Number(match[2]) }
+  : match[3] ? { repository: `${match[3]}/${match[4]}`, pr: Number(match[5]) } : { ...match[4] ? { name: match[4] } : {}, pr: Number(match[5]) });
+const refersTo = (mention: PrMention, ref: PrRef) => mention.pr === ref.pr && (mention.repository ? sameRepository(mention.repository, ref.repository) : !mention.name || sameRepository(mention.name, ref.repository.split("/")[1]!));
+const sameRepository = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export const namesPr = (question: string, ref: PrRef) => prMentions(question).some((mention) => refersTo(mention, ref));
+export const namesAnyPr = (text: string) => prMentions(text).length > 0;
 export function onlyPr(text: string): PrRef | undefined {
-  const refs = prMentions(text);
-  return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
+  const mentions = prMentions(text);
+  const named = mentions.find((mention): mention is PrRef => mention.repository !== undefined);
+  return named && mentions.every((mention) => refersTo(mention, named)) ? named : undefined;
 }
 const fullShas = (text: string) => new Set([...text.matchAll(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/gi)].map(([sha]) => sha.toLowerCase()));
-const asksWord = (text: string, words: string) => new RegExp(`(?<![\\w/-])${words.replace(/ /g, "\\s+")}(?![\\w-])`, "i").test(text);
+export const namesFullSha = (text: string) => fullShas(text).size > 0;
+const heldName = /d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?/gi;
+const heldTail = new RegExp(`\\s+an agent accepted ${heldName.source}(?:, ${heldName.source})*\\.$`, "i");
+export const heldNames = (question: string) => [...heldTail.exec(question.trim())?.[0].matchAll(heldName) ?? []].map(([name]) => name);
+export const mergeSubject = /^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge\b/i;
+export const levelSubject = /^(?:which|what) review level\b/i;
+const condition = /\b(?:not|never|no|after|before|once|when|whenever|until|unless|if|later|instead|wait)\b|n['’]t\b/i;
 
-export function asksAbout(question: string, subject: string, ref: PrRef, head?: string) {
-  const asked = onlyPr(question);
-  return question.length < answeredCap && asked !== undefined && sameRef(asked, ref) && asksWord(question, subject) && [...fullShas(question)].every((sha) => sha === head?.toLowerCase());
+function askedClause(question: string) {
+  const asked = question.trim().replace(heldTail, "");
+  if (!asked.endsWith("?")) return undefined;
+  return asked.slice(0, -1).split(/[.!?:;](?=\s)|\n/).at(-1)!.replace(/\s+/g, " ").trim();
 }
 
-export const isMergeCard = (question: string, ref: PrRef, head: string) => asksAbout(question, "merge", ref, head) && fullShas(question).has(head.toLowerCase());
+export const asksSubject = (question: string, subject: RegExp) => subject.test(askedClause(question) ?? "");
+
+export function asksAbout(question: string, subject: RegExp, ref: PrRef, head?: string) {
+  const asked = onlyPr(question);
+  const clause = askedClause(question);
+  const shas = fullShas(question);
+  return question.length < answeredCap && asked !== undefined && sameRef(asked, ref) && clause !== undefined && subject.test(clause) && !condition.test(clause.replace(prMention, " "))
+    && namesPr(clause, ref) && [...shas].every((sha) => sha === head?.toLowerCase()) && (!shas.size || fullShas(clause).size > 0);
+}
+
+export const isMergeCard = (question: string, ref: PrRef, head: string) => asksAbout(question, mergeSubject, ref, head) && fullShas(askedClause(question)!).has(head.toLowerCase());
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
@@ -206,15 +230,6 @@ const sameRef = (a: PrRef, b: PrRef) => a.repository.toLowerCase() === b.reposit
 export const covers = (decision: Decision, ref: PrRef) => decision.scope.prs.some((text) => sameRef(prRef(text), ref));
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-export function namesPr(question: string, { repository, pr }: PrRef) {
-  const [owner, repo] = repository.split("/").map(escape) as [string, string];
-  const patterns = [
-    `(?<![\\w./-])(?:(?:${owner}/)?${repo})?#${pr}(?!\\d)`,
-    `(?<![\\w./-])(?:https?://)?(?:www\\.)?github\\.com/${owner}/${repo}/(?:pull|issues)/${pr}(?!\\d)`,
-  ];
-  return patterns.some((pattern) => new RegExp(pattern, "i").test(question));
-}
 
 export const namesKind = (question: string, kind: string) => new RegExp(`(?<![\\w-])${escape(kind)}(?![\\w-])`, "i").test(question);
 
