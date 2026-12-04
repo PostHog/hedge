@@ -175,7 +175,8 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.t3ProjectScripts = plan.t3ProjectScripts?.map((script) => withProjectSetting(script, plan.settings));
   plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan, settings));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
-  plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key))), ...skillFiles(whole, profile, sources, plan)]);
+  const otherFiles = [...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key)))];
+  plan.files = checkTargets([...otherFiles, ...skillFiles(whole, profile, sources, plan, new Set(otherFiles.map((item) => item.target)))]);
   plan.commands = packCommands(order);
   return plan;
 }
@@ -604,7 +605,7 @@ function skillSettings(settings: Array<PackSetting & { pack: string }>, values: 
   return lines.join("\n") + "\n";
 }
 
-function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan): DesiredFile[] {
+function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan, packTargets: Set<string>): DesiredFile[] {
   const links = new Map<string, SkillLink>();
   const add = (pack: string, packDir: string, path: string) => {
     const dir = skillDir(pack, packDir, path, sources);
@@ -617,7 +618,7 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   };
   for (const { manifest, dir } of order) for (const path of manifest.skills ?? []) add(manifest.name, dir, path);
   for (const path of profile.overrides?.skills ?? []) add("profile", profile.dir, path);
-  linkRequiredSkills(links, sources, plan);
+  linkRequiredSkills(links, sources, plan, packTargets);
   return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
 }
 
@@ -627,7 +628,7 @@ export const requiredSkillsItem = "required skills";
 
 type SkillLink = { pack: string; dir: string; path: string };
 
-function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan) {
+function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>) {
   const searched = new Set<string>();
   let search: SkillSearch | undefined;
   for (const [caller, { pack, dir }] of links) {
@@ -637,7 +638,7 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       continue;
     }
     for (const name of required.names) {
-      if (links.has(name) || searched.has(name)) continue;
+      if (links.has(name) || searched.has(name) || skillLinkRoots.some((root) => packTargets.has(`${root}${name}`))) continue;
       searched.add(name);
       search ??= searchSkills(sources);
       if (search.unreachable.length) continue;
@@ -668,6 +669,7 @@ function requiredNames(skillFile: string): { names: string[] } | { problem: stri
     return { problem: "its SKILL.md cannot be read" };
   }
   const front = frontMatter(text);
+  if (front === null) return { problem: "its front matter has no closing --- line" };
   if (front === undefined) return { names: [] };
   let header: { metadata?: { requires?: unknown } } | undefined;
   try {
@@ -684,7 +686,7 @@ function frontMatter(text: string) {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines[0]?.trimEnd() !== "---") return undefined;
   const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
-  return end < 0 ? undefined : lines.slice(1, end).join("\n");
+  return end < 0 ? null : lines.slice(1, end).join("\n");
 }
 
 const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);

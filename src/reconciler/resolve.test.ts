@@ -282,6 +282,16 @@ describe("resolve", () => {
       expect(report.findings.map((finding) => finding.say)).toContainEqual(expect.stringContaining("until required skills of matt can be fetched"));
     });
 
+    test("while a source is unreachable, still replaces a skill link that resolves", async () => {
+      const home = temp.make("home-");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      await apply(plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]), { home });
+      const moved = callerProfile("code-review handoff");
+      await apply(plan(moved, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), { home });
+      expect(readlinkSync(join(home, ".agents/skills/caller"))).toBe(join(moved.dir, "skills/caller"));
+      expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
     test("while a source is unreachable, holds only skill links and updates every other file", async () => {
       const home = temp.make("home-");
       const caller = callerProfile("code-review");
@@ -315,10 +325,20 @@ describe("resolve", () => {
       }
     });
 
-    test("reads no requires from front matter that has no closing line of its own", async () => {
+    test("names in doctor front matter that has no closing line of its own, and links nothing from it", async () => {
       const draft = callerProfile();
       writeFileSync(join(draft.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata:\n  requires: code-review\n---draft\n");
-      expect(await doctor(plan(draft, mac, [engine, agentSkills]))).toEqual([]);
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(draft, mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter has no closing --- line."]);
+    });
+
+    test("counts a skill folder a pack ships as a file as already linked", () => {
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "code-review", target: ".agents/skills/code-review" }] }, { "code-review/SKILL.md": "---\nname: code-review\ndescription: A skill.\n---\n" });
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
+      expect(result.files.filter((item) => item.target.endsWith("skills/code-review"))).toEqual([{ target: ".agents/skills/code-review", source: join(shipper.dir, "packs/shipper/code-review") }]);
     });
 
     test("ends front matter at its first closing line, also when it is empty", async () => {

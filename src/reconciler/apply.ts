@@ -42,8 +42,8 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const held = (target: string) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && skillLinkRoots.some((root) => target.startsWith(root)));
-    const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action.target));
+    const held = (action: Action) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && action.operation === "remove" && skillLinkRoots.some((root) => action.target.startsWith(root)));
+    const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action));
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
     if (claimed.length) return { actions: [...claimed, ...kept], findings: [...claimFindings(claimed), ...keptFindings(kept)], blocked: true };
@@ -482,7 +482,7 @@ function waiter(plan: Plan, run: Runner) {
   };
 }
 
-/** What this plan lacks because a source could not be fetched: packs and named skills hold every file, required skills hold only skill links. */
+/** What this plan lacks because a source could not be fetched: packs and named skills hold every file, required skills hold only the removal of skill links. */
 function unreachable(plan: Plan) {
   const packs = plan.packs.filter((pack) => !pack.available && pack.reason?.startsWith("not found; unreachable")).map((pack) => `the ${pack.name} pack`);
   const lacking = plan.dropped.filter((item) => item.reason === "its source is unreachable");
