@@ -179,8 +179,8 @@ CODER_SESSION_TOKEN="$(cat <file>)" coder login <coder address>
 
 Without a secret prompt, run `coder login <coder address>` in a Terminal
 window, where it asks for the token itself. Coder is done when `coder whoami`
-passes. When they have no Coder deployment, stop the Coder path, and
-follow [Hedge on a Linux machine](#hedge-on-a-linux-machine) instead.
+passes. When they have no Coder deployment, stop the Coder path, and ask
+"Where should Hedge run?" as the top of this guide says, without Coder.
 
 **An earlier setup.** Run `coder list`, and ask whether one of the running
 workspaces is the hub of an earlier Hedge or Fleet setup. Their boxes can
@@ -1263,22 +1263,27 @@ for the host. Take each answer only when it is one line without control
 characters: the user of letters, digits, dots, dashes, and underscores, the
 address of letters, digits, dots, dashes, and colons, and a key path
 without a double quote. Ask again for any other answer. Write a new file
-that holds the entry first, with the key path in double quotes, and then
+that holds this entry first, with the key path in double quotes, and then
 every line of `~/.ssh/config`. SSH takes the first value it reads, so the
-entry must come before a `Host *` block that sets the same options:
+entry must come before a `Host *` block that sets the same options. Its
+last line, `Host *`, keeps the lines at the top of the old file for every
+host, as they were:
 
 ```
 Host <ssh host>
   HostName <address>
   User <user>
   IdentityFile "<key path>"
+Host *
 ```
 
-Check that SSH reads that whole file and resolves the host as the person
-said, with `ssh -G -F <new file> <ssh host>`: its `hostname` and `user`
-lines must name the address and the user. Show the entry, ask before you
-change `~/.ssh/config`, then copy `~/.ssh/config` to
-`~/.ssh/config.before-hedge` and move the new file over it.
+Check that SSH reads that whole file as the person said: the `hostname`
+and `user` lines of `ssh -G -F <new file> <ssh host>` name the address and
+the user, and for each other host that a `Host` line of the old file names
+without `*` or `?`, `ssh -G -F <new file> <host>` prints the same as
+`ssh -G <host>`. Show the entry, ask before you change `~/.ssh/config`,
+then copy `~/.ssh/config` to `~/.ssh/config.before-hedge` and move the new
+file over it.
 
 When they have an SSH host already, show where it leads with
 `ssh -G <ssh host>`: its `hostname` and `user` lines. Ask them to confirm
@@ -1311,8 +1316,9 @@ a missing tool with the machine's package manager, and lingering with
 `sudo loginctl enable-linger <user>` on the machine. Both need their admin
 password, so they run them in their own terminal. Then run the check again.
 When it prints `Linger=yes` but no `user manager: ok`, lingering is not the
-cause: systemd on the machine runs no user manager for them. Tell the
-person so, offer `hedge triage` as "How you work" says, and stop.
+cause: systemd's user manager for them does not answer there, so T3 Code
+cannot run as a service. Tell the person to install their system's systemd
+user-session support on the machine, then run the check again.
 
 When `~/.config/hedge/machine.json` on the machine names a `profileDir`,
 Hedge is set up there already. Then skip Linux 5, and in Linux 6 leave out
@@ -1419,9 +1425,10 @@ for once the hub runs, and "Not now" otherwise: the add-hedge-machine skill
 places the hub when they add a second machine. Say that the hub cannot move
 later.
 
-Skip this step when `hedge hub status` on the machine names a hub already:
-a rerun changes only what the person names, with `hedge packs --add` and
-`--remove`, as step 1 says for an earlier setup.
+When `hedge hub status` on the machine names a hub already, ask nothing
+about the hub and skip `hedge hub here`: go on with the check and the hub
+packs below, with that name as `<hub name>`, and turn on only the packs that
+`hedge packs` does not mark `✓` yet.
 
 For Yes, ask for the hub's name: the SSH name their other machines reach it
 by, with the same rule as the host in Linux 1. Name the hub:
@@ -1443,15 +1450,20 @@ machine. Offer to set it up as Linux 1 does, on the machine.
 
 Then ask with a multi-select question which hub packs to turn on: Hub
 (recommended), Slack, and Paging (incident.io), each with its summary from
-step 6. Read the setup note of each one they pick, and ask its questions in
-one call. Turn them on in one command, with the `--set` values the notes
-asked for:
+step 6. When the picks from the page have `Packs once the hub runs`, ask
+nothing: take Hub, Slack, and Paging from it, and say that the MCP gateway
+and Security, when it names them, wait, for the reason below. Read the
+setup note of each pack they pick, and ask its questions in one call. Turn
+them on in one command, with the `--set` values and the `--workflows`
+choices the notes asked for:
 
 ```sh
-ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add <pack> --set <pack.key>=<value>'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add <pack> --set <pack.key>=<value> --workflows <workflow>=on'
 ```
 
-Repeat `--add` for each pack and `--set` for each value. Then run the steps
+Repeat `--add` for each pack and `--set` for each value, and put every
+workflow choice in one `--workflows`, joined by commas. Leave out
+`--workflows` when the notes asked none. Then run the steps
 that each note puts after the setup command, with `<ssh host>` in place of
 `coder.<hub>`. The MCP gateway and Security wait: on a hub outside Coder,
 the gateway's sign-in prints a Coder port forward, which does not work

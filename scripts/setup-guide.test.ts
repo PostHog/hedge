@@ -755,9 +755,9 @@ describe("the path the agent setup guide picks", () => {
       coderOnlyWhenAsked: [plain.slice(0, plain.indexOf("Follow steps 1 to 11 only when the person asks in their answer to use Coder workspaces")).includes("steps 1 to 11"), plain.includes('an answer that only names Coder, such as "no Coder", does not.')],
       macAcceptsTheRoute: words(macPath()).includes("Follow this part when the top of this guide routes you here: the prompt has the line `Where Hedge runs: this Mac`, or the person picked This Mac."),
       linuxAcceptsTheRoute: words(linuxPath()).includes("Follow this part when the person picked a Linux machine at the top of this guide."),
-      noCoderSendsToLinux: words(step(1)).includes("When they have no Coder deployment, stop the Coder path, and follow [Hedge on a Linux machine](#hedge-on-a-linux-machine) instead."),
+      noCoderAsksWhere: words(step(1)).includes("When they have no Coder deployment, stop the Coder path, and ask \"Where should Hedge run?\" as the top of this guide says, without Coder."),
       macOnLinuxAsks: words(macStep("Mac 1. Check this Mac")).includes('Then ask "Where should Hedge run?" with the Linux options at the top of this guide'),
-    }).toEqual({ asks: true, mac: true, linux: true, coderOnlyWhenAsked: [false, true], macAcceptsTheRoute: true, linuxAcceptsTheRoute: true, noCoderSendsToLinux: true, macOnLinuxAsks: true });
+    }).toEqual({ asks: true, mac: true, linux: true, coderOnlyWhenAsked: [false, true], macAcceptsTheRoute: true, linuxAcceptsTheRoute: true, noCoderAsksWhere: true, macOnLinuxAsks: true });
   });
 
   test("downloads, installs, and runs the Coder CLI only in the Coder section, which says it runs only when asked", () => {
@@ -838,6 +838,18 @@ describe("the Linux path of the agent setup guide", () => {
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.filter((line) => !line.startsWith("ssh <ssh host> '"))).toEqual([]);
     expect(codeIn(linuxPath()).filter(runsCoder)).toEqual([]);
+  });
+
+  test("its new SSH entry, put before an existing config as Linux 1 says, leads the new host to the person's machine and leaves every other host as it was", () => {
+    const entry = blockWith(linuxStep("Linux 1. Reach the machine"), "Host <ssh host>");
+    const old = "User root\nPort 2222\nHost other\n  HostName 198.51.100.4\nHost *\n  User nobody\n  ServerAliveInterval 30\n";
+    const dir = temp.make("ssh-");
+    writeFileSync(join(dir, "old"), old);
+    const filled = entry.replace("<ssh host>", "my-vm").replace("<address>", "203.0.113.7").replace("<user>", "ada").replace("<key path>", "/keys/My Key");
+    writeFileSync(join(dir, "new"), `${filled}\n${old}`);
+    const resolve = (file: string, host: string) => Bun.spawnSync(["ssh", "-G", "-F", join(dir, file), host]).stdout.toString().split("\n").filter((line) => /^(hostname|user|port|identityfile|serveraliveinterval) /.test(line));
+    expect(resolve("new", "my-vm")).toEqual(["user ada", "hostname 203.0.113.7", "port 2222", "serveraliveinterval 30", "identityfile /keys/My Key"]);
+    expect(resolve("new", "other")).toEqual(resolve("old", "other"));
   });
 
   test("its machine check passes a ready machine, names each missing tool that hedge machine add needs, and finds the user manager without XDG_RUNTIME_DIR in the SSH session", async () => {
