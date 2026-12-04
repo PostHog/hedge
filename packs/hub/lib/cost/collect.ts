@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Fetch } from "../../../mcp-gateway/lib/client.ts";
@@ -66,8 +66,20 @@ function requestRow(record: QueueRecord): RequestRow {
   };
 }
 
+function dropCutRow(path: string) {
+  let bytes: Buffer;
+  try { bytes = readFileSync(path); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (bytes.length && bytes.at(-1) !== 0x0a) truncateSync(path, bytes.lastIndexOf(0x0a) + 1);
+}
+
 function append(path: string, rows: unknown[]) {
-  if (rows.length) appendFileSync(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(""), { mode: 0o600 });
+  const text = rows.map((row) => `${JSON.stringify(row)}\n`).join("");
+  if (!text) return;
+  dropCutRow(path);
+  appendFileSync(path, text, { mode: 0o600 });
 }
 
 function pruneDays(dir: string, now: number) {
