@@ -126,7 +126,7 @@ function comparisonLines(run: EvalRun, previous: EvalRun | undefined) {
   if (!now.length) return [`${header}: it scored none of these cases`];
   const changes = [
     ...(previous.promptHash !== run.promptHash ? ["the review prompt template changed"] : []),
-    ...(previous.inputsHash !== run.inputsHash ? ["PANEL.md, the coding standards, or the skill references changed"] : []),
+    ...(previous.inputsHash !== run.inputsHash ? ["the panel lenses, the coding standards, or the skill references changed"] : []),
   ];
   const flipped = now.filter((result) => before.get(result.id)!.outcome !== result.outcome).map((result) => `${result.id}: ${before.get(result.id)!.outcome} -> ${result.outcome}`);
   return [`${header}: ${recall(now.map((result) => before.get(result.id)!))} on the ${now.length} shared case(s), now ${recall(now)}`, ...changes, ...flipped];

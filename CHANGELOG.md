@@ -13,6 +13,17 @@
 - "draft PR, stamp it" goes to Ready only in a repository with an approval
   bot; without one, the pull request stays a draft.
 
+### The review bot says which commit it reviewed
+
+- `hedge pr review` reads the PR's head commit before it asks the review
+  bot, and asks nothing when GitHub names none. The review-bot handler
+  writes a result to the file `HEDGE_REVIEW_RESULT` names: the commit it
+  reviewed, a failed request, or no answer. Hedge reads it as a typed round,
+  so a later change can count a review of the head and nothing else.
+- When the bot reviewed another commit than the head, such as after a
+  push, `hedge pr review` says so and exits 1. A handler that writes no
+  result keeps its exit code, and Hedge says no review of the head is known.
+
 ### Ship it, draft PR and stamp it: one delivery path
 
 - "ship it" is the one merge word, and "draft PR" the stop word. "full
@@ -57,6 +68,25 @@
   They still stop, and the merge hook still refuses every merge, until the
   ledger can be read, because only the ledger shows a proof gap that an
   agent accepted.
+
+### Each review level has a hard cap on reads
+
+- A pull request gets 2 reads at review level low, 3 at medium, and 4 at
+  high. Medium no longer reads `pull-requests.reviewCeiling`; that setting
+  now limits only the judge.
+- No read runs past the cap: `hedge proof review` refuses it with
+  `--agent` and with the user's `--override`, in every mode, and also when
+  the user set the level. The refusal names the way out: revert the
+  production fixes no read checked, then list each open blocker or major
+  under `## Known issues`.
+- Every spelling of the repository, such as `--repo Owner/Name` and
+  `--repo owner/name`, reads and writes the same review records of a PR,
+  so reads under each spelling count in one budget. Reads that an older
+  engine kept under another spelling count in that budget too.
+- Past the cap, only these reads run: at review level low the PR's first
+  panel, a final read of a merge of the base that resolved a conflict, and
+  a final read of a HEAD whose commits since the last read are only clean
+  base merges and quiet commits.
 
 ### Hedge tells you what changed after an update
 

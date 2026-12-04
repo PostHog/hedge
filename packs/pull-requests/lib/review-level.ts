@@ -4,16 +4,16 @@ export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
 export type Pin = { level: Level; source: string; user?: true };
 export type ReviewLevel = (Pin & { pinned?: boolean }) | { ungraded: string };
-export type ReadLimits = { level: Level; ceiling: number; userSet?: boolean };
+export type ReadLimits = { level: Level };
 
-export const agentReads = 3;
+export const readCaps: Record<Level, number> = { low: 2, medium: 3, high: 4 };
 export const levelLenses: Record<Level, string[]> = {
   low: ["correctness:other", "risk:other"],
   medium: ["correctness:other", "risk:other", "fresh-eyes:same"],
   high: ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"],
 };
 
-export const capOf = ({ level, ceiling }: ReadLimits) => level === "low" ? 2 : level === "medium" ? ceiling : Infinity;
+export const capOf = ({ level }: ReadLimits) => readCaps[level];
 
 export function levelName(value: string | undefined): Level {
   if (!(levels as readonly (string | undefined)[]).includes(value)) throw new Error(`Name the level: ${levels.join(", ")}, not ${value ?? "nothing"}`);

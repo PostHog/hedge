@@ -1,10 +1,20 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { bunScript } from "../../../src/runner/bun.ts";
 import { tierOf } from "./decision-ledger.ts";
-import { runGh } from "./gh.ts";
+import { runGh, type Gh } from "./gh.ts";
 
 type Env = Record<string, string | undefined>;
 export type ReviewBotAction = "review" | "stamp" | "forecast";
 export type ReviewBotRequest = { action: ReviewBotAction; repo: string; pr?: number; branch?: string; paths?: string; minutes: number; deep: boolean; request: boolean };
+export type ReviewRound =
+  | { outcome: "reviewed" | "other-head"; asked: string; reviewed: string; exitCode: number }
+  | { outcome: "no-answer" | "crashed"; asked: string; exitCode: number }
+  | { outcome: "failed"; asked?: string; reason: string; exitCode: number };
+type HandlerResult = { outcome: "reviewed"; head: string } | { outcome: "failed"; reason: string } | { outcome: "no-answer" };
+
+const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 const usage = "Usage: hedge pr review|stamp --repo <owner/repo> --pr <number> [--deep] [--minutes <n>], or hedge pr forecast --repo <owner/repo> (--pr <number> [--request] | --branch <name> | --paths <file>)";
 const fallbackSetting: Record<ReviewBotAction, string> = { review: "pull-requests.reviewFallback", stamp: "pull-requests.stampFallback", forecast: "pull-requests.reviewFallback" };
@@ -47,24 +57,74 @@ export function handlerArgs(request: ReviewBotRequest): string[] {
 }
 
 export async function askReviewBot(request: ReviewBotRequest, env: Env = Bun.env): Promise<number> {
-  const handler = (JSON.parse(env.HEDGE_HANDLERS || "{}") as Record<string, string>)["review-bot"];
-  if (handler) return runHandler(handler, handlerArgs(await deepWhenCritical(request)), env);
-  const fallback = fallbackText(request.action, env);
-  console.log(`${noBot[request.action]} ${fallback.replaceAll("{repo}", request.repo).replaceAll("{pr}", String(request.pr ?? request.branch ?? request.paths))}`);
+  if (request.action === "review") return (await reviewRound(request, env)).exitCode;
+  const handler = handlerOf(env);
+  if (handler) return runHandler(handler, handlerArgs(request), env);
+  printFallback(request, env);
   return 2;
 }
 
-async function deepWhenCritical(request: ReviewBotRequest): Promise<ReviewBotRequest> {
-  if (request.action !== "review" || request.deep || request.pr === undefined) return request;
-  try {
-    const { body } = JSON.parse(await runGh(["api", "--hostname", "github.com", `repos/${request.repo}/pulls/${request.pr}`])) as { body: string | null };
-    if (tierOf(body ?? "") !== "critical") return request;
-    console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
-    return { ...request, deep: true };
-  } catch (error) {
-    console.log(`Could not read the merge-risk Tier, so this asks for a Standard review: ${(error as Error).message}`);
-    return request;
+export async function reviewRound(request: ReviewBotRequest, env: Env = Bun.env, gh: Gh = runGh): Promise<ReviewRound> {
+  const handler = handlerOf(env);
+  if (!handler) {
+    printFallback(request, env);
+    return { outcome: "failed", reason: noBot.review, exitCode: 2 };
   }
+  let pull: { body: string; head: string };
+  try { pull = await readPull(request, gh); }
+  catch (error) {
+    const reason = `GitHub did not name the head commit of ${request.repo}#${request.pr}, so this asks the review bot nothing: ${(error as Error).message}`;
+    console.log(reason);
+    return { outcome: "failed", reason, exitCode: 1 };
+  }
+  const deep = request.deep || tierOf(pull.body) === "critical";
+  if (deep && !request.deep) console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
+  const dir = mkdtempSync(join(tmpdir(), "hedge-review-"));
+  try {
+    const path = join(dir, "result.json");
+    const exitCode = await runHandler(handler, handlerArgs({ ...request, deep }), { ...env, HEDGE_REVIEW_RESULT: path });
+    return roundOf(pull.head, readResult(path), exitCode);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function readPull(request: ReviewBotRequest, gh: Gh): Promise<{ body: string; head: string }> {
+  const pull = JSON.parse(await gh(["api", "--hostname", "github.com", `repos/${request.repo}/pulls/${request.pr}`])) as { body?: string | null; head?: { sha?: unknown } };
+  const head = pull.head?.sha;
+  if (typeof head !== "string" || !commit.test(head)) throw new Error(`the PR names no head commit: ${JSON.stringify(head ?? null)}`);
+  return { body: pull.body ?? "", head };
+}
+
+function readResult(path: string): HandlerResult | undefined {
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (value.outcome === "reviewed" && typeof value.head === "string" && commit.test(value.head)) return { outcome: "reviewed", head: value.head };
+    if (value.outcome === "failed" && typeof value.reason === "string") return { outcome: "failed", reason: value.reason };
+    if (value.outcome === "no-answer") return { outcome: "no-answer" };
+  } catch {}
+  return undefined;
+}
+
+function roundOf(asked: string, result: HandlerResult | undefined, exitCode: number): ReviewRound {
+  if (!result) {
+    console.log(`The review bot handler exited ${exitCode} without a result, so no review of ${asked} is known.`);
+    return { outcome: "crashed", asked, exitCode };
+  }
+  if (result.outcome === "failed") return { outcome: "failed", asked, reason: result.reason, exitCode };
+  if (result.outcome === "no-answer") return { outcome: "no-answer", asked, exitCode };
+  if (result.head === asked) return { outcome: "reviewed", asked, reviewed: asked, exitCode };
+  console.log(`The review bot reviewed ${result.head}, not the head ${asked} it was asked about.`);
+  return { outcome: "other-head", asked, reviewed: result.head, exitCode: 1 };
+}
+
+function handlerOf(env: Env): string | undefined {
+  return (JSON.parse(env.HEDGE_HANDLERS || "{}") as Record<string, string>)["review-bot"];
+}
+
+function printFallback(request: ReviewBotRequest, env: Env): void {
+  const fallback = fallbackText(request.action, env);
+  console.log(`${noBot[request.action]} ${fallback.replaceAll("{repo}", request.repo).replaceAll("{pr}", String(request.pr ?? request.branch ?? request.paths))}`);
 }
 
 export async function runHandler(handler: string, args: string[], env: Env): Promise<number> {

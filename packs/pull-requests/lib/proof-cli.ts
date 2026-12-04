@@ -2,18 +2,18 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
+import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
-import { autonomyOf, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
+import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
-import { combinedLens, parseGuide, lensBrief, lensIdle, lensLog, panelGuideText, panelLines, publishPanel, readPanelGuide, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, withSlot, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelGuide, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
+import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, panelTexts, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, withSlot, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { evalsPath, promptTemplateHash, readRuns, reportLines, saveRun, scoreCases, type EvalIO } from "./proof-eval.ts";
 import { hashOf, missesPath, missSource, missSources, readMisses, recordMiss } from "./proof-misses.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
@@ -30,7 +30,7 @@ import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, remot
 import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
-import { agentReads, answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
+import { answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
 import type { ThreadWords } from "./proof-answers.ts";
 import { modelFor } from "../../base/lib/models.ts";
@@ -53,24 +53,19 @@ type Subcommand = {
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
 };
 
-const coveredReadsHelp = `A level the user set on the level card, or with 👍, covers the reads it allows: at medium the ${agentReads} reads past
-the ceiling run without --override, then the next asks. Like every review budget, hedge counts them in this home.`;
-
-const overrideHelp = `In mode auto or full (hedge mode show), --agent runs each review or final read past the review ceiling. In
-mode supervised only the user's --override runs another review or final read past it, except the reads a level the user
-set covers (hedge proof level --help), and a final read of a HEAD
-whose commits since the last read are only clean base merges and quiet commits past what the gate carries and change
-files of the PR. At the ceiling hedge proof prints the question: ask it with your question tool, with the options "Run
-one more round" and "Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
+const overrideHelp = `The review budget ends every review loop: past it no read runs, --agent and --override alike.
+Below it, in mode auto or full (hedge mode show), --agent with your reason runs a read hedge would not start alone: a
+round with --scope full after round 1, or a final read of a HEAD the gate already carries. In mode supervised only the
+user's --override runs such a read, and after a clean round only their --override runs another numbered round. When
+hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
+"Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
 answer lands in the decision ledger as a 👤 review decision; one answer records one decision and starts one round.
---agent takes your own reason for a read past the ceiling in mode auto or full; mode full refuses --override, since it
-asks the user nothing. It lands in the ledger as a 🤖 review decision, refused in mode supervised and on a PR whose
-merge-risk callout has no Tier line at HEAD. --standing is its old name. The round keeps the decision. List decisions
-with hedge decision list. After three final reads in a row that each find a blocker or major the PR introduced,
---agent waits for a scope decision that cuts the mechanism, whose question ends with the last of those reads and a digest of its commit and findings, as the refusal prints.
+--agent lands in the ledger as a 🤖 review decision, refused in mode supervised; mode full refuses --override, since it
+asks the user nothing. --standing is its old name. The round keeps the decision. List decisions
+with hedge decision list.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
 ledger is dropped when the next round starts: its decision never counted. It stays reserved while the hub is down or
@@ -86,14 +81,13 @@ which waits for it. A round is taken over when its command is gone, when its pro
 started later, or when its lock file stays empty for a minute. A new review reads the reviews and reserves its round
 under the lock of the PR's reviews directory, which is taken over by the same rule, and runs its git and GitHub reads
 outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
-The PR's review level, which hedge proof level prints, sets where the loop stops. Every read counts, clean reads
-included, in every phase; a dropped read and a final read of a merge of the base that resolved a conflict count for
-nothing. Low: two reads, the combined panel and one final read of its fixes; then no read runs, --agent and --override
-alike, so revert a later production fix and list the finding it fixed under Known issues. Medium: the setting
-pull-requests.reviewCeiling, then the reads a level the user set covers, the user's --override, or the agent's --agent
-at most 3 times. High: no cap; the loop ends at the first read that finds no blocker or major the PR introduced. One
-final read still runs at the cap: of a HEAD whose commits since the last read are only clean base merges and quiet
-commits, past what the gate carries, that change files of the PR.`;
+The PR's review level, which hedge proof level prints, sets the review budget: 2 reads at low, 3 at medium and 4 at
+high, whoever set the level. Every read counts, clean reads included, in every phase. Every spelling of the repository
+reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base that resolved a conflict count for nothing. Low: the
+combined panel and one final read of its fixes; the PR's first panel runs even when earlier reads spent the budget.
+High: the loop also ends at the first round that finds no blocker or major the PR introduced. Past the budget, revert
+each production fix no read checked, then list each open blocker or major under Known issues. One final read still runs at the budget: of a HEAD whose commits since the last read are
+only clean base merges and quiet commits, past what the gate carries, that change files of the PR.`;
 
 const earlierHelp = `Every read by one reviewer, a final read included, gets the earlier findings with their answers, each named
 <round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
@@ -303,13 +297,13 @@ HEDGE_PROOF_QUOTA_GRACE_MS changes the 5 minutes; 0 stops the run at once. Any o
 of its stderr and runs once more after 30 seconds, so a restarted proxy can load its credentials;
 HEDGE_PROOF_RETRY_DELAY_MS changes the wait.
 
-With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the Brief of the qa-swarm PANEL.md in
-~/.agents/skills/qa-swarm, filled by hedge, and the lens's hunting grounds. A lens runs on the family of its PANEL.md
-lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
+With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
+of the Hedge engine, filled by hedge, and the lens's hunting grounds from the file of the same name. A lens runs on the
+family of its lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
 security row of the model table, at its effort, whoever wrote the PR; HEDGE_PROOF_SECURITY_MODEL replaces its model,
 and without either it runs on the reviewer above. :same or :other picks the family, and moves a Security lane lens
 to that family's reviewer.
---knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that PANEL.md does
+--knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that hedge does
 not list. hedge starts the lenses in the background and returns at once; at most pull-requests.panelSlots reviewers
 run at once on this machine, and the rest wait. Each raw answer is kept in lenses/<name>.md. A lens that ends without
 a FINDINGS block or a COVERED list of every changed file runs once more, and a lens stopped by spent quota does not;
@@ -319,7 +313,7 @@ is done, hedge joins the answers under one heading per lens as the round's findi
 lenses run as one combined lens. Each reviewer runs without the user's settings, hooks, memory, and MCP servers, and
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
 A final read, --scope final, reads every fix from the commit of the first panel round to HEAD with the Correctness
-lens of PANEL.md.
+lens.
 --wait waits up to 9 minutes for the panel of the unfinished round, the latest round, or --round, and prints each
 lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed; 2 when lenses still run, so run
 --wait again; 4 when a lens stopped on spent quota. It restarts a lens whose worker died, and waits while another
@@ -345,7 +339,7 @@ until it is graded; exit 1. level set records the level as a review decision in 
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
 ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
 of their answer with --message, and --thread when they answered in another thread. The card names the PR as
-plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. ${coveredReadsHelp} It never grades an ungraded PR.
+plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. A level the user set allows no read past its budget either. It never grades an ungraded PR.
 Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
@@ -405,7 +399,7 @@ each answer against HEAD.`,
       const { print, home, cwd } = context;
       if (files.length !== 1) throw usageError("respond", "Pass one responses file");
       const head = identity();
-      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf(await gradedLevel(head, context), context)));
+      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf(await gradedLevel(head, context))));
       return 0;
     },
   },
@@ -671,7 +665,7 @@ whose commits the checkout lacks, is skipped and listed. At most pull-requests.p
 this machine, shared with panels.
 hedge prints recall per source and overall, and compares it with the previous run on the cases both runs scored.
 It appends the run to ${evalsPath("~")}: the date, the reviewer and judge models, a hash of the prompt template, a
-hash of PANEL.md, the coding standards, and the skill references, and each case's verdict. HEDGE_PROOF_REVIEWER
+hash of the panel's brief and lenses, the coding standards, and the skill references, and each case's verdict. HEDGE_PROOF_REVIEWER
 and HEDGE_PROOF_REVIEWER_MODEL score a candidate reviewer; HEDGE_PROOF_EVAL_JUDGE and HEDGE_PROOF_EVAL_JUDGE_MODEL
 change the judge. Exit 1 when no case was scored.`,
     examples: [
@@ -795,8 +789,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
-  const guide = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? await panelGuideText(home) : undefined;
-  const lens = guide && parseGuide(guide.text, guide.path).lenses.get("correctness")?.text;
+  const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelLenses.get("correctness")?.text : undefined;
   const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, answered: historyOf(records) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
@@ -839,7 +832,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const { decision, ...permit } = await decisionOf(options, head, context);
   const level = await levelNow();
   if (level.level === "low" && capturedBy === "hedge" && !panel && !decision && !await panelCommit(context.home, head)) throw new Error("A PR at review level low gets one read, and it is the panel: run hedge proof review, which runs its combined lens");
-  const limits = limitsOf(level, context);
+  const limits = limitsOf(level);
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
@@ -849,7 +842,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 
-const limitsOf = ({ level, user }: GradedLevel, { env }: CommandContext) => ({ level, ceiling: numberSetting("pull-requests.reviewCeiling", env), userSet: user === true });
+const limitsOf = ({ level }: GradedLevel) => ({ level });
 
 async function levelAt(head: ProofIdentity, context: CommandContext): Promise<ReviewLevel> {
   let body: string | Error;
@@ -1007,10 +1000,6 @@ function pullWithHeadOf(head: ProofIdentity, run: Run) {
   } catch { return undefined; }
 }
 
-function bodyOf(head: ProofIdentity, run: Run) {
-  try { return readPullRequest(head, run).body; } catch (error) { return error as Error; }
-}
-
 async function panelRequested({ lists, options, flags }: Parsed, head: ProofIdentity, context: CommandContext) {
   if (flags.has("--single") && lists.has("--lens")) throw usageError("review", "--single runs one reviewer; leave out --lens");
   if (lists.has("--lens")) return true;
@@ -1056,7 +1045,6 @@ const detachHedge = ({ cwd, env }: CommandContext) => async (args: string[], log
 async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, print, env } = context;
   const author = await authorOf(home, head);
-  const guide = await readPanelGuide(home);
   const knowledge = await knowledgeOf(lists.get("--knowledge") ?? [], context.cwd);
   requireCheckoutOfPull(options, head, context.run);
   const pending = await unfinishedReview(context.home, head, "hedge");
@@ -1064,11 +1052,11 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const planLevel = planned ? planned.level : level;
   const chosen = planned ? planned.arguments ?? (planned.lenses.some(({ name }) => name === "combined") ? [] : planned.lenses.map(({ name }) => name)) : ((options.get("--scope") ?? "full") === "full" ? levelLenses[level.level] : []);
   const lensArguments = withLenses(chosen, lists.get("--lens") ?? []);
-  const requested = lensArguments.map((argument) => resolveLens(guide, argument, author, knowledge, env));
+  const requested = lensArguments.map((argument) => resolveLens(argument, author, knowledge, env));
   const combined = planned ? planned.lenses.map(({ name }) => name).join() === "combined" : level.level === "low";
   const lenses = combined ? [combinedLens(requested, author)] : requested;
   if (pending) requireSameRequest(pending, options, context.run);
-  const directory = pending ? await rerunPanel(pending, options, head, lenses, guide, context) : await reservePanel(options, head, lenses, guide, context, { level, arguments: lensArguments });
+  const directory = pending ? await rerunPanel(pending, options, head, lenses, context) : await reservePanel(options, head, lenses, context, { level, arguments: lensArguments });
   const round = (await readJson<{ round: number | "final" }>(join(directory, "round.json"), { round: 0 })).round;
   print(JSON.stringify({ round, directory, ...planLevel ? { level: levelValue(planLevel) } : {}, lenses: lenses.map(({ name, family }) => ({ name, family })) }));
   print("The lenses run in the background. Run hedge proof review --wait for the findings, and hedge proof show to see each lens.");
@@ -1077,12 +1065,12 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
 
 const castOf = ({ family, row, security }: Lens, env: Record<string, string | undefined>) => ({ family, row, model: modelLabel("reviewer", row, env, security), ...(security ? { security: true as const } : {}) });
 
-async function reservePanel(options: Map<string, string>, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, context: CommandContext, chosen: Required<Pick<Plan, "level" | "arguments">>) {
+async function reservePanel(options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext, chosen: Required<Pick<Plan, "level" | "arguments">>) {
   const rubric = await readRubric(context.home);
   const reserved = await reserveHedgeReview(options, head, context, chosen.level as GradedLevel, true);
   return roundStep(reserved.directory, context, async () => {
     try {
-      const { plan, briefs } = await panelBriefs(reserved, head, lenses, guide, rubric, context);
+      const { plan, briefs } = await panelBriefs(reserved, head, lenses, rubric, context);
       await stagePanel(reserved.directory, { ...plan, ...chosen }, briefs);
     } catch (error) {
       await rm(reserved.directory, { recursive: true, force: true });
@@ -1103,7 +1091,7 @@ async function startIdleLenses(directory: string, context: CommandContext) {
   return directory;
 }
 
-async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, rubric: string, context: CommandContext) {
+async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], rubric: string, context: CommandContext) {
   const { home, cwd, env, run } = context;
   const from = reserved.from!;
   const pr = pullRequestDetails(head, run);
@@ -1122,10 +1110,10 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
     lenses: lenses.map((lens) => ({ name: lens.name, title: lens.title, ...castOf(lens, env) })),
     changedFiles, from, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory],
   };
-  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(guide, lens, input)])) };
+  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input)])) };
 }
 
-async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, context: CommandContext) {
+async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext) {
   const { directory, reservation } = pending;
   const plan = await readPlan(directory) ?? await stagedPlan(directory);
   if (!plan) throw new Error(`${directory} is reserved for one reviewer. Run hedge proof review without --lens to retry it`);
@@ -1137,7 +1125,7 @@ async function rerunPanel(pending: { directory: string; reservation: { scope: st
     if (await readPlan(directory)) {
       const casts = new Map(lenses.map((lens) => [lens.name, castOf(lens, context.env)]));
       const from = reservation.from ?? rangeStart(reservation.scope, reservation.base, head, context.run);
-      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, lenses, guide, await readRubric(context.home), context));
+      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, lenses, await readRubric(context.home), context));
     }
     return startIdleLenses(directory, context);
   });
@@ -1209,7 +1197,7 @@ async function runEval(options: Map<string, string>, lists: Map<string, string[]
     slot: (work) => withSlot(panelIO(context), work), rubric, references,
   };
   const results = await scoreCases(cases, io);
-  const inputs = [rubric, (await panelGuideText(home))?.text ?? "", ...await Promise.all(references.map((path) => readFile(path, "utf8").catch(() => "")))];
+  const inputs = [rubric, ...panelTexts, ...await Promise.all(references.map((path) => readFile(path, "utf8").catch(() => "")))];
   const reviewers = [...new Set(results.flatMap((result) => result.reviewer ? [result.reviewer] : []))];
   const evaluation = { at: (now?.() ?? new Date()).toISOString(), reviewer: reviewers.join(", ") || "none", judge: modelLabel("eval-judge", judgeRow, env), promptHash: promptTemplateHash(), inputsHash: hashOf(inputs), cases: results };
   const previous = (await readRuns(home)).at(-1);
@@ -1255,16 +1243,10 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ autonomy: () => Promise<ReviewAutonomy>; scopeCut: ScopeCut; decision?: Decision }> {
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; decision?: Decision }> {
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
-  let decides: Promise<ReviewAutonomy> | undefined;
-  const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => bodyOf(head, context.run)));
-  const scopeCut = async () => {
-    const agentCuts = await mode() !== "supervised";
-    return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && (recorded.mark === "🤖" ? agentCuts : /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut\b/i.test(recorded.answer.trim())) && covers(recorded, head)).map(({ question }) => question);
-  };
-  const rest = { autonomy, scopeCut };
+  const rest = { agentDecides: () => mode().then((known) => known !== "supervised") };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
