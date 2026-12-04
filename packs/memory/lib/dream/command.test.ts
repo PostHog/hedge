@@ -385,7 +385,7 @@ test("the Codex analyst skips the user's config, so no MCP server of theirs load
   const argv = analystCommand(lookup("codex"), "/tmp/out");
   expect(argv).toEqual(["codex", "exec", "--ignore-user-config", "-m", "codex-small", "-c", 'model_reasoning_effort="low"', "-c", 'web_search="disabled"',
     "-c", 'approvals_reviewer="user"', ...off.flatMap((feature) => ["--disable", feature]),
-    "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C", "/tmp/out", "--output-schema", "/tmp/out/schema.json", "-o", "/tmp/out/answer.json", "-"]);
+    "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "--json", "-C", "/tmp/out", "--output-schema", "/tmp/out/schema.json", "-o", "/tmp/out/answer.json", "-"]);
   expect(argv).not.toContain("mcp_servers={}");
 });
 

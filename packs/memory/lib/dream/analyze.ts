@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
+import { cliRow, codexProxyRoute, leanClaude, recordCodexRun, type ModelRow } from "../../../base/lib/models.ts";
 import type { Env } from "../../../hub/lib/coder.ts";
 import { memoryCheckout, stateDir, type Digest } from "./digest.ts";
 import { redactCredentials } from "./redact.ts";
@@ -92,13 +92,13 @@ const codexToolsOff = ["shell_tool", "unified_exec", "apps", "plugins", "remote_
   "in_app_browser", "computer_use", "image_generation", "view_image", "code_mode_host", "hooks", "shell_snapshot", "skill_mcp_dependency_install", "tool_suggest",
   "sleep_tool", "goals", "workspace_dependencies"];
 
-export function analystCommand(row: ModelRow, scratch: string, prompt = analystPrompt, schema: object = analystSchema): string[] {
+export function analystCommand(row: ModelRow, scratch: string, prompt = analystPrompt, schema: object = analystSchema, route: string[] = []): string[] {
   if (row.provider === "claude") {
     return ["claude", "-p", "--model", row.model, "--effort", row.effort, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--disable-slash-commands", "--no-session-persistence", "--tools", "", "--system-prompt", prompt, "--output-format", "json", "--json-schema", JSON.stringify(schema)];
   }
   return ["codex", "exec", "--ignore-user-config", "-m", row.model, "-c", `model_reasoning_effort="${row.effort}"`, "-c", 'web_search="disabled"',
-    "-c", 'approvals_reviewer="user"', ...codexToolsOff.flatMap((feature) => ["--disable", feature]), "-s", "read-only", "--ephemeral", "--skip-git-repo-check",
+    "-c", 'approvals_reviewer="user"', ...route, ...codexToolsOff.flatMap((feature) => ["--disable", feature]), "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "--json",
     "-C", scratch, "--output-schema", join(scratch, "schema.json"), "-o", join(scratch, "answer.json"), "-"];
 }
 
@@ -152,9 +152,21 @@ function errorOf(stdout: string) {
   return { result, subtype, status, type };
 }
 
+function codexError(events: string) {
+  let found = "";
+  for (const line of events.split("\n")) {
+    try {
+      const event = JSON.parse(line) as { type?: unknown; message?: unknown; error?: { message?: unknown } };
+      const message = event?.type === "turn.failed" ? event.error?.message : event?.type === "error" ? event.message : undefined;
+      if (typeof message === "string") found = message;
+    } catch {}
+  }
+  return found;
+}
+
 function errorText(answer: Answer, envelope: boolean) {
-  const reported = envelope ? errorOf(answer.stdout) : undefined;
-  return reported?.result || answer.stderr || "";
+  const reported = envelope ? errorOf(answer.stdout)?.result : codexError(answer.stdout);
+  return reported || answer.stderr || "";
 }
 
 function knownClaudeError(answer: Answer) {
@@ -202,7 +214,9 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     const scratch = mkdtempSync(join(tmpdir(), "hedge-dream-analyst-"));
     try {
       writeFileSync(join(scratch, "schema.json"), JSON.stringify(schema));
-      const answer = await spawn(analystCommand(row, scratch, prompt, schema), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      const started = Date.now();
+      const answer = await spawn(analystCommand(row, scratch, prompt, schema, codexProxyRoute(home)), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      recordCodexRun(home, env, scratch, started, answer.stdout);
       checked(answer, false);
       return answerIn(() => JSON.parse(readFileSync(join(scratch, "answer.json"), "utf8")) as T);
     } finally {
