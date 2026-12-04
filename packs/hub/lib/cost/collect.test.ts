@@ -24,8 +24,9 @@ function fakeQueue(records: QueueItem[], { failWith }: { failWith?: number } = {
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${managementKey}`) return new Response("no", { status: 401 });
     if ((init?.method ?? "GET") !== "GET" || url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
     if (failWith) return new Response("broken", { status: failWith });
-    const count = Number(url.searchParams.get("count"));
-    if (!Number.isInteger(count) || count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
+    const asked = (url.searchParams.get("count") ?? "").trim();
+    const count = asked === "" ? 1 : /^[+-]?\d+$/.test(asked) && BigInt(asked) < 2n ** 63n ? Number(asked) : 0;
+    if (count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
     return Response.json(queue.splice(0, count));
   };
   return { fetch };
