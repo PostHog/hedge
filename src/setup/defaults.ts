@@ -35,6 +35,6 @@ const retiredDefaultRefs: Record<string, string[]> = {
 
 export const followCurrentDefaults = (sources: SourceRef[]) =>
   sources.map((source) => {
-    const current = defaultSources.find((item) => item.name === source.name && item.repo === source.repo);
+    const current = defaultSources.find((item) => item.name === source.name && item.repo.toLowerCase() === source.repo.toLowerCase());
     return current && retiredDefaultRefs[source.name]?.includes(source.ref) ? { ...source, ref: current.ref } : source;
   });

@@ -91,6 +91,12 @@ describe("a source pinned by an older engine default", () => {
     }
   });
 
+  test("moves a retired default pin whose repository is spelled in another case", async () => {
+    const previous = { name: "agent-skills", repo: "silthus/agent-skills", ref: "1412a75a2162931c08aff66e9c6b807c1d62fe7f" };
+    const dir = await profileRepo({ ...profile, sources: [previous] });
+    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: current.ref }]);
+  });
+
   test("keeps a pin the person chose, and a source of the same name from another repo", async () => {
     const chosen = { ...retired[0]!, ref: "main" };
     const fork = { ...retired[0]!, repo: "someone/agent-skills" };
