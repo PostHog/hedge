@@ -74,7 +74,7 @@ type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repo?: unknown;
 const inThread = (event: NonNullable<RawEvent>) => isFilled(event.words) && isTime(event.at) && isFilled(event.thread) && isFilled(event.message);
 const heardEvent = (event: NonNullable<RawEvent>) => inThread(event) || (isFilled(event.words) && isTime(event.at) && isFilled(event.comment));
 
-function validEvent(value: unknown): value is LedgerEvent {
+export function validEvent(value: unknown): value is LedgerEvent {
   const event = value as RawEvent;
   if (event?.type === "void") return isText(event.id) && isText(event.reason);
   if (event?.type === "reverse") return isFilled(event.id) && heardEvent(event);
@@ -134,9 +134,10 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
   };
 }
 
-export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
+
+export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger & { source: string } {
   const hub = remoteHub(home, env);
-  return hub ? sshLedger(hub, ssh) : localLedger(home);
+  return hub ? { ...sshLedger(hub, ssh), source: `hub:${hub}` } : { ...localLedger(home), source: "local" };
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();
