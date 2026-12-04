@@ -320,6 +320,7 @@ describe("secret guard", () => {
     ["another value in a Markdown value field", `The cookie is metabase${"."}DEVICE, value: \`${otherValue}\``, otherValue],
     ["another value coloured after its assignment", `metabase${"."}DEVICE=\x1b[32m${otherValue}\x1b[0m`, otherValue],
     ["another value in a value assignment after a backticked cookie name", `\`metabase${"."}DEVICE\`: value=${otherValue}`, otherValue],
+    ["another value in a value assignment inside a backticked value field", `metabase${"."}DEVICE\nvalue: \`value=${otherValue}\``, otherValue],
     ["another value in a double-backtick code span", `metabase${"."}DEVICE: \`\`${otherValue}\`\``, otherValue],
     ["another value in a padded code span", `metabase${"."}DEVICE: \` ${otherValue} \``, otherValue],
     ["another value in a fenced block after its value key", `${cookieKey}\nvalue:\n\`\`\`\n${otherValue}\n\`\`\``, otherValue],
