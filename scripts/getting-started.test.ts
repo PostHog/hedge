@@ -65,6 +65,7 @@ describe("the getting-started guide", () => {
     const coder = blocks.find((block) => block.includes("command -v coder"))!.split("\n");
     const at = (start: string) => coder.findIndex((line) => line.startsWith(start));
     expect(at("command -v coder")).toBeLessThan(at("coder login"));
-    expect(at("coder login")).toBeLessThan(at("hedge machine add coder."));
+    expect(at("coder login")).toBeLessThan(at("coder config-ssh --yes"));
+    expect(at("coder config-ssh --yes")).toBeLessThan(at("hedge machine add coder."));
   });
 });

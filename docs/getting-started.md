@@ -131,7 +131,7 @@ first, as "On Coder" says:
 ssh -o BatchMode=yes <hub name> true
 ```
 
-Check it on each node too, once you add one in step 4. Then make this VM
+Then make this VM
 your hub under that name, and turn on the Hub pack. The MCP gateway starts
 off, because it needs Docker on the hub:
 
@@ -150,7 +150,8 @@ Create each VM as in step 2, but do not run `get.sh` there: the hub
 installs Hedge on it. Give the VM an SSH host in the hub's `~/.ssh/config`
 that logs in as your own user. Then give the machine an SSH host for the
 hub, named as in your profile, as `SETUP.md` step 9 says. The machine uses
-it for the hub's served ports and credentials. Then run
+it for the hub's served ports and credentials, so check on the machine that
+`ssh -o BatchMode=yes <hub name> true` passes. Then run
 `hedge machine add <ssh host>` on the hub.
 
 Before it installs anything, it checks that the machine runs Linux on x86_64

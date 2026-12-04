@@ -43,7 +43,12 @@ const notBuiltYet = ["adding a Mac over SSH", "a Mac as the hub", "moving an exi
 async function hedgeCommands() {
   let usage = "";
   await main(["help"], { home: "/nonexistent", engineRoot: root, platform: "linux", print: (line) => (usage += `${line}\n`) });
-  return new Set([...usage.matchAll(/^ {2}hedge ([a-z-]+)(?: (\[[^\]\s]+|[a-z-]+))?/gm)].flatMap(([, command, sub]) => [command!, ...(sub ? sub.replace(/^\[/, "").split("|").map((word) => `${command} ${word}`) : [])]));
+  const forms = [...usage.matchAll(/^ {2}hedge ([a-z-]+)(?: (\[[^\]\s]+|[a-z-]+))?([^\n]*)/gm)].flatMap(([, command, sub, rest]) => {
+    const operand = /</.test(rest!.replace(/--[a-z-]+ <[^>]+>/g, ""));
+    const named = sub ? sub.replace(/^\[/, "").split("|").map((word) => `${command} ${word}`) : [command!];
+    return [[command!, false] as const, ...named.map((name) => [name, operand] as const)];
+  });
+  return new Map(forms.map(([name]) => [name, forms.some(([other, operand]) => other === name && operand)]));
 }
 
 function parseSvg(svg: string) {
@@ -108,12 +113,12 @@ describe("the README", () => {
   test("grows to a Linux VM with hedge commands that exist, in the order they run, and names what is not built yet", async () => {
     const grow = words(gettingStarted().slice(gettingStarted().indexOf("3. **Grow to any Linux VM**")));
     const commands = [...rendered(grow).querySelectorAll("code")].map((node) => node.textContent);
-    const order = ["t3 up --connect", "hedge hub here", "hedge machine add <ssh host>"].map((command) => commands.indexOf(command));
+    const order = ["t3 up --connect", "hedge hub here <hub name>", "hedge machine add <ssh host>"].map((command) => commands.indexOf(command));
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
     const known = await hedgeCommands();
     const invocations = commands.filter((command) => command.startsWith("hedge ")).map((command) => command.match(/^hedge ((?:[a-z-]+ ?){1,2}?)(?: (<[a-z ]+>))?$/));
     expect(invocations.length).toBeGreaterThan(0);
-    const unknown = invocations.filter((match) => !match || !known.has(match[1]!.trim()));
+    const unknown = invocations.filter((match) => !match || !known.has(match[1]!.trim()) || (match[2] !== undefined && !known.get(match[1]!.trim())));
     expect(unknown).toEqual([]);
     expect(grow).toContain("Coder is optional");
     const missing = grow.match(/Not built yet: ([^.]+)\./)![1]!;
