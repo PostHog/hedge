@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
@@ -283,9 +283,12 @@ describe("resolve", () => {
       const colon = { description: "Use when: the user asks." };
       expect(await doctor(plan(callerProfile("code-review", colon), mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
       expect(await doctor(plan(callerProfile(undefined, colon), mac, [engine, agentSkills]))).toEqual([]);
+      const flow = callerProfile();
+      writeFileSync(join(flow.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata: {requires: code-review\n---\n");
+      expect(await doctor(plan(flow, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
     });
 
-    test("finds a required skill only in a source's own skills folder, where SKILL.md is a plain file", () => {
+    test("finds a required skill only in a source's own skills folder, where SKILL.md is a file in its own folder", () => {
       const matt = skillSource("matt", { "engineering/code-review": undefined });
       mkdirSync(join(matt.dir, "skills/misc/code-review/SKILL.md"), { recursive: true });
       mkdirSync(join(matt.dir, "skills/loop/code-review"), { recursive: true });
@@ -300,6 +303,20 @@ describe("resolve", () => {
       const extra = [flat, borrowed].map((dir) => ({ ref: { name: dir.split("/").at(-1)!, repo: "owner/x", ref: "v1" }, dir, packs: [] }));
       const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, ...extra]);
       expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("reads a SKILL.md that links to a file in its own skill folder", () => {
+      const moveToDefinition = (dir: string) => {
+        writeFileSync(join(dir, "definition.md"), readFileSync(join(dir, "SKILL.md")));
+        rmSync(join(dir, "SKILL.md"));
+        symlinkSync("definition.md", join(dir, "SKILL.md"));
+      };
+      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined });
+      moveToDefinition(join(matt.dir, "skills/engineering/code-review"));
+      const caller = callerProfile("code-review");
+      moveToDefinition(join(caller.dir, "skills/caller"));
+      const result = plan(caller, mac, [engine, agentSkills, matt]);
+      expect(linked(result)).toMatchObject({ "code-review": join(matt.dir, "skills/engineering/code-review"), handoff: join(matt.dir, "skills/productivity/handoff") });
     });
   });
 

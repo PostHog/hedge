@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
 import type {
   AiPlan,
   AvailableSource,
@@ -650,13 +650,13 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
 }
 
 function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
-  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(isRegularFile(skillFile) ? readFileSync(skillFile, "utf8") : "")?.[1];
+  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(isOwnSkillFile(skillFile) ? readFileSync(skillFile, "utf8") : "")?.[1];
   if (!front) return { names: [] };
   let header: { metadata?: { requires?: unknown } } | undefined;
   try {
     header = Bun.YAML.parse(front) as typeof header;
   } catch {
-    return /^\s+requires:/m.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
+    return /\brequires\s*:/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
   }
   const requires = header?.metadata?.requires;
   if (requires === undefined) return { names: [] };
@@ -671,7 +671,7 @@ function offeredSkills(sources: FetchedSource[]) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
-      if (isRegularFile(join(path, "SKILL.md"))) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
+      if (isOwnSkillFile(join(path, "SKILL.md"))) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
       else walk(path);
     }
   };
@@ -730,8 +730,13 @@ function within(root: string, path: string, pack: string) {
   return full;
 }
 
-function isRegularFile(path: string) {
-  return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+function isOwnSkillFile(path: string) {
+  try {
+    const real = realpathSync(path);
+    return dirname(real) === realpathSync(dirname(path)) && statSync(real).isFile();
+  } catch {
+    return false;
+  }
 }
 
 function isLink(path: string) {
