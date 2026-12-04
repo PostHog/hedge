@@ -35,7 +35,7 @@ Side by side, each mode sets a default stop. Supervised stops at the draft. Auto
 
 ## The merge gate holds in every mode
 
-Every merge waits for the same gate. Before auto brings a merge card. Before full, or ship it, merges. Every check is green. Every bot finding is fixed, or answered. The proof gate is green. A teammate or your bot approved it. And no question or concern from a teammate waits for you. Does a teammate raise one? Then the merge holds, until you answer. The agent never merges past a failed gate. Only you can override it.
+Every merge waits for the same gate. Before auto brings a merge card. Before full, or ship it, merges. Every check is green. Every bot finding is fixed, or answered. The proof gate is green. A teammate or your bot approved it. And no comment from a teammate waits for you. Does a teammate leave one? Then the merge holds, until you answer. The agent never merges past a failed gate. Only you can override it.
 
 ## Then it watches the rollout
 
