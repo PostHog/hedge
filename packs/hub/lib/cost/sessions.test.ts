@@ -72,7 +72,8 @@ test("Claude's and Codex's hooks map each session to its thread, repo, branch, p
     await hook(home, "codex", read(`sed -n '1,200p' ${home}/.agents/skills/tdd/SKILL.md && cat ~/.codex/skills/.system/imagegen/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
     await hook(home, "codex", read("git diff -- packs/hub/skills/hedge-hub/SKILL.md; rg x /srv/other/.agents/skills/foo/SKILL.md"), { HEDGE_COST_THREAD_ID: lane }),
     await hook(home, "codex", read(`echo ~/.agents/skills/printed/SKILL.md; ls ${home}/.agents/skills/listed/SKILL.md; cat ~/.agents/skills/backup/SKILL.md.bak; sed -i s/a/b/ ~/.agents/skills/edited/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
-    await hook(home, "codex", { ...codex, hook_event_name: "PostToolUse", tool_name: "shell", tool_input: { command: ["bash", "-lc", "cat \"$HOME/.agents/skills/quoted/SKILL.md\""] } }, { HEDGE_COST_THREAD_ID: lane }),
+    await hook(home, "codex", read(`cat "$HOME/.agents/skills/suffixed/SKILL.md".bak; cat /dev/null # ~/.agents/skills/commented/SKILL.md; sed --in-place=.b s/a/b/ ~/.agents/skills/edited/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
+    await hook(home, "codex", { ...codex, hook_event_name: "PostToolUse", tool_name: "shell", tool_input: { command: ["bash", "-lc", "cat \"$HOME/.agents/skills/quoted/SKILL.md\" && tail -n +1 '~/.codex/skills/tailed/SKILL.md'"] } }, { HEDGE_COST_THREAD_ID: lane }),
   ];
   expect(runs).toEqual(runs.map(() => quiet));
   const { code, answer } = await sessions(home, since);
@@ -86,6 +87,7 @@ test("Claude's and Codex's hooks map each session to its thread, repo, branch, p
     { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "tdd" },
     { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "imagegen" },
     { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "quoted" },
+    { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "tailed" },
   ]);
   expect(JSON.stringify(answer)).not.toContain("private prompt");
   expect(JSON.stringify(answer)).not.toContain(cwd);
@@ -100,6 +102,7 @@ test("a session row names the repo only as owner/name of the origin Git fetches 
   writeFileSync(join(detached, ".git/HEAD"), `${"0".repeat(40)}\n`);
   const cases = [
     ["scp-origin", detached], ["path-origin", checkout("/srv/git/private-mirror.git")], ["mirror-added", checkout("https://github.com/example/product.git", "https://github.com/example/mirror.git")],
+    ["empty-first", checkout("", "https://github.com/example/mirror.git")],
     ["no-checkout", temp.make("plain-")], ["no-cwd", undefined],
   ] as const;
   for (const [session, cwd] of cases) await hook(home, "claude", { session_id: session, cwd, hook_event_name: "SessionStart", source: "resume" });
@@ -107,6 +110,7 @@ test("a session row names the repo only as owner/name of the origin Git fetches 
     { at: expect.any(Number), provider: "claude", session: "scp-origin", repo: "example/tool" },
     { at: expect.any(Number), provider: "claude", session: "path-origin", branch: "cost-branch" },
     { at: expect.any(Number), provider: "claude", session: "mirror-added", repo: "example/product", branch: "cost-branch" },
+    { at: expect.any(Number), provider: "claude", session: "empty-first", branch: "cost-branch" },
     { at: expect.any(Number), provider: "claude", session: "no-checkout" },
     { at: expect.any(Number), provider: "claude", session: "no-cwd" },
   ]);
@@ -175,6 +179,7 @@ test("hedge cost sessions adds each named thread's parent and linked pull reques
   }
   const shell = structuredClone(shellFixture) as unknown as ShellSnapshot;
   shell.threads[0]!.pullRequests![0]!.source = "stack-dismissed";
+  shell.threads[1]!.pullRequests!.push({} as never, { url: 42, snapshot: { state: 7 } } as never);
   const stub = await withT3(home, shell);
   try {
     const { answer, warnings } = await sessions(home, "2026-12-04", now);

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { roleHome } from "../run-testing.ts";
@@ -164,4 +164,16 @@ test("hedge cost collect runs only on the hub, records a failed drain without th
   expect(lines.join("\n")).toContain("Run hedge cli-proxy install");
   expect(rowsOf(join(costDir(keyless), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
   await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost collect");
+});
+
+test("hedge cost collect takes its lock in the same state folder it writes to, also with a relative XDG_STATE_HOME", async () => {
+  const home = hub();
+  const relative = `relative-state-${crypto.randomUUID()}`;
+  const queue = fakeQueue(fixture);
+  try {
+    expect(await costCommand(["collect"], { home, env: { PATH: process.env.PATH, XDG_STATE_HOME: relative }, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).toBe(0);
+    expect(existsSync(join(home, ".local/state/hedge/cost-collect.lock"))).toBe(true);
+    expect(existsSync(join(costDir(home), "requests/2026-12-04.jsonl"))).toBe(true);
+    expect(existsSync(relative)).toBe(false);
+  } finally { rmSync(relative, { recursive: true, force: true }); }
 });

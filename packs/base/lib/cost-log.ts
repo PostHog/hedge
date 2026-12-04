@@ -9,7 +9,7 @@ const keptDays = 14;
 const day = 86_400_000;
 const dayFile = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 
-const stateHome = (home: string, env: Env) => (env.XDG_STATE_HOME && isAbsolute(env.XDG_STATE_HOME) ? env.XDG_STATE_HOME : join(home, ".local/state"));
+export const stateHome = (home: string, env: Env) => (env.XDG_STATE_HOME && isAbsolute(env.XDG_STATE_HOME) ? env.XDG_STATE_HOME : join(home, ".local/state"));
 export const costDir = (home: string, env: Env) => join(stateHome(home, env), "hedge", "cost");
 export const keptSince = (now: number) => Date.parse(utcDay(now)) - (keptDays - 1) * day;
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -40,13 +40,13 @@ export function pruneDays(dir: string, now: number) {
 
 function git(cwd: string, args: string[]) {
   const answer = Bun.spawnSync(["git", "-C", cwd, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 2_000 });
-  return answer.exitCode === 0 ? answer.stdout.toString().trim() || undefined : undefined;
+  return answer.exitCode === 0 ? answer.stdout.toString() : undefined;
 }
 
 export function sessionPlace(cwd: string | undefined, env: Env): Pick<SessionRow, "thread" | "repo" | "branch"> {
-  const origin = cwd ? git(cwd, ["config", "--get-all", "remote.origin.url"])?.split("\n")[0] : undefined;
+  const origin = cwd ? git(cwd, ["config", "-z", "--get-all", "remote.origin.url"])?.split("\0")[0] : undefined;
   const repo = origin ? githubRepository(origin) : undefined;
-  const branch = cwd ? git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) : undefined;
+  const branch = cwd ? git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"])?.trim() || undefined : undefined;
   const thread = costThread(env);
   return { ...(thread ? { thread } : {}), ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };
 }

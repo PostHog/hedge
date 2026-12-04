@@ -16,7 +16,7 @@ function sinceOf(args: string[]): number {
 
 function infoOf(thread: ShellThread): ThreadInfo {
   const parent = thread.lineage?.parentThreadId ?? undefined;
-  const prs = linkedPullRequests(thread).map((pr) => ({ url: pr.url, ...(pr.snapshot?.state ? { state: pr.snapshot.state } : {}) }));
+  const prs = linkedPullRequests(thread).flatMap((pr) => (typeof pr.url === "string" && pr.url ? [{ url: pr.url, ...(typeof pr.snapshot?.state === "string" ? { state: pr.snapshot.state } : {}) }] : []));
   return { ...(parent ? { parent } : {}), prs };
 }
 

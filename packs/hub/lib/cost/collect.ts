@@ -5,7 +5,7 @@ import type { Fetch } from "../../../mcp-gateway/lib/client.ts";
 import { management, readManagementKey, shortId } from "../cli-proxy-balance.ts";
 import type { Env } from "../coder.ts";
 import { requireHubRole, underLock } from "../hub-job.ts";
-import { append, costDir, pruneDays, utcDay } from "../../../base/lib/cost-log.ts";
+import { append, costDir, pruneDays, stateHome, utcDay } from "../../../base/lib/cost-log.ts";
 import { sessions, sessionsUsage, type SessionsDeps } from "./sessions.ts";
 
 export type CostDeps = { home: string; env: Env; fetch: Fetch; now(): number; log(line: string): void };
@@ -89,7 +89,7 @@ async function collect(deps: CostDeps): Promise<number> {
   requireHubRole(deps.home, "cost collect");
   const dir = costDir(deps.home, deps.env);
   const requests = join(dir, "requests");
-  return underLock({ ...deps, self: hostname() }, "cost-collect", "hedge cost collect", async () => {
+  return underLock({ ...deps, env: { ...deps.env, XDG_STATE_HOME: stateHome(deps.home, deps.env) }, self: hostname() }, "cost-collect", "hedge cost collect", async () => {
     const at = deps.now();
     mkdirSync(requests, { recursive: true, mode: 0o700 });
     pruneDays(requests, at);
