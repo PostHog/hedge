@@ -21,11 +21,12 @@ export type Daily = {
   day: string; builtAt: number; threads: ThreadRow[]; unattributed: Spend & { requests: number; sessions: number };
   coverage: { requests: number; joined: number; weight: number; joinedWeight: number };
   subscriptions: SubscriptionRow[]; drainGaps: Span[]; unfinishedDrains: number[]; reached: string[]; unreached: Unreached[]; unpriced: string[];
-  lineage: Record<string, ThreadInfo>;
+  lineage: Record<string, ThreadInfo>; baseline: Baseline;
 };
 type Gathered = { sessions: SessionRow[]; lineage: Record<string, ThreadInfo>; reached: string[]; unreached: Unreached[] };
 type DrainRow = { at: number; state: string };
 type Mark = { used: number; at: number };
+type Baseline = Record<string, Mark>;
 type Place = { at: number; thread?: string; repo?: string; skill?: string };
 type Price = { input: number; cacheRead: number; cacheWrite: number; output: number };
 
@@ -122,32 +123,31 @@ function weigher(unpriced: Set<string>) {
   };
 }
 
-function cycles(rows: RequestRow[], seed: number | undefined) {
-  let current = seed ?? rows.find((row) => row.week)?.week?.resetsAt;
-  return Map.groupBy(rows, (row) => (current = row.week?.resetsAt ?? (current !== undefined && row.at < current && row.at >= current - weekMs ? current : undefined)));
+function cycles(rows: RequestRow[]) {
+  const weeks = [...new Set(rows.flatMap((row) => (row.week ? [row.week.resetsAt] : [])))].sort((a, b) => a - b);
+  return Map.groupBy(rows, (row) => row.week?.resetsAt ?? weeks.find((end) => row.at < end && row.at >= end - weekMs));
 }
 
-function observed(previous: RequestRow[]) {
-  const marks = new Map<string, Mark>();
-  const resets = new Map<string, number>();
+const markKey = (subscription: string, resetsAt: number) => `${subscription} ${resetsAt}`;
+
+function observed(previous: RequestRow[]): Baseline {
+  const baseline: Baseline = {};
   for (const row of previous.toSorted((a, b) => a.at - b.at)) {
     if (!row.week) continue;
-    const key = sessionKey(row.subscription, String(row.week.resetsAt));
-    marks.set(key, { used: Math.max(marks.get(key)?.used ?? row.week.used, row.week.used), at: row.at });
-    resets.set(row.subscription, row.week.resetsAt);
+    const key = markKey(row.subscription, row.week.resetsAt);
+    baseline[key] = { used: Math.max(baseline[key]?.used ?? row.week.used, row.week.used), at: row.at };
   }
-  return { marks, resets };
+  return baseline;
 }
 
-function quota(rows: RequestRow[], previous: RequestRow[], from: number, gaps: Span[], weightOf: (row: RequestRow) => number) {
-  const { marks, resets } = observed(previous);
+function quota(rows: RequestRow[], marks: Baseline, from: number, gaps: Span[], weightOf: (row: RequestRow) => number) {
   const crossesGap = (from: number, to: number) => gaps.some((gap) => gap.from < to && gap.to > from);
   const pp = new Map<RequestRow, number>();
   const subscriptions: SubscriptionRow[] = [];
   for (const [subscription, list] of Map.groupBy(rows.toSorted((a, b) => a.at - b.at), (row) => row.subscription)) {
     const total: SubscriptionRow = { subscription, provider: list[0]!.provider, rise: 0, allocated: 0, unallocated: 0 };
-    for (const [resetsAt, cycle] of cycles(list, resets.get(subscription))) {
-      let mark: Mark | undefined = resetsAt === undefined ? undefined : marks.get(sessionKey(subscription, String(resetsAt))) ?? (resetsAt - weekMs >= from ? { used: 0, at: resetsAt - weekMs } : undefined);
+    for (const [resetsAt, cycle] of cycles(list)) {
+      let mark: Mark | undefined = resetsAt === undefined ? undefined : marks[markKey(subscription, resetsAt)] ?? (resetsAt - weekMs >= from ? { used: 0, at: resetsAt - weekMs } : undefined);
       if (resetsAt !== undefined && !mark && cycle.some((row) => row.week)) total.noBaseline = true;
       let rise = 0;
       let lost = 0;
@@ -188,13 +188,13 @@ type Loaded = { day: string; requests: RequestRow[]; previous: RequestRow[] };
 const tokensOf = (row: RequestRow): Tokens => ({ input: row.input, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, output: row.output, unclassified: row.unclassified });
 const roundedSpend = <T extends Spend>(spend: T): T => ({ ...spend, pp: rounded(spend.pp) });
 
-function build(deps: ReportDeps, { day, requests, previous }: Loaded, gathered: Gathered, drainRows: DrainRow[]): Daily {
+function build(deps: ReportDeps, { day, requests }: Loaded, baseline: Baseline, gathered: Gathered, drainRows: DrainRow[]): Daily {
   const from = Date.parse(day);
   const to = Math.min(from + dayMs, deps.now());
   const gaps = gapsBetween(drainRows, from - dayMs, to);
   const unpriced = new Set<string>();
   const weightOf = weigher(unpriced);
-  const { pp, subscriptions } = quota(requests, previous, from, gaps, weightOf);
+  const { pp, subscriptions } = quota(requests, baseline, from, gaps, weightOf);
   const places = timelines(gathered.sessions);
   const threads = new Map<string, ThreadRow>();
   const unattributed = { tokens: noTokens(), pp: 0, requests: 0, sessions: 0 };
@@ -229,7 +229,7 @@ function build(deps: ReportDeps, { day, requests, previous }: Loaded, gathered: 
     threads: [...threads.values()].map((thread) => ({ ...roundedSpend(thread), skills: Object.fromEntries(Object.entries(thread.skills).map(([skill, spend]) => [skill, roundedSpend(spend)])) })).sort((a, b) => b.pp - a.pp || tokenTotal(b.tokens) - tokenTotal(a.tokens)),
     unattributed: roundedSpend({ ...unattributed, sessions: unattributedSessions.size }),
     coverage: { ...coverage, weight: rounded(coverage.weight), joinedWeight: rounded(coverage.joinedWeight) },
-    subscriptions, drainGaps: gaps.filter((gap) => gap.to > from), unfinishedDrains: unfinished(drainRows, from, to), reached: gathered.reached, unreached: gathered.unreached, unpriced: [...unpriced].sort(), lineage: gathered.lineage,
+    subscriptions, drainGaps: gaps.filter((gap) => gap.to > from), unfinishedDrains: unfinished(drainRows, from, to), reached: gathered.reached, unreached: gathered.unreached, unpriced: [...unpriced].sort(), lineage: gathered.lineage, baseline,
   };
 }
 
@@ -248,8 +248,7 @@ type Rebuilt = { daily: Daily; kept?: string };
 
 function rebuild(deps: ReportDeps, item: Loaded, gathered: Gathered, drainRows: DrainRow[]): Rebuilt {
   const saved = savedDaily(savedPath(deps.home, deps.env, item.day));
-  if (saved && !item.previous.length && utcDay(Date.parse(item.day) - dayMs) < utcDay(keptSince(deps.now()))) return { daily: saved, kept: "the day before has no request rows left, so a rebuild would lose each subscription's starting value" };
-  const daily = build(deps, item, gathered, drainRows);
+  const daily = build(deps, item, item.previous.length || !saved ? observed(item.previous) : saved.baseline, gathered, drainRows);
   const lost = (saved?.reached ?? []).filter((source) => !daily.reached.includes(source));
   if (lost.length) return { daily: saved!, kept: `this run did not reach ${lost.join(", ")}, and the saved one did` };
   write(deps.home, deps.env, daily);
