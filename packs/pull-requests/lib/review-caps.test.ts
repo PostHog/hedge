@@ -213,6 +213,21 @@ test("a medium-level PR without a full-scope panel cannot use a post-budget --le
   await expect(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", base, "--agent", "Try delta panel")).rejects.toThrow("--agent runs only narrow --scope final reads");
 });
 
+test("a medium-level PR with a clean --scope final --lens read before its first full panel can still run its required full panel", async () => {
+  const { pr } = await pullRequestAt("medium", "non-critical", "full");
+  const first = await pr.git("rev-parse", "HEAD");
+  await savedRead(pr, "1", "--scope", "full");
+  await pr.commit("feature.ts", "greet 2\n");
+  fakeModel(pr, "REVIEWER", clean);
+  expect((await pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", first)).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect((await pr.hedge("gate")).output).toContain("no finished panel round on the PR");
+
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect((await pr.hedge("gate")).output).not.toContain("no finished panel round on the PR");
+});
+
 test("past the budget at level medium the PR's first panel is refused without --override", async () => {
   const { pr } = await pullRequestAt("medium");
   let base = await pr.git("rev-parse", "HEAD");

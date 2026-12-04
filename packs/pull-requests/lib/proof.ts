@@ -235,7 +235,7 @@ const fullCeilingReached = (limits: ReadLimits, next: string) => `${ceilingLead(
 type Permitted = { conflictRead?: true; pastBudget?: true; from?: string };
 
 const cutAfter = 3;
-const cutAlone = (identity: ProofIdentity, suffix: string, again: string) => `hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer 'Cut <the cut>' --rejected 'No cut' --reason '<why>'. Then run this command again${again}. Ask the user nothing about it.`;
+const cutAlone = (identity: ProofIdentity, suffix: string, again: string) => `hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer 'Cut' --rejected 'No cut' --reason '<why>'. Then run this command again${again}. Ask the user nothing about it.`;
 const cutAsked = (identity: ProofIdentity, suffix: string) => `ask the user with your question tool, in a question that names ${identity.repository}#${identity.pr}, names the concrete cut, and ends with '${suffix.trim()}', with options "Cut" and "No cut", and record their answer with hedge decision record --mark 👤 --class scope --pr ${identity.repository}#${identity.pr}. Then run this command again.`;
 const cutFirst = (identity: ProofIdentity, stop: Stop | undefined, reads: string[], suffix: string, alone: boolean) => `${stop ? `${stop.lead} ` : ""}Final reads ${listed(reads)} each found a blocker or major the PR introduced. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ${alone ? cutAlone(identity, suffix, stop ? " with --agent '<your reason>'" : "") : cutAsked(identity, suffix)} When no read is worth it: ${stop?.next ?? knownIssuesStep}`;
 const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -243,8 +243,11 @@ const listed = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${name
 async function failingReads(home: string, identity: ProofIdentity) {
   const reads: StoredReview[] = [];
   for (const review of (await allFinishedReviews(home, identity)).reverse()) {
-    if (review.conflictRead) continue;
-    if (!review.name.startsWith(finalReadPrefix) || !await foundIntroducedBug(review.directory, true)) break;
+    if (!review.name.startsWith(finalReadPrefix)) break;
+    if (!await foundIntroducedBug(review.directory, true)) {
+      if (review.conflictRead) continue;
+      break;
+    }
     reads.unshift(review);
   }
   return reads;
@@ -1077,15 +1080,22 @@ export async function verifiedKnownMajors(home: string, identity: ProofIdentity,
   if (body === undefined) return [];
   const listed = knownIssues(body);
   if (!listed.length) return [];
-  const found: string[] = [];
+  const entries: { label: string; number: number; location: string }[] = [];
   for (const review of await finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"))) {
     const findings = await readFile(join(review.directory, "findings.md"), "utf8");
     const responses = await readFile(join(review.directory, "responses.md"), "utf8").catch(() => "");
     for (const item of listedKnownMajors(findings, responses, listed)) {
-      found.push(`${reviewLabel(review.name)} #${item.number} (${item.location})`);
+      entries.push({ label: reviewLabel(review.name), number: item.number, location: item.location });
     }
   }
-  return found;
+  const knownAt = entries.reduce((map, { location }) => map.set(location, (map.get(location) ?? 0) + 1), new Map<string, number>());
+  const listedAt = new Map<string, number>();
+  for (const line of listed) {
+    for (const location of new Set([...line.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!))) {
+      listedAt.set(location, (listedAt.get(location) ?? 0) + 1);
+    }
+  }
+  return entries.filter(({ location }) => (listedAt.get(location) ?? 0) >= (knownAt.get(location) ?? 0)).map(({ label, number, location }) => `${label} #${number} (${location})`);
 }
 
 const reviewLabel = (name: string) => name.startsWith(finalReadPrefix) ? `final read ${name.slice(finalReadPrefix.length)}` : `round ${name}`;
@@ -1143,11 +1153,13 @@ async function carryForward(home: string, identity: ProofIdentity, found: Return
 
 const panelHint = "Run hedge proof review, which runs the lenses of the PR's review level, or, for a PR that the user's rules exempt from the swarm, record hedge proof gap --kind panel --reason <the exception>";
 
+const isFullPanel = (review: Pick<FinishedReview, "panel" | "scope">) => review.panel && review.scope !== "final";
+
 async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit): Promise<Status & { panelGap?: GapProof }> {
   const { home, identity, decisions } = weigh;
   const all = await finishedReviews(home, identity);
   const carry = gateCarry(identity, all, cleanBaseMerge, quietCommit);
-  if (all.some((review) => review.panel && review.scope !== "final")) return headReview(home, identity, carry);
+  if (all.some(isFullPanel)) return headReview(home, identity, carry);
   const gap = await readJson<Gap | undefined>(gapPath(home, identity, "panel"), undefined);
   const weighed = await gapAcceptance(weigh, gap, "panel");
   const acceptance = weighed.acceptance;
@@ -1363,6 +1375,6 @@ export async function reviewRecords(home: string, identity: ProofIdentity) {
   }));
 }
 
-export const panelCommit = async (home: string, identity: ProofIdentity) => (await finishedReviews(home, identity)).find((review) => review.panel)?.commit;
+export const panelCommit = async (home: string, identity: ProofIdentity) => (await finishedReviews(home, identity)).find(isFullPanel)?.commit;
 
 export const judgeDirectory = (home: string, identity: ProofIdentity) => join(pullRequestDirectory(home, identity), "judge");

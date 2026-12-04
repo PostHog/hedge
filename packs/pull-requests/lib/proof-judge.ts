@@ -48,7 +48,7 @@ const qualityQuestion = (knownMajors: string[]) => knownMajors.length
 
 const verifiedRule = ` A kind marked "Provenance verified by code" ran under the Hedge runner, exit 0, on a clean tree, and hedge checked in code its commit and its carry to HEAD: never fail it as typed by hand, as evidence of an earlier commit, or for how it was captured. Judge only whether it shows the behavior this diff changes.`;
 
-const baseReviewKnownRule = "An answer \"known\" holds once the review budget is spent, for a finding the PR body lists under \"## Known issues\" at its file:line. A blocker or major that a fix since the panel brought in is reverted, never known.";
+const baseReviewKnownRule = "An answer \"known\" holds once the review budget is spent: the gate holds a blocker the PR lists as a known issue, and the user's merge word accepts a major. A blocker or major that a fix since the panel brought in is reverted, never known. An answer \"known\" needs an item under Known issues in the PR description that names the finding's file:line.";
 const verifiedReviewKnownRule = (knownMajors: string[]) => `An answer "known" holds once the review budget is spent for each gate-verified non-blocking major listed under "## Known issues" at its file:line (${knownMajors.join("; ")}): the gate already blocks open blockers in code, and the user's merge card surfaces each listed major. Do not fail review for those verified listed known majors.`;
 
 const instructions = (independence: string, asked: QuestionName[], verified: boolean, knownMajors: string[]) => `You judge the proof gate of a pull request. You judge it ${independence}, and you work read-only. The checkout is the working directory; read any file you need.
@@ -246,10 +246,11 @@ export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<JudgeOu
     if (cached) return cached;
     const verdicts = await storedVerdicts(deps.directory);
     const failed = verdicts.filter((item) => !passes(item.verdict));
-    const hadPolicyRetry = verdicts.some((item) => (item.policy ?? 1) >= judgePolicyVersion);
-    const policyRetries = (input.knownMajors?.length ?? 0) > 0 && !hadPolicyRetry ? 1 : 0;
+    const hasOldFailure = failed.some((item) => (item.policy ?? 1) < judgePolicyVersion);
+    const hadNewVerdict = verdicts.some((item) => (item.policy ?? 1) >= judgePolicyVersion);
+    const policyRetries = (input.knownMajors?.length ?? 0) > 0 && hasOldFailure && !hadNewVerdict ? 1 : 0;
     if (failed.length >= deps.failLimit + policyRetries) return { spent: failed.length, limit: deps.failLimit };
-    const asked = await askJudge(prompt, images, readable, input.cwd, askedQuestions(input), deps, (input.knownMajors?.length ?? 0) > 0 ? judgePolicyVersion : undefined);
+    const asked = await askJudge(prompt, images, readable, input.cwd, askedQuestions(input), deps);
     if (!("cause" in asked)) await writeRecord(path, asked);
     return asked;
   });
@@ -267,12 +268,12 @@ function brokenConditions(verdict: Verdict, conditions: JudgeInput["conditions"]
   return [...new Set(conditions.map(({ id }) => id))].filter(named);
 }
 
-async function askJudge(prompt: string, images: string[], readable: string[], cwd: string, asked: QuestionName[], deps: JudgeDeps, policy?: number): Promise<JudgeRecord | { cause: string; held?: true }> {
+async function askJudge(prompt: string, images: string[], readable: string[], cwd: string, asked: QuestionName[], deps: JudgeDeps): Promise<JudgeRecord | { cause: string; held?: true }> {
   const answer = await deps.ask({ prompt, cwd, images, readable, schema: verdictSchema(asked) });
   if (!answer.ok) return { cause: answer.cause, ...answer.held ? { held: true } : {} };
   const verdict = parseVerdict(answer.text, asked);
   if (!verdict) return { cause: `unparseable answer: ${answer.text.split("\n")[0]!.slice(0, 200)}` };
-  return { commit: deps.commit, model: answer.model, verdict, passed: passes(verdict), ...policy ? { policy } : {}, judgedAt: deps.now.toISOString() };
+  return { commit: deps.commit, model: answer.model, verdict, passed: passes(verdict), policy: judgePolicyVersion, judgedAt: deps.now.toISOString() };
 }
 
 export async function storedVerdicts(directory: string) {

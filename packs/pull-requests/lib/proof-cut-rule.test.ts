@@ -39,7 +39,7 @@ async function threeFailingReads(grade = "high", tier = "non-critical") {
   return { pr, base };
 }
 
-const cut = (pr: Checkout, question: string, ...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", question, "--answer", "Cut it to the plain name", "--rejected", "No cut", "--reason", "Three reads each found a new case", ...more);
+const cut = (pr: Checkout, question: string, ...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", question, "--answer", "Cut", "--rejected", "No cut", "--reason", "Three reads each found a new case", ...more);
 const fourthRead = (pr: Checkout, base: string, ...more: string[]) => pr.hedge("review-start", "--scope", "final", "--base", base, "--agent", "read 4 checks the fix", ...more);
 const refusal = (pr: Checkout, base: string) => fourthRead(pr, base).then(() => "", (error: Error) => error.message);
 const suffixIn = (refused: string) => refused.match(/ after final-\d+ \(findings [0-9a-f]{12}\)\?/)![0];
@@ -137,14 +137,14 @@ test("in mode supervised an agent's cut recorded in mode auto keeps the next rea
   await expect(pr.hedge("review-start", "--scope", "final", "--base", base)).rejects.toThrow(cutRule);
 });
 
-test("an agent's No cut or Cut nothing decision keeps the next read held until an affirmative Cut decision is recorded", async () => {
+test("an agent's No cut, Cut: nothing, or free-text cut decision keeps the next read held until an exact Cut decision is recorded", async () => {
   const { pr, base } = await threeFailingReads("high");
   const suffix = suffixIn(await refusal(pr, base));
-  for (const answer of ["No cut", "Cut nothing", "Cut none of it"]) {
-    expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting parser${suffix}`, "--answer", answer, "--rejected", "Cut the parser", "--reason", "Keep the current scope")).code).toBe(0);
+  for (const answer of ["No cut", "Cut: nothing", "Cut nothing", "Cut noneOf() fallback"]) {
+    expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting parser${suffix}`, "--answer", answer, "--rejected", "No cut", "--reason", "Keep the current scope")).code).toBe(0);
     await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
   }
-  expect((await cut(pr, `Cut the greeting parser${suffix}`)).code).toBe(0);
+  expect((await cut(pr, `Cut noneOf() fallback${suffix}`)).code).toBe(0);
   expect((await fourthRead(pr, base)).code).toBe(0);
 });
 
@@ -183,6 +183,29 @@ test("explicit --agent read on a carried test-only commit still hits the cut bra
   const afterConflict = await pr.git("rev-parse", "HEAD");
 
   await pr.commit("feature.ts", "greet 5\n");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", afterConflict)).rejects.toThrow(cutRule);
+});
+
+test("a failing conflict-resolution merge read counts as the third failing read toward the cut brake", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.ts", "greet\n");
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  let base = await runPanel(pr);
+  base = await readWithBlocker(pr, 1, base);
+  base = await readWithBlocker(pr, 2, base);
+
+  const merged = await spawnAsync(["sh", "-c", `git checkout -q main && echo "greet base" > feature.ts && git add feature.ts && git commit -qm "Base greeting" && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && echo "greet 3" > feature.ts && git add feature.ts && git commit -q --no-edit`], { cwd: pr.repository, env: pr.env });
+  expect(merged.exitCode).toBe(0);
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", base)).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), productionMajor("feature.ts:1", "greet 3"));
+  expect((await pr.hedge("review-finish", "--round", "final-3", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  writeFileSync(join(pr.repository, "responses.md"), "1. fixed: handled conflict\n");
+  expect((await pr.hedge("respond", "--round", "final-3", "responses.md")).code).toBe(0);
+  const afterConflict = await pr.git("rev-parse", "HEAD");
+
+  await pr.commit("feature.ts", "greet 4\n");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", afterConflict)).rejects.toThrow(cutRule);
 });
 
