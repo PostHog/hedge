@@ -989,7 +989,7 @@ describe("what changed in Hedge", () => {
     expect(readdirSync(state).sort()).toEqual(["announced-changelog.md"]);
   });
 
-  test("a resumed or compacted session leaves what changed for the next new session", async () => {
+  test("a resumed or compacted session, or a start without a known source, leaves what changed for the next new session", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
     await startSession(engineDir, home);
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
@@ -997,6 +997,8 @@ describe("what changed in Hedge", () => {
 
     expect(await startSession(engineDir, home, "resume")).toBeUndefined();
     expect(await startSession(engineDir, home, "compact")).toBeUndefined();
+    expect(await startSession(engineDir, home, "")).toBeUndefined();
+    expect(await startSession(engineDir, home, 42 as unknown as string)).toBeUndefined();
     expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once");
   });
 

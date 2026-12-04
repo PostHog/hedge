@@ -3,11 +3,11 @@ import { resolve } from "node:path";
 import { contextHook, runHook } from "../lib/hook.ts";
 import { takeWhatsNew } from "../../../src/whats-new.ts";
 
-const laterStartsOfOneSession = new Set(["resume", "compact"]);
+const newSessions = new Set(["startup", "clear"]);
 
 export const whatsNewHook = (engineDir: string, env: Record<string, string | undefined> = process.env) =>
-  contextHook<{ source?: string }>("SessionStart", async ({ source }, _provider, home) => {
-    if (env.HEDGE_HEADLESS === "1" || laterStartsOfOneSession.has(source ?? "")) return undefined;
+  contextHook<{ source?: unknown }>("SessionStart", async ({ source }, _provider, home) => {
+    if (env.HEDGE_HEADLESS === "1" || typeof source !== "string" || !newSessions.has(source)) return undefined;
     return await takeWhatsNew(home, engineDir);
   });
 
