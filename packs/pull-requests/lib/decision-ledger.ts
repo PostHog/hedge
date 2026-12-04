@@ -120,7 +120,13 @@ function readHeld(groups: Record<string, string | undefined> | undefined) {
   return { names: [...new Set([...named, ...heldIn(groups?.tail)])], agree };
 }
 export const heldNames = (question: string) => readHeld(mergeShape.exec(plain(question))?.groups).names;
-const heldKey = (name: string) => { const [id, kinds] = name.toLowerCase().split(" for "); return kinds ? `${id} for ${kinds.split("/").sort().join("/")}` : id!; };
+const heldKey = (name: string) => { const [id, kinds] = name.toLowerCase().split(" for "); return kinds ? `${id} for ${[...new Set(kinds.split("/"))].sort().join("/")}` : id!; };
+export const inLedgerOrder = (names: string[], decisions: Decision[]) => names.map((name) => {
+  const id = name.split(" for ")[0]!;
+  const kinds = decisions.find((decision) => decision.id === id)?.scope.kinds;
+  const stored = kinds?.length ? `${id} for ${kinds.join("/")}` : id;
+  return heldKey(stored) === heldKey(name) ? stored : name;
+});
 export const namesHeld = (question: string, name: string) => heldNames(question).map(heldKey).includes(heldKey(name));
 export function isMergeCard(question: string, ref: PrRef, head: string) {
   const asked = card(question, mergeShape, ref);
