@@ -211,7 +211,9 @@ the person's own subscriptions, never for someone else's.
   links of the day built last: a thread with one linked pull request gives it
   its cost, a thread with none takes its nearest ancestor's, and a thread with
   several stays on a "several pull requests" row. It names the days whose
-  report missed a machine or its T3, and the daily reports it could not read.
+  report missed a machine or its T3, also an older report whose links it used,
+  counts threads whose parent no report holds, and names the daily reports it
+  could not read.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the

@@ -7,7 +7,7 @@ import type { PullRequestLink, ThreadInfo } from "./sessions.ts";
 
 export type PrsDeps = { home: string; env: Env; print(text: string): void };
 type Bucket = Spend & { threads: Set<string> };
-type Seen = ThreadInfo & { builtAt: number };
+type Seen = ThreadInfo & { builtAt: number; day: string; partial: boolean };
 type Owner = { pr: PullRequestLink } | { several: true } | { none: true };
 
 export const prsUsage = "Usage: hedge cost prs [--since <YYYY-MM-DD>] [--json]";
@@ -24,21 +24,35 @@ function parse(args: string[]): { since: string; json: boolean } {
   return { since, json };
 }
 
-function ownerOf(thread: string, lineage: Map<string, Seen>): Owner {
+type Walk = { owner: Owner; partialDays: string[]; lostParent: boolean };
+
+function ownerOf(thread: string, lineage: Map<string, Seen>): Walk {
   const seen = new Set<string>();
-  for (let current: string | undefined = thread; current && !seen.has(current); current = lineage.get(current)?.parent) {
+  const partialDays: string[] = [];
+  for (let current: string | undefined = thread; current && !seen.has(current);) {
     seen.add(current);
     const info = lineage.get(current);
-    if (info?.prs.length === 1) return { pr: info.prs[0]! };
-    if (info && info.prs.length > 1) return { several: true };
+    if (!info) return { owner: { none: true }, partialDays, lostParent: current !== thread };
+    if (info.partial) partialDays.push(info.day);
+    if (info.prs.length === 1) return { owner: { pr: info.prs[0]! }, partialDays, lostParent: false };
+    if (info.prs.length > 1) return { owner: { several: true }, partialDays, lostParent: false };
+    current = info.parent;
   }
-  return { none: true };
+  return { owner: { none: true }, partialDays, lostParent: false };
 }
 
-function readDaily(path: string): Daily | undefined {
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isTokens = (value: unknown) => isRecord(value) && Object.keys(noTokens()).every((name) => typeof value[name] === "number");
+const isSpendRow = (row: unknown) => isRecord(row) && typeof row.thread === "string" && typeof row.pp === "number" && isTokens(row.tokens);
+const isLink = (link: unknown) => isRecord(link) && typeof link.url === "string";
+const isInfo = (info: unknown) => isRecord(info) && Array.isArray(info.prs) && info.prs.every(isLink) && (info.parent === undefined || typeof info.parent === "string");
+
+function readDaily(path: string, day: string): Daily | undefined {
   try {
-    const daily = JSON.parse(readFileSync(path, "utf8")) as Daily;
-    return Array.isArray(daily?.threads) && daily.lineage && typeof daily.lineage === "object" && Array.isArray(daily.unreached) ? daily : undefined;
+    const daily: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const valid = isRecord(daily) && daily.day === day && typeof daily.builtAt === "number" && Array.isArray(daily.threads) && daily.threads.every(isSpendRow)
+      && isRecord(daily.lineage) && Object.values(daily.lineage).every(isInfo) && Array.isArray(daily.unreached);
+    return valid ? (daily as Daily) : undefined;
   } catch {
     return undefined;
   }
@@ -54,25 +68,29 @@ export function prs(args: string[], deps: PrsDeps): number {
   const lineage = new Map<string, Seen>();
   const spent: Daily["threads"] = [];
   const days: string[] = [];
-  const incomplete: string[] = [];
+  const incomplete = new Set<string>();
   const unreadable: string[] = [];
+  const lostParents = new Set<string>();
   for (const file of existsSync(dir) ? readdirSync(dir).filter((name) => dayFile.test(name)).sort() : []) {
-    const daily = readDaily(join(dir, file));
-    if (!daily) { unreadable.push(file.slice(0, -".json".length)); continue; }
+    const day = file.slice(0, -".json".length);
+    const daily = readDaily(join(dir, file), day);
+    if (!daily) { unreadable.push(day); continue; }
     for (const [thread, info] of Object.entries(daily.lineage)) {
       const known = lineage.get(thread);
-      if (!known || known.builtAt <= daily.builtAt) lineage.set(thread, { ...info, builtAt: daily.builtAt });
+      if (!known || known.builtAt <= daily.builtAt) lineage.set(thread, { ...info, builtAt: daily.builtAt, day, partial: daily.unreached.length > 0 });
     }
-    if (daily.day < since) continue;
-    days.push(daily.day);
+    if (day < since) continue;
+    days.push(day);
     spent.push(...daily.threads);
-    if (daily.unreached.length) incomplete.push(daily.day);
+    if (daily.unreached.length) incomplete.add(day);
   }
   const byPr = new Map<string, Bucket & PullRequestLink>();
   const several = bucket();
   const none = bucket();
   for (const thread of spent) {
-    const owner = ownerOf(thread.thread, lineage);
+    const { owner, partialDays, lostParent } = ownerOf(thread.thread, lineage);
+    for (const day of partialDays) incomplete.add(day);
+    if (lostParent) lostParents.add(thread.thread);
     const into = "pr" in owner ? byPr.get(owner.pr.url) ?? byPr.set(owner.pr.url, { ...owner.pr, ...bucket() }).get(owner.pr.url)! : "several" in owner ? several : none;
     addSpend(into, thread.tokens, thread.pp);
     into.threads.add(thread.thread);
@@ -80,7 +98,7 @@ export function prs(args: string[], deps: PrsDeps): number {
   const answer = {
     since: since || days[0] || null,
     prs: [...byPr.values()].map(rounded).sort((a, b) => b.pp - a.pp),
-    several: rounded(several), none: rounded(none), incomplete, unreadable,
+    several: rounded(several), none: rounded(none), incomplete: [...incomplete].sort(), unreadable, lostParents: lostParents.size,
   };
   if (json) {
     deps.print(`${JSON.stringify(answer)}\n`);
@@ -92,7 +110,8 @@ export function prs(args: string[], deps: PrsDeps): number {
     ...answer.prs.map((row) => line(`${row.url}${row.state ? ` (${row.state})` : ""}`, row)),
     line("threads with several pull requests", answer.several),
     line("threads with no pull request", answer.none),
-    ...(incomplete.length ? [`Days whose report missed a machine or its T3, so some threads may lack their pull request: ${incomplete.join(", ")}.`] : []),
+    ...(answer.incomplete.length ? [`Days whose report missed a machine or its T3, so some threads may lack their pull request: ${answer.incomplete.join(", ")}.`] : []),
+    ...(lostParents.size ? [`Threads whose parent no report holds, so they may lack their pull request: ${lostParents.size}.`] : []),
     ...(unreadable.length ? [`Daily reports it could not read, so their threads and links are left out: ${unreadable.join(", ")}.`] : []),
     "",
   ].join("\n"));

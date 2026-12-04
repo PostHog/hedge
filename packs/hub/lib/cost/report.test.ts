@@ -463,6 +463,7 @@ test("hedge cost prs gives a thread's cost to its one pull request, else to its 
       none: summed(spendOf(unknownThread)),
       incomplete: [],
       unreadable: [],
+      lostParents: 0,
     });
     expect((await cost(home, ["prs"], 0)).out).toContain(`threads  ${lanePr} (open)\n`);
   } finally {
@@ -502,14 +503,40 @@ test("hedge cost prs names the days whose report missed a machine or its T3", as
   }
 });
 
+test("hedge cost prs names the days whose older report gave links it used and missed a machine", async () => {
+  const { home, peer, stub } = await twoDays();
+  try {
+    await cost(home, ["report", "--day", "2026-12-04"], Date.parse("2026-12-05T00:20:00Z"), { "devbox-1": peer, "devbox-off": 255 });
+    expect(JSON.parse((await cost(home, ["prs", "--since", "2026-12-05", "--json"], 0)).out).incomplete).toEqual(["2026-12-04"]);
+  } finally {
+    await stub.stop();
+  }
+});
+
+test("hedge cost prs counts threads whose parent no report holds", async () => {
+  const { home, stub } = await twoDays();
+  try {
+    const daily = JSON.parse(readFileSync(dailyPath(home, "2026-12-05"), "utf8"));
+    daily.lineage[unknownThread] = { parent: "thread-gone", prs: [] };
+    writeFileSync(dailyPath(home, "2026-12-05"), JSON.stringify(daily));
+    expect(JSON.parse((await cost(home, ["prs", "--json"], 0)).out).lostParents).toBe(1);
+    expect((await cost(home, ["prs"], 0)).out).toContain("Threads whose parent no report holds, so they may lack their pull request: 1.\n");
+  } finally {
+    await stub.stop();
+  }
+});
+
 test("hedge cost prs names a daily report it cannot read and sums the rest", async () => {
   const { home, stub, spendOf } = await twoDays();
   try {
+    const sound = JSON.parse(readFileSync(dailyPath(home, "2026-12-05"), "utf8"));
+    writeFileSync(dailyPath(home, "2026-12-01"), JSON.stringify({ ...sound, day: "2026-12-01", lineage: { child: {} } }));
+    writeFileSync(dailyPath(home, "2026-12-02"), JSON.stringify({ ...sound, day: "2026-12-02", threads: [{ thread: loner, pp: 1 }] }));
     writeFileSync(dailyPath(home, "2026-12-03"), '{"day": "2026-12-03", "thre');
     const answer = JSON.parse((await cost(home, ["prs", "--since", "2026-12-05", "--json"], 0)).out);
-    expect(answer.unreadable).toEqual(["2026-12-03"]);
+    expect(answer.unreadable).toEqual(["2026-12-01", "2026-12-02", "2026-12-03"]);
     expect(answer.prs).toEqual([{ url: lonerPr, state: "open", ...summed(spendOf(loner, 1)) }, { url: lanePr, state: "open", ...summed(spendOf(helper, 1)) }]);
-    expect((await cost(home, ["prs"], 0)).out).toContain("Daily reports it could not read, so their threads and links are left out: 2026-12-03.\n");
+    expect((await cost(home, ["prs"], 0)).out).toContain("Daily reports it could not read, so their threads and links are left out: 2026-12-01, 2026-12-02, 2026-12-03.\n");
   } finally {
     await stub.stop();
   }
