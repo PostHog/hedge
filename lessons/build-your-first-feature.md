@@ -16,7 +16,7 @@ Before any code, the build skill sizes the work. A question just gets an answer.
 
 ## Worth it? Then it starts
 
-Next, the impact check asks one thing. Does the work pay into a goal? At first, you have no goals set. So what you ask for starts right away. Later, you can add a goals file. Then Hedge pushes back. Work that pays into a goal starts now. Work that does not, parks. A park keeps its reason. And the event that brings it back. Such as a date. Or a second report of the same problem. So nothing is lost. And nothing pulls you off your goals.
+Next, the impact check asks one thing. Does the work pay into a goal? At first, you have no goals set. So what you ask for starts right away. Later, you can set your goals. Then Hedge pushes back. Work that pays into a goal starts now. Work that does not, parks. A park keeps its reason. And the event that brings it back. Such as a date. Or a second report of the same problem. So nothing is lost. And nothing pulls you off your goals.
 
 ## Open questions come first
 
@@ -38,9 +38,9 @@ The pull request comes back. You read three parts. The risk callout sits at the 
 
 Along the way, small calls come up. Which review level a pull request gets. Or a proof that could not run. Your mode decides who makes them. Supervised is the default. It asks you before each call. It sends a card you answer in the inbox. And it stops at a draft. Say mode auto, and it makes the routine calls itself. It marks the pull request ready. Then it brings you one merge card. Some things still come to you at once. A one-way door. A security finding. A blocker. Say mode full, and it decides everything. A council of models weighs the hard calls. It stamps, merges, and reports once at the end.
 
-## One word changes where it stops
+## One phrase changes where it stops
 
-So your mode sets where each pull request stops. Supervised stops at a draft. Auto stops at ready, with a merge card. Full merges, and watches the rollout. One word changes that, for one pull request. Full stop keeps it a draft. Say full send, and it goes all the way. Once a teammate approves, it merges. Then it watches the rollout. Stamp it uses your team's approval bot instead. When your team has one. The next lesson, Ship it, shows each word.
+So your mode sets where each pull request stops. Supervised stops at a draft. Auto stops at ready, with a merge card. Full merges on its own. Once a pull request merges, Hedge watches the rollout. In every mode. One phrase changes the stop, for one pull request. Say draft PR, and it stops before the merge. Say ship it, and it goes all the way. Once a teammate approves, it merges. Stamp it asks your team's approval bot to stamp. When your team has one. It does not merge on its own. Your mode, or ship it, decides that. So say stamp it, ship it. Then the bot stamps, and it merges. The next lesson, Ship it, goes deeper.
 
 ## Go deeper when you need it
 
