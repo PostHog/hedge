@@ -690,7 +690,6 @@ function requiredNames(skillFile: string): { names: string[] } | { problem: stri
   }
   const requires = header?.metadata?.requires;
   if (requires === undefined) return { names: [] };
-  if ((front.match(/["']?\brequires\b["']?\s*:/g) ?? []).length > 1) return { problem: "it declares requires more than once" };
   return typeof requires === "string" ? { names: requires.split(/\s+/).filter(Boolean) } : { problem: "it is not a space-separated string of skill names" };
 }
 
@@ -710,7 +709,7 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
   const unreachable: string[] = [];
   const walk = (dir: string, group: boolean) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
+      if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name.toLowerCase())) continue;
       const path = join(dir, entry.name);
       const definition = lstatSync(join(path, "SKILL.md"), { throwIfNoEntry: false });
       if (definition?.isFile()) offered.set(entry.name.toLowerCase(), [...new Set([...(offered.get(entry.name.toLowerCase()) ?? []), path])]);
@@ -718,7 +717,7 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
     }
   };
   for (const source of sources) {
-    if ("error" in source || source.stale) {
+    if ("error" in source) {
       unreachable.push(source.ref.name);
       continue;
     }

@@ -247,6 +247,13 @@ describe("resolve", () => {
       expect(linked(result)["full-stop"]).toBe(join(fixtures, "engine/packs/pull-requests/skills/full-stop"));
     });
 
+    test("never takes a required skill from a deprecated or in-progress folder in any case", () => {
+      const upper = skillSource("upper", { "Deprecated/retro": undefined, "In-Progress/handoff": undefined });
+      const none = plan(callerProfile("retro handoff"), mac, [engine, agentSkills, upper]);
+      expect(linked(none).retro).toBeUndefined();
+      expect(linked(none).handoff).toBeUndefined();
+    });
+
     test("never takes a required skill from a deprecated or in-progress folder", () => {
       const matt = skillSource("matt", { "engineering/code-review": undefined, "deprecated/code-review": undefined, "in-progress/handoff": undefined });
       const result = plan(callerProfile("code-review handoff"), mac, [engine, agentSkills, matt]);
@@ -427,19 +434,6 @@ describe("resolve", () => {
         "Hedge leaves out the skill Code-Review: caller needs it, and a skill name has only lowercase letters, digits and hyphens.",
         "Hedge leaves out the skill café: caller needs it, and a skill name has only lowercase letters, digits and hyphens.",
       ]);
-    });
-
-    test("names in doctor a requires key that the front matter declares twice", async () => {
-      const twice = callerProfile();
-      writeFileSync(join(twice.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata:\n  requires: code-review\n  requires: ''\n---\n");
-      expect(await doctor(plan(twice, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: it declares requires more than once."]);
-    });
-
-    test("treats a source served from an older cache as unreachable, so it adds no required link", async () => {
-      const matt = skillSource("matt", { "engineering/code-review": undefined });
-      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, { ...matt, stale: "v1 from owner/matt does not load; using v0 instead" }]);
-      expect(linked(result)["code-review"]).toBeUndefined();
-      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the matt source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
     });
 
     test("names in doctor copies that differ only by case", async () => {
