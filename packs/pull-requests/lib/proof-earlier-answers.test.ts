@@ -64,6 +64,19 @@ test("an earlier finding that carries a secret leaves the whole history out of t
   expect(prompt).toContain("<earlier-answers>\n[left out: an earlier finding or answer carries a GitHub token]\n</earlier-answers>");
 });
 
+test("a read gets its history when an earlier finding names a Metabase cookie and its answer cites a full commit SHA", async () => {
+  const { pr, reviewer } = await pullRequest(major("greet", `the reader names metabase${"."}SESSION`));
+  let base = await panelRejected(pr, "the name is not a value");
+  reviewer.answer(major("greet 1"));
+  base = await read(pr, base, 1);
+  await respond(pr, "final-1", `1. fixed in ${base}: the greeting names the member\n`);
+  await read(pr, base, 2);
+
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt).not.toContain("[left out:");
+  expect(prompt).toContain(`answer: in ${base}: the greeting names the member`);
+});
+
 test("a secret that one read shows on a line of its own stays out of the prompt where a later read quotes it inline", async () => {
   const token = ["Ab3dE6gH9j", "kL2mN5pQ8rS1tU4vW7xY0z"].join("-");
   const { pr, reviewer } = await pullRequest(major("greet", `the log prints the session token:\n  ${token}\n `));
