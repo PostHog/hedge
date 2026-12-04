@@ -864,9 +864,9 @@ describe("what changed in Hedge", () => {
 
   const updateTrack = (engineDir: string, remote: string, home: string) => run(engineDir, { repo: remote, ref: "main", channel: "track" }, undefined, "linux", home);
 
-  const startSession = async (engineDir: string, home: string, source = "startup") => {
+  const startSession = async (engineDir: string, home: string, source = "startup", env: Record<string, string> = {}) => {
     const { whatsNewHook } = await import("../packs/base/hooks/whats-new.ts");
-    const result = await whatsNewHook(engineDir)("claude", async () => JSON.stringify({ session_id: "s1", source }), home);
+    const result = await whatsNewHook(engineDir, env)("claude", async () => JSON.stringify({ session_id: "s1", source }), home);
     return result.stdout ? (JSON.parse(result.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } }).hookSpecificOutput : undefined;
   };
 
@@ -906,6 +906,59 @@ describe("what changed in Hedge", () => {
 
     expect(context).toContain("- A merge card asks once");
     expect(context).not.toContain("A review level");
+  });
+
+  test("an engine that the updater before this feature moved, and hedge update then moves again before any session, names both moves", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(pushWaits));
+    await commitChangelog(remote, changelog(reviewLevel, pushWaits));
+    await spawnGit(engineDir, "fetch", "-q", "origin", "main");
+    await spawnGit(engineDir, "checkout", "-q", "--detach", "FETCH_HEAD");
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel, pushWaits));
+
+    await updateTrack(engineDir, remote, home);
+
+    const context = (await startSession(engineDir, home))?.additionalContext;
+    expect(context).toContain("- A merge card asks once\n- A review level sets how far the review loop goes");
+    expect(context).not.toContain("A push waits");
+  });
+
+  test("Hedge's own headless agent runs leave what changed for the next session a person starts", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+
+    expect(await startSession(engineDir, home, "startup", { HEDGE_HEADLESS: "1" })).toBeUndefined();
+    expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once");
+  });
+
+  test("Hedge writes no changelog through a linked state folder, and the update still applies", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    const elsewhere = temp.make("fleet-state-");
+    mkdirSync(join(home, ".local/state"), { recursive: true });
+    symlinkSync(elsewhere, join(home, ".local/state/hedge"));
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const result = await updateTrack(engineDir, remote, home);
+    const session = await startSession(engineDir, home);
+
+    expect(result.applied).toBe(0);
+    expect(session).toBeUndefined();
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  test("hedge update prints the entries of the commit it installed, even when another run moves the engine during the package install", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await spawnGit(remote, "checkout", "-q", "-b", "other");
+    await commitChangelog(remote, changelog(pushWaits, reviewLevel));
+    await spawnGit(remote, "checkout", "-q", "main");
+    writeFileSync(join(remote, "package.json"), JSON.stringify({ name: "engine", scripts: { postinstall: "git fetch -q origin other && git checkout -q --detach FETCH_HEAD" } }));
+    await spawnGit(remote, "add", "package.json");
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const result = await updateTrack(engineDir, remote, home);
+
+    expect(result.output).toContain("What changed in Hedge:\n- A merge card asks once");
+    expect(result.output).not.toContain("A push waits");
   });
 
   test("a resumed or compacted session leaves what changed for the next new session", async () => {

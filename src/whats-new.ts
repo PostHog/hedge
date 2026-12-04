@@ -1,5 +1,8 @@
+import { lstatSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { checkParents } from "./files/install.ts";
+import { refuseLegacyPath } from "./legacy.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
 
 export function addedEntries(before: string, after: string) {
@@ -18,13 +21,19 @@ export function whatChanged(entries: string[]) {
   return ["What changed in Hedge:", ...entries.map((title) => `- ${title}`)].join("\n");
 }
 
-const announcedFile = (home: string) => join(home, ".local/state/hedge/announced-changelog.md");
+const announcedFile = ".local/state/hedge/announced-changelog.md";
+
+export async function keepChangelogBeforeUpdate(home: string, engineDir: string) {
+  if (await Bun.file(join(home, announcedFile)).exists()) return;
+  const before = (await changelogBeforeLastMove(engineDir)) ?? (await readText(join(engineDir, "CHANGELOG.md")));
+  if (before !== undefined) await saveAnnounced(home, before);
+}
 
 export async function takeWhatsNew(home: string, engineDir: string): Promise<string | undefined> {
   const changelogPath = join(engineDir, "CHANGELOG.md");
   const current = await readText(changelogPath);
   if (current === undefined) return undefined;
-  const saved = await readText(announcedFile(home));
+  const saved = await readText(join(home, announcedFile));
   const entries = addedEntries(saved ?? (await changelogBeforeLastMove(engineDir)) ?? current, current);
   if (saved !== current) await saveAnnounced(home, current);
   if (!entries.length) return undefined;
@@ -47,7 +56,10 @@ async function changelogBeforeLastMove(engineDir: string) {
 }
 
 async function saveAnnounced(home: string, changelog: string) {
-  const path = announcedFile(home);
+  const path = join(home, announcedFile);
+  await checkParents(home, announcedFile);
+  refuseLegacyPath(path);
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not write the announced changelog there.`);
   const partial = `${path}.${process.pid}.partial`;
   await mkdir(dirname(path), { recursive: true });
   await writeFile(partial, changelog);

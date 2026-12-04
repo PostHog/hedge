@@ -74,8 +74,9 @@ On the hub or a node:
   one on or off.
 - `hedge doctor` checks the box against your profile and changes nothing.
 - `hedge update` moves the engine and your profile forward, then applies.
-  It prints what changed in Hedge, and the next new agent session tells you
-  too. Every box also runs it each night while Nightly updates is on.
+  It prints what changed in Hedge, and the next new Claude or Codex session
+  tells you too. Every box also runs it each night while Nightly updates is
+  on.
 - `hedge machine add <ssh host>`, on the hub, makes a Linux machine one of
   your nodes: a Coder workspace or a plain Linux machine that it reaches over
   SSH. `hedge machine remove <ssh host>` takes one out. `hedge devbox add`

@@ -68,7 +68,8 @@ export async function askModel(role: Role, row: ModelRow, request: ModelRequest,
     const command = replacement ? ["sh", "-c", replacement] : await modelCommand(role, { ...row, model }, request, scratch, output);
     const lean = replacement ? undefined : row.provider;
     const limits = { timeout, grace: graceOf(env.HEDGE_PROOF_QUOTA_GRACE_MS), events: lean !== undefined };
-    const { argv, env: spawnEnv } = lean === "claude" ? leanClaude(command, env.HOME ?? homedir(), env) : { argv: command, env };
+    const headless = { ...env, HEDGE_HEADLESS: "1" };
+    const { argv, env: spawnEnv } = lean === "claude" ? leanClaude(command, env.HOME ?? homedir(), headless) : { argv: command, env: headless };
     let answer = await spawnWithLimit(argv, request, spawnEnv, limits);
     if (answer.transient) {
       await Bun.sleep(retryDelayOf(env.HEDGE_PROOF_RETRY_DELAY_MS));

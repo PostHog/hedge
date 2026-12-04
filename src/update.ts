@@ -9,7 +9,7 @@ import type { ProfileFile } from "./pack/types.ts";
 import { engineRepo } from "./setup/defaults.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
 import { getShOn } from "./mac-preview.ts";
-import { addedEntries, whatChanged } from "./whats-new.ts";
+import { addedEntries, keepChangelogBeforeUpdate, whatChanged } from "./whats-new.ts";
 
 export type UpdateOptions = {
   home: string;
@@ -50,11 +50,12 @@ async function moveEngine(options: UpdateOptions) {
   if (!origin) return 1;
   if (!(await stateFolderReady(options))) return 1;
   const before = (await git(options.engineDir, "rev-parse", "HEAD")).out;
+  await keepChangelogBeforeUpdate(options.home, options.engineDir).catch((error: Error) => options.print(`hedge update: warning: could not keep the changelog that your agents last told you about, so the next agent session may not name every change: ${error.message}`));
   const moved = options.engine.channel === "track" ? await trackMain(options, origin.url) : await followRelease(options, origin.url, origin.switched);
   if (!moved) return 1;
   const failed = await installPackages(options.engineDir);
   if (failed !== undefined) return await rollBack(options, before, failed), 1;
-  await printWhatChanged(options, before);
+  if (moved.commit) await printWhatChanged(options, before, moved.commit);
   if (moved.notice) await saveNotice(options, moved.notice.newMajor);
   if (!(await recordRelease(options, moved))) return 1;
   if (!(await saveOrigin(options, origin))) return 1;
@@ -105,7 +106,7 @@ async function saveOrigin(options: UpdateOptions, origin: Origin) {
   return true;
 }
 
-type Moved = false | { release?: { tag: string; commit: string }; notice?: { newMajor?: string } };
+type Moved = false | { commit?: string; release?: { tag: string; commit: string }; notice?: { newMajor?: string } };
 
 async function recordRelease(options: UpdateOptions, moved: Exclude<Moved, false>) {
   if (!moved.release) return true;
@@ -133,8 +134,8 @@ async function trackMain(options: UpdateOptions, url: string): Promise<Moved> {
   return withFetched(options, url, "refs/heads/main", async (commit) => {
     const checkedOut = await git(options.engineDir, "checkout", "-q", "--detach", commit);
     if (!checkedOut.ok) return options.print(`hedge update: could not check out main: ${checkedOut.err}`), false;
-    options.print(`Engine follows main at ${(await git(options.engineDir, "rev-parse", "--short", "HEAD")).out}.`);
-    return {};
+    options.print(`Engine follows main at ${(await git(options.engineDir, "rev-parse", "--short", commit)).out}.`);
+    return { commit };
   });
 }
 
@@ -182,7 +183,7 @@ async function checkOutRelease(options: UpdateOptions, url: string, target: Vers
     const checkedOut = await git(options.engineDir, "checkout", "-q", "--detach", commit);
     if (!checkedOut.ok) return options.print(`hedge update: could not check out ${target.tag}: ${checkedOut.err}`), false;
     options.print(`Engine is at ${target.tag}.`);
-    return { release: { tag: target.tag, commit } };
+    return { commit, release: { tag: target.tag, commit } };
   });
 }
 
@@ -201,8 +202,8 @@ async function rollBack(options: UpdateOptions, before: string, installError: st
   options.print(`${failed}, so the update was rolled back. The engine stays at ${before.slice(0, 7)}.${repair}\n${installError}`);
 }
 
-async function printWhatChanged(options: UpdateOptions, before: string) {
-  const added = addedEntries(await changelogAt(options.engineDir, before), await changelogAt(options.engineDir, "HEAD"));
+async function printWhatChanged(options: UpdateOptions, before: string, after: string) {
+  const added = addedEntries(await changelogAt(options.engineDir, before), await changelogAt(options.engineDir, after));
   if (added.length) options.print(whatChanged(added));
 }
 

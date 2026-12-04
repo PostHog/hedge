@@ -14,7 +14,8 @@
   told you about in `~/.local/state/hedge/announced-changelog.md` and names
   every heading added since, so updates before that session add up, and an
   engine moved by an older `hedge update` counts too. A resumed or compacted
-  session leaves them for the next new one.
+  session, and a reviewer or judge that `hedge proof` starts, leaves them
+  for the next new one.
 
 ### A merge card asks once
 

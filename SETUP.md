@@ -121,8 +121,9 @@ repeat one. Skip a topic that does not fit their picks:
   keeps working while the Mac sleeps or is closed.
 - **What runs each night.** The hub and each node run `hedge update` every
   night, so they take the newest engine and their profile by themselves. The
-  next new agent session on the machine names what changed in Hedge. The
-  last screen of setup lists the other jobs under "Runs by itself".
+  next new Claude or Codex session on the machine names what changed in
+  Hedge. The last screen of setup lists the other jobs under "Runs by
+  itself".
 
 Say whether the step runs once or again later. The install and each sign-in
 run again on every `hedge machine add` of a box, and a sign-in that still

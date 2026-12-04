@@ -283,6 +283,22 @@ test("on the both plan, review is cross-family: the review row reads Claude's co
   expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model review-codex-model --effort high --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools Read,Grep,Glob --permission-mode dontAsk --add-dir \S+\/\.agents\/skills --add-dir \S+\/43\/reviews\/1$/)]);
 });
 
+test("a Codex reviewer's session start leaves what changed in Hedge for the next session a person starts", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(pr.home, ".local/state/hedge/announced-changelog.md"), "# Changelog\n");
+  const sessionStart = join(import.meta.dir, "../../base/hooks/whats-new.ts");
+  const answer = `for arg in "$@"; do [ "$previous" = "-o" ] && echo 'No findings.' > "$arg"; previous="$arg"; done`;
+  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "codex"), `#!/bin/sh\ncat >/dev/null\necho '{"session_id":"lane","source":"startup"}' | HOME="${pr.home}" "${process.execPath}" "${sessionStart}" codex > "${pr.home}/lane-session-start"\n${answer}\n`, { mode: 0o755 });
+
+  expect((await pr.hedge("review", "--single")).code).toBe(0);
+
+  expect(readFileSync(join(pr.home, "lane-session-start"), "utf8")).toBe("");
+  expect(readFileSync(join(pr.home, ".local/state/hedge/announced-changelog.md"), "utf8")).toBe("# Changelog\n");
+});
+
 test("on a single plan, the reviewer is a fresh session of that provider, whatever family wrote the PR", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet the new member\n");
