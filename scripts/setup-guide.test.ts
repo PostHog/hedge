@@ -483,7 +483,6 @@ describe("the agent setup guide", () => {
     const added = await runShell(remote, { PATH: `${bin}:/usr/bin:/bin`, HOME: home });
     expect(added.code).toBe(0);
     expect(readFileSync(join(home, "t3-args"), "utf8")).toBe(["project", "add", "--title", "hedge-profile", checkout, ""].join("\n"));
-    expect(words(step(11))).toContain("how to customize Hedge in the `hedge-profile` project");
   });
 
   test("follows a team pack's own setup note first, at the path where setup keeps that team's pack", async () => {

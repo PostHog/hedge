@@ -26,18 +26,24 @@ shows now is the truth.
   - `~/.config/hedge/machine.json`: the role, the system, and `profileDir`,
     the folder of the profile.
   - `git -C <profileDir> log -1 --format="%h %cs"`: the profile version.
-  - The profile repo, as `<owner>/<repo>`, from this command only. It never
-    prints the address itself, which can hold a token:
+  - The profile repo, as `<owner>/<repo>`, from GitHub. Run it in
+    `<profileDir>`. It never prints the origin address, which can hold a
+    token:
 
     ```sh
-    git -C <profileDir> config --get remote.origin.url | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p' | sed 's/\.git$//'
+    gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null
     ```
 
     When it prints nothing, say "your profile repo" without a name.
-  - The machines: only the `devboxes` list of the profile, with
-    `jq -r '.devboxes[]?' <profileDir>/hedge.json`, or `fleet.json` in an
-    older profile, and on the hub also `hedge machine`. Never print the
-    whole file: it holds settings.
+  - The machines: only the `devboxes` list of the profile, never the whole
+    file. Run it with `<profile file>` as `<profileDir>/hedge.json`, or
+    `fleet.json` in an older profile:
+
+    ```sh
+    bun -e 'for (const name of (await Bun.file(Bun.argv.at(-1)).json()).devboxes ?? []) console.log(name)' <profile file>
+    ```
+
+    On the hub, also run `hedge machine`.
 
 Never print a token, a key, a password, or another secret, also when a
 command prints one. Name only commands, packs, skills, and workflows that
@@ -60,7 +66,9 @@ Show one short screen, in this order:
    its summary: `✓` is on, `~` still needs setup, `?` was not checked in
    time, `!` is in the profile but not here, and `·` is off. Give the names
    of the packs that are off on one line. For `~`, `?`, and `!`, say what
-   `hedge packs` says to do. Say that Hub, Slack, Paging (incident.io), MCP
+   `hedge packs` says to do. When `hedge packs` prints "The old name …
+   selects only" under a pack, the pack is on in part: say which workflows
+   the old name turns on. Say that Hub, Slack, Paging (incident.io), MCP
    gateway, and Security need an always-on Linux hub.
 4. **Machines and hub.** This machine's name and role, the hub or "no hub
    yet", and the other machines that you found.
@@ -94,7 +102,7 @@ Pick the first row that fits, and follow it:
 | --- | --- |
 | To learn: a lesson, what a Hedge word means, or how a pack works | Follow the `learn-hedge` skill, at `packs/base/skills/learn-hedge/SKILL.md` in the engine. |
 | To add a machine or a node, move to a Linux machine, or place the hub | Follow the `add-hedge-machine` skill, at `packs/base/skills/add-hedge-machine/SKILL.md` in the engine. |
-| To list their packs, or turn a pack or a workflow on or off | To list, run `hedge packs`. To change, say the command first, ask, then run it: `hedge packs --add <pack>`, `hedge packs --remove <pack>`, or `hedge packs --workflows <id>=<on\|off>`. Run `hedge packs` again and show the new mark. |
+| To list their packs, or turn a pack or a workflow on or off | To list, run `hedge packs`. To change, say the command first, ask, then run it: `hedge packs --add <pack>`, `hedge packs --remove <pack>`, or `hedge packs --workflows <id>=<on\|off>`. To turn off a pack that the profile selects by an old name, as `hedge packs` shows, remove that old name. Run `hedge packs` again, and show the new mark of the pack, or for a workflow its new state on the `Workflows:` line, with the reason when it stays off. |
 | To change their rules, a skill, or a setting | The change goes to their profile: rules in its `about-me.md`. Offer a new thread in the `hedge-profile` project with `t3_thread_launch` when you have it, and link the thread. Without it, tell the person to open a thread in that project and say what to change. |
 | A health check, the status, an update, or a bug report | Run `hedge doctor`, `hedge update`, or `hedge triage --print`, and explain the result in plain words. Ask before a command that changes the machine, such as `hedge update`, and before `hedge triage --send`, which opens a public issue. |
 | Any other question about Hedge | Answer from the engine: `packs/*/pack.json`, `GLOSSARY.md`, `SETUP.md`, `docs/`, and `hedge help`. |

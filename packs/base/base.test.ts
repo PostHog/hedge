@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../../src/cli.ts";
@@ -205,29 +205,20 @@ describe("the Base pack", () => {
     }).toEqual({ unknownCommands: [], routes: { lesson: "learn-hedge", word: "learn-hedge", machine: "add-hedge-machine", hub: "add-hedge-machine" }, notShipped: [], lessons: ["build-your-first-feature", "ship-it", "what-hedge-is"], lessonsExist: true });
   });
 
-  test("its hedge skill names the profile repo as owner/repo from a GitHub origin, and prints nothing for an origin with a token or another host", () => {
+  test("its hedge skill prints only the devboxes of the profile file, never its settings", () => {
     const skill = readFileSync(join(import.meta.dir, "skills/hedge/SKILL.md"), "utf8");
-    const command = skill.match(/^ *(git -C <profileDir> config --get remote\.origin\.url .+)$/m)![1]!;
-    const token = ["pretend", "token", "x"].join("-");
-    const nameFor = (url: string) => {
-      const dir = mkdtempSync(join(tmpdir(), "profile-origin-"));
-      try {
-        Bun.spawnSync(["git", "init", "-q", dir]);
-        Bun.spawnSync(["git", "-C", dir, "remote", "add", "origin", url]);
-        const run = Bun.spawnSync(["sh", "-c", command.replace("<profileDir>", "\"$0\""), dir], { env: { PATH: process.env.PATH!, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null" } });
-        return run.stdout.toString();
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    };
-    expect({
-      ssh: nameFor("git@github.com:ada/ada-hedge.git"),
-      sshUrl: nameFor("ssh://git@github.com/ada/ada-hedge.git"),
-      https: nameFor("https://github.com/ada/ada-hedge"),
-      token: nameFor(`https://ada:${token}@github.com/ada/ada-hedge.git`),
-      tokenOnly: nameFor(`https://${token}@github.com/ada/ada-hedge.git`),
-      otherHost: nameFor("https://gitlab.example.com/ada/ada-hedge.git"),
-    }).toEqual({ ssh: "ada/ada-hedge\n", sshUrl: "ada/ada-hedge\n", https: "ada/ada-hedge\n", token: "", tokenOnly: "", otherHost: "" });
+    const command = skill.match(/^ *(bun -e .+ <profile file>)$/m)![1]!;
+    const dir = mkdtempSync(join(tmpdir(), "profile-file-"));
+    try {
+      const secret = ["pretend", "setting", "x"].join("-");
+      const list = (profile: object) => {
+        writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile));
+        return Bun.spawnSync(["sh", "-c", command.replace("<profile file>", '"$0"'), join(dir, "hedge.json")]).stdout.toString();
+      };
+      expect({ listed: list({ devboxes: ["my-vm", "coder.node-1"], settings: { "x.key": secret } }), none: list({ settings: { "x.key": secret } }) }).toEqual({ listed: "my-vm\ncoder.node-1\n", none: "" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("names no person, host, or private path in anything it writes", () => {
