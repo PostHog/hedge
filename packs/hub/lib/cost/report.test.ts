@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../../src/testing/git.ts";
@@ -36,8 +36,10 @@ function record(usage: Usage) {
   const headers = base.response_headers as Record<string, string[]>;
   const reset = usage.resetsAt ? [String(Date.parse(usage.resetsAt) / 1000)] : undefined;
   if (claude) Object.assign(headers, { "Anthropic-Ratelimit-Unified-7d-Utilization": [String((usage.used ?? 0) / 100)], "Anthropic-Ratelimit-Unified-7d-Reset": reset ?? [String(claudeReset)] });
-  else if (reset) headers["X-Codex-Secondary-Reset-At"] = reset;
-  else headers["X-Codex-Secondary-Used-Percent"] = [String(usage.used ?? 0)];
+  else {
+    if (reset) headers["X-Codex-Secondary-Reset-At"] = reset;
+    headers["X-Codex-Secondary-Used-Percent"] = [String(usage.used ?? 0)];
+  }
   if (usage.used === undefined) for (const name of Object.keys(headers)) delete headers[name];
   return base;
 }
@@ -238,6 +240,18 @@ test("hedge cost report puts a request without quota headers in the week its tim
   expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 1, "thread-before": 0, "thread-after": 1 });
 });
 
+test("hedge cost report puts a request without quota headers in the week that reset early once that week is seen", async () => {
+  const lateWeekEnds = "2026-12-05T10:00:00Z";
+  const home = await quotaHub([["claude", "claude-early", "thread-old"], ["claude", "claude-new", "thread-new"], ["claude", "claude-plain", "thread-plain"]], {
+    "2026-12-03T20:05:00Z": [{ time: "2026-12-03T20:00:00Z", session: "claude-old", model: opus, used: 50, resetsAt: lateWeekEnds }],
+    "2026-12-04T00:05:00Z": [{ time: "00:05:00", session: "claude-early", model: opus, used: 50, resetsAt: lateWeekEnds }],
+    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 1, resetsAt: newWeekEnds }],
+    "2026-12-04T00:35:00Z": [{ time: "00:35:00", session: "claude-plain", model: opus }],
+    "2026-12-04T00:40:00Z": [{ time: "00:40:00", session: "claude-new", model: opus, used: 3, resetsAt: newWeekEnds }],
+  }, ["2026-12-03T20:05:00Z", ...everyFiveMinutes("00:00:00", 9)]);
+  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 2, "thread-plain": 1, "thread-old": 0 });
+});
+
 test("hedge cost report gives no pp to a request without quota headers before the first week it sees had started, whatever comes before it", async () => {
   const home = await quotaHub([["claude", "claude-early", "thread-early"], ["claude", "claude-late", "thread-late"], ["claude", "claude-new", "thread-new"]], {
     "2026-12-04T00:10:00Z": [{ time: "00:10:00", session: "claude-early", model: opus }],
@@ -265,17 +279,17 @@ test("hedge cost report counts a skill of any name, constructor included", async
   expect((await reportOf(home)).threads[0].skills).toEqual({ constructor: expect.objectContaining({ pp: 2 }) });
 });
 
-test("hedge cost report keeps the saved report when a rebuild misses a machine or a T3 that the saved one reached", async () => {
+test("hedge cost report keeps the saved report when a rebuild cannot reach a machine or a T3 that the saved one reached, or joins fewer requests", async () => {
   const { home, peer, finish } = await dayOfWork();
   const stub = await withT3([home, peer], fixtureShell());
   try {
     const now = at("00:50:00");
     await cost(home, ["report"], now, { "devbox-1": peer });
     const complete = readFileSync(dailyPath(home), "utf8");
-    expect((await cost(home, ["report"], now)).out).toStartWith("Kept the saved report: this run did not reach devbox-1, T3 on devbox-1, and the saved one did.\n\nCost on 2026-12-04 (UTC)");
+    expect((await cost(home, ["report"], now)).out).toStartWith("Kept the saved report: this run joined 4 requests to a thread, and the saved one joined 7.\n\nCost on 2026-12-04 (UTC)");
     const json = await cost(home, ["report", "--json"], now, { "devbox-1": 255 });
     expect(json.out).toBe(`${JSON.stringify(JSON.parse(complete))}\n`);
-    expect(json.warnings).toEqual(["Kept the saved report: this run did not reach devbox-1, T3 on devbox-1, and the saved one did."]);
+    expect(json.warnings).toEqual(["Kept the saved report: this run did not reach devbox-1, and the saved one did."]);
     rmSync(join(peer, ".t3/userdata/server-runtime.json"));
     expect((await cost(home, ["report", "--last", "1"], Date.parse("2026-12-05T01:00:00Z"), { "devbox-1": peer })).out).toBe("2026-12-04: Kept the saved report: this run did not reach T3 on devbox-1, and the saved one did.\n");
     expect(readFileSync(dailyPath(home), "utf8")).toBe(complete);
@@ -283,6 +297,17 @@ test("hedge cost report keeps the saved report when a rebuild misses a machine o
     expect((await cost(home, ["report"], now, { "devbox-1": peer, "devbox-new": 255 })).out).toContain("Not reached: devbox-new (exit 255).");
     expect(JSON.parse(readFileSync(dailyPath(home), "utf8")).unreached).toEqual([{ machine: "devbox-new", reason: "exit 255" }]);
     expect(readdirSync(join(home, ".local/state/hedge/cost/daily"))).toEqual(["2026-12-04.json"]);
+    const forgetful = fixtureShell();
+    forgetful.threads = [];
+    const forgot = await withT3([peer], forgetful);
+    try {
+      expect((await cost(home, ["report"], now, { "devbox-1": peer })).out).not.toContain("Kept the saved report");
+      const rebuilt = JSON.parse(readFileSync(dailyPath(home), "utf8"));
+      expect(rebuilt.reached).toEqual(["this hub", "T3 on this hub", "devbox-1"]);
+      expect(rebuilt.coverage).toMatchObject({ requests: 8, joined: 7 });
+    } finally {
+      await forgot.stop();
+    }
   } finally {
     await finish();
     await stub.stop();
@@ -329,7 +354,11 @@ test("hedge cost report rebuilds a day whose day before has no request rows left
   try {
     const before = JSON.parse((await cost(home, ["report", "--json"], at("00:50:00"), { "devbox-1": peer })).out);
     rmSync(requestsPath(home, "2026-12-03"));
+    const rows = readFileSync(requestsPath(home, "2026-12-04"), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+    const late = rows.find((row) => row.session === "claude-a" && row.week);
+    appendFileSync(requestsPath(home, "2026-12-04"), `${JSON.stringify({ ...late, at: at("00:48:00") })}\n`);
     const rebuilt = JSON.parse((await cost(home, ["report", "--day", "2026-12-04", "--json"], Date.parse("2026-12-17T01:00:00Z"), { "devbox-1": peer })).out);
+    expect(rebuilt.coverage).toMatchObject({ requests: before.coverage.requests + 1, joined: before.coverage.joined + 1 });
     expect(rebuilt.subscriptions).toEqual(before.subscriptions);
     expect(rebuilt.baseline).toEqual(before.baseline);
   } finally {
