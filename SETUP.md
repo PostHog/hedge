@@ -20,8 +20,9 @@ download, install, or run `coder`.
   offer **This Linux machine** (recommended) and **Another Linux machine
   over SSH**. For This Mac, follow
   [Hedge on this Mac](#hedge-on-this-mac-preview). For a Linux machine,
-  follow [Hedge on a Linux machine](#hedge-on-a-linux-machine). Only when
-  the person names Coder in their answer, follow steps 1 to 11.
+  follow [Hedge on a Linux machine](#hedge-on-a-linux-machine). Follow
+  steps 1 to 11 only when the person asks in their answer to use Coder
+  workspaces; an answer that only names Coder, such as "no Coder", does not.
 
 ## How you work
 
@@ -178,11 +179,8 @@ CODER_SESSION_TOKEN="$(cat <file>)" coder login <coder address>
 
 Without a secret prompt, run `coder login <coder address>` in a Terminal
 window, where it asks for the token itself. Coder is done when `coder whoami`
-passes. When they have no Coder deployment, stop: this setup needs Coder
-for the hub today. "Set it up by hand" in the README installs Hedge on one
-Linux box. A plain Linux machine that the hub reaches over SSH can join as
-a node later, with `hedge machine add` (see "A plain Linux machine" in
-step 9).
+passes. When they have no Coder deployment, stop the Coder path, and
+follow [Hedge on a Linux machine](#hedge-on-a-linux-machine) instead.
 
 **An earlier setup.** Run `coder list`, and ask whether one of the running
 workspaces is the hub of an earlier Hedge or Fleet setup. Their boxes can
@@ -888,17 +886,20 @@ or a machine at home, can be a node too. Give it an SSH host in the hub's
 `~/.ssh/config` that logs in as the person's own user.
 
 Hedge on the machine reaches the hub over SSH under the hub's host in the
-profile, `coder.<hub>`. It uses that host for the hub's served ports, such
-as the MCP gateway, for credentials the hub serves, and for commands that
-run on the hub. The add does not set that host up on a plain machine. Give
-the machine an SSH host named `coder.<hub>` in its own `~/.ssh/config` that
-reaches the hub in batch mode, for example with `coder login` and
-`coder config-ssh` there. The add checks that route only when the profile
-pulls a credential from the hub: when the machine cannot reach the hub
-then, applying the profile there reports that it could not pull a
-credential from the hub, and says to run `ssh coder.<hub> true` on the
-machine to see why. Otherwise nothing checks the route before the machine
-uses the hub.
+profile: `coder.<hub>` for a Coder hub, or the name `hedge hub here` saved,
+such as `my-hub`. `hedge hub status` prints it. It uses that host for the
+hub's served ports, such as the MCP gateway, for credentials the hub
+serves, and for commands that run on the hub. The add does not set that
+host up on a plain machine. Give the machine an SSH host with that name in
+its own `~/.ssh/config` that reaches the hub in batch mode: for a Coder hub,
+with `coder login` and `coder config-ssh` there, and for any other hub, with
+a `Host` entry for the hub's address, as Linux 1 shows. Check it on the
+machine with `ssh -o BatchMode=yes <hub host> true` before the add. The add
+checks that route only when the profile pulls a credential from the hub:
+when the machine cannot reach the hub then, applying the profile there
+reports that it could not pull a credential from the hub, and says to run
+`ssh <hub host> true` on the machine to see why. Otherwise nothing checks
+the route before the machine uses the hub.
 
 Then run item 3 with that host:
 
@@ -1018,8 +1019,9 @@ need the Orchestration pack.
 
 ## Hedge on this Mac (preview)
 
-Follow this part only when the prompt has the line
-`Where Hedge runs: this Mac`. Hedge installs on the Mac you run on, and its
+Follow this part when the top of this guide routes you here: the prompt has
+the line `Where Hedge runs: this Mac`, or the person picked This Mac. Hedge
+installs on the Mac you run on, and its
 agents run here. This path sets up no hub, no node, no Coder, and no T3
 Connect. The
 Mac install is a preview: it has not run on a real Mac yet. Tell the person
@@ -1033,7 +1035,8 @@ SSH, and begin each one with the `PATH` line of "One PATH".
 
 Run `uname -s` and `id -u`. Go on when `uname -s` prints `Darwin` and the
 user ID is not `0`. On another system, tell the person that this path is for
-a Mac, and follow [Hedge on a Linux machine](#hedge-on-a-linux-machine).
+a Mac. Then ask "Where should Hedge run?" with the Linux options at the top
+of this guide, and follow [Hedge on a Linux machine](#hedge-on-a-linux-machine).
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
 here already. Then skip Mac 4, and in Mac 5 leave out `--preset` and
@@ -1256,15 +1259,27 @@ again for any other answer, and never put it in a command.
 
 When they have no SSH host yet, ask for the `<user>@<address>` they log in
 with, the path of their SSH key, such as `~/.ssh/id_ed25519`, and a name
-for the host. Show the entry, ask before you change `~/.ssh/config`, then
-add it there:
+for the host. Take each answer only when it is one line without control
+characters: the user of letters, digits, dots, dashes, and underscores, the
+address of letters, digits, dots, dashes, and colons, and a key path
+without a double quote. Ask again for any other answer. Write the entry to
+a new file first, with the key path in double quotes:
 
 ```
 Host <ssh host>
   HostName <address>
   User <user>
-  IdentityFile <key path>
+  IdentityFile "<key path>"
 ```
+
+Check that SSH reads that file and resolves the host as the person said,
+with `ssh -G -F <new file> <ssh host>`: its `hostname` and `user` lines
+must name the address and the user. Show the entry, ask before you change
+`~/.ssh/config`, then add the file's lines to the end of it.
+
+When they have an SSH host already, show where it leads with
+`ssh -G <ssh host>`: its `hostname` and `user` lines. Ask them to confirm
+that this is the machine for Hedge.
 
 The step is done when this passes:
 
@@ -1283,7 +1298,7 @@ manager with lingering on, so agents keep running after the person logs
 out:
 
 ```sh
-ssh -o BatchMode=yes <ssh host> 'uname -sm; id -u; for tool in curl git tar sha256sum python3; do command -v "$tool" >/dev/null || echo "missing: $tool"; done; systemctl --user show-environment >/dev/null && echo "user manager: ok"; loginctl show-user "$(id -un)" --property=Linger'
+ssh -o BatchMode=yes <ssh host> 'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; uname -sm; id -u; for tool in curl git tar sha256sum python3; do command -v "$tool" >/dev/null || echo "missing: $tool"; done; systemctl --user show-environment >/dev/null 2>&1 && echo "user manager: ok"; loginctl show-user "$(id -un)" --property=Linger'
 ```
 
 Go on when the first line names `Linux` with `x86_64` or `aarch64`, the user
@@ -1292,6 +1307,9 @@ ID is not `0`, no line starts with `missing:`, and the output has
 a missing tool with the machine's package manager, and lingering with
 `sudo loginctl enable-linger <user>` on the machine. Both need their admin
 password, so they run them in their own terminal. Then run the check again.
+When it prints `Linger=yes` but no `user manager: ok`, lingering is not the
+cause: systemd on the machine runs no user manager for them. Tell the
+person so, offer `hedge triage` as "How you work" says, and stop.
 
 When `~/.config/hedge/machine.json` on the machine names a `profileDir`,
 Hedge is set up there already. Then skip Linux 5, and in Linux 6 leave out
@@ -1398,26 +1416,43 @@ for once the hub runs, and "Not now" otherwise: the add-hedge-machine skill
 places the hub when they add a second machine. Say that the hub cannot move
 later.
 
+Skip this step when `hedge hub status` on the machine names a hub already:
+a rerun changes only what the person names, with `hedge packs --add` and
+`--remove`, as step 1 says for an earlier setup.
+
 For Yes, ask for the hub's name: the SSH name their other machines reach it
-by, with the same rule as the host in Linux 1. The hub reaches itself under
-that name too, so check on the machine that this passes, and when it fails,
-help the person give the machine that SSH host in its own `~/.ssh/config`:
-
-```sh
-ssh <ssh host> 'ssh -o BatchMode=yes <hub name> true'
-```
-
-Then name the hub:
+by, with the same rule as the host in Linux 1. Name the hub:
 
 ```sh
 ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge hub here <hub name>'
 ```
 
-Then turn on the hub packs as item 2 of step 9 says, with `<ssh host>` in
-place of `coder.<hub>`. In the same multi-select, also offer Slack and
-Paging (incident.io), unless they are on already: for each one they pick,
-follow its setup note, and turn it on with `hedge packs --add <pack>` on
-the machine.
+Each machine that uses the hub reaches it under that name, and so does the
+hub itself, when `hedge machine add` updates it. Check it on the hub:
+
+```sh
+ssh <ssh host> 'ssh -o BatchMode=yes <hub name> true'
+```
+
+When it fails, say that the hub needs that SSH host in its own
+`~/.ssh/config`, with a key that logs in to itself, before it adds a
+machine. Offer to set it up as Linux 1 does, on the machine.
+
+Then ask with a multi-select question which hub packs to turn on: Hub
+(recommended), Slack, and Paging (incident.io), each with its summary from
+step 6. Read the setup note of each one they pick, and ask its questions in
+one call. Turn them on in one command, with the `--set` values the notes
+asked for:
+
+```sh
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add <pack> --set <pack.key>=<value>'
+```
+
+Repeat `--add` for each pack and `--set` for each value. Then run the steps
+that each note puts after the setup command, with `<ssh host>` in place of
+`coder.<hub>`. The MCP gateway and Security wait: on a hub outside Coder,
+the gateway's sign-in prints a Coder port forward, which does not work
+there.
 
 ### Linux 8. Hand over
 
