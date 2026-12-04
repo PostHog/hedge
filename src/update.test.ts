@@ -843,6 +843,96 @@ cat "$(dirname "$0")/VERSION" > "$HOME/applied"
   });
 });
 
+describe("what changed in Hedge", () => {
+  const changelog = (...entries: string[]) => `# Changelog\n\n## Unreleased\n\n${entries.join("\n")}`;
+  const entry = (title: string, ...bullets: string[]) => `### ${title}\n\n${bullets.map((bullet) => `- ${bullet}\n`).join("")}\n`;
+  const reviewLevel = entry("A review level sets how far the review loop goes", "`hedge proof level` prints the review level.");
+  const mergeCard = entry("A merge card asks once", "The merge hook checks a merge card first.");
+
+  async function commitChangelog(remote: string, text: string) {
+    writeFileSync(join(remote, "CHANGELOG.md"), text);
+    await spawnGit(remote, "add", "CHANGELOG.md");
+    await spawnGit(remote, "commit", "-q", "-m", "changelog");
+  }
+
+  async function engineOn(text: string) {
+    const remote = await engineRemote(["v0.1.0"]);
+    await commitChangelog(remote, text);
+    return { remote, engineDir: await engineCheckout(remote, "main") };
+  }
+
+  const startSession = async (home: string, source = "startup") => {
+    const { hedgeHook } = await import("../packs/base/hooks/whats-new.ts");
+    const result = await hedgeHook("claude", async () => JSON.stringify({ session_id: "s1", source }), home);
+    return result.stdout ? (JSON.parse(result.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } }).hookSpecificOutput : undefined;
+  };
+
+  test("hedge update prints the changelog entries the new engine adds, and the next new session tells the agent to pass them on, once", async () => {
+    const { remote, engineDir } = await engineOn(changelog(reviewLevel));
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const result = await run(engineDir, { repo: remote, ref: "main", channel: "track" });
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("What changed in Hedge:\n- A merge card asks once");
+    expect(result.output).not.toContain("A review level");
+    const context = await startSession(result.home);
+    expect(context?.hookEventName).toBe("SessionStart");
+    expect(context?.additionalContext).toContain("- A merge card asks once");
+    expect(context?.additionalContext).toContain(join(engineDir, "CHANGELOG.md"));
+    expect(context?.additionalContext).not.toContain("A review level");
+    expect(await startSession(result.home)).toBeUndefined();
+  });
+
+  test("a resumed or compacted session leaves the changes for the next new session", async () => {
+    const { remote, engineDir } = await engineOn(changelog(reviewLevel));
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    const { home } = await run(engineDir, { repo: remote, ref: "main", channel: "track" });
+
+    expect(await startSession(home, "resume")).toBeUndefined();
+    expect(await startSession(home, "compact")).toBeUndefined();
+    expect((await startSession(home, "startup"))?.additionalContext).toContain("- A merge card asks once");
+  });
+
+  test("changes from two updates before the next session reach that session together", async () => {
+    const { remote, engineDir } = await engineOn(changelog());
+    await commitChangelog(remote, changelog(reviewLevel));
+    const home = temp.make("home-");
+    await run(engineDir, { repo: remote, ref: "main", channel: "track" }, undefined, "linux", home);
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+
+    const second = await run(engineDir, { repo: remote, ref: "main", channel: "track" }, undefined, "linux", home);
+
+    expect(second.output).toContain("What changed in Hedge:\n- A merge card asks once");
+    expect(second.output).not.toContain("A review level");
+    const context = (await startSession(home))?.additionalContext;
+    expect(context).toContain("- A review level sets how far the review loop goes\n- A merge card asks once");
+  });
+
+  test("an entry that a release only moves from Unreleased under its version is not new, and an entry that grows is", async () => {
+    const { remote, engineDir } = await engineOn(changelog(reviewLevel, mergeCard));
+    const grown = entry("A merge card asks once", "The merge hook checks a merge card first.", "A card names exactly one PR.");
+    await commitChangelog(remote, `# Changelog\n\n## Unreleased\n\n## v0.2.0\n\n${reviewLevel}${grown}`);
+
+    const result = await run(engineDir, { repo: remote, ref: "main", channel: "track" });
+
+    expect(result.output).toContain("What changed in Hedge:\n- A merge card asks once");
+    expect(result.output).not.toContain("A review level");
+  });
+
+  test("an update that brings no new entry prints no changes and leaves the session quiet", async () => {
+    const { remote, engineDir } = await engineOn(changelog(reviewLevel));
+    writeFileSync(join(remote, "VERSION"), "newer");
+    await spawnGit(remote, "commit", "-q", "-am", "no changelog entry");
+
+    const result = await run(engineDir, { repo: remote, ref: "main", channel: "track" });
+
+    expect(result).toMatchObject({ code: 0, version: "newer" });
+    expect(result.output).not.toContain("What changed in Hedge");
+    expect(await startSession(result.home)).toBeUndefined();
+  });
+});
+
 describe("hedge update with a profile in a Fleet path", () => {
   const pulledAboutMe = "Only the pulled answers say this.\n";
   async function machine(withCopy: boolean) {

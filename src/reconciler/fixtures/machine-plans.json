@@ -197,6 +197,7 @@
   "files .config/hedge/hooks/PreToolUse/name-a-model.ts",
   "files .config/hedge/hooks/PreToolUse/settle-guard.ts",
   "files .config/hedge/hooks/SessionStart/memory-index.ts",
+  "files .config/hedge/hooks/SessionStart/whats-new.ts",
   "files .config/hedge/hooks/Stop/ask-guard.ts",
   "files .config/hedge/hooks/UserPromptSubmit/context-recall.ts",
   "files .config/hedge/hooks/UserPromptSubmit/secret-guard.ts",

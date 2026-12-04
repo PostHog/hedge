@@ -9,6 +9,7 @@ import type { ProfileFile } from "./pack/types.ts";
 import { engineRepo } from "./setup/defaults.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
 import { getShOn } from "./mac-preview.ts";
+import { addedEntries, pendingEntries, whatsNew, whatsNewFile } from "./whats-new.ts";
 
 export type UpdateOptions = {
   home: string;
@@ -53,6 +54,7 @@ async function moveEngine(options: UpdateOptions) {
   if (!moved) return 1;
   const failed = await installPackages(options.engineDir);
   if (failed !== undefined) return await rollBack(options, before, failed), 1;
+  await tellWhatsNew(options, before);
   if (moved.notice) await saveNotice(options, moved.notice.newMajor);
   if (!(await recordRelease(options, moved))) return 1;
   if (!(await saveOrigin(options, origin))) return 1;
@@ -200,16 +202,35 @@ async function rollBack(options: UpdateOptions, before: string, installError: st
 }
 
 async function saveNotice(options: UpdateOptions, newMajor: string | undefined) {
-  const path = noticePath(options.home);
+  const failed = await writeState(options.home, noticeFile, "the update notice", newMajor && JSON.stringify({ newMajor }) + "\n");
+  if (failed) options.print(`hedge update: warning: could not ${newMajor ? "save" : "clear"} the new major notice in ${noticePath(options.home)}, so hedge doctor may name the wrong release: ${failed.message}`);
+}
+
+async function tellWhatsNew(options: UpdateOptions, before: string) {
+  const added = addedEntries(await changelogAt(options.engineDir, before), await changelogAt(options.engineDir, "HEAD"));
+  if (!added.length) return;
+  options.print(["What changed in Hedge:", ...added.map((title) => `- ${title}`)].join("\n"));
+  const entries = [...new Set([...(await pendingEntries(options.home)), ...added])];
+  const failed = await writeState(options.home, whatsNewFile, "what changed in Hedge", whatsNew(join(options.engineDir, "CHANGELOG.md"), entries));
+  if (failed) options.print(`hedge update: warning: could not save what changed in ${join(options.home, whatsNewFile)}, so the next agent session does not hear of it: ${failed.message}`);
+}
+
+async function changelogAt(engineDir: string, commit: string) {
+  const shown = await git(engineDir, "show", `${commit}:CHANGELOG.md`);
+  return shown.ok ? shown.out : "";
+}
+
+async function writeState(home: string, file: string, what: string, content: string | undefined) {
+  const path = join(home, file);
   try {
-    await checkParents(options.home, noticeFile);
+    await checkParents(home, file);
     refuseLegacyPath(path);
-    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not write the update notice there.`);
-    if (!newMajor) return await rm(path, { force: true });
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not write ${what} there.`);
+    if (!content) return await rm(path, { force: true });
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify({ newMajor }) + "\n");
+    await writeFile(path, content);
   } catch (error) {
-    options.print(`hedge update: warning: could not ${newMajor ? "save" : "clear"} the new major notice in ${path}, so hedge doctor may name the wrong release: ${(error as Error).message}`);
+    return error as Error;
   }
 }
 

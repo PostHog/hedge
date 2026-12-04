@@ -677,6 +677,10 @@
       "target": ".config/hedge/hooks/UserPromptSubmit/secret-guard.ts"
     },
     {
+      "path": "hooks/whats-new.ts",
+      "target": ".config/hedge/hooks/SessionStart/whats-new.ts"
+    },
+    {
       "path": "hooks/secret-guard.ts",
       "target": ".config/hedge/hooks/PostToolUse/secret-guard.ts"
     },
