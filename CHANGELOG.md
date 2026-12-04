@@ -49,6 +49,10 @@
   every budget check.
 - The review tiers by authored lines and the `pull-requests.triage` setting
   are gone.
+- The pinned agent-skills follow the review level: `qa-swarm`, `full-stop`,
+  `babysit-pr` and `build` size the review by `hedge proof level` instead of
+  the Read, Pair and Panel tiers. A profile still pinned to the previous
+  default of agent-skills follows the new pin.
 
 ### A push waits for its review round
 
