@@ -204,20 +204,17 @@ export const unlistedKnown = (findings: string, responses: string, listed: strin
     return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-export const listedKnownMajors = (findings: string, responses: string, listed: string[]) => {
-  const candidates = answeredFindings(findings, responses).findings.flatMap((finding, index) => {
+export const knownMajorLocations = (findings: string, responses: string) =>
+  answeredFindings(findings, responses).findings.flatMap((finding, index) => {
     if (finding.answer?.verdict !== "known" || finding.note || finding.test) return [];
     const fields = fieldsOutsideCode(finding.text);
     const severity = fields && statedSeverity(fields);
     if (severity !== "major" && !majorItem.test(finding.text)) return [];
     const location = locations(finding.text)[0];
-    return location ? [{ number: index + 1, location, text: flat(finding.text) }] : [];
+    return location ? [{ number: index + 1, location }] : [];
   });
-  const countAt = (items: string[]) => items.reduce((map, location) => map.set(location, (map.get(location) ?? 0) + 1), new Map<string, number>());
-  const knownCounts = countAt(candidates.map(({ location }) => location));
-  const listedCounts = countAt(listed.flatMap((item) => [...new Set(locations(item))]));
-  return candidates.filter(({ location }) => (listedCounts.get(location) ?? 0) >= (knownCounts.get(location) ?? 0));
-};
+
+export const lineLocations = (line: string) => [...new Set(locations(line))];
 
 const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (!test && flooredItem(text));
 

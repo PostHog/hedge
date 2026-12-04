@@ -11,7 +11,7 @@ import { isProductionFile } from "./proof-checkout.ts";
 import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
-import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, listedKnownMajors, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
+import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, knownMajorLocations, lineLocations, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import { capOf, extraFinalReads, finalCeilingOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
@@ -232,7 +232,7 @@ const finalOnlyPastBudget = (stop: Stop, limits: ReadLimits, remaining: number) 
 const askUser = (identity: ProofIdentity, lead: string, next: string) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${next}`;
 const fullCeilingReached = (limits: ReadLimits, next: string) => `${ceilingLead(limits)}. No further read runs in mode full. ${next}`;
 
-type Permitted = { conflictRead?: true; pastBudget?: true; from?: string };
+type Permitted = { conflictRead?: true; quietRead?: true; pastBudget?: true; from?: string };
 
 const cutAfter = 3;
 const cutAlone = (identity: ProofIdentity, suffix: string, again: string) => `hedge decision record --mark 🤖 --class scope --pr ${identity.repository}#${identity.pr} --question 'Cut <what>${suffix}' --answer 'Cut' --rejected 'No cut' --reason '<why>'. Then run this command again${again}. Ask the user nothing about it.`;
@@ -245,7 +245,7 @@ async function failingReads(home: string, identity: ProofIdentity) {
   for (const review of (await allFinishedReviews(home, identity)).reverse()) {
     if (!review.name.startsWith(finalReadPrefix)) break;
     if (!await foundIntroducedBug(review.directory, true)) {
-      if (review.conflictRead) continue;
+      if (review.conflictRead || review.quietRead) continue;
       break;
     }
     reads.unshift(review);
@@ -354,16 +354,17 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (decision?.mark === "🤖" && carried && spent >= cap) throw new Error(`${carriedNote} Past the base budget of ${cap} reads at review level ${permit.limits.level}, --agent runs only on unread production changes.`);
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
     const stop = conflictRead || spent < cap ? undefined : carried ? budgetSpent(permit.limits) : quiet ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
-    return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || (!decision && quiet), decision, permit }), ...conflictRead ? { conflictRead: true as const } : {}, from: readFrom };
+    const quietRead = !conflictRead && !decision && quiet;
+    return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || quietRead, decision, permit }), ...conflictRead ? { conflictRead: true as const } : {}, ...quietRead ? { quietRead: true as const } : {}, from: readFrom };
   };
-  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, pastBudget, from: readFrom }) => {
+  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, quietRead, pastBudget, from: readFrom }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     const taken = new Set([...await reviewNames(reviews), ...(await entries(droppedDirectory(reviews))).filter((entry) => droppedEntry.test(entry)).map(droppedName)]);
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
-    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
+    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...quietRead ? { quietRead } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
     return { round: "final", id: name, directory: join(reviews, name), from: readFrom ?? from, ...pastBudget ? { pastBudget } : {} };
   });
 }
@@ -1051,17 +1052,17 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
 }
 
 type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string };
-type StoredReview = FinishedReview & { directory: string; conflictRead?: boolean };
+type StoredReview = FinishedReview & { directory: string; conflictRead?: boolean; quietRead?: boolean };
 
 async function finishedReviewsIn(reviews: string) {
   const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
     const directory = join(reviews, name);
-    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean }) | undefined>(join(directory, "round.json"), undefined);
+    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean; quietRead?: boolean }) | undefined>(join(directory, "round.json"), undefined);
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);
     const counted = panel === "none" || (panel === "finished" && reservation?.capturedBy === "hedge");
-    if (reservation && findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, conflictRead: reservation.conflictRead });
+    if (reservation && findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, conflictRead: reservation.conflictRead, quietRead: reservation.quietRead });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
 }
@@ -1076,26 +1077,16 @@ export async function finishedReviews(home: string, identity: ProofIdentity): Pr
   return finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"));
 }
 
-export async function verifiedKnownMajors(home: string, identity: ProofIdentity, body: string | undefined) {
+export function verifiedKnownMajorsFrom(reviews: { label: string; findings: string; responses?: string }[], body: string | undefined) {
   if (body === undefined) return [];
   const listed = knownIssues(body);
   if (!listed.length) return [];
-  const entries: { label: string; number: number; location: string }[] = [];
-  for (const review of await finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"))) {
-    const findings = await readFile(join(review.directory, "findings.md"), "utf8");
-    const responses = await readFile(join(review.directory, "responses.md"), "utf8").catch(() => "");
-    for (const item of listedKnownMajors(findings, responses, listed)) {
-      entries.push({ label: reviewLabel(review.name), number: item.number, location: item.location });
-    }
-  }
+  const entries = reviews.flatMap((review) =>
+    review.responses ? knownMajorLocations(review.findings, review.responses).map((item) => ({ label: review.label, ...item })) : [],
+  );
   const knownAt = entries.reduce((map, { location }) => map.set(location, (map.get(location) ?? 0) + 1), new Map<string, number>());
-  const listedAt = new Map<string, number>();
-  for (const line of listed) {
-    for (const location of new Set([...line.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!))) {
-      listedAt.set(location, (listedAt.get(location) ?? 0) + 1);
-    }
-  }
-  return entries.filter(({ location }) => (listedAt.get(location) ?? 0) >= (knownAt.get(location) ?? 0)).map(({ label, number, location }) => `${label} #${number} (${location})`);
+  const listedLocations = new Set(listed.flatMap(lineLocations));
+  return entries.filter(({ location }) => knownAt.get(location) === 1 && listedLocations.has(location)).map(({ label, number, location }) => `${label} #${number} (${location})`);
 }
 
 const reviewLabel = (name: string) => name.startsWith(finalReadPrefix) ? `final read ${name.slice(finalReadPrefix.length)}` : `round ${name}`;
