@@ -297,6 +297,7 @@ export async function analyze(run: string, io: AnalyzeIo): Promise<string> {
       }
     }
   }));
+  failed.sort();
   mkdirSync(state, { recursive: true, mode: 0o700 });
   const seen = readSeen(state);
   for (const item of analyzed) {
