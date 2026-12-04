@@ -7,7 +7,7 @@ import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findin
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
-import { autonomyOf, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
+import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
@@ -1001,10 +1001,6 @@ function pullWithHeadOf(head: ProofIdentity, run: Run) {
   } catch { return undefined; }
 }
 
-function bodyOf(head: ProofIdentity, run: Run) {
-  try { return readPullRequest(head, run).body; } catch (error) { return error as Error; }
-}
-
 async function panelRequested({ lists, options, flags }: Parsed, head: ProofIdentity, context: CommandContext) {
   if (flags.has("--single") && lists.has("--lens")) throw usageError("review", "--single runs one reviewer; leave out --lens");
   if (lists.has("--lens")) return true;
@@ -1249,12 +1245,10 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ autonomy: () => Promise<ReviewAutonomy>; decision?: Decision }> {
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; decision?: Decision }> {
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
-  let decides: Promise<ReviewAutonomy> | undefined;
-  const autonomy = () => decides ??= mode().then((known) => reviewAutonomy(known, () => bodyOf(head, context.run)));
-  const rest = { autonomy };
+  const rest = { agentDecides: () => mode().then((known) => known !== "supervised") };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
