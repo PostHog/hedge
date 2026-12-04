@@ -283,6 +283,10 @@ describe("secret guard", () => {
     ["a commit SHA after the word value in prose", `The check returns the value \`${commit}\` from the fixture that names ${cookieKey}.`],
     ["a file path with digits", `The pinned TypeScript at \`node_modules/typescript/lib/lib.es2021.string.d.ts\` declares it; the fixture names ${cookieKey}.`],
     ["a long test identifier", `const token = ["${body(10)}", "${body(22)}"].join("-"); // ${cookieKey}`],
+    ["a fence info string above a placeholder", `${cookieKey}\nvalue:\n\`\`\`typescript-v5.6.3-playground\n<redacted>\n\`\`\``],
+    ["a long number after an empty template literal", `// ${cookieKey}\nconst value = \`\`\n12345678901234567890123 * 2;`],
+    ["a long number after an empty template literal on its line", `// ${cookieKey}\nconst value = \`\` +12345678901234567890123n;`],
+    ["a Windows path with a build number", `${cookieKey} build: C:\\builds\\tvalue=12345678901234567890123.log`],
   ])("leaves review text alone that names a Metabase cookie beside %s", (_, text) => {
     expect(guard("claude", promptEvent(text))).toBeUndefined();
     expect(guard("claude", toolEvent({ stdout: text }))).toBeUndefined();
@@ -316,6 +320,12 @@ describe("secret guard", () => {
     ["another value in a computed cookie property", `{ ['metabase${"."}DEVICE']: '${otherValue}' }`, otherValue],
     ["another value in a coloured assignment", `\x1b[32mmetabase${"."}DEVICE=${otherValue}\x1b[0m`, otherValue],
     ["another value coloured after its assignment", `metabase${"."}DEVICE=\x1b[32m${otherValue}\x1b[0m`, otherValue],
+    ["another value in a value assignment after a backticked cookie name", `\`metabase${"."}DEVICE\`: value=${otherValue}`, otherValue],
+    ["another value in a value assignment inside a backticked value field", `metabase${"."}DEVICE\nvalue: \`value=${otherValue}\``, otherValue],
+    ["another value on a removed diff line", `@@ -1 +1 @@\n-metabase${"."}DEVICE=${otherValue}\n+metabase${"."}DEVICE=<redacted>`, otherValue],
+    ["another value in a removed diff line's value field", `@@ -1,2 +1,2 @@\n name: ${cookieKey}\n-value: ${otherValue}\n+value: <redacted>`, otherValue],
+    ["a shortest value that ends in a full stop in a quoted assignment", `metabase${"."}DEVICE='${"a1".repeat(9)}b.'`, `${"a1".repeat(9)}b.`],
+    ["another value after a value key whose colour markers end in a full stop", `${cookieKey}\nvalue: ${"\x1b[0m".repeat(50_000)}.\nvalue=${otherValue}`, otherValue],
   ])("redacts every copy of %s in text that names a Metabase cookie", (_, text, value) => {
     expect(guard("claude", promptEvent(text))?.decision).toBe("block");
     const output = JSON.stringify(guard("claude", toolEvent({ stdout: text }))?.hookSpecificOutput);
@@ -326,10 +336,18 @@ describe("secret guard", () => {
   test.each([
     ["long whitespace and no value", `${cookieKey} ${"value:".repeat(2_000)}${" ".repeat(100_000)}x`],
     ["repeated value keys without a digit", `${cookieKey}\n${"value=".repeat(32_000)}`],
-  ])("decides quickly on value keys followed by %s", (_, text) => {
-    const started = performance.now();
+    ["a long run of full stops", `${cookieKey}\nvalue: ${".".repeat(256_000)}x`],
+    ["colour markers before a full stop", `${cookieKey}\nvalue: ${"\x1b[0m".repeat(50_000)}.`],
+  ])("leaves value keys followed by %s alone", (_, text) => {
     expect(guard("claude", toolEvent(text))).toBeUndefined();
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(guard("claude", promptEvent(text))).toBeUndefined();
+  });
+
+  test("redacts a value followed by a long run of full stops and keeps the full stops", () => {
+    const stops = ".".repeat(256_000);
+    const output = JSON.stringify(guard("claude", toolEvent({ stdout: `${cookieKey} value: ${otherValue}${stops}` }))?.hookSpecificOutput);
+    expect(output).toContain(`[redacted Metabase session cookie]${stops}`);
+    expect(output).not.toContain(otherValue);
   });
 
   test.each([

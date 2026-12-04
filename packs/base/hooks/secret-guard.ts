@@ -41,7 +41,11 @@ function cookieRecordValues(text: string): string[] {
 }
 
 const looseCookieValues = (text: string) => [...text.match(sessionId) ?? [], ...Array.from(text.matchAll(fieldValue), ([, value]) => withoutFullStop(value!)).filter((value) => wholeValue.test(value))];
-const withoutFullStop = (value: string) => value.replace(/\.+$/, "");
+function withoutFullStop(value: string) {
+  let end = value.length;
+  while (value[end - 1] === ".") end--;
+  return value.slice(0, end);
+}
 
 function unescaped(text: string) {
   let current = text;
