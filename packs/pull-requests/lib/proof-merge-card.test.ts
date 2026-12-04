@@ -53,10 +53,10 @@ test("the merge card line names each held decision once, with every kind it acce
     writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": "" }));
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
     const where = { home, env: { HEDGE_SETTINGS: "{}" }, github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined } };
-    const question = `Merge example/product#42 at ${head}, with ${id} for prod-shape and ${other} for cross-version/live-run accepted?`;
+    const question = `Merge example/product#42 at ${head}? An agent accepted ${id} for prod-shape, ${other} for cross-version/live-run.`;
     const precheck = async (asked: string) => (await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question: asked, header: "Merge", options: [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }], multiSelect: false }] } }, where))?.hookSpecificOutput.permissionDecisionReason;
     expect(await precheck(question)).toBeUndefined();
-    expect(await precheck(`Merge example/product#42 at ${head}, with ${id} for prod-shape/prod-shape and ${other} for cross-version/live-run accepted?`)).toBeUndefined();
+    expect(await precheck(`Merge example/product#42 at ${head}? An agent accepted ${id} for prod-shape/prod-shape, ${other} for cross-version/live-run.`)).toBeUndefined();
     pr.choose("Merge", question);
     expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
     const recorded = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1);
@@ -234,14 +234,13 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
     for (const fits of [
       `Merge [example/product#42](https://github.com/example/product/pull/42)\nat ${head}?  An  agent accepted ${id} for prod-shape.`,
       `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}? An agent accepted ${id}\nfor prod-shape.`,
-      `Ready to merge example/product#42 ([#42](https://github.com/example/product/pull/42)) at head ${head}, with the prod-shape gap accepted (${id} for prod-shape)?`,
-      `Merge [#42](https://github.com/example/product/pull/42) at head ${head}, with the prod-shape gap accepted (${id})?`,
+      `Ready to merge example/product#42 ([#42](https://github.com/example/product/pull/42)) at head ${head}? An agent accepted ${id} for prod-shape.`,
     ]) expect(await precheck(fits)).toBeUndefined();
     const unnamed = `Merge example/product#42 at ${head}?`;
     expect(await precheck(unnamed)).toContain(id!);
     expect((await record(unnamed)).code).toBe(0);
     expect(await merges()).toBe(false);
-    const reworded = `Shall we merge https://github.com/example/product/pull/42 at its head ${head}, with ${id} (prod-shape) accepted?`;
+    const reworded = `Shall we merge https://github.com/example/product/pull/42 at its head ${head}? An agent accepted ${id} for prod-shape.`;
     expect(await precheck(reworded)).toBeUndefined();
     expect((await record(reworded)).code).toBe(0);
     const recorded = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1);

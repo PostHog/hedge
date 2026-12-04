@@ -67,30 +67,6 @@ test("one answer whose question names three PRs accepts the gap on each of them 
   await expect(pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#45", "--message", "request-1:0")).rejects.toThrow("The question the user answered does not name example/product#45");
 });
 
-test("a gap answer names its PR by a link to one of its commits or files or in backticks, as before, and a link that climbs out of the PR or sits on another host names none", async () => {
-  const pr = await checkout();
-  await owing(pr, "prod-shape");
-  pr.choose("Accept the gap", `Accept the prod-shape gap? https://github.com/example/product/pull/42/commits/${"a".repeat(40)}: No sandbox`);
-  expect((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42")).code).toBe(0);
-  pr.choose("Accept the gap", `Accept the prod-shape gap? ${["https://github.com/example/product/pull/43", "..", "44"].join("/")}: No sandbox`);
-  await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", "request-2:0")).rejects.toThrow("does not name example/product#43");
-  await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#44", "--message", "request-2:0")).rejects.toThrow("does not name example/product#44");
-  pr.choose("Accept the gap", `Accept the prod-shape gap? ${["https://github.com/example/product/pull/43", ".."].join("/")}\\44: No sandbox`);
-  await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#44", "--message", "request-3:0")).rejects.toThrow("does not name example/product#44");
-  for (const [index, host] of ["https://evilgithub.com", "evilgithub.com", "https://gist.github.com", "https://elsewhere.example/github.com"].entries()) {
-    pr.choose("Accept the gap", `Accept the prod-shape gap? ${host}/example/product/pull/43: No sandbox`);
-    await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 4}:0`)).rejects.toThrow("does not name example/product#43");
-  }
-  for (const [index, link] of ["https://elsewhere.example/product#43", "https://elsewhere.example/#43", "https://github.com/example/product/pull/43/..", "<https://elsewhere.example/docs_(draft)#43>", "[docs](https://elsewhere.example/docs_(draft)#43)"].entries()) {
-    pr.choose("Accept the gap", `Accept the prod-shape gap? ${link}: No sandbox`);
-    await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 8}:0`)).rejects.toThrow("does not name example/product#43");
-  }
-  for (const [index, wrapped] of ["`https://github.com/example/product/pull/43`", "**https://github.com/example/product/pull/43**", "https://github.com/example/product/pull/43/files?filter=one%20two"].entries()) {
-    pr.choose("Accept the gap", `Accept the prod-shape gap? ${wrapped}: No sandbox`);
-    expect((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 13}:0`)).code).toBe(0);
-  }
-});
-
 test("a gap record whose latest answer asks another question refuses, says how to list the ids, and --message then records each PR's gap answer", async () => {
   const pr = await checkout();
   pr.chooseGap("panel", "A prune lane runs no QA swarm", "Accept the gap", 42);

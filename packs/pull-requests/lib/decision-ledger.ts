@@ -50,56 +50,36 @@ export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held:
   `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
 export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "dev-observed"] as const;
 export const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
-const anyLink = /<[a-z][\w+.-]*:\/\/[^\s<>]+>|(?<![\w.\/@-])(?:[a-z][\w+.-]*:\/\/|(?:www\.)?github\.com\/)[^\s<>()[\]"'`]+/gi;
-const shortRef = /(?<![\w.\/)-])(?:([\w.-]+)\/)?([\w.-]+)?#(\d+)(?!\d)/g;
-const githubHosts = new Set(["github.com", "www.github.com"]);
-const namePart = /^(?!\.\.?$)[\w.-]+$/;
-type PrMention = { repository?: string; name?: string; pr: number };
-const withoutProse = (link: string): string => {
-  const trimmed = link.replace(/[,:;!?*_~]+$|(?<![\/.])\.$/, "");
-  return trimmed === link ? link : withoutProse(trimmed);
-};
-const linkMention = (raw: string): PrMention[] => {
-  const link = withoutProse(raw.replace(/^<(.*)>$/, "$1"));
-  const url = URL.parse(/^[a-z][\w+.-]*:\/\//i.test(link) ? link : `https://${link}`);
-  if (!url || !/^https?:$/.test(url.protocol) || !githubHosts.has(url.hostname) || url.port || url.username || url.password) return [];
-  const [owner = "", repo = "", kind = "", number = ""] = url.pathname.split("/").slice(1);
-  const plainPath = !/\\|\/\.{1,2}(?=\/|$)|%/.test(link.split(/[?#]/)[0]!);
-  if (plainPath && namePart.test(owner) && namePart.test(repo) && /^(?:pull|issues)$/i.test(kind) && /^\d+$/.test(number)) return [{ repository: `${owner}/${repo}`, pr: Number(number) }];
-  return /\/(?:pull|issues)(?:\/|$)/i.test(link) ? [{ pr: Number.NaN }] : [];
-};
-const prMentions = (text: string): PrMention[] => [
-  ...[...text.matchAll(anyLink)].flatMap(([link]) => linkMention(link)),
-  ...[...text.replace(anyLink, " ").matchAll(shortRef)].map((match) => match[1] ? { repository: `${match[1]}/${match[2]}`, pr: Number(match[3]) } : { ...match[2] ? { name: match[2] } : {}, pr: Number(match[3]) }),
-];
-const refersTo = (mention: PrMention, ref: PrRef) => mention.pr === ref.pr && (mention.repository ? sameRepository(mention.repository, ref.repository) : !mention.name || sameRepository(mention.name, ref.repository.split("/")[1]!));
-const sameRepository = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-export const namesPr = (question: string, ref: PrRef) => prMentions(question).some((mention) => refersTo(mention, ref));
-export const namesAnyPr = (text: string) => prMentions(text).length > 0;
-export function onlyPr(text: string): PrRef | undefined {
-  const mentions = prMentions(text);
-  const named = mentions.find((mention): mention is PrRef => mention.repository !== undefined);
-  return named && mentions.every((mention) => refersTo(mention, named)) ? named : undefined;
-}
 export const namesFullSha = (text: string) => /(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/i.test(text);
 const heldId = String.raw`d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?`;
 const plain = (question: string) => question.replace(/\s+/g, " ").trim();
 
 const pullUrl = String.raw`https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\/?`;
 const refForm = String.raw`(?:[\w.-]+\/[\w.-]+#\d+|${pullUrl}|\[(?:(?:[\w.-]+\/)?[\w.-]+)?#\d+\]\(${pullUrl}\))`;
-const prSlot = String.raw`${refForm}(?: \(${refForm}\))?`;
+const prSlot = String.raw`(?<pr>${refForm}(?: \(${refForm}\))?)`;
 const headSlot = String.raw`at (?:(?:its |the )?head )?(?<head>[0-9a-f]{40})`;
-const kind = `(?:${gapKinds.join("|")})`;
-const heldItem = String.raw`(?:${heldId}|d-[a-z0-9]+ \(${kind}(?:\/${kind})*\)|\(${heldId}\))`;
-const heldClause = String.raw`,? (?:with|accepting) (?:the )?(?:agent-accepted )?(?:(?<labels>${kind}(?:(?:, | and )${kind})*) )?(?:gaps? )?(?:accepted )?${heldItem}(?:(?:,? and |, )${heldItem})*(?: accepted)?`;
 const heldTail = String.raw`(?<tail> an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
-const mergeShape = new RegExp(String.raw`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prSlot} ${headSlot}(?<rest>${heldClause})?\?${heldTail}$`, "i");
+const mergeShape = new RegExp(String.raw`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prSlot} ${headSlot}\?${heldTail}$`, "i");
 const levelShape = new RegExp(String.raw`^(?:which|what) review level (?:does|should|will) ${prSlot}(?: ${headSlot})? get\?$`, "i");
+const slotRef = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)|\[(?:(?:([\w.-]+)\/)?([\w.-]+))?#(\d+)\]|([\w.-]+)\/([\w.-]+)#(\d+)/gi;
+const realName = (name: string | undefined) => name !== "." && name !== "..";
+
+function slotPr(slot: string): PrRef | undefined {
+  const named = [...slot.matchAll(slotRef)].map((match) => {
+    const [owner, repo, pr] = match[1] ? [match[1], match[2], match[3]] : match[6] ? [match[4], match[5], match[6]] : [match[7], match[8], match[9]];
+    return { owner, repo, pr: Number(pr) };
+  });
+  const full = named.find(({ owner, repo }) => owner && repo);
+  if (!full || !named.every(({ owner, repo }) => realName(owner) && realName(repo))) return undefined;
+  const ref = { repository: `${full.owner}/${full.repo}`, pr: full.pr };
+  const same = (a: string | undefined, b: string) => a === undefined || a.toLowerCase() === b.toLowerCase();
+  return named.every(({ owner, repo, pr }) => pr === ref.pr && same(owner, full.owner!) && same(repo, full.repo!)) ? ref : undefined;
+}
 
 function card(question: string, shape: RegExp, ref: PrRef) {
-  const asked = onlyPr(question);
-  if (question.length >= answeredCap || !asked || !sameRef(asked, ref)) return undefined;
-  return shape.exec(plain(question))?.groups ?? undefined;
+  const asked = shape.exec(plain(question))?.groups;
+  const named = asked && slotPr(asked.pr!);
+  return question.length < answeredCap && named && sameRef(named, ref) ? asked : undefined;
 }
 
 export function isLevelCard(question: string, ref: PrRef, head?: string) {
@@ -107,19 +87,8 @@ export function isLevelCard(question: string, ref: PrRef, head?: string) {
   return asked !== undefined && (asked.head === undefined || asked.head.toLowerCase() === head?.toLowerCase());
 }
 
-const heldReference = new RegExp(String.raw`(?<![\w-])(d-[a-z0-9]+)(?: for ([a-z-]+(?:\/[a-z-]+)*)| \((${kind}(?:\/${kind})*)\))?(?![\w-])`, "gi");
-const heldIn = (text = "") => [...text.matchAll(heldReference)].map(([, id, named, listed]) => `${id}${named ?? listed ? ` for ${named ?? listed}` : ""}`.toLowerCase());
-const kindsOf = (names: string[]) => new Set(names.flatMap((name) => name.split(" for ")[1]?.split("/") ?? []));
-function readHeld(groups: Record<string, string | undefined> | undefined) {
-  const clause = heldIn(groups?.rest);
-  const labels = groups?.labels?.toLowerCase().split(/, | and /);
-  const only = clause.length === 1 && !clause[0]!.includes(" for ") ? clause[0] : undefined;
-  const named = labels && only ? [`${only} for ${labels.join("/")}`] : clause;
-  const kinds = kindsOf(named);
-  const agree = !labels || (kinds.size === new Set(labels).size && labels.every((label) => kinds.has(label)));
-  return { names: [...new Set([...named, ...heldIn(groups?.tail)])], agree };
-}
-export const heldNames = (question: string) => readHeld(mergeShape.exec(plain(question))?.groups).names;
+const heldReference = /(?<![\w-])d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?![\w-])/gi;
+export const heldNames = (question: string) => [...new Set([...(mergeShape.exec(plain(question))?.groups?.tail ?? "").matchAll(heldReference)].map(([name]) => name.toLowerCase()))];
 const heldKey = (name: string) => { const [id, kinds] = name.toLowerCase().split(" for "); return kinds ? `${id} for ${[...new Set(kinds.split("/"))].sort().join("/")}` : id!; };
 export const inLedgerOrder = (names: string[], decisions: Decision[]) => names.map((name) => {
   const id = name.split(" for ")[0]!;
@@ -130,8 +99,7 @@ export const inLedgerOrder = (names: string[], decisions: Decision[]) => names.m
 export const namesHeld = (question: string, name: string) => heldNames(question).map(heldKey).includes(heldKey(name));
 export function isMergeCard(question: string, ref: PrRef, head: string) {
   const asked = card(question, mergeShape, ref);
-  const held = readHeld(asked);
-  return asked?.head?.toLowerCase() === head.toLowerCase() && held.agree && mergeCardQuestion(ref, head, held.names).length < answeredCap;
+  return asked?.head?.toLowerCase() === head.toLowerCase() && mergeCardQuestion(ref, head, heldNames(question)).length < answeredCap;
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 
@@ -275,6 +243,15 @@ const sameRef = (a: PrRef, b: PrRef) => a.repository.toLowerCase() === b.reposit
 export const covers = (decision: Decision, ref: PrRef) => decision.scope.prs.some((text) => sameRef(prRef(text), ref));
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function namesPr(question: string, { repository, pr }: PrRef) {
+  const [owner, repo] = repository.split("/").map(escape) as [string, string];
+  const patterns = [
+    `(?<![\\w./-])(?:(?:${owner}/)?${repo})?#${pr}(?!\\d)`,
+    `(?<![\\w./-])(?:https?://)?(?:www\\.)?github\\.com/${owner}/${repo}/(?:pull|issues)/${pr}(?!\\d)`,
+  ];
+  return patterns.some((pattern) => new RegExp(pattern, "i").test(question));
+}
 
 export const namesKind = (question: string, kind: string) => new RegExp(`(?<![\\w-])${escape(kind)}(?![\\w-])`, "i").test(question);
 

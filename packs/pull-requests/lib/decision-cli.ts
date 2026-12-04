@@ -1,13 +1,12 @@
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
-import { levelCardChoice, levelQuestion } from "./review-level.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
-import { readPullRequest, runIn, type Run } from "./pr-ci.ts";
+import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, heldNames, inLedgerOrder, namesFullSha, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, heldNames, inLedgerOrder, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -372,32 +371,19 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
   const known = mergeCardHead(scope) ? fold(await reachHub(() => ledger.read())) : [];
-  const decisions = await appendDecision(ledger, decision = asCard(decision, scope, runIn(context.cwd, context.env), known));
+  const decisions = await appendDecision(ledger, decision = asCard(decision, scope, known));
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
   if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
 
-export const levelCardAt = (question: string, choice: string, { repository, pr }: PrRef, run: Run) =>
-  levelCardChoice(question, choice, { repository, pr, ...namesFullSha(question) ? { commit: readPullRequest({ repository, pr, commit: "" }, run).head } : {} });
 
-const asksReviewLevel = /(?:^|[.?!:;,\n])\s*(?:which|what)\s+review\s+level\b/i;
-const asksOtherLevel = /(?:^|[.?!:;,\n])\s*(?:which|what)\s+(?!review\b)\w+\s+level\b/i;
-function asksLevel(question: string) {
-  const text = question.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`"']/g, "");
-  return asksReviewLevel.test(text) || (/\breview\s+level\b/i.test(text) && !asksOtherLevel.test(text));
-}
-function asCard(decision: Decision, scope: Scope, run: Run, known: Decision[]): Decision {
+function asCard(decision: Decision, scope: Scope, known: Decision[]): Decision {
   const [ref] = scope.prs;
-  const answered = /^(\d{4}-\d{2}-\d{2}) "(.*)"$/s.exec(decision.answer);
-  if (decision.mark === "🤖" || !ref || !answered) return decision;
   const head = mergeCardHead(scope);
-  if (head) return { ...decision, question: mergeCardQuestion(ref, head, inLedgerOrder(heldNames(decision.question), known)) };
-  const levelCard = scope.class === "review" && /^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) && asksLevel(decision.question);
-  if (!levelCard) return decision;
-  if (scope.prs.length !== 1) throw new Error("A level card sets the review level of one PR: ask it for each PR on its own and record each answer with its own --pr");
-  return { ...decision, question: levelQuestion(ref), answer: `${answered[1]} "${levelCardAt(decision.question, answered[2]!, ref, run)}"` };
+  if (decision.mark === "🤖" || !ref || !head || !/^\d{4}-\d{2}-\d{2} "/.test(decision.answer)) return decision;
+  return { ...decision, question: mergeCardQuestion(ref, head, inLedgerOrder(heldNames(decision.question), known)) };
 }
 
 async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
