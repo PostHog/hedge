@@ -23,7 +23,7 @@ function sandbox() {
   writeFileSync(join(bin, "gh"), `#!/bin/sh
 printf '%s\\n' "$*" | tr '\\n' ' ' >> "${log}"
 echo >> "${log}"
-printf '%s\\n' "\${GH_HOST:-}" >> "${log}.host"
+[ "\${GH_HOST:-github.com}" = github.com ] || { echo "HTTP 404: Not Found (https://\${GH_HOST}/api/v3/)" >&2; exit 1; }
 after=$(printf '%s\n' "$@" | sed -n 's/^after=//p')
 id=$(printf '%s\n' "$@" | sed -n 's/^id=//p')
 case "$*" in
@@ -82,8 +82,7 @@ cat "${replies}/$reply.json"
   };
   const packArgs = () => (existsSync(join(root, "pack-args.json")) ? JSON.parse(readFileSync(join(root, "pack-args.json"), "utf8")) : undefined);
   const path = `${bin}:${process.env.PATH}`;
-  const hosts = () => readFileSync(`${log}.host`, "utf8").trim().split("\n");
-  return { home, env, path, reply, run, call, refusal, calls, hosts, reviewBot, botArgs, packCommands, packArgs };
+  return { home, env, path, reply, run, call, refusal, calls, reviewBot, botArgs, packCommands, packArgs };
 }
 
 const user = (login: string) => ({ __typename: "User", login });
@@ -404,8 +403,22 @@ test("review looks the PR up on github.com, where the review bot reads it, whate
   box.reviewBot(0);
   box.reply("pull", { body: lowRisk, head: { sha: head1 } });
   box.env.GH_HOST = "enterprise.example.test";
-  expect(box.run("review", "--repo", "acme/widgets", "--pr", "12").code).toBe(0);
-  expect(box.hosts()).toEqual(["github.com"]);
+  const result = box.run("review", "--repo", "acme/widgets", "--pr", "12");
+  expect(result).toMatchObject({ code: 0, out: "bot says hi" });
+});
+
+test("a review bot round whose command was killed counts for nothing in the budget", () => {
+  const box = sandbox();
+  const killer = join(box.home, "..", "killer.ts");
+  writeFileSync(killer, `process.kill(process.ppid, "SIGKILL");\nprocess.exit(0);\n`);
+  box.env.HEDGE_HANDLERS = JSON.stringify({ "review-bot": killer });
+  box.reply("pull", { body: lowRisk, head: { sha: head1 } });
+  expect(box.run("review", "--repo", "acme/widgets", "--pr", "12").out).toBe("");
+  box.reviewBot(1);
+  for (const head of [head2, "cccccccccccc3333333333333333333333333333"]) {
+    box.reply("pull", { body: lowRisk, head: { sha: head } });
+    expect(box.run("review", "--repo", "acme/widgets", "--pr", "12")).toMatchObject({ code: 1, out: "bot says hi" });
+  }
 });
 
 test("each head the review bot reads counts once in the PR's review budget, and past it review asks the bot nothing, for a head it read before too, and exits 1", () => {

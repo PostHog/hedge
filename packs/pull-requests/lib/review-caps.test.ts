@@ -130,18 +130,41 @@ test("a review bot run that fails counts for nothing", async () => {
   expect(pr.botRuns()).toBe(3);
 });
 
-test("a read that starts while a review bot round holds the last read of the budget is refused", async () => {
+async function heldBot(pr: Checkout) {
+  const socket = join(pr.home, "bot.sock");
+  const started = Promise.withResolvers<void>();
+  let client: { end(): void } | undefined;
+  const server = Bun.listen({ unix: socket, socket: { open(connection) { client = connection; }, data() { started.resolve(); } } });
+  const bot = pr.reviewBot(1, "example/product", `await new Promise((resolve) => Bun.connect({ unix: ${JSON.stringify(socket)}, socket: { open(connection) { connection.write("started"); }, data: resolve, close: resolve, error: resolve } }));`);
+  const ended = bot.then(() => { throw new Error("the review bot ended before it started"); });
+  return { bot, started: Promise.race([started.promise, ended]), release: () => { client?.end(); server.stop(true); } };
+}
+
+test("while a review bot round holds the last read of the budget, a proof read and a second bot request for its head are refused", async () => {
   const { pr, reviewer } = await pullRequestAt("medium");
   const base = await panel(pr);
   const last = await finalRead(pr, reviewer, base, 1, major("greet 1"));
   await pr.commit("feature.ts", "greet 2\n");
-  const [started, release] = ["bot-started", "bot-release"].map((name) => JSON.stringify(join(pr.home, name)));
-  const bot = pr.reviewBot(1, "example/product", `const fs = require("fs"); fs.writeFileSync(${started}, ""); while (!fs.existsSync(${release})) Bun.sleepSync(5);`);
-  while (!existsSync(JSON.parse(started))) await Bun.sleep(5);
-  const read = await pr.hedge("review", "--scope", "final", "--base", last).then(() => "ran", (error: Error) => error.message);
-  writeFileSync(JSON.parse(release), "");
-  expect((await bot).code).toBe(1);
-  expect(read).toContain(spent(3, "medium"));
+  const held = await heldBot(pr);
+  try {
+    await held.started;
+    await expect(pr.hedge("review", "--scope", "final", "--base", last)).rejects.toThrow(spent(3, "medium"));
+    await expect(pr.reviewBot(1)).rejects.toThrow("is still running. Run this command again once it ends");
+  } finally { held.release(); }
+  expect((await held.bot).code).toBe(1);
+  expect(pr.botRuns()).toBe(1);
+});
+
+test("the PR's first panel runs past the budget once, under any spelling of the repository", async () => {
+  const { pr } = await pullRequestAt("low");
+  expect((await pr.reviewBot(1)).ran).toBe(true);
+  await pr.commit("feature.ts", "greet 1\n");
+  expect((await pr.reviewBot(1)).ran).toBe(true);
+  fakeModel(pr, "REVIEWER", clean);
+  await panel(pr);
+  const respelled = ["--repo", "Example/Product", "--pr", "42"];
+  await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
+  await expect(pr.hedge("review", ...respelled)).rejects.toThrow(spent(2, "low"));
 });
 
 test("past the budget only a full panel runs as the PR's first panel, never a panel of the fixes", async () => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, relative } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
 import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
@@ -135,24 +135,27 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
 }
 
 async function reservedReads(reviews: string) {
-  const rounds = await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)));
-  return rounds.filter((round) => round && !round.conflictRead).length;
+  const rounds = (await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round !== undefined);
+  return { reads: rounds.length, spent: rounds.filter((round) => !round.conflictRead).length };
 }
 
-async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []): Promise<Spent & { botReads: string[]; elsewhere: number }> {
+async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []): Promise<Spent & { botReads: string[]; running: string[]; elsewhere: number }> {
   const own = join(pullRequestDirectory(home, identity), "reviews");
   const spent = await reviewsSpent(own, dropping);
   const seen = new Set([await inodeOf(own)]);
-  let elsewhere = 0;
+  const elsewhere = { reads: 0, spent: 0 };
   for (const directory of await spellingsOf(home, identity)) {
     const reviews = join(directory, "reviews");
     const inode = await inodeOf(reviews);
     if (inode === undefined || seen.has(inode)) continue;
     seen.add(inode);
-    elsewhere += await reservedReads(reviews);
+    const there = await reservedReads(reviews);
+    elsewhere.reads += there.reads;
+    elsewhere.spent += there.spent;
   }
-  const botReads = await botReadsOf(home, identity);
-  return { ...spent, spent: spent.spent + elsewhere + botReads.length, botReads, elsewhere };
+  const { read, running } = await botReadsOf(home, identity);
+  const botReads = [...new Set([...read, ...running])];
+  return { ...spent, spent: spent.spent + elsewhere.spent + botReads.length, botReads, running, elsewhere: elsewhere.reads };
 }
 
 const inodeOf = (path: string) => stat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
@@ -162,29 +165,47 @@ export const readsOf = async (home: string, identity: ProofIdentity) => {
   return names.length + elsewhere + botReads.length;
 };
 
-const botReadName = /^([0-9a-f]{40})\.json$/;
+const botReadName = /^([0-9a-f]{40})\.(json|running)$/;
 
 async function botReadsOf(home: string, identity: ProofIdentity) {
-  const heads = new Set<string>();
+  const read = new Set<string>();
+  const running = new Set<string>();
   for (const directory of await spellingsOf(home, identity)) for (const entry of await entries(join(directory, "bot-reads"))) {
-    const head = botReadName.exec(entry)?.[1];
-    if (head) heads.add(head);
+    const [, head, state] = botReadName.exec(entry) ?? [];
+    if (head && state === "json") read.add(head);
+    if (head && state === "running" && await runnerAlive(join(directory, "bot-reads", entry))) running.add(head);
   }
-  return [...heads].sort();
+  return { read: [...read].sort(), running: [...running].sort() };
 }
 
-const botReadFile = (home: string, head: ProofIdentity) => join(pullRequestDirectory(home, head), "bot-reads", `${head.commit}.json`);
+async function runnerAlive(file: string) {
+  const pid = Number((await readFile(file, "utf8").catch(() => "")).trim());
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+const botReadFile = (home: string, head: ProofIdentity, state: "json" | "running") => join(pullRequestDirectory(home, head), "bot-reads", `${head.commit}.${state}`);
 
 export async function reserveBotRead(home: string, head: ProofIdentity, limits: ReadLimits | undefined): Promise<boolean> {
-  const { spent, botReads } = await readsSpent(home, head);
+  const { spent, botReads, running } = await readsSpent(home, head);
+  if (running.includes(head.commit)) throw new Error(`A review bot round on ${head.commit.slice(0, 7)} is still running. Run this command again once it ends`);
   if (limits && spent >= capOf(limits)) throw new Error(`${budgetLead(limits)}, so the review bot reads this PR no more. ${knownIssuesStep}`);
   if (botReads.includes(head.commit)) return false;
-  await mkdir(dirname(botReadFile(home, head)), { recursive: true, mode: 0o700 });
-  await writeFile(botReadFile(home, head), "{}\n", { flag: "wx", mode: 0o600 });
+  await mkdir(dirname(botReadFile(home, head, "running")), { recursive: true, mode: 0o700 });
+  await writeFile(botReadFile(home, head, "running"), `${process.pid}\n`, { mode: 0o600 });
   return true;
 }
 
-export const dropBotRead = (home: string, head: ProofIdentity) => rm(botReadFile(home, head), { force: true });
+export async function settleBotRead(home: string, head: ProofIdentity, read: boolean) {
+  if (read) await rename(botReadFile(home, head, "running"), botReadFile(home, head, "json"));
+  else await rm(botReadFile(home, head, "running"), { force: true });
+}
+
+export async function panelUnderAnySpelling(home: string, identity: ProofIdentity) {
+  for (const directory of await spellingsOf(home, identity)) if (await panelCommit(home, { ...identity, repository: relative(ledgerRoot(home), dirname(directory)) })) return true;
+  return false;
+}
 
 async function spellingsOf(home: string, identity: ProofIdentity) {
   const [owner, name] = identity.repository.toLowerCase().split("/");
