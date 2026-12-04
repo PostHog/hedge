@@ -85,7 +85,13 @@ function moveToStep(id: string) {
   location.hash = id;
 }
 
-const addressedTarget = () => (location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null);
+function addressedTarget() {
+  try {
+    return location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+  } catch {
+    return null;
+  }
+}
 
 const addressedStep = () => addressedTarget()?.closest<HTMLElement>("li.step") ?? document.querySelector<HTMLElement>("li.step");
 

@@ -242,7 +242,7 @@ ${learnBand(root)}`;
       <ul class="ticks step-points">
         <li><span><b>Your profile.</b> A private GitHub repo with your answers. Every machine you add reads it.</span></li>
         <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
-        <li><span><b>Then your first prompt.</b> When setup is done, your agent gives you a first prompt. Start a new thread in a project of yours, and paste it.</span></li>
+        <li><span><b>Then your first prompt.</b> Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.</span></li>
       </ul>
       <p>When you want more, ask your agent to add a Linux VM or a hub. <a href="../#grow">How Hedge grows</a></p>`)}
   </ol>

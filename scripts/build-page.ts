@@ -67,7 +67,7 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
     teamPacks: shownNames(teamManifests.map((manifest) => manifest.name)),
     startPacks: shownNames(start.packs),
     hubStartPacks: shownNames(start.hubPacks ?? []),
-    needsHubPacks: shownNames([...loaded.keys()].filter((name) => [...needed([name])].some((need) => hubRooted.has(packNamed(aliases, need))))),
+    needsHubPacks: [...loaded.keys()].filter((name) => (names.has(name) || packs.some((pack) => pack.requires.includes(name))) && [...needed([name])].some((need) => hubRooted.has(packNamed(aliases, need)))),
     needLabels: Object.fromEntries(Object.entries(needLabels).filter(([need]) => used.has(need as Need))),
   };
 }

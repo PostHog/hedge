@@ -140,6 +140,15 @@ describe("the start route in a browser", () => {
     expect([states(cold), panel(cold).open]).toEqual([openOnly(1), true]);
   });
 
+  test("an address that does not decode opens step 1, and the Linux VM line still copies", async () => {
+    const window = route("#%");
+    expect(states(window)).toEqual(openOnly(0));
+    press(window, "download", "Install it there with one line");
+    press(window, "prompt", "Copy");
+    await Promise.resolve();
+    expect(await window.navigator.clipboard.readText()).toBe(text(window, "by-hand-text"));
+  });
+
   test("opens on step 1 alone", () => {
     expect(states(route())).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
   });
@@ -526,6 +535,7 @@ describe("the Packs page in a browser", () => {
     expect([command(own), (await copied(own)).match(/^ {3}(hedge packs .*)$/m)?.[1], t3Prompt(own, "install")]).toEqual([expected, expected, text(own, "install-text")]);
     const where = (window: Window, selector: string) => window.document.querySelector(`${selector} .tag.where`)!.textContent;
     expect([where(picker, 'li.pack-card:has(#pick-acme)'), where(own, "main")]).toEqual(["Needs an always-on Linux hub", "Needs an always-on Linux hub"]);
+    expect(await copied(own)).toContain("When I turn both down, or no hub is named, leave helper, Hub, and Acme out of every command of this prompt");
     const hub = await namedHubWithTeam([acme, helper]);
     expect((await pushedAnswers(hub.home)).packs).not.toContain("hub");
     expect(await run(hub.hedge, "hedge packs --add helper --add acme")).toBe(2);

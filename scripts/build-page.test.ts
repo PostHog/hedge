@@ -145,7 +145,7 @@ describe("the site build", () => {
     expect(stepOf(html, "how-it-works")).toContain('<a href="../#grow">How Hedge grows</a>');
     expect(visibleText(stepOf(html, "download"))).toContain("Starting on a Linux VM instead? Install it there with one line");
     expect(stepOf(html, "download")).toContain('<a href="#linux">Install it there with one line</a>');
-    expect(visibleText(stepOf(html, "how-it-works"))).toContain("When setup is done, your agent gives you a first prompt. Start a new thread in a project of yours, and paste it.");
+    expect(visibleText(stepOf(html, "how-it-works"))).toContain("Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.");
     expect(visibleText(html)).not.toContain("/build");
   });
 
