@@ -111,9 +111,9 @@ describe("the README", () => {
     const order = ["t3 up --connect", "hedge hub here", "hedge machine add <ssh host>"].map((command) => commands.indexOf(command));
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
     const known = await hedgeCommands();
-    const invocations = commands.filter((command) => command.startsWith("hedge ")).map((command) => (command.match(/<[^>]*>|[^\s<]+/g) ?? []).filter((word) => !word.startsWith("<")).slice(1));
+    const invocations = commands.filter((command) => command.startsWith("hedge ")).map((command) => command.match(/^hedge ((?:[a-z-]+ ?){1,2}?)(?: (<[a-z ]+>))?$/));
     expect(invocations.length).toBeGreaterThan(0);
-    const unknown = invocations.filter((words) => words.length > 2 || words.some((word) => !/^[a-z-]+$/.test(word)) || !known.has(words.join(" ")));
+    const unknown = invocations.filter((match) => !match || !known.has(match[1]!.trim()));
     expect(unknown).toEqual([]);
     expect(grow).toContain("Coder is optional");
     const missing = grow.match(/Not built yet: ([^.]+)\./)![1]!;
