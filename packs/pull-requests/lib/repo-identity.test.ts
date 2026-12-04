@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, graded, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
@@ -28,7 +28,11 @@ const keptOwedAs = (pr: Checkout, ref: string) => {
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(kept)}\n`);
 };
 
-const repository = (pr: Checkout, name: string, body: string, status = "200 OK") => writeFileSync(join(github(pr), `repo-${name.replace("/", "_")}`), answer(body, status));
+const repository = (pr: Checkout, name: string, body: string, status = "200 OK") => {
+  const file = join(github(pr), "repos", name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, answer(body, status));
+};
 const renamedTo = (pr: Checkout) => { repository(pr, "example/product", renamed); repository(pr, "example/old-name", renamed); };
 
 test("the gate keeps a proof owed that the person kept owed under another name of the repository, so the agent's acceptance lapses", async () => {

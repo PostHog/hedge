@@ -81,7 +81,7 @@ case "$*" in
     cat "${github}/threads-$n" 2>/dev/null || printf '{"data":{"viewer":{"login":"%s"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\\n' "$(cat "${github}/user" 2>/dev/null || echo the-user)"; exit 0;;
   "api -i repos/"*)
     [ "$#" -eq 3 ] || { echo "gh: unknown arguments: $*" >&2; exit 1; }
-    all="$*"; name=\${all#api -i repos/}; case "$name" in */*/*|*" "*|/*|*/) echo "gh: not a repository path: $name" >&2; exit 1;; */*) ;; *) echo "gh: not a repository path: $name" >&2; exit 1;; esac; file="${github}/repo-\$(echo "$name" | tr / _)"
+    all="$*"; name=\${all#api -i repos/}; case "$name" in */*/*|*" "*|/*|*/) echo "gh: not a repository path: $name" >&2; exit 1;; */*) ;; *) echo "gh: not a repository path: $name" >&2; exit 1;; esac; file="${github}/repos/$name"
     [ -f "$file" ] || { printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{}'; exit 1; }
     cat "$file"; case "$(head -n 1 "$file")" in *" 200 "*) exit 0;; *) exit 1;; esac;;
   "api "*"/pulls/"[0-9]*" --method PATCH --input "*)
