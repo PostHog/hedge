@@ -315,6 +315,9 @@ describe("secret guard", () => {
     ["another value in a bracketed cookie assignment", `cookies['metabase${"."}DEVICE'] = '${otherValue}'`, otherValue],
     ["another value in a computed cookie property", `{ ['metabase${"."}DEVICE']: '${otherValue}' }`, otherValue],
     ["another value in a coloured assignment", `\x1b[32mmetabase${"."}DEVICE=${otherValue}\x1b[0m`, otherValue],
+    ["another value in a JavaScript template literal", `{ name: 'metabase${"."}DEVICE', value: \`${otherValue}\` }`, otherValue],
+    ["another value after a backticked cookie name", `\`metabase${"."}DEVICE\`: \`${otherValue}\``, otherValue],
+    ["another value in a Markdown value field", `The cookie is metabase${"."}DEVICE, value: \`${otherValue}\``, otherValue],
     ["another value coloured after its assignment", `metabase${"."}DEVICE=\x1b[32m${otherValue}\x1b[0m`, otherValue],
   ])("redacts every copy of %s in text that names a Metabase cookie", (_, text, value) => {
     expect(guard("claude", promptEvent(text))?.decision).toBe("block");
@@ -326,6 +329,7 @@ describe("secret guard", () => {
   test.each([
     ["long whitespace and no value", `${cookieKey} ${"value:".repeat(2_000)}${" ".repeat(100_000)}x`],
     ["repeated value keys without a digit", `${cookieKey}\n${"value=".repeat(32_000)}`],
+    ["a long run of full stops", `${cookieKey}\nvalue: ${".".repeat(256_000)}x`],
   ])("decides quickly on value keys followed by %s", (_, text) => {
     const started = performance.now();
     expect(guard("claude", toolEvent(text))).toBeUndefined();
