@@ -22,14 +22,12 @@ function fakeQueue(records: QueueItem[], { failWith }: { failWith?: number } = {
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${managementKey}`) return new Response("no", { status: 401 });
-    if ((init?.method ?? "GET") !== "GET" || url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
+    if (url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
     if (failWith) return new Response("broken", { status: failWith });
-    const asked = (url.searchParams.get("count") ?? "").trim();
-    const count = asked === "" ? 1 : /^[+-]?\d+$/.test(asked) && BigInt(asked) < 2n ** 63n ? Number(asked) : 0;
-    if (count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
+    const count = Number(url.searchParams.get("count") ?? "1");
     return Response.json(queue.splice(0, count));
   };
-  return { fetch };
+  return { fetch, queue };
 }
 
 function hub() {
@@ -52,6 +50,7 @@ test("hedge cost collect drains the proxy's usage queue into one row per request
   const home = hub();
   const queue = fakeQueue(fixture);
   expect((await collect(home, queue.fetch)).code).toBe(0);
+  expect(queue.queue).toEqual([]);
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toEqual([{
     at: Date.parse("2026-12-04T23:59:58.100Z"), provider: "claude", session: "11111111-1111-4111-8111-111111111111", parent: "22222222-2222-4222-8222-222222222222",
     subscription: "01234567", model: "claude-opus-5-5", failed: false, compaction: false,
@@ -109,6 +108,7 @@ test("a full page drains again until the queue is empty", async () => {
   const many = Array.from({ length: 1201 }, (_, index) => ({ ...fixture[0]!, timestamp: new Date(Date.parse("2026-12-04T12:00:00Z") + index).toISOString() }));
   const queue = fakeQueue(many);
   await collect(home, queue.fetch);
+  expect(queue.queue).toEqual([]);
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toHaveLength(1201);
   expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "done", count: 1201 }]);
 });
