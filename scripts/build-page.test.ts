@@ -88,7 +88,7 @@ describe("the site build", () => {
   });
 
   test("no page says that Hedge runs only in the cloud or not on the Mac, in its text, its title, or its description", () => {
-    for (const [path, html] of pagesOf(files)) expect([path, html.replace(/<script[\s\S]*?<\/script>/g, "").match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node/gi)]).toEqual([path, null]);
+    for (const [path, html] of pagesOf(files)) expect([path, `${html.match(/<head>[\s\S]*?<\/head>/)![0]} ${visibleText(html)}`.match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node/gi)]).toEqual([path, null]);
     expect(page("index.html")).toContain("<title>PostHog Hedge: start on your Mac, grow to any Linux VM</title>");
     expect(visibleText(page("index.html").match(/<footer[\s\S]*?<\/footer>/)![0])).toContain("Start on your Mac. Grow to any Linux VM.");
   });
@@ -183,7 +183,7 @@ describe("the site build", () => {
     const others = data.packs.filter((pack) => !data.startPacks.includes(pack.name));
     expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "Slack", "Paging (incident.io)", "MCP gateway", "Security", "Hub"]);
     const text = visibleText(html);
-    expect(others.filter((pack) => new RegExp(`\\b${pack.title.replace(/[()]/g, "\\$&")}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
+    expect(others.filter((pack) => new RegExp(`\\b${pack.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
   });
 
   test("the lessons page describes what the lessons teach, without the hub and the nodes", () => {
