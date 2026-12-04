@@ -27,8 +27,9 @@ const sessionId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
 const fieldSpace = String.raw`(?:\s|\\[rnt])*`;
 const fieldKey = String.raw`(?:(?<!\w)|(?<=\x1b\[[0-9;]*m))(?:${metabaseCookie}|value)${quote}\]?`;
 const fieldDelimiter = String.raw`(?:${fieldSpace}[=:]${fieldSpace}(?:[|>][1-9+-]{0,2}${fieldSpace})?|\t+)`;
-const valueQuote = String.raw`(?:\\?["']|(?:\x60{3}[A-Za-z]*(?=\s)|\x60{1,3})${fieldSpace})?`;
-const fieldValue = new RegExp(String.raw`(?=${fieldKey}${fieldDelimiter}${colour}${valueQuote}${colour}([A-Za-z0-9._~+/-]+={0,2})(?<!\.))`, "gi");
+const backtick = String.raw`\\?\x60`;
+const valueQuote = String.raw`(?:\\?["']|(?:(?:${backtick}){3}[^\s\x60\\]*(?=\s|\\[rnt])|(?:${backtick}){1,3})${fieldSpace})`;
+const fieldValue = new RegExp(String.raw`(?=${fieldKey}${fieldDelimiter}${colour}(?:${valueQuote}${colour})?([A-Za-z0-9._~+/-]+={0,2})(?<!\.))`, "gi");
 const wholeValue = new RegExp(`^${metabaseValue}$`);
 const jsonStart = /^\s*[[{"]/;
 const jsonEscape = /\\u([0-9a-fA-F]{4})|\\(["\\/])/g;
