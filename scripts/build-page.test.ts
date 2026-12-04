@@ -173,7 +173,9 @@ describe("the site build", () => {
   test("step 2 of the start route offers a Linux VM instead, with the one line that installs Hedge there and what the machine needs", () => {
     const linux = stepOf(page("start/index.html"), "prompt").match(/<details class="by-hand" id="linux">[\s\S]*?<\/details>/)![0];
     expect(visibleText(linux.match(/<summary>[\s\S]*?<\/summary>/)![0]).trim()).toBe("Start on a Linux VM instead");
-    expect(visibleText(linux)).toContain("It needs x86_64 or arm64, systemd with lingering on, and a user that is not root.");
+    expect(visibleText(linux)).toContain("It needs x86_64 or arm64, systemd with lingering on, a user that is not root, and curl, git, tar, sha256sum, and python3.");
+    const linuxTools = readFileSync(join(root, "get.sh"), "utf8").match(/for tool in ([^;]*sha256sum[^;]*);/)![1]!.split(" ");
+    for (const tool of linuxTools) expect(visibleText(linux)).toContain(` ${tool}`);
     expect(unescaped(linux.match(/<pre id="by-hand-text"[^>]*>([\s\S]*?)<\/pre>/)![1]!)).toBe(installLine(data.engineRepo));
     expect(installLine(data.engineRepo)).toBe(readFileSync(join(root, "README.md"), "utf8").match(/```sh\n(curl -fsSL [^\n]+get\.sh \| sh)\n```/)![1]!);
   });
@@ -434,6 +436,18 @@ describe("the site build", () => {
     expect(promptOn(page("packs/posthog/index.html", site), "install")).toContain("hedge packs --add posthog");
     expect(teamData.packs.flatMap((pack) => pack.workflows).map((workflow) => workflow.id)).toContain("previews");
     for (const [path, html] of pagesOf(site)) expect([path, localTargets(path, html).filter((target) => !(target in site))]).toEqual([path, []]);
+  });
+
+  test("a team pack that needs a hub, also through the old name recovery of the Hub pack, is tagged for the hub, is left out with recovery when no hub is named, and waits for the hub on the start prompt", async () => {
+    const team = [teamPack({ title: "PostHog", requires: ["recovery"] })];
+    const teamData = await pageData({ audience: "posthog", team });
+    const site = await buildSite({ ...withLessons(), audience: "posthog", team });
+    const card = page("packs/index.html", site).split('<li class="pack-card').find((item) => item.includes('value="posthog"'))!;
+    expect(visibleText(card)).toContain("Needs an always-on Linux hub Adds recovery");
+    expect(installPrompt(teamData, ["posthog"])).toContain("leave recovery and PostHog out of every command of this prompt");
+    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory\n- Packs once the hub runs: hub, posthog");
+    const both = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["hub"] }), teamPack({ name: "acme", audience: undefined, workflows: [], settings: [] })] });
+    expect(startPrompt(both, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, acme\n- Packs once the hub runs: hub, posthog");
   });
 
   test("a team pack that requires a hidden, an old or an unknown pack builds, and a hidden team pack stays off the site", async () => {

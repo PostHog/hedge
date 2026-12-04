@@ -77,7 +77,9 @@ export function toggleStart(data: PromptData, start: Start, name: string): Start
 }
 
 export function setupSplit(data: PromptData, start: Start) {
-  return { first: inPageOrder(data, [...startPacksOn(data, start), ...data.teamPacks]), later: inPageOrder(data, data.hubStartPacks) };
+  const hubTeamPacks = data.teamPacks.filter((name) => data.needsHubPacks.includes(name));
+  const macTeamPacks = data.teamPacks.filter((name) => !hubTeamPacks.includes(name));
+  return { first: inPageOrder(data, [...startPacksOn(data, start), ...macTeamPacks]), later: inPageOrder(data, [...data.hubStartPacks, ...hubTeamPacks]) };
 }
 
 export function startPrompt(data: PromptData, start: Start) {
@@ -110,7 +112,7 @@ function findWhere(data: PromptData, named: string[], guide: string, notes: bool
     `When it names a hub, the name after "The hub:" is the SSH name of the hub. Run each command of this prompt on the hub over SSH, or here when this machine is the hub.${notes ? " In each SSH command of a note, put that whole name in place of the host that holds `<hub>`." : ""}`,
     `When it prints "The hub: not named." or "no profile on this machine", or \`hedge\` is not found, ask me where my Hedge runs: on this machine, on another machine that I reach over SSH, such as my hub or a Linux VM, or nowhere yet. When it runs here and this machine printed "The hub: not named.", run each command of this prompt here, without SSH. For another machine, ask me for its SSH name, and run \`hedge hub status\` there over SSH. When that names a hub, use the hub as above. When it prints "The hub: not named.", run each command of this prompt on that machine over SSH. When it prints anything else, or the SSH call fails, show me what it printed, and stop. When my Hedge runs nowhere yet, or here without a profile, offer to set it up first with ${guide}.`,
     ...(hubOnly.length
-      ? [`${titles} ${hubOnly.length === 1 ? "needs" : "need"} an always-on Linux hub. When no hub is named, tell me. When my Hedge runs on a Linux machine that stays on, offer to make it the hub: run \`hedge hub here <SSH name>\` on it, with the SSH name that my other machines use for it. Otherwise offer to set up a hub first with ${guide}. Before a command that adds ${titles}, run \`hedge hub status\` there, and go on with ${hubOnly.length === 1 ? "it" : "them"} only when it names the hub. When I turn both down, or no hub is named, leave ${titles} out of every command of this prompt, and stop when no pack is left.`]
+      ? [`${titles} ${hubOnly.length === 1 ? "needs" : "need"} an always-on Linux hub. When no hub is named, tell me. When my Hedge runs on a Linux machine that stays on, offer to make it the hub: run \`hedge hub here <SSH name>\` on it, with the SSH name that my other machines use for it. Otherwise offer to set up a hub first with ${guide}. Before a command that adds ${titles}, run \`hedge hub status\` there, and go on with ${hubOnly.length === 1 ? "it" : "them"} only when it names the hub. When \`hedge hub here\` fails, stop, also when \`hedge hub status\` names the hub after its local commit: show me what it printed, fix the failed push with me, and run \`hedge hub here\` again. When I turn both down, or no hub is named, leave ${titles} out of every command of this prompt, and stop when no pack is left.`]
       : []),
   ].join(" ");
 }
