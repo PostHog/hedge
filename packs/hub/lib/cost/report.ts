@@ -10,7 +10,7 @@ import prices from "./prices.json";
 import { sessionsAnswer, type PullRequestLink, type SessionsAnswer, type ThreadInfo } from "./sessions.ts";
 
 export type Peers = { aliases: string[]; ask(alias: string, command: string): Promise<Result> };
-export type ReportDeps = { home: string; env: Env; now(): number; print(text: string): void; warn(line: string): void; log(line: string): void; peers(): Peers };
+export type ReportDeps = { home: string; env: Env; now(): number; print(text: string): void; warn(line: string): void; peers(): Peers };
 export type Tokens = { input: number; cacheRead: number; cacheWrite: number; output: number; unclassified: number };
 export type Spend = { tokens: Tokens; pp: number };
 type ThreadRow = Spend & { thread: string; repo?: string; parent?: string; prs: PullRequestLink[]; skills: Record<string, Spend> };
@@ -87,8 +87,8 @@ async function gather(deps: ReportDeps, since: number): Promise<Gathered> {
     if ("reason" in answer) { gathered.unreached.push(answer); continue; }
     gathered.sessions.push(...answer.sessions);
     gathered.reached.push(machine);
-    if (answer.threads) gathered.reached.push(`T3 on ${machine}`);
-    else gathered.unreached.push({ machine, reason: "T3 did not answer, so its threads have no parent or pull requests" });
+    if (answer.threads && Object.keys(answer.threads).length) gathered.reached.push(`T3 on ${machine}`);
+    if (!answer.threads) gathered.unreached.push({ machine, reason: "T3 did not answer, so its threads have no parent or pull requests" });
     Object.assign(gathered.lineage, answer.threads);
   }
   return gathered;
@@ -124,7 +124,7 @@ function weigher(unpriced: Set<string>) {
 
 function cycles(rows: RequestRow[], seed: number | undefined) {
   let current = seed ?? rows.find((row) => row.week)?.week?.resetsAt;
-  return Map.groupBy(rows, (row) => (current = row.week?.resetsAt ?? (current !== undefined && row.at < current ? current : undefined)));
+  return Map.groupBy(rows, (row) => (current = row.week?.resetsAt ?? (current !== undefined && row.at < current && row.at >= current - weekMs ? current : undefined)));
 }
 
 function observed(previous: RequestRow[]) {
@@ -248,7 +248,7 @@ type Rebuilt = { daily: Daily; kept?: string };
 
 function rebuild(deps: ReportDeps, item: Loaded, gathered: Gathered, drainRows: DrainRow[]): Rebuilt {
   const saved = savedDaily(savedPath(deps.home, deps.env, item.day));
-  if (saved && utcDay(Date.parse(item.day) - dayMs) < utcDay(keptSince(deps.now()))) return { daily: saved, kept: "the day before has no request rows left, so a rebuild would lose each subscription's starting value" };
+  if (saved && !item.previous.length && utcDay(Date.parse(item.day) - dayMs) < utcDay(keptSince(deps.now()))) return { daily: saved, kept: "the day before has no request rows left, so a rebuild would lose each subscription's starting value" };
   const daily = build(deps, item, gathered, drainRows);
   const lost = (saved?.reached ?? []).filter((source) => !daily.reached.includes(source));
   if (lost.length) return { daily: saved!, kept: `this run did not reach ${lost.join(", ")}, and the saved one did` };
@@ -302,14 +302,19 @@ function parse(args: string[], now: number): { days: string[]; json: boolean; la
 export async function report(args: string[], deps: ReportDeps): Promise<number> {
   requireHubRole(deps.home, "cost report");
   const parsed = parse(args, deps.now());
-  return underLock({ ...deps, env: { ...deps.env, XDG_STATE_HOME: stateHome(deps.home, deps.env) }, self: hostname() }, "cost-report", "hedge cost report", () => run(parsed, deps));
+  let ran = false;
+  const code = await underLock({ ...deps, log: deps.warn, env: { ...deps.env, XDG_STATE_HOME: stateHome(deps.home, deps.env) }, self: hostname() }, "cost-report", "hedge cost report", () => {
+    ran = true;
+    return run(parsed, deps);
+  });
+  return ran ? code : 1;
 }
 
 async function run({ days, json, last }: ReturnType<typeof parse>, deps: ReportDeps): Promise<number> {
   const loaded = days.map((day): Loaded => ({ day, requests: requestsOf(deps.home, deps.env, day), previous: requestsOf(deps.home, deps.env, utcDay(Date.parse(day) - dayMs)) }));
   const ready = loaded.filter((item) => item.requests.length);
   const gathered = ready.length ? await gather(deps, keptSince(deps.now())) : undefined;
-  const drainRows = jsonRows<DrainRow>(join(costDir(deps.home, deps.env), "drains.jsonl"));
+  const drainRows = gathered ? jsonRows<DrainRow>(join(costDir(deps.home, deps.env), "drains.jsonl")) : [];
   if (last) {
     for (const item of loaded) {
       if (!item.requests.length) { deps.print(`${item.day}: no request rows, so its report stays as it was.\n`); continue; }
