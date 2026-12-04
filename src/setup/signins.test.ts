@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { addedEntries } from "../whats-new.ts";
 import { tempDirs } from "../testing/git.ts";
 import type { Machine } from "./commands.ts";
 import { claudeSignIn } from "./signins.ts";
@@ -32,6 +31,6 @@ test("the Claude sign-in probe that hedge setup runs leaves what changed in Hedg
   expect(readFileSync(join(home, "probe-hook.txt"), "utf8")).toBe("");
   expect(readFileSync(announced, "utf8")).toBe("# Changelog\n");
   const person = Bun.spawn([process.execPath, hook, "claude"], { env, stdin: new Blob([startup]), stdout: "pipe" });
-  const [newest] = addedEntries("", readFileSync(resolve(import.meta.dir, "../../CHANGELOG.md"), "utf8"));
+  const newest = /^### (.+)$/m.exec(readFileSync(resolve(import.meta.dir, "../../CHANGELOG.md"), "utf8"))?.[1];
   expect(await new Response(person.stdout).text()).toContain(`- ${newest}`);
 });
