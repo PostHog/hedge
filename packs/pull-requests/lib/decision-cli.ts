@@ -1,3 +1,4 @@
+import { answeredCap } from "../../base/lib/t3/index.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { levelCardChoice, levelQuestion } from "./review-level.ts";
@@ -6,7 +7,7 @@ import { readPullRequest, runIn, type Run } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, asksSubject, heldNames, levelSubject, namesFullSha, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, heldNames, namesFullSha, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -380,13 +381,19 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
 export const levelCardAt = (question: string, choice: string, { repository, pr }: PrRef, run: Run) =>
   levelCardChoice(question, choice, { repository, pr, ...namesFullSha(question) ? { commit: readPullRequest({ repository, pr, commit: "" }, run).head } : {} });
 
+function plainMergeCard(ref: PrRef, head: string, question: string) {
+  const plain = mergeCardQuestion(ref, head, heldNames(question));
+  if (plain.length >= answeredCap) throw new Error(`The merge card names so many held decisions that its plain form, "${plain}", passes the ${answeredCap - 1} characters T3 keeps, so no Hedge could read it back. Settle some of those decisions with their own proof first, then ask the card again`);
+  return plain;
+}
+
 function asCard(decision: Decision, scope: Scope, run: Run): Decision {
   const [ref] = scope.prs;
   const answered = /^(\d{4}-\d{2}-\d{2}) "(.*)"$/s.exec(decision.answer);
   if (decision.mark === "🤖" || scope.prs.length !== 1 || !ref || !answered) return decision;
   const head = mergeCardHead(scope);
-  if (head) return { ...decision, question: mergeCardQuestion(ref, head, heldNames(decision.question)) };
-  if (scope.class !== "review" || !asksSubject(decision.question, levelSubject)) return decision;
+  if (head) return { ...decision, question: plainMergeCard(ref, head, decision.question) };
+  if (scope.class !== "review" || !/^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) || !/\breview\s+level\b/i.test(decision.question)) return decision;
   return { ...decision, question: levelQuestion(ref), answer: `${answered[1]} "${levelCardAt(decision.question, answered[2]!, ref, run)}"` };
 }
 

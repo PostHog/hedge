@@ -107,6 +107,9 @@ test("a level card counts by its structure: a reworded one that asks the level o
     "Which review level does [example/product#43](https://github.com/example/product/pull/42) get?",
     "Which review level does example/product#42 get once CI is green?",
     "The review level of example/product#42 stays low. Should I merge it?",
+    "What review level did example/product#42 get last time?",
+    "Only if CI passes: which review level does example/product#42 get?",
+    "Which review level does [example/product#42](https://github.com/example/product/pull/42/../43) get?",
     `Which review level does example/product#42 get? ${"x".repeat(1000)}`.slice(0, 1000),
   ];
   for (const [index, question] of refused.entries()) {
@@ -124,15 +127,17 @@ test("a level card counts by its structure: a reworded one that asks the level o
   expect((await pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 2}:0`)).output).toMatch(setLine("medium"));
 });
 
-test("decision record files a reworded level card at the PR's GitHub head as level set does, and refuses one at another head without using up the answer", async () => {
+test("decision record files a reworded level card at the PR's GitHub head as level set does, and refuses one at another head, or with words after its question, without using up the answer", async () => {
   const { pr } = await supervisedAt("low");
   const head = await pr.git("rev-parse", "HEAD");
+  pr.choose("High", "Which review level does example/product#42 get? CI is still running.");
+  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).rejects.toThrow("not the level card");
   const card = `What review level should example/product#42 at ${head} get?`;
   pr.githubHead("d".repeat(40));
   pr.choose("High", card);
-  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).rejects.toThrow(`no head but ${"d".repeat(40)}`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-2:0")).rejects.toThrow(`no head but ${"d".repeat(40)}`);
   pr.githubHead(undefined);
-  expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).code).toBe(0);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-2:0")).code).toBe(0);
   expect((await pr.hedge("level")).output).toMatch(setLine("high"));
 });
 
