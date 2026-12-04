@@ -25,6 +25,7 @@
     "skills/mode-auto",
     "skills/mode-full",
     "agent-skills:pull-requests/draft-pr",
+    "agent-skills:pull-requests/ready-pr",
     "agent-skills:pull-requests/ship-it",
     "agent-skills:pull-requests/stamp-pr",
     "agent-skills:pull-requests/pr-description",

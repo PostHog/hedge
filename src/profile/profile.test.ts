@@ -83,12 +83,18 @@ describe("a source pinned by an older engine default", () => {
     }
   });
 
-  test("moves a profile on an earlier default pin to the one delivery path", async () => {
-    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f"]) {
+  test("moves a profile on an earlier default pin to the pin with ready PR", async () => {
+    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f", "0e872bd2f2955242639b9ae0a2502673df4902bc"]) {
       const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref };
       const dir = await profileRepo({ ...profile, sources: [previous] });
-      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "0e872bd2f2955242639b9ae0a2502673df4902bc" }]);
+      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "6fb60439c8edffd24948d146727e0189f7dcff15" }]);
     }
+  });
+
+  test("moves a retired default pin whose repository is spelled in another case", async () => {
+    const previous = { name: "agent-skills", repo: "silthus/agent-skills", ref: "1412a75a2162931c08aff66e9c6b807c1d62fe7f" };
+    const dir = await profileRepo({ ...profile, sources: [previous] });
+    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: current.ref }]);
   });
 
   test("keeps a pin the person chose, and a source of the same name from another repo", async () => {
