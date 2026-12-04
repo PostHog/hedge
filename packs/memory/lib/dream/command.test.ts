@@ -261,6 +261,18 @@ function twoDigests(home: string) {
   return run;
 }
 
+test("analyze lists failed analysts in file order and names the first file, though a later file failed first", async () => {
+  const home = hubHome();
+  const run = twoDigests(home);
+  const { io: dream, said } = io(home, { analyst: () => async (item) => {
+    if (item.session === "s-a") await new Promise((resolve) => setImmediate(resolve));
+    throw new AnalystFailure(item.session === "s-a" ? "timed out" : "exit 1");
+  } });
+  expect(await dreamCommand(["analyze", run], dream)).toBe(1);
+  expect(readFileSync(join(run, "findings.md"), "utf8")).toContain("Analysts failed on:\n- a.json: timed out\n- b.json: exit 1");
+  expect(said.at(-1)).toContain("every analyst failed, the first on a.json: timed out.");
+});
+
 test("prepare and run exit 1 and start no thread when every analyst fails", async () => {
   for (const command of ["prepare", "run"]) {
     const home = hubHome();
@@ -385,7 +397,7 @@ test("the Codex analyst skips the user's config, so no MCP server of theirs load
   const argv = analystCommand(lookup("codex"), "/tmp/out");
   expect(argv).toEqual(["codex", "exec", "--ignore-user-config", "-m", "codex-small", "-c", 'model_reasoning_effort="low"', "-c", 'web_search="disabled"',
     "-c", 'approvals_reviewer="user"', ...off.flatMap((feature) => ["--disable", feature]),
-    "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C", "/tmp/out", "--output-schema", "/tmp/out/schema.json", "-o", "/tmp/out/answer.json", "-"]);
+    "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "--json", "-C", "/tmp/out", "--output-schema", "/tmp/out/schema.json", "-o", "/tmp/out/answer.json", "-"]);
   expect(argv).not.toContain("mcp_servers={}");
 });
 

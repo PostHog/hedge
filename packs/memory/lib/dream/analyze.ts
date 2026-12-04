@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { mapsSessions, recordSession, sessionPlace } from "../../../base/lib/cost-log.ts";
 import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
+import { codexProvider, codexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
+import { wholeRoute } from "../../../hub/lib/cli-proxy.ts";
 import type { Env } from "../../../hub/lib/coder.ts";
 import { memoryCheckout, stateDir, type Digest } from "./digest.ts";
 import { redactCredentials } from "./redact.ts";
@@ -88,17 +91,57 @@ export function render(item: Digest): string {
   return head + [...first, `[… ${shown.length - first.length - last.length} entries left out …]`, ...last].join("\n\n");
 }
 
+type CodexEvent = { type?: unknown; thread_id?: unknown; message?: unknown; error?: { message?: unknown } };
+
+const sessionId = /^[\w-]{1,128}$/;
+
+function codexEvents(stdout: string): CodexEvent[] {
+  return stdout.split("\n").flatMap((line) => {
+    try {
+      const event = JSON.parse(line) as unknown;
+      return event !== null && typeof event === "object" ? [event as CodexEvent] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function codexSession(events: CodexEvent[]) {
+  const started = events.find((event) => event.type === "thread.started")?.thread_id;
+  return typeof started === "string" && sessionId.test(started) ? started : undefined;
+}
+
+function codexError(events: CodexEvent[]) {
+  const messages = events.map((event) => (event.type === "turn.failed" ? event.error?.message : event.type === "error" ? event.message : undefined));
+  return messages.filter((message): message is string => typeof message === "string").at(-1) ?? "";
+}
+
+function recordCodexSession(home: string, env: Env, at: number, events: CodexEvent[]) {
+  const session = codexSession(events);
+  try {
+    if (session && mapsSessions(home)) recordSession(home, env, { at, provider: "codex", session, ...sessionPlace(undefined, env) });
+  } catch {}
+}
+
+const configFlags = (key: string, value: unknown): string[] => value !== null && typeof value === "object" && !Array.isArray(value)
+  ? Object.entries(value).flatMap(([field, inner]) => configFlags(`${key}.${field}`, inner))
+  : ["-c", `${key}=${JSON.stringify(value)}`];
+
+async function codexProxyRoute(home: string, env: Env) {
+  return !env.CODEX_HOME && await wholeRoute.codex(home) ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)] : [];
+}
+
 const codexToolsOff = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
   "in_app_browser", "computer_use", "image_generation", "view_image", "code_mode_host", "hooks", "shell_snapshot", "skill_mcp_dependency_install", "tool_suggest",
   "sleep_tool", "goals", "workspace_dependencies"];
 
-export function analystCommand(row: ModelRow, scratch: string, prompt = analystPrompt, schema: object = analystSchema): string[] {
+export function analystCommand(row: ModelRow, scratch: string, prompt = analystPrompt, schema: object = analystSchema, route: string[] = []): string[] {
   if (row.provider === "claude") {
     return ["claude", "-p", "--model", row.model, "--effort", row.effort, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--disable-slash-commands", "--no-session-persistence", "--tools", "", "--system-prompt", prompt, "--output-format", "json", "--json-schema", JSON.stringify(schema)];
   }
   return ["codex", "exec", "--ignore-user-config", "-m", row.model, "-c", `model_reasoning_effort="${row.effort}"`, "-c", 'web_search="disabled"',
-    "-c", 'approvals_reviewer="user"', ...codexToolsOff.flatMap((feature) => ["--disable", feature]), "-s", "read-only", "--ephemeral", "--skip-git-repo-check",
+    "-c", 'approvals_reviewer="user"', ...route, ...codexToolsOff.flatMap((feature) => ["--disable", feature]), "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "--json",
     "-C", scratch, "--output-schema", join(scratch, "schema.json"), "-o", join(scratch, "answer.json"), "-"];
 }
 
@@ -153,8 +196,8 @@ function errorOf(stdout: string) {
 }
 
 function errorText(answer: Answer, envelope: boolean) {
-  const reported = envelope ? errorOf(answer.stdout) : undefined;
-  return reported?.result || answer.stderr || "";
+  const reported = envelope ? errorOf(answer.stdout)?.result : codexError(codexEvents(answer.stdout));
+  return reported || answer.stderr || "";
 }
 
 function knownClaudeError(answer: Answer) {
@@ -202,7 +245,10 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     const scratch = mkdtempSync(join(tmpdir(), "hedge-dream-analyst-"));
     try {
       writeFileSync(join(scratch, "schema.json"), JSON.stringify(schema));
-      const answer = await spawn(analystCommand(row, scratch, prompt, schema), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      const route = await codexProxyRoute(home, env);
+      const started = Date.now();
+      const answer = await spawn(analystCommand(row, scratch, prompt, schema, route), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      recordCodexSession(home, env, started, codexEvents(answer.stdout));
       checked(answer, false);
       return answerIn(() => JSON.parse(readFileSync(join(scratch, "answer.json"), "utf8")) as T);
     } finally {
@@ -251,6 +297,7 @@ export async function analyze(run: string, io: AnalyzeIo): Promise<string> {
       }
     }
   }));
+  failed.sort();
   mkdirSync(state, { recursive: true, mode: 0o700 });
   const seen = readSeen(state);
   for (const item of analyzed) {
