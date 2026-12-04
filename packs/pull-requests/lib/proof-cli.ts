@@ -13,7 +13,7 @@ import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts"
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
-import { combinedLens, parseGuide, lensBrief, lensIdle, lensLog, panelGuideText, panelLines, publishPanel, readPanelGuide, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, withSlot, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelGuide, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
+import { combinedLens, lensBrief, lensIdle, lensLog, panelGuide, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, withSlot, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelGuide, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { evalsPath, promptTemplateHash, readRuns, reportLines, saveRun, scoreCases, type EvalIO } from "./proof-eval.ts";
 import { hashOf, missesPath, missSource, missSources, readMisses, recordMiss } from "./proof-misses.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
@@ -303,13 +303,13 @@ HEDGE_PROOF_QUOTA_GRACE_MS changes the 5 minutes; 0 stops the run at once. Any o
 of its stderr and runs once more after 30 seconds, so a restarted proxy can load its credentials;
 HEDGE_PROOF_RETRY_DELAY_MS changes the wait.
 
-With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the Brief of the qa-swarm PANEL.md in
-~/.agents/skills/qa-swarm, filled by hedge, and the lens's hunting grounds. A lens runs on the family of its PANEL.md
-lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
+With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
+of the Hedge engine, filled by hedge, and the lens's hunting grounds from the file of the same name. A lens runs on the
+family of its lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
 security row of the model table, at its effort, whoever wrote the PR; HEDGE_PROOF_SECURITY_MODEL replaces its model,
 and without either it runs on the reviewer above. :same or :other picks the family, and moves a Security lane lens
 to that family's reviewer.
---knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that PANEL.md does
+--knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that hedge does
 not list. hedge starts the lenses in the background and returns at once; at most pull-requests.panelSlots reviewers
 run at once on this machine, and the rest wait. Each raw answer is kept in lenses/<name>.md. A lens that ends without
 a FINDINGS block or a COVERED list of every changed file runs once more, and a lens stopped by spent quota does not;
@@ -319,7 +319,7 @@ is done, hedge joins the answers under one heading per lens as the round's findi
 lenses run as one combined lens. Each reviewer runs without the user's settings, hooks, memory, and MCP servers, and
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
 A final read, --scope final, reads every fix from the commit of the first panel round to HEAD with the Correctness
-lens of PANEL.md.
+lens.
 --wait waits up to 9 minutes for the panel of the unfinished round, the latest round, or --round, and prints each
 lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed; 2 when lenses still run, so run
 --wait again; 4 when a lens stopped on spent quota. It restarts a lens whose worker died, and waits while another
@@ -671,7 +671,7 @@ whose commits the checkout lacks, is skipped and listed. At most pull-requests.p
 this machine, shared with panels.
 hedge prints recall per source and overall, and compares it with the previous run on the cases both runs scored.
 It appends the run to ${evalsPath("~")}: the date, the reviewer and judge models, a hash of the prompt template, a
-hash of PANEL.md, the coding standards, and the skill references, and each case's verdict. HEDGE_PROOF_REVIEWER
+hash of the panel's brief and lenses, the coding standards, and the skill references, and each case's verdict. HEDGE_PROOF_REVIEWER
 and HEDGE_PROOF_REVIEWER_MODEL score a candidate reviewer; HEDGE_PROOF_EVAL_JUDGE and HEDGE_PROOF_EVAL_JUDGE_MODEL
 change the judge. Exit 1 when no case was scored.`,
     examples: [
@@ -795,8 +795,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
-  const guide = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? await panelGuideText(home) : undefined;
-  const lens = guide && parseGuide(guide.text, guide.path).lenses.get("correctness")?.text;
+  const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelGuide.lenses.get("correctness")?.text : undefined;
   const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, answered: historyOf(records) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
@@ -1056,7 +1055,7 @@ const detachHedge = ({ cwd, env }: CommandContext) => async (args: string[], log
 async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, print, env } = context;
   const author = await authorOf(home, head);
-  const guide = await readPanelGuide(home);
+  const guide = panelGuide;
   const knowledge = await knowledgeOf(lists.get("--knowledge") ?? [], context.cwd);
   requireCheckoutOfPull(options, head, context.run);
   const pending = await unfinishedReview(context.home, head, "hedge");
@@ -1209,7 +1208,7 @@ async function runEval(options: Map<string, string>, lists: Map<string, string[]
     slot: (work) => withSlot(panelIO(context), work), rubric, references,
   };
   const results = await scoreCases(cases, io);
-  const inputs = [rubric, (await panelGuideText(home))?.text ?? "", ...await Promise.all(references.map((path) => readFile(path, "utf8").catch(() => "")))];
+  const inputs = [rubric, panelGuide.brief, ...[...panelGuide.lenses.values()].map(({ text }) => text), ...await Promise.all(references.map((path) => readFile(path, "utf8").catch(() => "")))];
   const reviewers = [...new Set(results.flatMap((result) => result.reviewer ? [result.reviewer] : []))];
   const evaluation = { at: (now?.() ?? new Date()).toISOString(), reviewer: reviewers.join(", ") || "none", judge: modelLabel("eval-judge", judgeRow, env), promptHash: promptTemplateHash(), inputsHash: hashOf(inputs), cases: results };
   const previous = (await readRuns(home)).at(-1);

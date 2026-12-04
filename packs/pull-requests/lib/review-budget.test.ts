@@ -393,8 +393,8 @@ test("at review level low the panel is one combined Correctness and Risk lens on
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const [brief, ...others] = reviewer.prompts();
   expect(others).toEqual([]);
-  expect(brief).toContain("Trace one concrete input through each new branch.");
-  expect(brief).toContain("Weigh the blast radius of each changed path.");
+  expect(brief).toContain("Does the code do what the goal asks, for every input it will meet?");
+  expect(brief).toContain("Is the change safe against a hostile caller, and does it hold up at real scale");
   expect((await pr.hedge("show")).output).toContain(line);
   const reviewed = await pr.git("rev-parse", "HEAD");
 
@@ -549,7 +549,7 @@ test("the last read reads every fix since the panel commit with the Correctness 
   expect((await pr.hedge("review", "--scope", "final", "--base", fixes)).code).toBe(0);
   const prompt = reviewer.prompts().at(-1)!;
   expect(prompt).toContain(`Review the change ${panel}..${head}`);
-  expect(prompt).toContain("This is the last read: the diff holds every fix since the panel. Read it with the Correctness lens:\n\nTrace one concrete input through each new branch.");
+  expect(prompt).toContain("This is the last read: the diff holds every fix since the panel. Read it with the Correctness lens:\n\nDoes the code do what the goal asks, for every input it will meet?");
   expect(prompt).toContain("-greet\n+greet the new member");
 });
 
