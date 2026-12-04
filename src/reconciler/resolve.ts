@@ -645,8 +645,8 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
         plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a pack ships files in its skill folder, so Hedge links no copy of it`, shown: true });
         continue;
       }
-      const found = search.offered.get(name) ?? [];
-      if (found.length === 1) links.set(name, { pack, dir: found[0]!, path: name });
+      const found = search.offered.get(name.toLowerCase()) ?? [];
+      if (found.length === 1) links.set(basename(found[0]!), { pack, dir: found[0]!, path: basename(found[0]!) });
       else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
     }
   }
@@ -706,7 +706,7 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
       if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
       const definition = lstatSync(join(path, "SKILL.md"), { throwIfNoEntry: false });
-      if (definition?.isFile()) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
+      if (definition?.isFile()) offered.set(entry.name.toLowerCase(), [...(offered.get(entry.name.toLowerCase()) ?? []), path]);
       else if (!definition && !group) walk(path, true);
     }
   };

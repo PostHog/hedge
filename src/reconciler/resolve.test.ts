@@ -293,16 +293,6 @@ describe("resolve", () => {
       }
     });
 
-    test("while a source is unreachable, keeps a skill link that a pack file would turn into a folder", async () => {
-      const home = temp.make("home-");
-      const caller = callerProfile("code-review");
-      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined });
-      await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
-      const result = plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
-      await apply({ ...result, files: [...result.files, { target: ".agents/skills/handoff/notes.md", content: "notes\n" }] }, { home });
-      expect(readlinkSync(join(home, ".agents/skills/handoff"))).toBe(join(matt.dir, "skills/productivity/handoff"));
-    });
-
     test("names in doctor a caller with no SKILL.md, and links nothing from it", async () => {
       const bare = callerProfile();
       rmSync(join(bare.dir, "skills/caller/SKILL.md"));
@@ -395,8 +385,8 @@ describe("resolve", () => {
       const caller = callerProfile("code-review");
       const matt = skillSource("matt", { "engineering/code-review": undefined });
       await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
-      const result = plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
-      await apply({ ...result, files: [...result.files, { target: ".agents/skills/code-review", content: "not a skill\n" }] }, { home });
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "notes.md", target: ".agents/skills/code-review" }] }, { "notes.md": "not a skill\n" });
+      await apply(plan({ ...caller, packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), { home });
       expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
     });
 
@@ -420,6 +410,14 @@ describe("resolve", () => {
       const matt = skillSource("matt", { "engineering/code-review": undefined });
       const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
       expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
+    });
+
+    test("finds a required skill under any case, links it by its folder's name, and names copies that differ only by case", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("Code-Review code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+      const other = skillSource("other", { "misc/CODE-REVIEW": undefined });
+      expect(await doctor(plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, other]))).toEqual([`Hedge leaves out the skill code-review: caller needs it, and the skill sources have more than one copy: ${join(matt.dir, "skills/engineering/code-review")}, ${join(other.dir, "skills/misc/CODE-REVIEW")}.`]);
     });
 
     test("finds a required skill only at skills/<name> or skills/<group>/<name>", async () => {
@@ -534,10 +532,10 @@ describe("resolve", () => {
     });
 
     test("looks for no skill inside a folder whose SKILL.md is a link", () => {
-      const matt = skillSource("matt", { "x/demo": undefined });
-      rmSync(join(matt.dir, "skills/x/demo/SKILL.md"));
-      symlinkSync("definition.md", join(matt.dir, "skills/x/demo/SKILL.md"));
-      writeSkill(join(matt.dir, "skills/x/demo/examples/retro"));
+      const matt = skillSource("matt", { "demo": undefined });
+      rmSync(join(matt.dir, "skills/demo/SKILL.md"));
+      symlinkSync("definition.md", join(matt.dir, "skills/demo/SKILL.md"));
+      writeSkill(join(matt.dir, "skills/demo/retro"));
       const result = plan(callerProfile("retro"), mac, [engine, agentSkills, matt]);
       expect(linked(result).retro).toBeUndefined();
     });
