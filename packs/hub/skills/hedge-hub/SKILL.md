@@ -170,7 +170,7 @@ the person's own subscriptions, never for someone else's.
   delete `~/.local/state/hedge/cost` to drop the rows it kept.
 - **The session map.** On the hub and each devbox, Hedge's hooks write one
   row to `~/.local/state/hedge/cost/sessions/<UTC day>.jsonl` when a Claude
-  Code or Codex session starts or resumes, at each prompt, and when
+  Code or Codex session starts or resumes, at each prompt, and when the
   Claude's Skill tool loads a skill; Codex skill loads are not mapped yet. A row holds the time, provider, session id, the
   T3 thread, the repository as `owner/name` from its GitHub origin, and the
   branch. It keeps no path and no prompt text. A `claude -p` helper that

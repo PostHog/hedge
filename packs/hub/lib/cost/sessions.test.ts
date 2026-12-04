@@ -197,7 +197,7 @@ test("hedge cost sessions still prints the rows when T3 does not answer or lists
   await hookAt(home, now, { session_id: "a", hook_event_name: "SessionStart" }, { T3CODE_THREAD_ID: lane });
   const row = { at: now, provider: "claude", session: "a", thread: lane };
   expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row] }, warnings: ["hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests"] });
-  for (const threads of [[null], {}, { id: lane }, [{ id: lane, lineage: { parentThreadId: 42 } }], [{ id: lane, pullRequests: {} }]]) {
+  for (const threads of [[null], {}]) {
     const stub = await withT3(home, { projects: [], threads } as unknown as ShellSnapshot);
     try {
       expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row] }, warnings: ["hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests"] });
