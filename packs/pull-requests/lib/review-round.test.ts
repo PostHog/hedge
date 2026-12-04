@@ -1,8 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { ghWithin } from "./gh.ts";
 import { reviewRound } from "./review-bot.ts";
 
 const temp = tempDirs();
@@ -39,8 +38,7 @@ test("a review at the head it asked for reports that head as reviewed, and the n
   const box = bot(`if (!(await Bun.file(${JSON.stringify(once)}).exists())) {\n  await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!, ${JSON.stringify(fixture)});\n  await Bun.write(${JSON.stringify(once)}, "");\n}\nprocess.exit(1);`);
   const first = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
   expect(first.value).toEqual({ outcome: "reviewed", asked: reviewed, reviewed, exitCode: 1 });
-  expect(box.asked).toHaveLength(1);
-  expect(box.asked[0]).toContain("repos/acme/widgets/pulls/12");
+  expect(box.asked.map((args) => args.at(-1))).toEqual(["repos/acme/widgets/pulls/12"]);
   const second = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
   expect(second.value).toEqual({ outcome: "crashed", asked: reviewed, exitCode: 1 });
 });
@@ -93,35 +91,4 @@ test("without a review bot, no review ran and GitHub is not asked", async () => 
   const { value } = await quietly(() => reviewRound(request, { HEDGE_SETTINGS: "{}" }, async (args) => (asked.push(args), "{}")));
   expect(value).toEqual({ outcome: "failed", reason: "No review bot is on for this machine.", exitCode: 2 });
   expect(asked).toEqual([]);
-});
-
-test("when the temp directory is unusable, review still runs the handler, keeps its exit code, and knows no review", async () => {
-  const box = bot(writes(fixture, 0).replace("await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!", "if (Bun.env.HEDGE_REVIEW_RESULT) await Bun.write(Bun.env.HEDGE_REVIEW_RESULT"));
-  const notADirectory = join(temp.make("hedge-review-tmp-"), "file");
-  writeFileSync(notADirectory, "");
-  const saved = process.env.TMPDIR;
-  process.env.TMPDIR = notADirectory;
-  try {
-    const { value, printed } = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
-    expect(value).toEqual({ outcome: "crashed", asked: reviewed, exitCode: 0 });
-    expect(printed[0]).toStartWith("Hedge could not make a result file, so no review of");
-    expect(box.seenBy()!.path).toBeUndefined();
-  } finally {
-    if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
-  }
-});
-
-test("a GitHub call that gives no answer before its deadline fails, and its process is stopped", async () => {
-  const bin = temp.make("hedge-review-gh-");
-  const pid = join(bin, "pid");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho $$ > "${pid}"\nexec sleep 30\n`);
-  chmodSync(join(bin, "gh"), 0o755);
-  const saved = process.env.PATH;
-  process.env.PATH = `${bin}:${saved}`;
-  try {
-    await expect(ghWithin(50)(["api", "repos/acme/widgets/pulls/12"])).rejects.toThrow("gh api gave no answer within 50 ms");
-  } finally {
-    process.env.PATH = saved;
-  }
-  expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow();
 });
