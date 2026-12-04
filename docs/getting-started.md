@@ -20,9 +20,8 @@ You need:
   administrator turns it on once with `sudo loginctl enable-linger <user>`.
 
 Not built yet: adding a Mac over SSH, a Mac as the hub, moving an existing
-hub, and a Mac whose hub is not a Coder workspace while the MCP gateway or
-hub HTTPS is on: its `hedge update` fails then. When you hit that, run
-`hedge triage`.
+hub, and the MCP gateway or hub HTTPS on a Mac whose hub is not a Coder
+workspace. When you hit one, run `hedge triage`.
 
 ## 1. Start on your Mac
 
@@ -122,21 +121,27 @@ It prints a link to sign in to T3 Connect. Open it on your Mac or your phone,
 and sign in with the account that the T3 Code app uses. In T3 Code, open
 **Settings → Sharing & access**, sign in, and turn on **T3 Connect** too.
 
-Then make this VM your hub, and turn on the Hub pack. The MCP gateway starts
+Then pick the hub's name: the SSH name your other machines reach it by. The
+hub reaches itself under that name too, when `hedge machine add` updates
+it. Hedge's SSH calls never ask for a password or a host key, so first check
+that this passes on the hub itself:
+
+```sh
+ssh -o BatchMode=yes <hub name> true
+```
+
+Check it on each node too, once you add one in step 4. Then make this VM
+your hub under that name, and turn on the Hub pack. The MCP gateway starts
 off, because it needs Docker on the hub:
 
 ```sh
-hedge hub here
+hedge hub here <hub name>
 hedge packs --add hub --workflows mcp-gateway=off
 ```
 
-`hedge hub here` saves this machine's name as the hub in your profile. When
-your other machines reach it under another SSH name, pass that name, such as
-`hedge hub here my-hub`. The hub reaches itself under that name too, when
-`hedge machine add` updates it. Hedge's SSH calls never ask for a password
-or a host key, so check that `ssh -o BatchMode=yes <hub name> true` passes
-on the hub itself and on each node. It names only a first hub: moving an
-existing hub is not supported yet.
+`hedge hub here` saves the name as the hub in your profile. It names only a
+first hub: moving an existing hub is not supported yet, so pick the name
+before you run it.
 
 ## 4. Add more Linux VMs
 

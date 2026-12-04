@@ -46,15 +46,16 @@ Lessons: [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/) Â
    Hetzner, a Coder workspace, or a box at home. It needs x86_64 or arm64, a
    login as your own user, not root, and systemd with lingering on for that
    user. Coder is optional. Install Hedge on one always-on VM with the
-   `get.sh` line below, run `t3 up --connect` there and sign in, and make it
-   your hub with `hedge hub here`. Then add each other VM from the hub with
+   `get.sh` line below, open a new shell there so `hedge` and `t3` are on
+   your `PATH`, run `t3 up --connect` and sign in, and make it your hub with
+   `hedge hub here`. Then add each other VM from the hub with
    `hedge machine add <ssh host>`. Turn on **T3 Connect** in T3 Code, in
    **Settings â†’ Sharing & access**, to see every machine on your Mac and
    your phone. [Getting started](docs/getting-started.md) shows each step,
    with the SSH names each machine needs. Not built yet: adding a Mac over
-   SSH, a Mac as the hub, moving an existing hub, and a Mac whose hub is
-   not a Coder workspace while the MCP gateway or hub HTTPS is on: its
-   `hedge update` fails then. When you hit that, run `hedge triage`.
+   SSH, a Mac as the hub, moving an existing hub, and the MCP gateway or hub
+   HTTPS on a Mac whose hub is not a Coder workspace. When you hit one, run
+   `hedge triage`.
 
 ## Packs
 

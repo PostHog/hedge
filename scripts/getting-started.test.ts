@@ -43,12 +43,16 @@ describe("the getting-started guide", () => {
   test("starts on a Mac, then a Linux VM, makes it the hub, then adds machines, and needs no Coder before its Coder section", () => {
     const guide = read(guidePath);
     const blocks = [...guide.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((match) => ({ at: match.index!, code: match[1]! }));
-    const first = (...lines: string[]) => blocks.find((block) => lines.every((line) => block.code.split("\n").includes(line)))?.at ?? -1;
+    const first = (...lines: string[]) => blocks.find((block) => {
+      const at = lines.map((line) => block.code.split("\n").indexOf(line));
+      return at.every((index, n) => index >= 0 && (n === 0 || index > at[n - 1]!));
+    })?.at ?? -1;
     const getSh = "curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh |";
-    const order = [first('export PATH="$HOME/.t3/bin:$PATH"', `${getSh} HEDGE_MAC_PREVIEW=1 sh`), first(`${getSh} sh`), first("t3 up --connect"), first("hedge hub here")];
+    const order = [first('export PATH="$HOME/.t3/bin:$PATH"', `${getSh} HEDGE_MAC_PREVIEW=1 sh`), first(`${getSh} sh`), first("t3 up --connect"), first("ssh -o BatchMode=yes <hub name> true"), first("hedge hub here <hub name>")];
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
     expect(guide.indexOf("`hedge machine add <ssh host>` on the hub")).toBeGreaterThan(order.at(-1)!);
     const coderSection = guide.indexOf("\n## On Coder\n");
+    expect(coderSection).toBeGreaterThan(order.at(-1)!);
     expect(blocks.filter((block) => block.at < coderSection && /^\s*coder\b|\|\|\s*coder\b|&&\s*coder\b/m.test(block.code))).toEqual([]);
   });
 
@@ -57,7 +61,7 @@ describe("the getting-started guide", () => {
     const blocks = [...guide.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((match) => match[1]!);
     const install = blocks.findIndex((block) => block.includes("get.sh | sh"));
     expect(blocks[install + 1]).toBe('export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"\n');
-    expect(blocks.find((block) => block.includes("hedge hub here"))).toBe("hedge hub here\nhedge packs --add hub --workflows mcp-gateway=off\n");
+    expect(blocks.find((block) => block.includes("hedge hub here"))).toBe("hedge hub here <hub name>\nhedge packs --add hub --workflows mcp-gateway=off\n");
     const coder = blocks.find((block) => block.includes("command -v coder"))!.split("\n");
     const at = (start: string) => coder.findIndex((line) => line.startsWith(start));
     expect(at("command -v coder")).toBeLessThan(at("coder login"));
