@@ -23,7 +23,7 @@ export type Daily = {
   subscriptions: SubscriptionRow[]; drainGaps: Span[]; unfinishedDrains: number[]; reached: string[]; unreached: Unreached[]; unpriced: string[];
   lineage: Record<string, ThreadInfo>; baseline: Baseline;
 };
-type Gathered = { sessions: SessionRow[]; lineage: Record<string, ThreadInfo>; reached: string[]; unreached: Unreached[] };
+type Gathered = { sessions: SessionRow[]; lineage: Record<string, ThreadInfo>; reached: string[]; unreached: Unreached[]; missed: string[] };
 type DrainRow = { at: number; state: string };
 type Mark = { used: number; at: number };
 type Baseline = Record<string, Mark>;
@@ -83,13 +83,16 @@ async function gather(deps: ReportDeps, since: number): Promise<Gathered> {
     const parsed = answer.code === 0 ? answerOf(answer.stdout) : undefined;
     return [alias, parsed ?? { machine: alias, reason: answer.code === 0 ? "an answer it could not read" : `exit ${answer.code}` }];
   })));
-  const gathered: Gathered = { sessions: [], lineage: Object.create(null), reached: [], unreached: [] };
+  const gathered: Gathered = { sessions: [], lineage: Object.create(null), reached: [], unreached: [], missed: [] };
   for (const [machine, answer] of answers) {
-    if ("reason" in answer) { gathered.unreached.push(answer); continue; }
+    if ("reason" in answer) { gathered.unreached.push(answer); gathered.missed.push(machine); continue; }
     gathered.sessions.push(...answer.sessions);
     gathered.reached.push(machine);
     if (answer.threads && Object.keys(answer.threads).length) gathered.reached.push(`T3 on ${machine}`);
-    if (!answer.threads) gathered.unreached.push({ machine, reason: "T3 did not answer, so its threads have no parent or pull requests" });
+    if (!answer.threads) {
+      gathered.unreached.push({ machine, reason: "T3 did not answer, so its threads have no parent or pull requests" });
+      gathered.missed.push(`T3 on ${machine}`);
+    }
     Object.assign(gathered.lineage, answer.threads);
   }
   return gathered;
@@ -124,8 +127,14 @@ function weigher(unpriced: Set<string>) {
 }
 
 function cycles(rows: RequestRow[]) {
-  const weeks = [...new Set(rows.flatMap((row) => (row.week ? [row.week.resetsAt] : [])))].sort((a, b) => a - b);
-  return Map.groupBy(rows, (row) => row.week?.resetsAt ?? weeks.find((end) => row.at < end && row.at >= end - weekMs));
+  const firstSeen = new Map<number, number>();
+  for (const row of rows) if (row.week) firstSeen.set(row.week.resetsAt, Math.min(firstSeen.get(row.week.resetsAt) ?? row.at, row.at));
+  const weeks = [...firstSeen.keys()].sort((a, b) => a - b);
+  const weekAt = (at: number) => {
+    const open = weeks.filter((end) => at < end && at >= end - weekMs);
+    return open.findLast((end) => firstSeen.get(end)! <= at) ?? open[0];
+  };
+  return Map.groupBy(rows, (row) => row.week?.resetsAt ?? weekAt(row.at));
 }
 
 const markKey = (subscription: string, resetsAt: number) => `${subscription} ${resetsAt}`;
@@ -249,8 +258,9 @@ type Rebuilt = { daily: Daily; kept?: string };
 function rebuild(deps: ReportDeps, item: Loaded, gathered: Gathered, drainRows: DrainRow[]): Rebuilt {
   const saved = savedDaily(savedPath(deps.home, deps.env, item.day));
   const daily = build(deps, item, item.previous.length || !saved ? observed(item.previous) : saved.baseline, gathered, drainRows);
-  const lost = (saved?.reached ?? []).filter((source) => !daily.reached.includes(source));
+  const lost = (saved?.reached ?? []).filter((source) => gathered.missed.includes(source));
   if (lost.length) return { daily: saved!, kept: `this run did not reach ${lost.join(", ")}, and the saved one did` };
+  if (saved && daily.coverage.joined < saved.coverage.joined) return { daily: saved, kept: `this run joined ${daily.coverage.joined} requests to a thread, and the saved one joined ${saved.coverage.joined}` };
   write(deps.home, deps.env, daily);
   return { daily };
 }
