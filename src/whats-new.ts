@@ -23,13 +23,6 @@ export function whatChanged(entries: string[]) {
 
 const announcedFile = ".local/state/hedge/announced-changelog.md";
 
-export async function keepChangelogBeforeUpdate(home: string, engineDir: string) {
-  const path = await announcedPath(home);
-  if (await Bun.file(path).exists()) return;
-  const before = await readText(join(engineDir, "CHANGELOG.md"));
-  if (before !== undefined) await saveAnnounced(path, before);
-}
-
 export async function takeWhatsNew(home: string, engineDir: string): Promise<string | undefined> {
   const changelogPath = join(engineDir, "CHANGELOG.md");
   const current = await readText(changelogPath);

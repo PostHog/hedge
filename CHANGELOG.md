@@ -10,13 +10,12 @@
   not new.
 - The nightly update runs while nobody reads its output, so the next new
   Claude or Codex session on the machine gets these headings too, and its
-  agent names them in a reply to you. Hedge keeps the changelog it last
-  told you about in `~/.local/state/hedge/announced-changelog.md` and names
-  every heading added since, so updates before that session add up. The
-  first `hedge update` that has this change starts the list, so the update
-  that installs it names nothing. A resumed or compacted session, and a
-  reviewer or judge that `hedge proof` starts, leaves them for the next new
-  one.
+  agent names them in a reply to you. Each new session keeps the changelog
+  it told you about in `~/.local/state/hedge/announced-changelog.md`, and
+  the next one names every heading added since, so updates between sessions
+  add up. The first new session on a machine starts that list and names
+  nothing. A resumed or compacted session, and a reviewer or judge that
+  `hedge proof` starts, leaves them for the next new one.
 
 ### A merge card asks once
 

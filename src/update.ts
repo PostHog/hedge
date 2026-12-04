@@ -9,7 +9,7 @@ import type { ProfileFile } from "./pack/types.ts";
 import { engineRepo } from "./setup/defaults.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
 import { getShOn } from "./mac-preview.ts";
-import { addedEntries, keepChangelogBeforeUpdate, whatChanged } from "./whats-new.ts";
+import { addedEntries, whatChanged } from "./whats-new.ts";
 
 export type UpdateOptions = {
   home: string;
@@ -50,7 +50,6 @@ async function moveEngine(options: UpdateOptions) {
   if (!origin) return 1;
   if (!(await stateFolderReady(options))) return 1;
   const before = (await git(options.engineDir, "rev-parse", "HEAD")).out;
-  await keepChangelogBeforeUpdate(options.home, options.engineDir).catch((error: Error) => options.print(`hedge update: warning: could not keep the changelog that your agents last told you about, so the next agent session may not name every change: ${error.message}`));
   const moved = options.engine.channel === "track" ? await trackMain(options, origin.url) : await followRelease(options, origin.url, origin.switched);
   if (!moved) return 1;
   const failed = await installPackages(options.engineDir);

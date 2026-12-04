@@ -896,18 +896,23 @@ describe("what changed in Hedge", () => {
     expect(await startSession(engineDir, home)).toBeUndefined();
   });
 
-  test("on a fresh machine, two updates before the first session both reach that session", async () => {
+  test("the first session on a machine starts the list and names nothing, and hedge update leaves the list alone", async () => {
     const { remote, engineDir, home } = await engineOn(changelog());
     await commitChangelog(remote, changelog(reviewLevel));
     await updateTrack(engineDir, remote, home);
+
+    expect(existsSync(join(home, ".local/state/hedge/announced-changelog.md"))).toBe(false);
+    expect(await startSession(engineDir, home)).toBeUndefined();
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
     await updateTrack(engineDir, remote, home);
-
-    expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once\n- A review level sets how far the review loop goes");
+    const context = (await startSession(engineDir, home))?.additionalContext;
+    expect(context).toContain("- A merge card asks once");
+    expect(context).not.toContain("A review level");
   });
 
   test("Hedge's own headless agent runs leave what changed for the next session a person starts", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await startSession(engineDir, home);
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
     await updateTrack(engineDir, remote, home);
 
@@ -940,9 +945,7 @@ describe("what changed in Hedge", () => {
     symlinkSync(fleetCopy, join(home, ".local/state/hedge/announced-changelog.md"));
     await commitChangelog(remote, changelog(pushWaits, reviewLevel));
 
-    const result = await updateTrack(engineDir, remote, home);
-
-    expect(result.output).toContain("could not keep the changelog that your agents last told you about");
+    expect((await updateTrack(engineDir, remote, home)).code).toBe(0);
     expect(await startSession(engineDir, home)).toBeUndefined();
     expect(readFileSync(fleetCopy, "utf8")).toBe(changelog(mergeCard, reviewLevel));
   });
@@ -975,24 +978,20 @@ describe("what changed in Hedge", () => {
     expect(result.output).not.toContain("A review level");
   });
 
-  test("a folder where the announced changelog belongs makes hedge update warn, and leaves no temporary file behind", async () => {
+  test("a folder where the announced changelog belongs keeps the session quiet and leaves no temporary file behind", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
     const state = join(home, ".local/state/hedge");
     mkdirSync(join(state, "announced-changelog.md"), { recursive: true });
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
 
-    const first = await updateTrack(engineDir, remote, home);
-    await commitChangelog(remote, changelog(pushWaits, mergeCard, reviewLevel));
-    await updateTrack(engineDir, remote, home);
-
-    expect(first.code).toBe(0);
-    expect(first.output).toContain("could not keep the changelog that your agents last told you about");
+    expect((await updateTrack(engineDir, remote, home)).code).toBe(0);
     expect(await startSession(engineDir, home)).toBeUndefined();
     expect(readdirSync(state).sort()).toEqual(["announced-changelog.md"]);
   });
 
   test("a resumed or compacted session leaves what changed for the next new session", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await startSession(engineDir, home);
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
     await updateTrack(engineDir, remote, home);
 
