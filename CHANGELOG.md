@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### A thread knows its mode while the hub is down
+
+- When the decision ledger cannot be read, such as while the hub is down,
+  `hedge mode show` now prints the mode from the last read of the ledger on
+  this machine, up to 24 hours old. A last line that starts with `ledger:`
+  says that the ledger could not be read and how old the read is. Each
+  `hedge mode show` that reads the ledger keeps its mode rows in
+  `~/.local/state/hedge/logs/mode-ledger.json`.
+- The proof and decision commands and the merge hook do not use that read.
+  They still stop, and the merge hook still refuses every merge, until the
+  ledger can be read, because only the ledger shows a proof gap that an
+  agent accepted.
+
 ### Hedge tells you what changed after an update
 
 - When `hedge update` moves the engine, it prints the heading of each

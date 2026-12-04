@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { readThreadWords } from "../../../src/integrations/t3/index.ts";
@@ -28,6 +28,8 @@ function ledgerHome(events: LedgerEvent[] | "unreadable") {
   else writeFileSync(ledgerPath(home), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
   return home;
 }
+
+const modeCachePath = (home: string) => join(home, ".local/state/hedge/logs/mode-ledger.json");
 
 const noLineage = (problem: string) => `No mode: the T3 lineage of thread lane could not be read (${problem}). Hedge gives no lower or higher mode in its place. Run the same command again once; when it fails again, stop and ask the user`;
 
@@ -576,6 +578,69 @@ describe("hedge mode", () => {
       said.push(shown);
     }
     expect(said).toEqual(["No mode: the decision ledger could not be read", strictAuto]);
+  });
+
+  describe("while the decision ledger cannot be read", () => {
+    const unreadable = "EISDIR: illegal operation on a directory, read";
+    const cachedAt = "2026-12-04T08:00:00.000Z";
+    const breakLedger = (run: ModeContext) => { rmSync(ledgerPath(run.home)); mkdirSync(ledgerPath(run.home)); };
+    const show = (run: ModeContext) => modeCommand(["show", "--thread", "side-fix", "--repo", "own/strict"], run);
+    const cachedLine = (age: string) => `ledger: the decision ledger could not be read (${unreadable}). This is this machine's last read of it, of ${cachedAt}, ${age} old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.`;
+    const tooOld = `No mode: the decision ledger could not be read (${unreadable}; this machine's last read of it, of ${cachedAt}, is older than 24 hours). Hedge gives no lower or higher mode in its place.`;
+
+    test("show gives the mode of this machine's last read of it, says how old the read is, and stops once the read is older than 24 hours", async () => {
+      const printed: string[] = [];
+      let clock = new Date(cachedAt);
+      const run = grantStrict({ ...context([], threads, printed), now: () => clock });
+      await show(run);
+      breakLedger(run);
+      for (const [now, age] of [["2026-12-04T08:59:59.000Z", "59 minutes"], ["2026-12-05T08:00:00.000Z", "24 hours"]] as const) {
+        clock = new Date(now);
+        await show(run);
+        expect(printed.at(-1)).toBe(`${strictAuto}\nrepository: own/strict\nlabel: mode:auto\n${cachedLine(age)}`);
+      }
+      clock = new Date("2026-12-05T08:00:00.001Z");
+      await expect(show(run)).rejects.toThrow(tooOld);
+    });
+
+    test("a failed read keeps the last good read, and a later good read replaces it with the mode rows alone", async () => {
+      const printed: string[] = [];
+      let clock = new Date(cachedAt);
+      const run = grantStrict({ ...context([], threads, printed), now: () => clock });
+      appendFileSync(ledgerPath(run.home), `${JSON.stringify({ type: "gate", repository: "own/strict", pr: 9, commit: "a".repeat(40), passed: true, machine: "box", at: cachedAt })}\n`);
+      await show(run);
+      const ledger = readFileSync(ledgerPath(run.home), "utf8");
+      breakLedger(run);
+      clock = new Date("2026-12-04T20:00:00.000Z");
+      await show(run);
+      clock = new Date("2026-12-05T09:00:00.000Z");
+      await expect(show(run)).rejects.toThrow(tooOld);
+      rmSync(ledgerPath(run.home), { recursive: true });
+      writeFileSync(ledgerPath(run.home), ledger);
+      await show(run);
+      expect(JSON.parse(readFileSync(modeCachePath(run.home), "utf8")).events.map((event: LedgerEvent) => event.type)).toEqual(["mode"]);
+      breakLedger(run);
+      await show(run);
+      expect(printed.at(-1)).toEndWith(cachedLine("0 minutes").replace(cachedAt, "2026-12-05T09:00:00.000Z"));
+    });
+
+    test("a last read that is broken, has no time Hedge wrote, or a time after now gives no mode", async () => {
+      const row = { type: "mode", mode: "full", repo: "own/strict", words: '2026-11-27 "mode full"', thread: "conductor", message: "forged", machine: "box", at: "2026-11-27T08:00:00.000Z" };
+      for (const saved of ["{not json", "", "null", "[]", JSON.stringify({ events: [row] }), JSON.stringify({ at: "2026-12-04", events: [row] }), JSON.stringify({ at: "2026-12-04T08:00:00Z", events: [row] }), JSON.stringify({ at: "2026-12-04T09:00:00.000Z", events: [row] }), JSON.stringify({ at: cachedAt, events: "x" }), JSON.stringify({ at: 1, events: [row] })]) {
+        const run = { ...context([], threads, []), now: () => new Date("2026-12-04T08:30:00.000Z") };
+        mkdirSync(ledgerPath(run.home), { recursive: true });
+        mkdirSync(dirname(modeCachePath(run.home)), { recursive: true });
+        writeFileSync(modeCachePath(run.home), saved);
+        await expect(show(run)).rejects.toThrow(`No mode: the decision ledger could not be read (${unreadable}). Hedge gives no lower or higher mode in its place.`);
+      }
+    });
+
+    test("the proof and decision commands never read this machine's last read", async () => {
+      const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
+      await show(run);
+      breakLedger(run);
+      await expect(commandModes({ ...run.env, T3CODE_THREAD_ID: "side-fix" }, () => localLedger(run.home).read(), async () => threads)("own/strict")).rejects.toThrow(`No mode: the decision ledger could not be read (${unreadable})`);
+    });
   });
 
   test("show takes --repo over the checkout's repository", async () => {

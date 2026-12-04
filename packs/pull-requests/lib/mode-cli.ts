@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, readShownLedger, lastReadLimitHours, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -18,8 +18,10 @@ show prints the thread's mode, where it comes from, and the repository it answer
 grant it inherits from the thread that started it, or the most specific grant for the repository. Without a grant,
 the thread runs in mode supervised. Settings give no mode.
 --thread defaults to this thread, and --repo to the GitHub repository of this checkout's origin. A thread without a
-grant of its own needs its lineage from T3. While the decision ledger or that lineage cannot be read, the thread has
-no mode: show stops and names the source.
+grant of its own needs its lineage from T3. While the decision ledger cannot be read, show goes by this machine's last
+read of it, up to ${lastReadLimitHours} hours old, and says so on a last line that starts with "ledger:"; the proof and decision commands
+and the merge hook never do. While that lineage cannot be read, or the decision ledger cannot be read and the last
+read is older, the thread has no mode: show stops and names the source.
 
 set records the user's answer. Only the user switches a mode, and only on your question tool: ask
 "Which mode should thread <id> run in?" with the options "mode supervised", "mode auto", and "mode full", where <id>
@@ -73,13 +75,13 @@ function githubRepository(origin: string) {
 async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
-  const events = await readModeLedger(context.env, () => ledgerOf(context).read());
+  const { events, lastRead } = await readShownLedger(context.home, context.env, () => ledgerOf(context).read(), context.now?.() ?? new Date());
   const own = await grantOf(events, thread, threadsOf(context));
   const named = parsed.options.get("--repo");
   if (named !== undefined && (!isScope(named) || named.includes("*"))) throw new Error(`--repo takes owner/name, not ${named}. Run hedge mode --help`);
   const repository = named ?? checkoutRepository(context);
   const resolved = threadMode(own, { events }).of(repository);
-  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}`);
+  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}${lastRead ? `\nledger: ${lastRead}` : ""}`);
   return 0;
 }
 
