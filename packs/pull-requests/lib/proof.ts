@@ -684,7 +684,8 @@ const requiredPath = (home: string, identity: ProofIdentity) => join(pullRequest
 
 export async function readOwed(home: string, identity: ProofIdentity): Promise<Owed | undefined> {
   const owed = await readJson<ProofKind[] | Owed | undefined>(requiredPath(home, identity), undefined);
-  return Array.isArray(owed) ? { kinds: owed } : owed;
+  const known = (kinds: string[]) => kinds.filter((kind): kind is ProofKind => (proofKinds as readonly string[]).includes(kind));
+  return Array.isArray(owed) ? { kinds: known(owed) } : owed && { ...owed, kinds: known(owed.kinds) };
 }
 
 function settleAuthor(recorded: Owed | undefined, author: Family | undefined): Family {

@@ -12,10 +12,9 @@ export type JudgeInput = {
   cwd: string; from: string; commit: string; diff: string; crossFamily: boolean; ci: CiResult; owed: Owed; ledger: string[];
   evidence: { kind: string; line: string; directory?: string; carriedFrom?: string }[];
   reviews: { label: string; commit: string; reviewer?: string; capturedBy: string; findings: string; responses?: string }[];
-  rubric: string; references: string[]; risk?: RiskCheck;
+  rubric: string; references: string[]; body?: string; riskRubric?: string;
   conditions?: { id: string; kind: string; condition: string }[]; criticalPaths?: string; testOnly?: boolean;
 };
-export type RiskCheck = { rubric: string; body: string };
 
 const ratings = ["high", "medium", "low"] as const;
 type Question = { verdict: "pass" | "fail"; reason: string; citations: string[] };
@@ -23,7 +22,7 @@ type Finding = { rating: (typeof ratings)[number]; problem: string; citation: st
 type Verdict = { proof: Question; owed: Question; review: Question; risk?: Question; quality: { reason: string; citations: string[]; findings: Finding[] } };
 const allQuestions = ["proof", "owed", "review", "risk"] as const;
 type QuestionName = (typeof allQuestions)[number];
-const askedQuestions = (input: Pick<JudgeInput, "risk">): QuestionName[] => allQuestions.filter((name) => name !== "risk" || input.risk !== undefined);
+const askedQuestions = (input: Pick<JudgeInput, "riskRubric">): QuestionName[] => allQuestions.filter((name) => name !== "risk" || input.riskRubric !== undefined);
 const answeredQuestions = (verdict: Verdict) => allQuestions.filter((name) => verdict[name] !== undefined);
 
 const strings = { type: "array", items: { type: "string" } };
@@ -146,7 +145,7 @@ ${input.criticalPaths?.trim() ? untrusted("critical paths", input.criticalPaths.
 ${input.rubric}
 
 You may read these skills for the vocabulary of the rubric: ${input.references.join(", ")}.
-${input.risk ? riskSection(input.risk) : ""}
+${input.riskRubric !== undefined ? riskSection(input.riskRubric) : ""}${input.body !== undefined ? bodySection(input.body) : ""}
 ## Evidence
 
 ${evidence.text || "No evidence is counted."}
@@ -176,14 +175,16 @@ export async function readCriticalPaths(home: string, repository: string, env: R
   return readFile(path, "utf8").catch((error: Error) => { throw new Error(`Cannot read the critical-path file ${path} of ${repository}, which pull-requests.criticalPathFiles names (${error.message}). Restore it, or remove its entry`); });
 }
 
-const riskSection = (risk: RiskCheck) => `
+const riskSection = (rubric: string) => `
 ## The merge-risk rubric for the risk question, word for word
 
-${risk.rubric}
+${rubric}
+`;
 
-## PR body, with its merge-risk block
+const bodySection = (body: string) => `
+## PR body
 
-${untrusted("PR body", withoutReceipt(risk.body))}
+${untrusted("PR body", withoutReceipt(body))}
 `;
 
 function parseVerdict(text: string, asked: QuestionName[]): Verdict | undefined {

@@ -492,7 +492,7 @@ test("a gate saved by an engine without the end table shows no row until the gat
   await pr.hedge("gate");
   const saved = join(pr.pullRequest, "gate-outcome", `${await pr.git("rev-parse", "HEAD")}.json`);
   const outcome = JSON.parse(readFileSync(saved, "utf8"));
-  const { endTable: _endTable, ...oldKey } = outcome.key;
+  const { format: _format, ...oldKey } = outcome.key;
   const { growth: _growth, ...oldSummary } = outcome.gate.summary;
   writeFileSync(saved, JSON.stringify({ ...outcome, key: oldKey, gate: { ...outcome.gate, summary: oldSummary } }));
 

@@ -24,7 +24,7 @@ const notGated = (short: string, landed = "") => ({
   proofs: [`| example/product#42 | none | gate: not run at HEAD ${short} with these proofs | none | none yet |`],
 });
 
-test("a gate pass saved by an engine that asked the shape question counts as no gate until the gate runs again", async () => {
+test("a gate pass saved under an older key format counts as no gate until the gate runs again", async () => {
   const pr = await checkout();
   const head = await pr.commit("feature.txt", "greet new members\n");
   pr.pullRequestState({ body: graded("non-critical") });
@@ -33,9 +33,13 @@ test("a gate pass saved by an engine that asked the shape question counts as no 
   fakeModel(pr, "JUDGE", verdict());
   expect((await pr.hedge("gate")).code).toBe(0);
   const saved = join(pr.pullRequest, "gate-outcome", `${head}.json`);
-  const outcome = JSON.parse(readFileSync(saved, "utf8"));
-  writeFileSync(saved, JSON.stringify({ ...outcome, key: { ...outcome.key, shape: true } }));
-  expect(await reportOf(pr)).toEqual(notGated(head.slice(0, 7)));
+  const { key: { format, ...older }, ...outcome } = JSON.parse(readFileSync(saved, "utf8"));
+  const reports = [];
+  for (const key of [{ ...older, endTable: true, shape: true }, { ...older, endTable: true }]) {
+    writeFileSync(saved, JSON.stringify({ ...outcome, key }));
+    reports.push(await reportOf(pr));
+  }
+  expect([format, ...reports]).toEqual([3, notGated(head.slice(0, 7)), notGated(head.slice(0, 7))]);
 });
 
 test("the report prints the gate's last summary at HEAD, and sends the user to the gate while no gate ran with these proofs", async () => {
