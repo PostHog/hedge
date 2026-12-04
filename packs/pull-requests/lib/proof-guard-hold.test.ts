@@ -51,14 +51,8 @@ test("the judge gets no prompt that the secret guard matches, and the gate names
   expect(leaked(pr, gate.output, token)).toBe(false);
 });
 
-test("the judge gets a prompt whose review names a Metabase cookie beside the commit SHAs of its rounds", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  const head = await reviewHead(pr, `- minor | feature.txt:1 | the log names metabase${"."}SESSION\n`);
-  writeFileSync(join(pr.repository, "responses.md"), `1. fixed in ${head}: the log names no cookie\n`);
-  await pr.hedge("respond", "--round", "1", "responses.md");
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  const judge = fakeModel(pr, "JUDGE", verdict());
+test("the judge gets a prompt whose review names a Metabase cookie beside the commit SHA of its round", async () => {
+  const { pr, judge } = await judged(`the log names metabase${"."}SESSION no more.`);
 
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(judge.prompts()).toHaveLength(1);
