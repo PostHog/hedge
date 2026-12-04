@@ -7,8 +7,7 @@ import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledge
 import { ciOf, readPullRequest, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
-import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
-import { answeredFindings } from "./proof-findings.ts";
+import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, verifiedKnownMajors, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
 import { receiptMarker } from "./proof-receipt.ts";
@@ -153,14 +152,14 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
   const riskRubric = await readRiskRubric(home);
   const today = now?.() ?? new Date();
   const weighedGap = await judgeGap(home, head, today, checked.decisions, checked.tier);
-  const reviews = await reviewRecords(home, head);
-  const knownMajor = reviews.some((review) => Boolean(review.responses) && answeredFindings(review.findings, review.responses!).findings.some((finding) => finding.answer?.verdict === "known"));
+  const body = "missing" in riskRubric
+    ? (snapshot && snapshot.state !== "merged" && riskCalloutOf(snapshot.body) !== undefined ? snapshot.body : undefined)
+    : (snapshot?.body ?? pullRequestDetails(head, run).body);
+  const knownMajors = await verifiedKnownMajors(home, head, snapshot?.body ?? body);
   const known = {
-    ..."missing" in riskRubric
-      ? { body: snapshot && snapshot.state !== "merged" && riskCalloutOf(snapshot.body) !== undefined ? snapshot.body : undefined }
-      : { riskRubric: riskRubric.rubric, body: snapshot?.body ?? pullRequestDetails(head, run).body },
+    ..."missing" in riskRubric ? { body } : { riskRubric: riskRubric.rubric, body },
     commit: head.commit, crossFamily: otherFamily(row, author), ci: checked.ci, owed: checked.owed!, ledger: checked.lines,
-    evidence: checked.evidence, reviews, rubric: await readRubric(home), references: skillReferences(home), knownMajor,
+    evidence: checked.evidence, reviews: await reviewRecords(home, head), rubric: await readRubric(home), references: skillReferences(home), knownMajors,
     conditions: [...checked.conditions, ...weighedGap?.condition ? [weighedGap.condition] : []], criticalPaths: await readCriticalPaths(home, head.repository, env),
   };
   const { mode } = await context.modes(head.repository);

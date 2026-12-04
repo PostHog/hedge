@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, reviewHeadFixed, graded, verdict, reviewJson, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, graded, verdict, reviewJson, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -13,11 +13,13 @@ const firstLine = (output: string) => reviewJson(output) as { round: string; id:
 async function prWithStrayRead({ strayGreeting, body }: { strayGreeting?: string; body?: string } = {}) {
   const pr = await checkout();
   if (body) pr.pullRequestState({ body });
-  await pr.commit("feature.txt", "greet\n");
+  const reviewed = await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
+  const reviewer = fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.txt\n");
+  expect((await pr.hedge("review")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const fixed = await pr.commit("feature.txt", "greet the member\n");
-  const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
+  reviewer.answer("No findings.");
   expect((await finalRead(pr, reviewed)).code).toBe(0);
   await pr.git("checkout", "-q", "-b", "other", "main");
   if (strayGreeting) await pr.commit("feature.txt", strayGreeting);

@@ -1,12 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, graded, inMode, productionMajor, reviewHeadFixed, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, inMode, productionMajor, type Checkout } from "./proof-testing.ts";
+import { spawnAsync } from "../../../src/testing/spawn.ts";
 
 afterEach(cleanFixtures);
 
 const cutRule = "Final reads final-1, final-2 and final-3 each found a blocker or major the PR introduced";
+const cleanPanel = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
+
+async function runPanel(pr: Checkout) {
+  fakeModel(pr, "REVIEWER", cleanPanel);
+  expect((await pr.hedge("review")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  return pr.git("rev-parse", "HEAD");
+}
 
 async function readWithBlocker(pr: Checkout, read: number, base: string, response = "fixed: the change keeps the case", extra: string[] = []) {
   await pr.commit("feature.ts", `greet ${read}\n`);
@@ -24,25 +32,37 @@ async function threeFailingReads(grade = "high", tier = "non-critical") {
   await pr.commit("feature.ts", "greet\n");
   pr.pullRequestState({ body: graded(tier, grade) });
   await pr.hedge("require", "--none", "--reason", "docs only");
-  let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
+  let base = await runPanel(pr);
   const extraFor = (read: number) => grade === "low" && read >= 3 ? ["--agent", `read ${read} checks the fix`] : [];
   for (const read of [1, 2, 3]) base = await readWithBlocker(pr, read, base, "fixed: the change keeps the case", extraFor(read));
   await pr.commit("feature.ts", "greet 4\n");
   return { pr, base };
 }
 
-const cut = (pr: Checkout, question: string, ...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", question, "--answer", "Cut it to the plain name", "--rejected", "Fix the parser again", "--reason", "Three reads each found a new case", ...more);
+const cut = (pr: Checkout, question: string, ...more: string[]) => pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", question, "--answer", "Cut it to the plain name", "--rejected", "No cut", "--reason", "Three reads each found a new case", ...more);
 const fourthRead = (pr: Checkout, base: string, ...more: string[]) => pr.hedge("review-start", "--scope", "final", "--base", base, "--agent", "read 4 checks the fix", ...more);
 const refusal = (pr: Checkout, base: string) => fourthRead(pr, base).then(() => "", (error: Error) => error.message);
 const suffixIn = (refused: string) => refused.match(/ after final-\d+ \(findings [0-9a-f]{12}\)\?/)![0];
 
-test("after three final reads in a row that each find a production blocker or major, the agent's fourth read waits for a scope decision that ends with the third read and a digest of its findings", async () => {
+test("after three final reads in a row that each find a production blocker or major, the agent's fourth read waits for a scope decision tied to the third read's printed token", async () => {
   const { pr, base } = await threeFailingReads("high");
   const refused = await refusal(pr, base);
   expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: hedge decision record --mark 🤖 --class scope --pr example/product#42 --question 'Cut <what> after final-3 (findings `);
   const suffix = suffixIn(refused);
-  const reviewed = await pr.git("rev-parse", "HEAD~1");
-  expect(suffix).toBe(` after final-3 (findings ${createHash("sha256").update(`${reviewed}\n${productionMajor("feature.ts:1", "greet 3")}`).digest("hex").slice(0, 12)})?`);
+
+  const other = await checkout();
+  inMode(other, "auto");
+  await other.commit("feature.ts", "other start\n");
+  other.pullRequestState({ body: graded("non-critical", "high") });
+  await other.hedge("require", "--none", "--reason", "docs only");
+  let otherBase = await runPanel(other);
+  for (const read of [1, 2, 3]) otherBase = await readWithBlocker(other, read, otherBase);
+  await other.commit("feature.ts", "greet other\n");
+  const otherSuffix = suffixIn(await refusal(other, otherBase));
+  expect(otherSuffix).not.toBe(suffix);
+
+  expect((await cut(pr, `Cut the greeting parser${otherSuffix}`)).code).toBe(0);
+  await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
 
   expect((await cut(pr, `Cut the greeting parser${suffix}`, "--link", "t3-thread://side-fix")).code).toBe(0);
   await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
@@ -80,7 +100,7 @@ test("a read whose finding the author rejects breaks the run of reads", async ()
   await pr.commit("feature.ts", "greet\n");
   pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
-  let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
+  let base = await runPanel(pr);
   base = await readWithBlocker(pr, 1, base);
   base = await readWithBlocker(pr, 2, base, "rejected: the name is kept on line 2");
   base = await readWithBlocker(pr, 3, base);
@@ -89,22 +109,22 @@ test("a read whose finding the author rejects breaks the run of reads", async ()
   expect((await fourthRead(pr, base)).code).toBe(0);
 });
 
-test("in mode supervised the cut is the user's card answer, a No cut answer keeps the next read held, and an explicit --override runs anyway", async () => {
+test("in mode supervised the cut is the user's exact Cut card choice, refusals and Cut nothing keep the read held, and --override still runs", async () => {
   const { pr, base } = await threeFailingReads("high");
   inMode(pr, "supervised");
   const read = () => pr.hedge("review-start", "--scope", "final", "--base", base);
   const refused = await read().then(() => "", (error: Error) => error.message);
-  expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ask the user with your question tool, in a question that names example/product#42 and ends with 'after final-3 (findings `);
-  expect(refused).toContain("with each cut as an option that starts with Cut and No cut as another");
-  const question = `Cut the greeting parser of example/product#42 ${refused.match(/after final-3 \(findings [0-9a-f]{12}\)\?/)![0]}`;
+  expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ask the user with your question tool, in a question that names example/product#42, names the concrete cut, and ends with 'after final-3 (findings `);
+  expect(refused).toContain('with options "Cut" and "No cut"');
+  const question = `Cut the fallback branch of example/product#42 ${refused.match(/after final-3 \(findings [0-9a-f]{12}\)\?/)![0]}`;
 
-  for (const answer of ["No cut", "No cut (Recommended)", "Keep the scope as it is.", "No cut to the parser. Remove the fallback branch."]) {
+  for (const answer of ["No cut", "No cut (Recommended)", "Cut nothing. Keep the parser.", "Keep the scope as it is.", "No cut to the parser. Remove the fallback branch."]) {
     pr.choose(answer, question);
     expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
     await expect(read()).rejects.toThrow(cutRule);
   }
 
-  pr.choose("Cut the fallback branch (Recommended)", question);
+  pr.choose("Cut (Recommended)", question);
   expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
   expect((await read()).code).toBe(0);
 });
@@ -117,11 +137,13 @@ test("in mode supervised an agent's cut recorded in mode auto keeps the next rea
   await expect(pr.hedge("review-start", "--scope", "final", "--base", base)).rejects.toThrow(cutRule);
 });
 
-test("an agent's No cut scope decision keeps the next read held until an affirmative Cut decision is recorded", async () => {
+test("an agent's No cut or Cut nothing decision keeps the next read held until an affirmative Cut decision is recorded", async () => {
   const { pr, base } = await threeFailingReads("high");
   const suffix = suffixIn(await refusal(pr, base));
-  expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting parser${suffix}`, "--answer", "No cut", "--rejected", "Cut the parser", "--reason", "Keep the current scope")).code).toBe(0);
-  await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
+  for (const answer of ["No cut", "Cut nothing", "Cut none of it"]) {
+    expect((await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", `Cut the greeting parser${suffix}`, "--answer", answer, "--rejected", "Cut the parser", "--reason", "Keep the current scope")).code).toBe(0);
+    await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
+  }
   expect((await cut(pr, `Cut the greeting parser${suffix}`)).code).toBe(0);
   expect((await fourthRead(pr, base)).code).toBe(0);
 });
@@ -132,10 +154,42 @@ test("answering a final-read production major known once the base budget is spen
   await pr.commit("feature.ts", "greet\n");
   pr.pullRequestState({ body: `${graded("non-critical", "low")}\n\n## Known issues\n\n- major: feature.ts:1 greet 3\n` });
   await pr.hedge("require", "--none", "--reason", "docs only");
-  let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
+  let base = await runPanel(pr);
   base = await readWithBlocker(pr, 1, base);
   base = await readWithBlocker(pr, 2, base);
   base = await readWithBlocker(pr, 3, base, "known: listed under Known issues", ["--agent", "read 3 checks the fix"]);
   await pr.commit("feature.ts", "greet 4\n");
+  await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
+});
+
+test("explicit --agent read on a carried test-only commit still hits the cut brake, and a conflict-resolution merge read does not erase the streak", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.ts", "greet\n");
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  let base = await runPanel(pr);
+  for (const read of [1, 2, 3]) base = await readWithBlocker(pr, read, base);
+
+  await pr.commit("feature.test.ts", 'test("greets", () => {});\n');
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", base, "--agent", "read the test")).rejects.toThrow(cutRule);
+
+  await pr.git("reset", "-q", "--hard", base);
+  const merged = await spawnAsync(["sh", "-c", `git checkout -q main && echo "greet base" > feature.ts && git add feature.ts && git commit -qm "Base greeting" && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && echo "greet 3" > feature.ts && git add feature.ts && git commit -q --no-edit`], { cwd: pr.repository, env: pr.env });
+  expect(merged.exitCode).toBe(0);
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", base)).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("review-finish", "--round", "final-4", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  const afterConflict = await pr.git("rev-parse", "HEAD");
+
+  await pr.commit("feature.ts", "greet 5\n");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", afterConflict)).rejects.toThrow(cutRule);
+});
+
+test("legacy final reads stored under two case spellings of the repository count together in the three-failing-reads cut brake", async () => {
+  const { pr, base } = await threeFailingReads("high");
+  const legacy = join(pr.home, ".local/state/hedge/proof/Example/Product/42/reviews");
+  mkdirSync(legacy, { recursive: true });
+  renameSync(join(pr.pullRequest, "reviews/final-1"), join(legacy, "final-1"));
   await expect(fourthRead(pr, base)).rejects.toThrow(cutRule);
 });

@@ -308,7 +308,7 @@ is done, hedge joins the answers under one heading per lens as the round's findi
 lenses run as one combined lens. Each reviewer runs without the user's settings, hooks, memory, and MCP servers, and
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
 A final read, --scope final, reads every fix from the commit of the first panel round to HEAD with the Correctness
-lens.
+lens (or only the delta from --base on a post-budget read).
 --wait waits up to 9 minutes for the panel of the unfinished round, the latest round, or --round, and prints each
 lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed; 2 when lenses still run, so run
 --wait again; 4 when a lens stopped on spent quota. It restarts a lens whose worker died, and waits while another
@@ -334,7 +334,8 @@ until it is graded; exit 1. level set records the level as a review decision in 
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
 ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
 of their answer with --message, and --thread when they answered in another thread. The card names the PR as
-plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. A level the user set allows no read past its budget either. It never grades an ungraded PR.
+plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. A level the user set uses the same
+budget rules and exceptions as hedge proof review --help describes. It never grades an ungraded PR.
 Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
@@ -728,7 +729,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
   const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelLenses.get("correctness")?.text : undefined;
-  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, deltaOnly: Boolean(reserved.pastBudget), answered: historyOf(records) });
+  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, deltaOnly: Boolean(reserved.pastBudget && from === reserved.base), answered: historyOf(records) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
   if (!answer.ok) {
@@ -1130,10 +1131,11 @@ function roundOption(options: Map<string, string>) {
 async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; allowsOverride: () => Promise<boolean>; scopeCut: ScopeCut; decision?: Decision }> {
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
-  const affirmativeCut = /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut\b/i;
+  const exactHumanCut = /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut(?:\s+\(recommended\))?"?$/i;
+  const affirmativeAgentCut = /^cut\b(?!\s+(?:nothing|none|no\b|0\b|zero\b))/i;
   const scopeCut = async () => {
     const agentCuts = await mode() !== "supervised";
-    return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && affirmativeCut.test(recorded.answer.trim()) && (recorded.mark !== "🤖" || agentCuts) && covers(recorded, head)).map(({ question }) => question);
+    return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && (recorded.mark === "🤖" ? agentCuts && affirmativeAgentCut.test(recorded.answer.trim()) : exactHumanCut.test(recorded.answer.trim())) && covers(recorded, head)).map(({ question }) => question);
   };
   const rest = { agentDecides: () => mode().then((known) => known !== "supervised"), allowsOverride: () => mode().then((known) => known !== "full"), scopeCut };
   const words = options.get("--override");

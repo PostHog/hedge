@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -157,7 +157,7 @@ async function savedRead(pr: Checkout, round: string, ...scope: string[]) {
   await answer(pr, round);
 }
 
-test("past the budget at level low the PR's first panel still runs once, under any spelling of the repository, and records pastBudget", async () => {
+test("past the budget at level low the PR's first panel still runs once, under any spelling of the repository", async () => {
   const { pr } = await pullRequestAt("low");
   let base = await pr.git("rev-parse", "HEAD");
   await savedRead(pr, "1", "--scope", "full");
@@ -169,26 +169,48 @@ test("past the budget at level low the PR's first panel still runs once, under a
   fakeModel(pr, "REVIEWER", clean);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  const panelRound = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/4/round.json"), "utf8"));
-  expect(panelRound.pastBudget).toBe(true);
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
   await expect(pr.hedge("review", ...respelled)).rejects.toThrow(spent(3, "low"));
 });
 
-test("post-budget --scope final reads diff only from the validated --base even when HEAD matches the panel tree, and stamp pastBudget", async () => {
+test("post-budget --scope final reads diff only from the validated --base even when HEAD matches the panel tree, including on resume, and refuse carried --agent reads and delta panels", async () => {
   const { pr, reviewer } = await pullRequestAt("low", "non-critical", "auto");
   const next = await spendTo(pr, reviewer, 3);
   const latest = next[next.indexOf("--base") + 1]!;
+
+  await pr.git("reset", "-q", "--hard", latest);
+  await pr.commit("feature.test.ts", 'test("greets", () => {});\n');
+  await expect(pr.hedge("review", "--scope", "final", "--base", latest, "--agent", "Read the test-only delta")).rejects.toThrow("Past the base budget of 3 reads at review level low, --agent runs only on unread production changes.");
+  await pr.git("reset", "-q", "--hard", latest);
+
   await pr.commit("feature.ts", "greet\n");
   const head = await pr.git("rev-parse", "HEAD");
-  expect((await pr.hedge("review", "--scope", "final", "--base", latest, "--agent", "Post-stage fix restores original greeting")).code).toBe(0);
+  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", latest, "--agent", "Run delta panel")).rejects.toThrow("--agent runs only narrow --scope final reads");
+
+  reviewer.answer("");
+  await expect(pr.hedge("review", "--scope", "final", "--base", latest, "--agent", "Post-stage fix restores original greeting")).rejects.toThrow("gave no findings");
+  reviewer.answer("No findings.\n");
+  expect((await pr.hedge("review", "--scope", "final", "--base", latest)).code).toBe(0);
   const prompt = reviewer.prompts().at(-1)!;
   expect(prompt).toContain(`Review the change ${latest}..${head}`);
   expect(prompt).toContain("This is a post-budget narrow final read: the diff holds only the fixes since the latest reviewed commit.");
-  const reservation = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/final-3/round.json"), "utf8"));
-  expect(reservation.from).toBe(latest);
-  expect(reservation.pastBudget).toBe(true);
+  expect(prompt).toContain("-greet 2\n+greet");
+  expect(prompt).not.toContain("+greet 1");
+});
+
+test("a medium-level PR without a full-scope panel cannot use a post-budget --lens final read as its required panel", async () => {
+  const { pr } = await pullRequestAt("medium", "non-critical", "auto");
+  let base = await pr.git("rev-parse", "HEAD");
+  await savedRead(pr, "1", "--scope", "full");
+  for (const round of ["2", "3", "4"]) {
+    await pr.commit("feature.ts", `greet ${round}\n`);
+    await savedRead(pr, round, "--scope", "fixes", "--base", base);
+    base = await pr.git("rev-parse", "HEAD");
+  }
+  await pr.commit("feature.ts", "greet 5\n");
+  fakeModel(pr, "REVIEWER", clean);
+  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", base, "--agent", "Try delta panel")).rejects.toThrow("--agent runs only narrow --scope final reads");
 });
 
 test("past the budget at level medium the PR's first panel is refused without --override", async () => {
