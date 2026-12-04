@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { roleHome } from "../run-testing.ts";
@@ -44,7 +44,7 @@ const rowsOf = (path: string) => readFileSync(path, "utf8").trim().split("\n").m
 
 async function collect(home: string, fetch: typeof globalThis.fetch | ReturnType<typeof fakeQueue>["fetch"], at = now) {
   const lines: string[] = [];
-  const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH }, fetch, now: () => at, log: (line) => lines.push(line) });
+  const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH }, fetch, now: () => at, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
   return { code, lines };
 }
 
@@ -163,5 +163,50 @@ test("hedge cost collect runs only on the hub, records a failed drain without th
   expect(code).toBe(1);
   expect(lines.join("\n")).toContain("Run hedge cli-proxy install");
   expect(rowsOf(join(costDir(keyless), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
-  await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {} })).rejects.toThrow("Usage: hedge cost collect");
+  await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost collect");
+});
+
+async function collectInAnotherProcess(home: string, cwd: string, state: string) {
+  const script = join(cwd, "collect.ts");
+  writeFileSync(script, `import { costCommand } from ${JSON.stringify(join(import.meta.dir, "collect.ts"))};
+const lines: string[] = [];
+const code = await costCommand(["collect"], { home: process.argv[2]!, env: { PATH: process.env.PATH, XDG_STATE_HOME: process.argv[3] }, fetch: async () => Response.json([]), now: () => ${now}, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
+console.log(JSON.stringify({ code, lines }));
+`);
+  const child = Bun.spawn(["bun", script, home, state], { cwd, env: { PATH: process.env.PATH, HOME: home }, stdout: "pipe", stderr: "pipe" });
+  const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return { exit: code, answer: out.trim() ? JSON.parse(out) : undefined };
+}
+
+test("a second hedge cost collect, in another process with a relative XDG_STATE_HOME, ends while the first still drains the queue", async () => {
+  const home = hub();
+  const cwd = temp.make("hedge-cost-cwd-");
+  const relative = `relative-state-${crypto.randomUUID()}`;
+  const queue = fakeQueue(fixture);
+  let reached = () => {};
+  const atQueue = new Promise<void>((done) => { reached = done; });
+  let release = () => {};
+  const released = new Promise<void>((done) => { release = done; });
+  const held: typeof queue.fetch = async (input, init) => { reached(); await released; return queue.fetch(input, init); };
+  const run = async (env: Record<string, string | undefined>, fetch: typeof queue.fetch) => {
+    const lines: string[] = [];
+    const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH, ...env }, fetch, now: () => now, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
+    return { code, lines };
+  };
+  try {
+    const first = run({}, held);
+    expect(await Promise.race([atQueue.then(() => "at the queue"), first.then((ended) => ended)])).toBe("at the queue");
+    expect(await collectInAnotherProcess(home, cwd, relative)).toEqual({ exit: 0, answer: { code: 0, lines: ["hedge cost collect is already running, so this run ends."] } });
+    expect(existsSync(join(cwd, relative))).toBe(false);
+    release();
+    expect((await first).code).toBe(0);
+    const requests = join(costDir(home), "requests/2026-12-04.jsonl");
+    const drained = readFileSync(requests, "utf8");
+    expect((await run({ XDG_STATE_HOME: relative }, fakeQueue([{ ...fixture[0]!, timestamp: "2026-12-04T22:00:00Z" }]).fetch)).code).toBe(0);
+    expect(readFileSync(requests, "utf8").length).toBeGreaterThan(drained.length);
+    expect(existsSync(relative)).toBe(false);
+  } finally {
+    release();
+    rmSync(relative, { recursive: true, force: true });
+  }
 });

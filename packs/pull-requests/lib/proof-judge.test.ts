@@ -272,7 +272,7 @@ test("without a replacement command, the judge runs the reviewer's row of the mo
   await pr.hedge("respond", "--round", "2", "responses.md");
   const claude = recordingModel(pr, "claude", verdict());
   expect((await pr.hedge("gate")).code).toBe(0);
-  expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model solo-model --effort high /)]);
+  expect(claude.calls()).toEqual([expect.stringMatching(/(?:^| )-p --model solo-model --effort high /)]);
   expect(claude.prompt()).toContain("You judge it in a fresh session, apart from the session that wrote it");
 });
 

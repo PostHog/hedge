@@ -428,7 +428,9 @@ test("each reviewer runs without the user's harness, and its token use lands in 
   const bin = pr.env.PATH!.split(":")[0]!;
   const calls = join(pr.home, "model-calls");
   const answer = "FINDINGS:\\n(none)\\nCOVERED: feature.txt\\n";
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$*" >> "${calls}"\ncat >/dev/null\nprintf '%s\\n' '{"type":"result","is_error":false,"result":"${answer}","usage":{"input_tokens":12,"cache_read_input_tokens":3,"cache_creation_input_tokens":40,"output_tokens":7},"total_cost_usd":0.25}'\n`, { mode: 0o755 });
+  const argvDir = join(pr.home, "claude-argv");
+  mkdirSync(argvDir);
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$*" >> "${calls}"\nprintf '%s\\0' "$@" > "$(mktemp "${argvDir}/call-XXXXXX")"\ncat >/dev/null\nprintf '%s\\n' '{"type":"result","is_error":false,"result":"${answer}","usage":{"input_tokens":12,"cache_read_input_tokens":3,"cache_creation_input_tokens":40,"output_tokens":7},"total_cost_usd":0.25}'\n`, { mode: 0o755 });
   writeFileSync(join(bin, "codex"), `#!/bin/sh\necho "$*" >> "${calls}"\ncat >/dev/null\nfor arg in "$@"; do [ "$previous" = "-o" ] && printf '${answer}' > "$arg"; previous="$arg"; done\necho '{"type":"thread.started"}'\necho '{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":20,"output_tokens":5}}'\n`, { mode: 0o755 });
 
   await pr.hedge("review");
@@ -436,8 +438,12 @@ test("each reviewer runs without the user's harness, and its token use lands in 
   const lens = (name: string) => JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/lenses", `${name}.json`), "utf8"));
   expect(lens("fresh-eyes").usage).toEqual({ input: 12, cacheRead: 3, cacheWrite: 40, output: 7, costUsd: 0.25 });
   expect(lens("correctness").usage).toEqual({ input: 30, cacheRead: 20, output: 5 });
-  const claudeCall = readFileSync(calls, "utf8").split("\n").find((line) => line.startsWith("-p "))!;
-  for (const flag of ["--setting-sources  ", "--strict-mcp-config", "--no-session-persistence", "--output-format json"]) expect(claudeCall).toContain(flag);
+  const claudeArgv = readdirSync(argvDir).map((file) => readFileSync(join(argvDir, file), "utf8").split("\0").slice(0, -1));
+  expect(claudeArgv).toHaveLength(1);
+  const [argv] = claudeArgv as [string[]];
+  expect(argv[argv.indexOf("--setting-sources") + 1]).toBe("");
+  expect(argv[argv.indexOf("--output-format") + 1]).toBe("json");
+  expect(argv).toEqual(expect.arrayContaining(["-p", "--strict-mcp-config", "--no-session-persistence"]));
 
   const reviewed = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet the member\n");
