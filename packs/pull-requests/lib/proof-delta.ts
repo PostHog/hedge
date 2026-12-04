@@ -131,13 +131,15 @@ export function sameTreeIn(run: Run): SameTree {
   return (start, reviewed, limit) => {
     const headTree = rev(`${start}^{tree}`);
     if (!headTree) return undefined;
+    const targets = new Set([...reviewed].filter((candidate) => rev(`${candidate}^{tree}`) === headTree));
+    if (!targets.size) return undefined;
     const commits: string[] = [];
     let commit = start;
     while (commits.length < limit) {
       const parent = parentOf(commit);
       if (!parent) return undefined;
       commits.push(commit);
-      if (reviewed.has(parent) && rev(`${parent}^{tree}`) === headTree) return { from: parent, commits };
+      if (targets.has(parent)) return { from: parent, commits };
       commit = parent;
     }
     return undefined;

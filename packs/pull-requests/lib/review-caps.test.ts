@@ -216,13 +216,30 @@ test("when ordinary post-budget commits restore the latest reviewed tree, the ga
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${matchingPanel.slice(0, 7)}: unchanged tree`);
   await expect(pr.hedge("review", "--scope", "final", "--base", matchingPanel, "--agent", "Re-read restored tree")).rejects.toThrow(`final read carried from ${matchingPanel.slice(0, 7)}: unchanged tree`);
   await expect(pr.hedge("review", "--scope", "final", "--phase", "babysit", "--base", matchingPanel, "--agent", "Babysit restored tree")).rejects.toThrow(`final read carried from ${matchingPanel.slice(0, 7)}: unchanged tree`);
+
+  await pr.git("reset", "-q", "--hard", matchingPanel);
+  await pr.commit("feature.test.ts", 'test("temp", () => {});\n');
+  await pr.commit("feature.ts", "greet 4\n");
+  await pr.commit("feature.ts", "greet\n");
+  await pr.git("rm", "-q", "feature.test.ts");
+  await pr.git("commit", "-q", "-m", "Remove temp test");
+  expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${matchingPanel.slice(0, 7)}: unchanged tree`);
 });
 
-test("more than 30 test-only commits with no net change cannot bypass the hard review ceiling by falling back to the panel diff", async () => {
+test("more than 30 test-only commits with no net change cannot bypass the budget or hard review ceiling by falling back to the panel diff", async () => {
   const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
   const next = await spendTo(pr, reviewer, 3);
   let latest = next[next.indexOf("--base") + 1]!;
+  await pr.git("reset", "-q", "--hard", latest);
 
+  const churnCmd = `for i in $(seq 16); do
+  echo "test(\\"churn $i\\", () => {});" > feature.test.ts; git add feature.test.ts; git commit -qm "Add test $i"
+  git rm -q feature.test.ts; git commit -qm "Remove test $i"
+done`;
+  expect((await spawnAsync(["sh", "-ec", churnCmd], { cwd: pr.repository, env: pr.env })).exitCode).toBe(0);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", latest, "--agent", "Read empty churn")).rejects.toThrow(`the commits since ${latest.slice(0, 7)} change no file of the PR`);
+
+  await pr.git("reset", "-q", "--hard", latest);
   for (const read of [4, 5]) {
     await pr.commit("feature.ts", `greet ${read}\n`);
     reviewer.answer("No findings.\n");
@@ -230,12 +247,7 @@ test("more than 30 test-only commits with no net change cannot bypass the hard r
     latest = await pr.git("rev-parse", "HEAD");
   }
 
-  const churn = await spawnAsync(["sh", "-ec", `for i in $(seq 16); do
-  echo "test(\\"churn $i\\", () => {});" > feature.test.ts; git add feature.test.ts; git commit -qm "Add test $i"
-  git rm -q feature.test.ts; git commit -qm "Remove test $i"
-done`], { cwd: pr.repository, env: pr.env });
-  expect(churn.exitCode).toBe(0);
-
+  expect((await spawnAsync(["sh", "-ec", churnCmd], { cwd: pr.repository, env: pr.env })).exitCode).toBe(0);
   await expect(pr.hedge("review-start", "--scope", "final", "--base", latest)).rejects.toThrow("The review ceiling of 5 reads (3 base + 2 post-stage final reads) at review level low is spent.");
 });
 

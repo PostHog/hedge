@@ -352,7 +352,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const quietRead = !conflictRead && !decision && quiet;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     if (carried && emptyRange?.(from ?? base)) throw new Error(nothingToRead(from ?? base, carried));
-    const readFrom = ((!conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried))) || (quietRead && !carried)) && !emptyRange?.(base) ? base : (from ?? base);
+    const readFrom = (!conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried))) || (quietRead && !carried && !emptyRange?.(base)) ? base : (from ?? base);
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
     if (!decision && carried) throw new Error(`${carriedNote}${await retry()}`);
     if (decision?.mark === "🤖" && carried && spent >= cap) throw new Error(`${carriedNote} Past the base budget of ${cap} reads at review level ${permit.limits.level}, --agent runs only on unread production changes.`);
@@ -1127,9 +1127,11 @@ function reviewedThrough(start: string, reviewed: Set<string>, cleanBaseMerge: C
         return { from: restored.from, merges, quiet, kinds: [...kinds] };
       }
     }
-    return undefined;
+    break;
   }
-  return undefined;
+  if (!sameTree) return undefined;
+  const restored = sameTree(start, reviewed, limits.quiet);
+  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged" as const] } : undefined;
 }
 
 const quietSince = (identity: ProofIdentity, counted: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit) =>
