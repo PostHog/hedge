@@ -723,6 +723,27 @@ describe("hedge mode", () => {
       expect(await firstLine(onNew, printed)).toBe("Mode: Auto");
     });
 
+    test("a slow read that saw less never removes a newer read that turned unreadable, so the outage gives no mode", async () => {
+      const printed: string[] = [];
+      let clock = new Date(cachedAt);
+      const hub = fakeHub();
+      hub.grant(repoRow("auto", "2026-11-27T08:00:00.000Z", "strict"));
+      const run = onHub(hub, printed, () => clock);
+      hub.hold = true;
+      const slow = show(run);
+      const read = await hub.next();
+      const seen = read.run();
+      hub.hold = false;
+      hub.grant(repoRow("supervised", "2026-11-27T09:00:00.000Z", "revoked"));
+      clock = new Date("2026-12-04T08:01:00.000Z");
+      expect(await firstLine(run, printed)).toBe("Mode: Supervised");
+      for (const name of readdirSync(readsIn(run.home))) writeFileSync(join(readsIn(run.home), name), "{not json");
+      read.answer(seen);
+      await slow;
+      hub.down = true;
+      expect(await firstLine(run, printed)).toStartWith(`No mode: the decision ledger could not be read (${refused})`);
+    });
+
     test("a read of a new hub keeps the old hub's reads, so a switch back never revives a grant this machine saw revoked", async () => {
       const printed: string[] = [];
       let clock = new Date(cachedAt);
