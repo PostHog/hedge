@@ -182,11 +182,14 @@ test("a second hedge cost collect with a relative XDG_STATE_HOME ends while the 
   };
   try {
     const first = run({}, held);
-    await atQueue;
+    expect(await Promise.race([atQueue.then(() => "at the queue"), first.then((ended) => ended)])).toBe("at the queue");
     expect(await run({ XDG_STATE_HOME: relative }, queue.fetch)).toEqual({ code: 0, lines: ["hedge cost collect is already running, so this run ends."] });
     release();
     expect((await first).code).toBe(0);
-    expect(existsSync(join(costDir(home), "requests/2026-12-04.jsonl"))).toBe(true);
+    const requests = join(costDir(home), "requests/2026-12-04.jsonl");
+    const drained = readFileSync(requests, "utf8");
+    expect((await run({ XDG_STATE_HOME: relative }, fakeQueue([{ ...fixture[0]!, timestamp: "2026-12-04T22:00:00Z" }]).fetch)).code).toBe(0);
+    expect(readFileSync(requests, "utf8").length).toBeGreaterThan(drained.length);
     expect(existsSync(relative)).toBe(false);
   } finally {
     release();
