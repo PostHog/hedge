@@ -167,8 +167,7 @@ the person's own subscriptions, never for someone else's.
   `started` row and then a `done` or `failed` row to `cost/drains.jsonl`.
   A `started` row without its end marks records that may be lost. Turning
   Own-account balancing off stops the collector and its 14-day cleanup:
-  delete the `cost` folder in Hedge's state directory to drop the rows it
-  kept (`$XDG_STATE_HOME/hedge`, by default `~/.local/state/hedge`).
+  delete `~/.local/state/hedge/cost` to drop the rows it kept.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the
