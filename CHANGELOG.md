@@ -11,7 +11,7 @@
   coverage; drain gaps; and each subscription's rise, split by tokens weighted
   at list prices (a heuristic). `--last <days>` rebuilds the days before
   today. A rebuild that cannot reach a machine, or a machine's T3, that the
-  saved report reached, or that joins fewer requests to a thread, keeps the
+  saved report reached, or that gives a saved thread fewer tokens, keeps the
   saved report. A saved report keeps the day before's highest values, so a
   later rebuild still starts from them.
 - `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
