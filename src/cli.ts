@@ -523,18 +523,22 @@ function handlerSubcommands(plan: Plan) {
 function hedgeProfile(options: CliOptions, dir: string): string {
   const legacy = underLegacyPath(options.home, dir);
   const selected = legacy ? hedgeCopy(options, dir) : dir;
-  refuseLinkedProfile(selected);
+  refuseLinkedProfile(selected, options.platform);
   if (legacy) options.print(`Hedge: uses ${selected}, the copy of ${dir}, because ${dir} is in a Fleet path from before the rename.`);
   return selected;
 }
 
-function refuseLinkedProfile(dir: string) {
-  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run get.sh to copy the profile.`);
+const noFleetMoveOnMac = "Hedge does not move an earlier Fleet on a Mac yet";
+
+function refuseLinkedProfile(dir: string, platform: NodeJS.Platform) {
+  const fix = platform === "darwin" ? `${noFleetMoveOnMac}, so make it a file of its own in ${dir}.` : `Make it a file of its own in ${dir}, or run get.sh to copy the profile.`;
+  if (inAnyLegacyPath(profileFile(dir))) throw new Error(`${profileFile(dir)} is in a Fleet path from before the rename, so Hedge does not use it. ${fix}`);
 }
 
-function hedgeCopy({ home }: CliOptions, dir: string): string {
+function hedgeCopy({ home, platform }: CliOptions, dir: string): string {
   const copy = renamedPath(home, dir);
-  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. Run get.sh to copy it, or pass --profile with a profile outside the Fleet paths.`);
+  const fix = platform === "darwin" ? `${noFleetMoveOnMac}, so pass --profile with a profile outside the Fleet paths.` : "Run get.sh to copy it, or pass --profile with a profile outside the Fleet paths.";
+  if (!copy || underLegacyPath(home, copy) || !existsSync(profileFile(copy)) || inAnyLegacyPath(profileFile(copy)) || !isCopyOf(dir, copy)) throw new Error(`${dir} is in a Fleet path from before the rename, so Hedge does not use it. ${fix}`);
   return copy;
 }
 
@@ -546,7 +550,7 @@ async function loadPlan(options: CliOptions, profileFlag: string | undefined, mo
   if (!given) throw new Error(noProfile("pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
   const machine: KnownMachine = { ...thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)()), profileDir };
-  if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir);
+  if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
   const loaded = await loadProfile(profileDir);
   const profile = mode.withPack && !loaded.packs.includes(mode.withPack) ? { ...loaded, packs: [...loaded.packs, mode.withPack] } : loaded;
   const cache = sourceCache(options.home);

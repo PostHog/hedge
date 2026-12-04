@@ -548,27 +548,28 @@ describe("a profile in a Fleet path from before the rename", () => {
     expect(existsSync(machineFile(home))).toBe(false);
   });
 
-  test("on a Mac, apply --profile with a Fleet-path profile that has no copy names get.sh", async () => {
+  test("on a Mac, apply --profile with a Fleet-path profile that has no copy says Hedge does not move Fleet there yet and names no get.sh", async () => {
     const home = temp.make("home-");
     const old = oldProfile(home);
 
     const result = await hedge(["apply", "--profile", old], home, undefined, {}, "darwin");
 
     expect(result.code).toBe(1);
-    expect(result.output).toContain(`${old} is in a Fleet path from before the rename, so Hedge does not use it. Run get.sh to copy it, or pass --profile with a profile outside the Fleet paths.`);
+    expect(result.output).toContain(`${old} is in a Fleet path from before the rename, so Hedge does not use it. Hedge does not move an earlier Fleet on a Mac yet, so pass --profile with a profile outside the Fleet paths.`);
+    expect(result.output).not.toContain("get.sh");
   });
 
-  test("apply --profile refuses a profile file that links into a Fleet path, and names get.sh, on Linux and on a Mac", async () => {
+  test("apply --profile refuses a profile file that links into a Fleet path, and names get.sh on Linux and no get.sh on a Mac", async () => {
     const home = temp.make("home-");
     const old = oldProfile(home);
     const dir = temp.make("profile-");
     symlinkSync(join(old, "hedge.json"), join(dir, "hedge.json"));
-    const said = `${join(dir, "hedge.json")} is in a Fleet path from before the rename, so Hedge does not use it. Make it a file of its own in ${dir}, or run get.sh to copy the profile.`;
+    const said = (platform: NodeJS.Platform) => `${join(dir, "hedge.json")} is in a Fleet path from before the rename, so Hedge does not use it. ${platform === "darwin" ? `Hedge does not move an earlier Fleet on a Mac yet, so make it a file of its own in ${dir}.` : `Make it a file of its own in ${dir}, or run get.sh to copy the profile.`}`;
 
     for (const platform of ["linux", "darwin"] as const) {
       const result = await hedge(["apply", "--profile", dir], home, undefined, {}, platform);
       expect(result.code).toBe(1);
-      expect(result.output).toContain(said);
+      expect(result.output).toContain(said(platform));
     }
   });
 
