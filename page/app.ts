@@ -3,6 +3,8 @@ import { installNames, installPrompt, startPrompt, startStatus, toggleSelected, 
 import { promptHtml, t3Link } from "./prompt.ts";
 
 const selectionKey = "hedge-packs";
+let stepVisits = 0;
+let movedByPage: string | undefined;
 const dataNode = document.getElementById("hedge-data");
 const data: PromptData | undefined = dataNode ? JSON.parse(dataNode.textContent!) : undefined;
 
@@ -78,14 +80,23 @@ function picker(form: HTMLFormElement, data: PromptData) {
   show();
 }
 
+function moveToStep(id: string) {
+  movedByPage = `#${id}`;
+  location.hash = id;
+}
+
+const addressedStep = () => [...document.querySelectorAll<HTMLElement>("li.step")].find((step) => `#${step.id}` === location.hash) ?? document.querySelector<HTMLElement>("li.step");
+
 function copyButtons() {
   document.addEventListener("click", async (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-copy]");
     if (!button) return;
     const label = button.textContent!;
+    const visit = stepVisits;
     try {
       await navigator.clipboard.writeText(document.getElementById(button.dataset.copy!)!.textContent!);
       button.textContent = "Copied";
+      if (button.dataset.next && visit === stepVisits && addressedStep() === button.closest("li.step")) moveToStep(button.dataset.next);
     } catch {
       button.textContent = "Select the text and copy it";
     }
@@ -103,6 +114,39 @@ const fromDisk = (href: string) => (location.protocol === "file:" ? href.replace
 function linksFromDisk() {
   if (location.protocol !== "file:") return;
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="."], a[href$="/"]:not([href*=":"])')) link.setAttribute("href", fromDisk(link.getAttribute("href")!));
+}
+
+function startSteps(list: HTMLElement) {
+  const steps = [...list.querySelectorAll<HTMLElement>(":scope > li.step")];
+  const show = () => {
+    const open = steps.indexOf(addressedStep()!);
+    steps.forEach((step, index) => {
+      if (index === open && (step.hidden || step.classList.contains("done"))) stepVisits++;
+      step.hidden = index > open;
+      step.classList.toggle("done", index < open);
+      if (index !== open) for (const video of step.querySelectorAll("video")) video.pause();
+    });
+    return steps[open]!;
+  };
+  list.addEventListener("click", (event) => {
+    const control = (event.target as Element).closest<HTMLElement>('[data-next]:not([data-copy]), a[href^="#"]');
+    const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
+    if (control && plain) moveToStep(control.dataset.next ?? control.getAttribute("href")!.slice(1));
+  });
+  document.querySelector(".skip")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const main = document.getElementById("main")!;
+    main.scrollIntoView({ block: "start" });
+    main.focus({ preventScroll: true });
+  });
+  window.addEventListener("hashchange", () => {
+    const step = show();
+    step.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (location.hash === movedByPage) step.querySelector<HTMLElement>(".step-title")!.focus({ preventScroll: true });
+    movedByPage = undefined;
+  });
+  list.classList.add("stepped");
+  show();
 }
 
 function player(dialog: HTMLDialogElement) {
@@ -144,6 +188,8 @@ const chooserForm = document.getElementById("chooser") as HTMLFormElement | null
 const pickerForm = document.getElementById("picker") as HTMLFormElement | null;
 if (chooserForm && data) chooser(chooserForm, data);
 if (pickerForm && data) picker(pickerForm, data);
+const stepList = document.getElementById("steps");
+if (stepList) startSteps(stepList);
 const playerDialog = document.querySelector<HTMLDialogElement>("dialog.player");
 if (playerDialog) player(playerDialog);
 const lessonVideo = document.getElementById("lesson-video") as HTMLVideoElement | null;

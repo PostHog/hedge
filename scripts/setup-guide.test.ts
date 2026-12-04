@@ -15,7 +15,7 @@ import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
 import { neededTools } from "../src/setup/preflight.ts";
-import { promptLabels, startPrompt } from "../page/model.ts";
+import { macLine, promptLabels, startPrompt } from "../page/model.ts";
 import { pageData } from "./build-page.ts";
 
 isolateGit();
@@ -744,6 +744,12 @@ describe("the Mac path of the agent setup guide", () => {
     const route = top.match(/`Where Hedge runs: this Mac`, follow \[[^\]]+\]\(#([^)]+)\)/)![1];
     const anchor = macHeading.trim().slice(3).toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-");
     expect({ route, after: guide().indexOf(macHeading) > guide().indexOf("\n## 11. ") }).toEqual({ route: anchor, after: true });
+  });
+
+  test("the start prompt of the Hedge page carries the line that routes to the Mac path, on a line of its own", async () => {
+    const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
+    const prompt = startPrompt(await pageData({ audience: "public" }), { off: [] });
+    expect([top.includes(`\`${macLine}\``), prompt.split("\n").filter((line) => line === macLine).length]).toEqual([true, 1]);
   });
 
   test("its install command takes get.sh past the stop that keeps it off a Mac, with the PATH line, and runs everything here, without SSH or Coder", async () => {
