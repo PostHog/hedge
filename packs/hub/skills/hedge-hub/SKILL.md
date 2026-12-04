@@ -206,14 +206,14 @@ the person's own subscriptions, never for someone else's.
   a time; a second one ends at once with exit 1. A rebuild that gives a saved
   thread fewer tokens, or that lacks a saved thread's parent and pull requests
   because a T3 did not answer, keeps the saved report and says so. Each night
-  at 01:17 the hub rebuilds the 2 days before today. `hedge cost prs [--since
-  <UTC day>] [--json]` sums the daily thread rows per pull request with the
-  links of the day built last: a thread with one linked pull request gives it
-  its cost, a thread with none takes its nearest ancestor's, and a thread with
-  several stays on a "several pull requests" row. It names the days whose
-  report missed a machine or its T3, also an older report whose links it used,
-  counts threads whose parent no report holds, and names the daily reports it
-  could not read.
+  at 01:17 the hub builds the day before. `hedge cost prs [--since <UTC day>]
+  [--json]` sums the daily thread rows per pull request with the links of the
+  day built last: a thread with one linked pull request gives it its cost, a
+  thread with none takes its nearest ancestor's, and a thread with several
+  stays on a "several pull requests" row. It names the days whose report
+  missed a machine or its T3, also an older report whose links it used, counts
+  threads whose parent no report holds, and names the daily reports it could
+  not read.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the

@@ -16,8 +16,7 @@
   ends.
 - `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
   pull request, with the newest thread-to-pull-request links.
-- With Own-account balancing on, the hub rebuilds the 2 days before today
-  each night.
+- With Own-account balancing on, the hub builds the day before each night.
 
 ### Each machine maps its agent sessions to threads
 

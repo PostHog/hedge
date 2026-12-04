@@ -540,7 +540,7 @@
         "cost",
         "report",
         "--last",
-        "2"
+        "1"
       ],
       "schedule": {
         "every": "1d",

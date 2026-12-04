@@ -269,7 +269,7 @@ describe("the Own-account balancing workflow", () => {
 
   test("with it on, the hub gets the proxy, its balancer, its cost collector and report, and the route; a devbox gets only the route; the Mac gets nothing", () => {
     const route = { checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] };
-    expect(proxyItems(plan(balancing, hub))).toEqual({ jobs: ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 2 every 1d"], steps: ["cli-proxy"], ...route, checks: ["cli-proxy-accounts", ...route.checks] });
+    expect(proxyItems(plan(balancing, hub))).toEqual({ jobs: ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 1 every 1d"], steps: ["cli-proxy"], ...route, checks: ["cli-proxy-accounts", ...route.checks] });
     expect(proxyItems(plan(balancing, devbox))).toEqual({ jobs: [], steps: [], ...route });
     expect(proxyItems(plan(balancing, mac))).toEqual(nothing);
     expect(plan(balancing, hub).settings["hub.proxyAccounts"]).toBe(2);
@@ -286,7 +286,7 @@ describe("the Own-account balancing workflow", () => {
   test("the hub runs the proxy, its balancer, and its cost collector and report on every plan, the Codex plan included", () => {
     for (const ai of ["claude", "codex", "both"] as const) {
       const items = proxyItems(plan({ ...balancing, plan: ai }, hub));
-      expect([items.steps, items.jobs]).toEqual([["cli-proxy"], ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 2 every 1d"]]);
+      expect([items.steps, items.jobs]).toEqual([["cli-proxy"], ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 1 every 1d"]]);
     }
   });
 
