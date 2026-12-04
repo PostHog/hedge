@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Ready PR: one phrase for each stop
+
+- Say "ready PR" to take one pull request to its Ready stop in any mode:
+  the agent marks it ready, clears its checks, bots and gate, and asks you
+  once to merge it. Mode full stops there too. "stamp it, ready PR" also
+  asks the approval bot and still stops at Ready.
+- "draft PR" now holds a pull request at Draft in mode auto and mode full
+  too, where the agent used to mark it ready once it passed the gate.
+- "draft PR, stamp it" goes to Ready only in a repository with an approval
+  bot; without one, the pull request stays a draft.
+
 ### Ship it, draft PR and stamp it: one delivery path
 
 - "ship it" is the one merge word, and "draft PR" the stop word. "full
