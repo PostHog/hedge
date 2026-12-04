@@ -57,8 +57,13 @@ const step = (number: number) => {
   return guide().slice(from, to < 0 ? undefined : to);
 };
 const macHeading = "\n## Hedge on this Mac (preview)\n";
+const linuxHeading = "\n## Hedge on a Linux machine\n";
+const coderHeading = "\n## Coder workspaces (only when asked or using a Coder-backed team pack)\n";
 const cloudPath = () => guide().slice(0, guide().indexOf(macHeading));
-const macPath = () => guide().slice(guide().indexOf(macHeading));
+const macPath = () => guide().slice(guide().indexOf(macHeading), guide().indexOf(linuxHeading));
+const linuxPath = () => guide().slice(guide().indexOf(linuxHeading));
+const outsideCoder = () => guide().slice(0, guide().indexOf(coderHeading)) + guide().slice(guide().indexOf(macHeading));
+const runsCoder = (code: string) => coderSubcommands(code).length > 0 || code.includes("coder.com/install.sh");
 const macStep = (title: string) => {
   const from = macPath().indexOf(`\n### ${title}\n`);
   const to = macPath().indexOf("\n### ", from + 1);
@@ -738,6 +743,110 @@ describe("the agent setup guide", () => {
   });
 });
 
+describe("the path the agent setup guide picks", () => {
+  test("asks a plain prompt where Hedge should run, with this machine recommended, and never routes it to Coder", () => {
+    const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
+    const plain = top.slice(top.indexOf("**Every other prompt**"));
+    expect({
+      asks: plain.includes('run `uname -s`, then ask one question with your question tool, "Where should Hedge run?"'),
+      mac: plain.includes("When `uname -s` prints `Darwin`, offer **This Mac** (recommended) and **A Linux machine over SSH**."),
+      linux: plain.includes("When it prints `Linux`, offer **This Linux machine** (recommended) and **Another Linux machine over SSH**."),
+      coderOnlyWhenNamed: plain.slice(0, plain.indexOf("Only when the person names Coder")).includes("steps 1 to 11"),
+    }).toEqual({ asks: true, mac: true, linux: true, coderOnlyWhenNamed: false });
+  });
+
+  test("downloads, installs, and runs the Coder CLI only in the Coder section, which says it runs only when asked", () => {
+    const outside = codeIn(outsideCoder()).filter(runsCoder);
+    const inside = codeIn(guide().slice(guide().indexOf(coderHeading), guide().indexOf(macHeading))).filter(runsCoder);
+    expect({ outside, inside: inside.length > 0, coderAfterRoute: guide().indexOf(coderHeading) > guide().indexOf("\n## While something runs") }).toEqual({ outside: [], inside: true, coderAfterRoute: true });
+    expect(words(guide())).toContain("Follow steps 1 to 11 only on the Coder path at the top of this guide. Never start them for a plain setup prompt.");
+  });
+
+  test("calls nothing cloud boxes outside the Coder section", () => {
+    expect(outsideCoder().match(/cloud box/gi) ?? []).toEqual([]);
+  });
+});
+
+describe("the learning and the pack picks of the agent setup guide", () => {
+  const macPacks = ["pull-requests", "orchestration", "communication", "memory", "guards", "integrations"];
+  const everyday = () => presets().find((preset) => preset.id === "everyday")!.packs;
+  const setupFor = (picks: string[]) => {
+    const rest = picks.filter((pack) => pack !== "pull-requests").flatMap((pack) => ["--add", pack]);
+    const preset = picks.length === everyday().length && everyday().every((pack) => picks.includes(pack)) ? ["--preset", "everyday"] : ["--preset", "starter", ...(picks.includes("pull-requests") ? [] : ["--remove", "pull-requests"]), ...rest];
+    const args = macSetupArgs().replace("<claude|codex|both>", "claude").split(" ");
+    const at = args.indexOf("--preset");
+    return [...args.slice(0, at), ...preset, ...args.slice(at + 2)];
+  };
+
+  test("asks only what to learn before the install, and the packs after it, in one multi-select of the packs that run on a Mac", () => {
+    const learn = words(macStep("Mac 2. Ask what they want to learn"));
+    const pick = words(macStep("Mac 4. Pick the packs"));
+    const offered = [...macStep("Mac 4. Pick the packs").matchAll(/^- [^(\n]+\(`([a-z-]+)`\)/gm)].map((match) => match[1]!);
+    expect({
+      learnOnly: [learn.includes('"What parts of Hedge do you want to learn about?"'), /\*\*Packs\*\*|\*\*AI plan\*\*|Which packs/.test(learn)],
+      order: macPath().indexOf("### Mac 2.") < macPath().indexOf("### Mac 3.") && macPath().indexOf("### Mac 3.") < macPath().indexOf("### Mac 4. Pick the packs"),
+      afterInstall: pick.includes("Ask this once the install is done and the person has read the **Packs** explainer"),
+      multiSelect: pick.includes('Ask a multi-select question with your question tool, "Which packs do you want on this Mac?"'),
+      recommends: pick.includes("Recommend the Everyday four: Quality gates, Orchestration, Communication, and Memory."),
+      offered,
+      later: pick.includes("Hub, Slack, Paging (incident.io), and MCP gateway need an always-on Linux hub"),
+      planOnlyWithCodex: pick.includes("ask the **AI plan** question of step 6 only when `command -v codex` finds Codex here. Otherwise the plan is `claude`."),
+    }).toEqual({ learnOnly: [true, false], order: true, afterInstall: true, multiSelect: true, recommends: true, offered: macPacks, later: true, planOnlyWithCodex: true });
+    expect(words(linuxPath())).toContain("Ask a multi-select question with your question tool, \"Which packs do you want on this machine?\"");
+  });
+
+  test("builds a hedge setup command that setup takes for any multi-select of the Mac packs", async () => {
+    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("When they picked exactly the Everyday four, `<id>` is `everyday`. Otherwise use `--preset starter`, add `--remove pull-requests` when they did not pick Quality gates, and add `--add <pack>` once per other pack they picked.");
+    for (const picks of [[], ["guards"], ["pull-requests", "orchestration", "integrations"], everyday(), macPacks]) {
+      const home = temp.make("home-");
+      const result = await hedgeSetup(home, setupFor(picks), [], fakeMachine(home), undefined, 0, "darwin");
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs.toSorted() }).toEqual({ code: 0, prompts: [], packs: picks.toSorted() });
+    }
+  });
+
+  test("shows the lesson without a second question once the person picked something to learn, at its full path, with the page as the fallback", () => {
+    const waits = words(beforeSteps("## While something runs"));
+    const mac = words(macStep("Mac: while something runs"));
+    expect(guide()).not.toMatch(/Show me the lesson now|"Not now" \(recommended\)/i);
+    expect(codeIn(beforeSteps("## While something runs"))).toContain("mkdir -p ~/.cache/hedge-setup && curl -fsSL -o ~/.cache/hedge-setup/what-hedge-is.mp4 https://posthog.github.io/hedge/assets/lessons/what-hedge-is.mp4\n");
+    expect(waits).toContain("Then read the home folder with `echo \"$HOME\"`, and show the video in your reply with its full path, never with `~`, such as `![What Hedge is](/Users/<login>/.cache/hedge-setup/what-hedge-is.mp4)`, and under it the lesson page `https://posthog.github.io/hedge/learn/what-hedge-is/`");
+    expect(waits).toContain("when the download fails, give the page link only.");
+    expect(mac).toContain("When the person picked any topic in Mac 2, start with the three-minute lesson \"What Hedge is\" as soon as the install runs. Do not ask whether to show it");
+    expect(words(linuxPath())).toContain("the lesson without a question, then the explainers they picked");
+  });
+});
+
+describe("the Linux path of the agent setup guide", () => {
+  const linuxStep = (title: string) => {
+    const from = linuxPath().indexOf(`\n### ${title}\n`);
+    const to = linuxPath().indexOf("\n### ", from + 1);
+    return linuxPath().slice(from, to < 0 ? undefined : to);
+  };
+
+  test("runs every command on the Linux machine over SSH or here, and none with Coder", () => {
+    const lines = blocksIn(linuxPath()).flatMap((code) => code.split("\n")).filter((line) => /\b(hedge|t3|get\.sh)\b/.test(line));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter((line) => !line.startsWith("ssh <ssh host> '"))).toEqual([]);
+    expect(codeIn(linuxPath()).filter(runsCoder)).toEqual([]);
+  });
+
+  test("checks the machine for the same tools that hedge machine add needs", () => {
+    const check = codeIn(linuxStep("Linux 2. Check the machine")).find((code) => code.includes("for tool in"))!;
+    expect(check.match(/for tool in ([^;]+);/)![1]!.split(" ").toSorted()).toEqual(neededTools.toSorted());
+  });
+
+  test("its hedge setup command sets up each preset on a plain Linux machine without a question or a devbox", async () => {
+    const linuxSetupArgs = linuxPath().match(/; hedge setup (--chat [^']+)'/)![1]!;
+    expect(linuxSetupArgs).toBe("--chat --devbox skip --preset <id> --plan <claude|codex|both>");
+    for (const preset of presets()) {
+      const home = temp.make("home-");
+      const args = linuxSetupArgs.replace("<id>", preset.id).replace("<claude|codex|both>", "claude").split(" ");
+      const result = await hedgeSetup(home, [...args, ...(preset.packs.includes("slack") ? ["--set", "slack.userId=U012ABCDEF"] : [])], [], fakeMachine(home), undefined, 0, "linux");
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, devbox: result.output.includes("No devbox for now") }).toEqual({ code: preset.packs.includes("slack") ? 2 : 0, prompts: [], packs: preset.packs, devbox: true });
+    }
+  });
+});
+
 describe("the Mac path of the agent setup guide", () => {
   test("routes the prompt line that asks for it to the Mac path, which comes after the cloud path's last step", () => {
     const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
@@ -784,7 +893,7 @@ describe("the Mac path of the agent setup guide", () => {
     const home = temp.make("home-");
     const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
     expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
-    const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
     const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
     const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
     expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
@@ -792,7 +901,7 @@ describe("the Mac path of the agent setup guide", () => {
 
   test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
     const check = words(macStep("Mac 1. Check this Mac"));
-    const leftOut = [...(check.match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const leftOut = [...(check.match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
     const picked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
     const newMac = async (withProfile: boolean) => {
       const home = temp.make("home-");
@@ -818,7 +927,7 @@ describe("the Mac path of the agent setup guide", () => {
 
   test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
     const [, when = "", how = ""] = words(macStep("Mac 1. Check this Mac")).match(/When ([^.]+), ask one \*\*Profile\*\* question ([^:]+):/) ?? [];
-    expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
+    expect({ inMac2: macStep("Mac 2. Ask what they want to learn").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
   });
 
   test("its profile lookup finds a profile of the person in their own repos and in each org they belong to, and no one else's", async () => {
@@ -857,13 +966,13 @@ describe("the Mac path of the agent setup guide", () => {
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
-    const question = words(macStep("Mac 2. Ask everything in one call"));
+    const question = words(macStep("Mac 2. Ask what they want to learn"));
     const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
     const waits = macStep("Mac: while something runs");
     const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
     const order = words(waits).match(/one or two at each wait, in this order: (.+?)\. /)![1]!;
     expect({ options, order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]) }).toEqual({ options: ["T3 Code", "Hedge", "Your profile", "Packs"], order: ["Hedge", "Packs", "Your profile", "T3 Code"] });
     expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
-    for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
+    for (const number of [3, 5]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 });

@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPacks } from "../../src/pack/manifest.ts";
 import { apply } from "../../src/reconciler/apply.ts";
 import type { AiPlan, AvailableSource, KnownMachine, Plan, Profile } from "../../src/pack/types.ts";
 import { resolve } from "../../src/reconciler/resolve.ts";
+import { ownDevboxPacks } from "../../src/setup/defaults.ts";
 
 const plans: AiPlan[] = ["claude", "codex", "both"];
 const mac: KnownMachine = { schema: 1, role: "mac", os: "darwin" };
@@ -166,6 +167,20 @@ describe("the Base pack", () => {
         { target: ".agents/skills/learn-hedge", source: join(engine.dir, "packs/base/skills/learn-hedge") },
       ]);
     }
+  });
+
+  test("its add-hedge-machine skill leads with a plain SSH host, offers Coder only when the profile uses it, and names no team pack", () => {
+    const skill = readFileSync(join(import.meta.dir, "skills/add-hedge-machine/SKILL.md"), "utf8").replace(/\s+/g, " ");
+    const guide = readFileSync(join(import.meta.dir, "../../SETUP.md"), "utf8");
+    const machine = skill.slice(skill.indexOf("- **The machine.**"), skill.indexOf("- **The hub**"));
+    const coderSentences = skill.split(/(?<=\.) /).filter((sentence) => /`coder\.<workspace>`/.test(sentence));
+    expect({
+      readsPacks: skill.includes("1. **Read the state.** Run `hedge hub status` and `hedge packs`."),
+      plainFirst: machine.indexOf("such as `my-vm`") >= 0 && machine.indexOf("such as `my-vm`") < machine.indexOf("coder."),
+      coderOnlyWhenUsed: coderSentences.map((sentence) => sentence.startsWith("Only when the profile uses Coder")),
+      teamPacks: ownDevboxPacks.filter((pack) => new RegExp(`\\b${pack}\\b`, "i").test(skill)),
+      sections: ["### Linux 1. Reach the machine", "## Hedge on a Linux machine", "**A plain Linux machine.**"].map((heading) => guide.includes(heading)),
+    }).toEqual({ readsPacks: true, plainFirst: true, coderOnlyWhenUsed: [true], teamPacks: [], sections: [true, true, true] });
   });
 
   test("names no person, host, or private path in anything it writes", () => {
