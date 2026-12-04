@@ -74,6 +74,7 @@ test("a gap answer names its PR by a link to one of its commits or files or in b
   expect((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42")).code).toBe(0);
   pr.choose("Accept the gap", `Accept the prod-shape gap? ${["https://github.com/example/product/pull/43", "..", "44"].join("/")}: No sandbox`);
   await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", "request-2:0")).rejects.toThrow("does not name example/product#43");
+  await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#44", "--message", "request-2:0")).rejects.toThrow("does not name example/product#44");
   for (const [index, host] of ["https://evilgithub.com", "evilgithub.com", "https://gist.github.com", "https://elsewhere.example/github.com"].entries()) {
     pr.choose("Accept the gap", `Accept the prod-shape gap? ${host}/example/product/pull/43: No sandbox`);
     await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 3}:0`)).rejects.toThrow("does not name example/product#43");

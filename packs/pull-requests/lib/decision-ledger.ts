@@ -64,8 +64,9 @@ const linkMention = (raw: string): PrMention[] => {
   const url = URL.parse(/^[a-z][\w+.-]*:\/\//i.test(link) ? link : `https://${link}`);
   if (!url || !/^https?:$/.test(url.protocol) || !githubHosts.has(url.hostname) || url.port || url.username || url.password) return [];
   const [owner = "", repo = "", kind = "", number = ""] = url.pathname.split("/").slice(1);
-  if (namePart.test(owner) && namePart.test(repo) && /^(?:pull|issues)$/i.test(kind) && /^\d+$/.test(number)) return [{ repository: `${owner}/${repo}`, pr: Number(number) }];
-  return /\/(?:pull|issues)(?:\/|$)|\.\.|%/i.test(link) ? [{ pr: Number.NaN }] : [];
+  const plainPath = !/\/\.{1,2}(?=[\/?#]|$)|%/.test(link);
+  if (plainPath && namePart.test(owner) && namePart.test(repo) && /^(?:pull|issues)$/i.test(kind) && /^\d+$/.test(number)) return [{ repository: `${owner}/${repo}`, pr: Number(number) }];
+  return /\/(?:pull|issues)(?:\/|$)/i.test(link) ? [{ pr: Number.NaN }] : [];
 };
 const prMentions = (text: string): PrMention[] => [
   ...[...text.matchAll(anyLink)].flatMap(([link]) => linkMention(link)),
