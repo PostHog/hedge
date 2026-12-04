@@ -255,18 +255,23 @@ test("the gate fails until the owed proofs are recorded, and a recorded none pri
   expect(owed.output).toContain("live-run: missing");
 });
 
-test("an owed-proofs record from an older engine gates on the kinds this engine still knows", async () => {
+test("an owed-proofs record with a kind this engine does not know holds the gate until the author records the owed proofs again", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
-  await pr.hedge("require", "--kinds", "live-run");
+  await pr.hedge("require", "--none", "--reason", "docs only");
   const required = join(pr.pullRequest, "required.json");
-  const recorded = JSON.parse(readFileSync(required, "utf8"));
-  writeFileSync(required, JSON.stringify({ ...recorded, kinds: ["dev-observed", "live-run"] }));
-  const fromObject = await pr.hedge("gate");
-  writeFileSync(required, JSON.stringify(["live-run", "dev-observed"]));
-  const fromList = await pr.hedge("gate");
-  expect([fromObject, fromList].map(({ code, output }) => [code, output.includes("live-run: missing"), output.includes("dev-observed")])).toEqual([[1, true, false], [1, true, false]]);
+  const { author } = JSON.parse(readFileSync(required, "utf8"));
+  const unknownLine = (kinds: string) => `owed proofs: the record owes ${kinds}, which this engine does not know; record them again with hedge proof require --kinds <kind,kind> or hedge proof require --none --reason <why>`;
+  const held = [];
+  for (const [record, kinds] of [[["dev-observed"], "dev-observed"], [{ kinds: ["dev-observed", "live-run"], author }, "dev-observed"], [{ kinds: ["future-kind"], author }, "future-kind"]] as const) {
+    writeFileSync(required, JSON.stringify(record));
+    const gate = await pr.hedge("gate");
+    held.push([gate.code, gate.output.includes(unknownLine(kinds))]);
+  }
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const settled = await pr.hedge("gate");
+  expect([...held, [settled.code, settled.output.includes("owed proofs: none (docs only)")]]).toEqual([[1, true], [1, true], [1, true], [0, true]]);
 });
 
 test("empty evidence and empty findings are refused, and finishing a round names its reviewer", async () => {
