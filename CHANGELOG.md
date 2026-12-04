@@ -11,7 +11,8 @@
 - The steps for machines without the `hedge` CLI are gone.
 - A Live run or a UI walk drives the product with the repository's verify
   skill when it has one. Each proof's Done line still holds.
-- The default `agent-skills` pin moves to `55a5796`.
+- The default `agent-skills` pin moves to `a1cd105`, where the design pass
+  falls back to the strongest model with a gap when the Review lane is out.
 
 ### Each machine maps its agent sessions to threads
 
