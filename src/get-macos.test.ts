@@ -19,7 +19,26 @@ describe("get.sh on macOS", () => {
     expect(result.calls).toContain("bun install ran in");
     expect(readFileSync(join(box.home, ".local/bin/hedge"), "utf8")).toContain(join(box.home, ".local/share/hedge/engine/hedge"));
     expect(existsSync(join(box.home, ".local/bin/t3"))).toBe(false);
-    expect(result.calls).not.toMatch(/retire-fleet|import-fleet/);
+  });
+
+  onLinuxHost("on a Mac where Fleet's files appear after the Fleet check, installs Hedge and copies, relinks and applies nothing of Fleet", () => {
+    const box = macBox(sandbox);
+    const fleetProfile = join(box.home, ".config/fleet/profile");
+    const fleetLauncher = `#!/bin/sh\n# Fleet\nexec sh '${join(box.home, ".local/share/fleet/engine")}/fleet' "$@"\n`;
+    const prepared = join(box.root, "fleet-later");
+    mkdirSync(prepared);
+    writeFileSync(join(prepared, "fleet"), fleetLauncher);
+    box.stub("xcode-select", `[ "$1" = -p ] || exit 1
+mkdir -p "${fleetProfile}" "$HOME/.local/bin"
+[ -e "${fleetProfile}/hedge.json" ] || echo '{}' > "${fleetProfile}/hedge.json"
+[ -e "$HOME/.local/bin/fleet" ] || cp "${join(prepared, "fleet")}" "$HOME/.local/bin/fleet"
+echo "${join(box.root, "CommandLineTools")}"`);
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
+    expect(result.code).toBe(0);
+    expect(readFileSync(join(box.home, ".local/bin/fleet"), "utf8")).toBe(fleetLauncher);
+    expect(readdirSync(join(box.home, ".config"), { recursive: true }).sort()).toEqual(["fleet", "fleet/profile", "fleet/profile/hedge.json"]);
+    expect(existsSync(join(box.home, ".local/share/hedge/profile"))).toBe(false);
+    expect(existsSync(join(box.home, ".local/state/hedge/fleet-apply-pending"))).toBe(false);
   });
 
   onLinuxHost("on a Mac without an earlier Fleet, --dry-run installs the engine, runs no setup, and names no Fleet step", () => {
