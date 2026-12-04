@@ -37,7 +37,7 @@ function fakeCodex(events: string, code = 0) {
 printf '%s\\n' "$@" > "${argvLog}"
 cat >/dev/null
 for arg in "$@"; do [ "$previous" = "-o" ] && printf '{"done":true}' > "$arg"; previous="$arg"; done
-cat "${join(bin, "events.jsonl")}"
+case " $* " in *" --json "*) cat "${join(bin, "events.jsonl")}" ;; esac
 exit ${code}
 `, { mode: 0o755 });
   const argv = () => readFileSync(argvLog, "utf8").split("\n").slice(0, -1);
@@ -61,7 +61,6 @@ test("a Dream Codex analyst, whose hooks are off, writes the session id Codex pr
   expect(await modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
   expect(await sessions(home)).toEqual([{ at: expect.any(Number), provider: "codex", session, thread: lane }]);
   expect(((await sessions(home))[0] as { at: number }).at).toBeGreaterThanOrEqual(before);
-  expect(codex.argv()).toContain("--json");
   expect(configOf(codex.argv())).toMatchObject({ model_provider: "hedge-proxy", model_providers: { "hedge-proxy": codexProviderTable } });
 });
 
