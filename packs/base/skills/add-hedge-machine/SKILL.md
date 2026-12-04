@@ -78,10 +78,10 @@ yet, and offer the nearest step that works:
 
    On the machine that runs the add, `ssh -o BatchMode=yes <ssh host> true`
    passes before you go on. Read "A plain Linux machine" in `SETUP.md`
-   first. It names what the machine needs before the add. The new machine
-   reaches the hub under the hub's host that `hedge hub status` prints, so
-   on the new machine `ssh -o BatchMode=yes <hub host> true` passes too
-   before you go on. For a hub outside Coder, add that host to the new
+   first. It names what the machine needs before the add. When
+   `hedge hub status` names a hub, the new machine reaches it under that
+   host, so on the new machine `ssh -o BatchMode=yes <hub host> true`
+   passes too before you go on. For a hub outside Coder, add that host to the new
    machine's `~/.ssh/config` as "Linux 1" in `SETUP.md` shows.
 5. **Add the machine.** Before it starts, tell the person which sign-ins
    come: GitHub, Claude when their plan uses Claude, ChatGPT when it uses

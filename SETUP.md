@@ -1262,8 +1262,10 @@ with, the path of their SSH key, such as `~/.ssh/id_ed25519`, and a name
 for the host. Take each answer only when it is one line without control
 characters: the user of letters, digits, dots, dashes, and underscores, the
 address of letters, digits, dots, dashes, and colons, and a key path
-without a double quote. Ask again for any other answer. Write the entry to
-a new file first, with the key path in double quotes:
+without a double quote. Ask again for any other answer. Write a new file
+that holds the entry first, with the key path in double quotes, and then
+every line of `~/.ssh/config`. SSH takes the first value it reads, so the
+entry must come before a `Host *` block that sets the same options:
 
 ```
 Host <ssh host>
@@ -1272,10 +1274,11 @@ Host <ssh host>
   IdentityFile "<key path>"
 ```
 
-Check that SSH reads that file and resolves the host as the person said,
-with `ssh -G -F <new file> <ssh host>`: its `hostname` and `user` lines
-must name the address and the user. Show the entry, ask before you change
-`~/.ssh/config`, then add the file's lines to the end of it.
+Check that SSH reads that whole file and resolves the host as the person
+said, with `ssh -G -F <new file> <ssh host>`: its `hostname` and `user`
+lines must name the address and the user. Show the entry, ask before you
+change `~/.ssh/config`, then copy `~/.ssh/config` to
+`~/.ssh/config.before-hedge` and move the new file over it.
 
 When they have an SSH host already, show where it leads with
 `ssh -G <ssh host>`: its `hostname` and `user` lines. Ask them to confirm
