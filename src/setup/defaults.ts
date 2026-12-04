@@ -12,7 +12,7 @@ export const defaultPlan = (machine: Pick<Machine, "has">): AiPlan => (machine.h
 export const makesOwnDevbox = (packs: string[]) => packs.some((pack) => ownDevboxPacks.includes(pack));
 
 export const defaultSources: SourceRef[] = [
-  { name: "agent-skills", repo: "Silthus/agent-skills", ref: "701533d39a5c30983b0976fc0aba3f0c70bfc4d5" },
+  { name: "agent-skills", repo: "Silthus/agent-skills", ref: "959dc97ba78a9202024de9aa4ab05dffe1a58a4d" },
   { name: "mattpocock-skills", repo: "mattpocock/skills", ref: "4ae2317ddb22b046e26455e4f9c9b3aaaf62212d" },
 ];
 
@@ -35,6 +35,6 @@ const retiredDefaultRefs: Record<string, string[]> = {
 
 export const followCurrentDefaults = (sources: SourceRef[]) =>
   sources.map((source) => {
-    const current = defaultSources.find((item) => item.name === source.name && item.repo === source.repo);
+    const current = defaultSources.find((item) => item.name === source.name && item.repo.toLowerCase() === source.repo.toLowerCase());
     return current && retiredDefaultRefs[source.name]?.includes(source.ref) ? { ...source, ref: current.ref } : source;
   });
