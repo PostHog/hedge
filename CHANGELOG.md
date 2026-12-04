@@ -11,6 +11,27 @@
   skills and pull requests.
 - The proxy now keeps its usage records for one hour instead of one minute.
 
+### Review budgets raise to 3, 4, and 5 reads with post-stage delta reads, the cut brake, and Known-issues judge rules
+
+- Each review level's base read budget rises by one read: 3 at `low`, 4 at
+  `medium`, and 5 at `high`.
+- Past the base budget, `--agent` in mode auto or full may run up to 2 narrow
+  `--scope final` reads (hard agent ceiling of 5, 6, and 7) for post-stage
+  fixes, while never running another `--scope full` or `--scope fixes` panel.
+- Human `--override` works past the base budget and agent ceiling in mode
+  supervised and mode auto, and budget refusals warn against closing and
+  recreating a PR to reset a spent budget.
+- Restores the non-convergence scope-cut brake: after three final reads in a
+  row that each find a blocker or major the PR introduced, non-override reads
+  wait for a recorded scope cut.
+- `hedge proof gate`'s judge no longer fails `review` or `quality` on a
+  non-blocking major that an earlier review raised, the author answered `known`
+  after the base budget was spent, and the PR lists under `## Known issues` at
+  its `file:line`. Open blockers, unlisted defects, data loss, and security
+  holes still fail.
+- Updates `mode-supervised`, `mode-auto`, `mode-full`, and the default
+  `agent-skills` pin (`1dc9c8e`) to match.
+
 ### Ready PR: one phrase for each stop
 
 - Say "ready PR" to take one pull request to its Ready stop in any mode:

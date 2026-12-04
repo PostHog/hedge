@@ -6,7 +6,8 @@ export type Pin = { level: Level; source: string; user?: true };
 export type ReviewLevel = (Pin & { pinned?: boolean }) | { ungraded: string };
 export type ReadLimits = { level: Level };
 
-export const readCaps: Record<Level, number> = { low: 2, medium: 3, high: 4 };
+export const readCaps: Record<Level, number> = { low: 3, medium: 4, high: 5 };
+export const extraFinalReads = 2;
 export const levelLenses: Record<Level, string[]> = {
   low: ["correctness:other", "risk:other"],
   medium: ["correctness:other", "risk:other", "fresh-eyes:same"],
@@ -14,6 +15,7 @@ export const levelLenses: Record<Level, string[]> = {
 };
 
 export const capOf = ({ level }: ReadLimits) => readCaps[level];
+export const finalCeilingOf = (limits: ReadLimits) => capOf(limits) + extraFinalReads;
 
 export function levelName(value: string | undefined): Level {
   if (!(levels as readonly (string | undefined)[]).includes(value)) throw new Error(`Name the level: ${levels.join(", ")}, not ${value ?? "nothing"}`);

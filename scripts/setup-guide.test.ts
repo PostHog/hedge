@@ -57,8 +57,13 @@ const step = (number: number) => {
   return guide().slice(from, to < 0 ? undefined : to);
 };
 const macHeading = "\n## Hedge on this Mac (preview)\n";
+const linuxHeading = "\n## Hedge on a Linux machine\n";
+const coderHeading = "\n## Coder workspaces (only when asked or using a Coder-backed team pack)\n";
 const cloudPath = () => guide().slice(0, guide().indexOf(macHeading));
-const macPath = () => guide().slice(guide().indexOf(macHeading));
+const macPath = () => guide().slice(guide().indexOf(macHeading), guide().indexOf(linuxHeading));
+const linuxPath = () => guide().slice(guide().indexOf(linuxHeading));
+const outsideCoder = () => guide().slice(0, guide().indexOf(coderHeading)) + guide().slice(guide().indexOf(macHeading));
+const runsCoder = (code: string) => coderSubcommands(code).length > 0 || /(^|[\s;&|'"(])coder\s/.test(code) || code.includes("coder.com/install.sh");
 const macStep = (title: string) => {
   const from = macPath().indexOf(`\n### ${title}\n`);
   const to = macPath().indexOf("\n### ", from + 1);
@@ -718,8 +723,9 @@ describe("the agent setup guide", () => {
   });
 
   test("the guide has the person give a plain Linux machine its SSH host for the hub before the add, and says when the add checks it", () => {
-    expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile, `coder.<hub>`. It uses that host for the hub's served ports, such as the MCP gateway, for credentials the hub serves, and for commands that run on the hub.");
-    expect(words(hubStep())).toContain("The add checks that route only when the profile pulls a credential from the hub: when the machine cannot reach the hub then, applying the profile there reports that it could not pull a credential from the hub, and says to run `ssh coder.<hub> true` on the machine to see why. Otherwise nothing checks the route before the machine uses the hub.");
+    expect(words(hubStep())).toContain("Hedge on the machine reaches the hub over SSH under the hub's host in the profile: `coder.<hub>` for a Coder hub, or the name `hedge hub here` saved, such as `my-hub`. `hedge hub status` prints it. It uses that host for the hub's served ports, such as the MCP gateway, for credentials the hub serves, and for commands that run on the hub.");
+    expect(words(hubStep())).toContain("for a Coder hub, with `coder login` and `coder config-ssh` there, and for any other hub, with a `Host` entry for the hub's address, as Linux 1 shows. Check it on the machine with `ssh -o BatchMode=yes <hub host> true` before the add.");
+    expect(words(hubStep())).toContain("The add checks that route only when the profile pulls a credential from the hub: when the machine cannot reach the hub then, applying the profile there reports that it could not pull a credential from the hub, and says to run `ssh <hub host> true` on the machine to see why. Otherwise nothing checks the route before the machine uses the hub.");
     const code = codeIn(hubStep());
     expect(code).not.toContain(" -W ");
     expect(code).toContain(`ssh -t coder.<hub> 'export PATH="${guidePath}"; hedge machine add <ssh host>'\n`);
@@ -735,6 +741,139 @@ describe("the agent setup guide", () => {
     const paths = [...guide().matchAll(/https:\/\/raw\.githubusercontent\.com\/PostHog\/hedge\/main\/(\S+?)[`)\s]/g)].map((match) => match[1]!);
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.filter((path) => !existsSync(join(root, path)))).toEqual([]);
+  });
+});
+
+describe("the path the agent setup guide picks", () => {
+  test("asks a plain prompt where Hedge should run, with this machine recommended, and never routes it to Coder", () => {
+    const top = words(guide().slice(0, guide().indexOf("\n## How you work")));
+    const plain = top.slice(top.indexOf("**Every other prompt**"));
+    expect({
+      asks: plain.includes('run `uname -s`, then ask one question with your question tool, "Where should Hedge run?"'),
+      mac: plain.includes("When `uname -s` prints `Darwin`, offer **This Mac** (recommended) and **A Linux machine over SSH**."),
+      linux: plain.includes("When it prints `Linux`, offer **This Linux machine** (recommended) and **Another Linux machine over SSH**."),
+      coderOnlyWhenAsked: [plain.slice(0, plain.indexOf("Follow steps 1 to 11 only when the person asks in their answer to use Coder workspaces")).includes("steps 1 to 11"), plain.includes('an answer that only names Coder, such as "no Coder", does not.')],
+      macAcceptsTheRoute: words(macPath()).includes("Follow this part when the top of this guide routes you here: the prompt has the line `Where Hedge runs: this Mac`, or the person picked This Mac."),
+      linuxAcceptsTheRoute: words(linuxPath()).includes("Follow this part when the person picked a Linux machine at the top of this guide."),
+      noCoderAsksWhere: words(step(1)).includes("When they have no Coder deployment, stop the Coder path, and ask \"Where should Hedge run?\" as the top of this guide says, without Coder."),
+      macOnLinuxAsks: words(macStep("Mac 1. Check this Mac")).includes('Then ask "Where should Hedge run?" with the Linux options at the top of this guide'),
+    }).toEqual({ asks: true, mac: true, linux: true, coderOnlyWhenAsked: [false, true], macAcceptsTheRoute: true, linuxAcceptsTheRoute: true, noCoderAsksWhere: true, macOnLinuxAsks: true });
+  });
+
+  test("downloads, installs, and runs the Coder CLI only in the Coder section, which says it runs only when asked", () => {
+    const outside = codeIn(outsideCoder()).filter(runsCoder);
+    const inside = codeIn(guide().slice(guide().indexOf(coderHeading), guide().indexOf(macHeading))).filter(runsCoder);
+    expect({ outside, inside: inside.length > 0, coderAfterRoute: guide().indexOf(coderHeading) > guide().indexOf("\n## While something runs") }).toEqual({ outside: [], inside: true, coderAfterRoute: true });
+    expect(words(guide())).toContain("Follow steps 1 to 11 only on the Coder path at the top of this guide. Never start them for a plain setup prompt.");
+  });
+
+});
+
+const macPacks = ["pull-requests", "orchestration", "communication", "memory", "guards", "integrations"];
+const pickSets = () => [[], ["guards"], ["pull-requests", "orchestration", "integrations"], presets().find((preset) => preset.id === "everyday")!.packs, macPacks];
+function setupFor(command: string, picks: string[]) {
+  const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
+  const rest = picks.filter((pack) => pack !== "pull-requests").flatMap((pack) => ["--add", pack]);
+  const preset = picks.length === everyday.length && everyday.every((pack) => picks.includes(pack)) ? ["--preset", "everyday"] : ["--preset", "starter", ...(picks.includes("pull-requests") ? [] : ["--remove", "pull-requests"]), ...rest];
+  const args = command.replace("<claude|codex|both>", "claude").split(" ");
+  const at = args.indexOf("--preset");
+  return [...args.slice(0, at), ...preset, ...args.slice(at + 2)];
+}
+
+describe("the learning and the pack picks of the agent setup guide", () => {
+
+  test("asks only what to learn before the install, and the packs after it, in one multi-select of the packs that run on a Mac", () => {
+    const learn = words(macStep("Mac 2. Ask what they want to learn"));
+    const pick = words(macStep("Mac 4. Pick the packs"));
+    const offered = [...macStep("Mac 4. Pick the packs").matchAll(/^- [^(\n]+\(`([a-z-]+)`\)/gm)].map((match) => match[1]!);
+    expect({
+      learnOnly: [learn.includes('"What parts of Hedge do you want to learn about?"'), /\*\*Packs\*\*|\*\*AI plan\*\*|Which packs/.test(learn)],
+      order: macPath().indexOf("### Mac 2.") < macPath().indexOf("### Mac 3.") && macPath().indexOf("### Mac 3.") < macPath().indexOf("### Mac 4. Pick the packs"),
+      afterInstall: pick.includes("Ask this once the install is done and the person has read the **Packs** explainer"),
+      multiSelect: pick.includes('Ask a multi-select question with your question tool, "Which packs do you want on this Mac?"'),
+      recommends: pick.includes("Recommend the Everyday four: Quality gates, Orchestration, Communication, and Memory."),
+      offered,
+      later: pick.includes("Hub, Slack, Paging (incident.io), and MCP gateway need an always-on Linux hub"),
+      planOnlyWithCodex: pick.includes("ask the **AI plan** question of step 6 only when `command -v codex` finds Codex here. Otherwise the plan is `claude`."),
+    }).toEqual({ learnOnly: [true, false], order: true, afterInstall: true, multiSelect: true, recommends: true, offered: macPacks, later: true, planOnlyWithCodex: true });
+    expect(words(linuxPath())).toContain("Ask a multi-select question with your question tool, \"Which packs do you want on this machine?\"");
+  });
+
+  test("builds a hedge setup command that setup takes for any multi-select of the Mac packs", async () => {
+    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("When they picked exactly the Everyday four, `<id>` is `everyday`. Otherwise use `--preset starter`, add `--remove pull-requests` when they did not pick Quality gates, and add `--add <pack>` once per other pack they picked.");
+    for (const picks of pickSets()) {
+      const home = temp.make("home-");
+      const result = await hedgeSetup(home, setupFor(macSetupArgs(), picks), [], fakeMachine(home), undefined, 0, "darwin");
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs.toSorted() }).toEqual({ code: 0, prompts: [], packs: picks.toSorted() });
+    }
+  });
+
+  test("shows the lesson without a second question once the person picked something to learn, at its full path, with the page as the fallback", async () => {
+    const waits = words(beforeSteps("## While something runs"));
+    const mac = words(macStep("Mac: while something runs"));
+    const download = blockWith(beforeSteps("## While something runs"), "mkdir -p ~/.cache/hedge-setup && curl", "what-hedge-is.mp4");
+    const run = async (curlWorks: boolean) => {
+      const home = temp.make("home-");
+      const bin = fakeTools({ curl: curlWorks ? 'while [ "$1" != -o ]; do shift; done; echo video > "$2"' : "exit 6" });
+      const { code } = await runShell(download, { HOME: home, PATH: `${bin}:/usr/bin:/bin` });
+      return { code, video: existsSync(join(home, ".cache/hedge-setup/what-hedge-is.mp4")) };
+    };
+    expect({ works: await run(true), fails: await run(false) }).toEqual({ works: { code: 0, video: true }, fails: { code: 6, video: false } });
+    expect(waits).toContain("Then read the home folder with `echo \"$HOME\"`, and show the video in your reply with its full path, never with `~`, such as `![What Hedge is](/Users/<login>/.cache/hedge-setup/what-hedge-is.mp4)`, and under it the lesson page `https://posthog.github.io/hedge/learn/what-hedge-is/`");
+    expect(waits).toContain("when the download fails, give the page link only.");
+    expect(mac).toContain("When the person picked any topic in Mac 2, start with the three-minute lesson \"What Hedge is\" as soon as the install runs. Do not ask whether to show it");
+    expect(words(linuxPath())).toContain("the lesson without a question, then the explainers they picked");
+  });
+});
+
+describe("the Linux path of the agent setup guide", () => {
+  const linuxStep = (title: string) => {
+    const from = linuxPath().indexOf(`\n### ${title}\n`);
+    const to = linuxPath().indexOf("\n### ", from + 1);
+    return linuxPath().slice(from, to < 0 ? undefined : to);
+  };
+
+  test("runs every command on the Linux machine over SSH or here, and none with Coder", () => {
+    const lines = blocksIn(linuxPath()).flatMap((code) => code.split("\n")).filter((line) => /\b(hedge|t3|get\.sh)\b/.test(line));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter((line) => !line.startsWith("ssh <ssh host> '"))).toEqual([]);
+    expect(codeIn(linuxPath()).filter(runsCoder)).toEqual([]);
+  });
+
+  test("its new SSH entry, put before an existing config as Linux 1 says, leads the new host to the person's machine and leaves every other host as it was", () => {
+    const entry = blockWith(linuxStep("Linux 1. Reach the machine"), "Host <ssh host>");
+    const old = "User root\nPort 2222\nHost other\n  HostName 198.51.100.4\nHost *\n  User nobody\n  ServerAliveInterval 30\n";
+    const dir = temp.make("ssh-");
+    writeFileSync(join(dir, "old"), old);
+    const filled = entry.replace("<ssh host>", "my-vm").replace("<address>", "203.0.113.7").replace("<user>", "ada").replace("<key path>", "/keys/My Key");
+    writeFileSync(join(dir, "new"), `${filled}\n${old}`);
+    const resolve = (file: string, host: string) => Bun.spawnSync(["ssh", "-G", "-F", join(dir, file), host]).stdout.toString().split("\n").filter((line) => /^(hostname|user|port|identityfile|serveraliveinterval) /.test(line));
+    expect(resolve("new", "my-vm")).toEqual(["user ada", "hostname 203.0.113.7", "port 2222", "serveraliveinterval 30", "identityfile /keys/My Key"]);
+    expect(resolve("new", "other")).toEqual(resolve("old", "other"));
+    const rules = words(linuxStep("Linux 1. Reach the machine"));
+    expect([rules.includes("`ssh -G <ssh host>` must print `hostname <ssh host>`, the name itself"), rules.includes("prints the same as `ssh -G -F ~/.ssh/config <host>`")]).toEqual([true, true]);
+  });
+
+  test("its machine check passes a ready machine, names each missing tool that hedge machine add needs, and finds the user manager without XDG_RUNTIME_DIR in the SSH session", async () => {
+    const check = remotePart(blockWith(linuxStep("Linux 2. Check the machine"), "ssh -o BatchMode=yes <ssh host> '", "for tool in"));
+    const machine = async (missing: string[], linger: string) => {
+      const tools = Object.fromEntries(neededTools.filter((tool) => !missing.includes(tool)).map((tool) => [tool, "true"]));
+      const bin = fakeTools({ ...tools, uname: "echo Linux x86_64", id: '[ "$1" = -u ] && echo 1000 || echo ada', systemctl: '[ "$XDG_RUNTIME_DIR" = /run/user/1000 ]', loginctl: `echo Linger=${linger}` });
+      symlinkSync("/bin/sh", join(bin, "sh"));
+      return (await runShell(check, { HOME: temp.make("home-"), PATH: bin })).stdout.trim().split("\n");
+    };
+    expect(await machine([], "yes")).toEqual(["Linux x86_64", "1000", "user manager: ok", "Linger=yes"]);
+    expect(await machine(neededTools, "no")).toEqual(["Linux x86_64", "1000", ...neededTools.map((tool) => `missing: ${tool}`), "user manager: ok", "Linger=no"]);
+  });
+
+  test("its hedge setup command sets up each multi-select of Linux 5 on a plain Linux machine without a question or a devbox", async () => {
+    const linuxSetupArgs = linuxPath().match(/; hedge setup (--chat [^']+)'/)![1]!;
+    expect([linuxSetupArgs, words(linuxStep("Linux 6. Set up Hedge")).includes("Pick `<id>` and the packs as Mac 5 says.")]).toEqual(["--chat --devbox skip --preset <id> --plan <claude|codex|both>", true]);
+    for (const picks of pickSets()) {
+      const home = temp.make("home-");
+      const result = await hedgeSetup(home, setupFor(linuxSetupArgs, picks), [], fakeMachine(home), undefined, 0, "linux");
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs.toSorted(), devbox: result.output.includes("No devbox for now") }).toEqual({ code: 0, prompts: [], packs: picks.toSorted(), devbox: true });
+    }
   });
 });
 
@@ -784,7 +923,7 @@ describe("the Mac path of the agent setup guide", () => {
     const home = temp.make("home-");
     const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
     expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
-    const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
     const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
     const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
     expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
@@ -792,7 +931,7 @@ describe("the Mac path of the agent setup guide", () => {
 
   test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
     const check = words(macStep("Mac 1. Check this Mac"));
-    const leftOut = [...(check.match(/in Mac 4 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
+    const leftOut = [...(check.match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
     const picked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
     const newMac = async (withProfile: boolean) => {
       const home = temp.make("home-");
@@ -818,7 +957,7 @@ describe("the Mac path of the agent setup guide", () => {
 
   test("asks whether the person has a profile on its own before the one call of Mac 2, also when GitHub shows none of theirs", () => {
     const [, when = "", how = ""] = words(macStep("Mac 1. Check this Mac")).match(/When ([^.]+), ask one \*\*Profile\*\* question ([^:]+):/) ?? [];
-    expect({ inMac2: macStep("Mac 2. Ask everything in one call").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
+    expect({ inMac2: macStep("Mac 2. Ask what they want to learn").includes("**Profile**"), beforeMac2: how.includes("before Mac 2"), whenNoneFound: when.includes("finds none"), whenSignedOut: when.includes("`gh auth status` does not pass") }).toEqual({ inMac2: false, beforeMac2: true, whenNoneFound: true, whenSignedOut: true });
   });
 
   test("its profile lookup finds a profile of the person in their own repos and in each org they belong to, and no one else's", async () => {
@@ -857,13 +996,13 @@ describe("the Mac path of the agent setup guide", () => {
   });
 
   test("asks what the person wants to learn about, and gives each pick its own titled explainer at a wait", () => {
-    const question = words(macStep("Mac 2. Ask everything in one call"));
+    const question = words(macStep("Mac 2. Ask what they want to learn"));
     const options = question.match(/"What parts of Hedge do you want to learn about\?" with the options (.+?)\. /)![1]!.split(/, and |, /);
     const waits = macStep("Mac: while something runs");
     const titles = [...waits.matchAll(/^#### ([^:]+): /gm)].map((match) => match[1]!);
     const order = words(waits).match(/one or two at each wait, in this order: (.+?)\. /)![1]!;
     expect({ options, order: [...order.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]) }).toEqual({ options: ["T3 Code", "Hedge", "Your profile", "Packs"], order: ["Hedge", "Packs", "Your profile", "T3 Code"] });
     expect(titles.toSorted()).toEqual(["Hedge", "Packs", "T3 Code", "Your profile"]);
-    for (const number of [3, 4]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
+    for (const number of [3, 5]) expect(words(macStep(macPath().match(new RegExp(`### (Mac ${number}\\. [^\\n]+)`))![1]!))).toContain('"Mac: while something runs"');
   });
 });

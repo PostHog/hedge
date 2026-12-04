@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, reviewHeadFixed, graded, verdict, reviewJson, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, graded, verdict, reviewJson, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -13,11 +13,13 @@ const firstLine = (output: string) => reviewJson(output) as { round: string; id:
 async function prWithStrayRead({ strayGreeting, body }: { strayGreeting?: string; body?: string } = {}) {
   const pr = await checkout();
   if (body) pr.pullRequestState({ body });
-  await pr.commit("feature.txt", "greet\n");
+  const reviewed = await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
+  const reviewer = fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.txt\n");
+  expect((await pr.hedge("review")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const fixed = await pr.commit("feature.txt", "greet the member\n");
-  const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
+  reviewer.answer("No findings.");
   expect((await finalRead(pr, reviewed)).code).toBe(0);
   await pr.git("checkout", "-q", "-b", "other", "main");
   if (strayGreeting) await pr.commit("feature.txt", strayGreeting);
@@ -51,20 +53,22 @@ test("a final read continues from the latest review on HEAD's history, and the g
 });
 
 test("at the review budget, a final read from the latest review on HEAD's history names that review's commit as the start of the unread changes, not the other branch's", async () => {
-  const { pr, fixed, stray } = await prWithStrayRead();
+  const { pr, fixed, stray } = await prWithStrayRead({ body: graded("non-critical", "low") });
 
   const read = await finalRead(pr, fixed).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 3 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. At review level medium no further read runs, --agent and --override alike. Revert each commit of the PR since ${short(fixed)}`);
+  expect(read).toStartWith(`The review budget of 3 reads at review level low is spent, and no read checks the production changes since ${short(fixed)}.`);
+  expect(read).toContain(`commit(s) since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
 
 test("at the review budget, a final read from the other branch's latest review names the latest review on HEAD's history as the start of the unread changes", async () => {
-  const { pr, fixed, stray } = await prWithStrayRead();
+  const { pr, fixed, stray } = await prWithStrayRead({ body: graded("non-critical", "low") });
 
   const read = await finalRead(pr, stray).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 3 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. At review level medium no further read runs, --agent and --override alike. Revert each commit of the PR since ${short(fixed)}`);
+  expect(read).toStartWith(`The review budget of 3 reads at review level low is spent, and no read checks the production changes since ${short(fixed)}.`);
+  expect(read).toContain(`commit(s) since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
 

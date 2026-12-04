@@ -13,8 +13,9 @@ go four folders up to find the engine and its `SETUP.md`.
 
 ## What works today
 
-- **A Linux machine over SSH.** `hedge machine add <ssh host>` adds a Coder
-  workspace or a plain Linux machine as a node. It installs Hedge there,
+- **A Linux machine over SSH.** `hedge machine add <ssh host>` adds any
+  Linux machine that it reaches over SSH as a node, such as an AWS EC2
+  instance, a Hetzner server, or a box at home. It installs Hedge there,
   applies the same profile, signs the machine in, turns on T3 Connect there,
   and links T3 Code on the hub and the new machine.
 - **A first hub on a Linux machine.** `hedge hub here` makes this machine
@@ -31,14 +32,27 @@ yet, and offer the nearest step that works:
 
 ## Steps
 
-1. **Read the state.** Run `hedge hub status`. You now know this machine's
-   name and role, and the hub or that none is named. The machines already
-   added are the `devboxes` list in the profile's `hedge.json`, plus the
-   ones `hedge machine` lists on the hub.
+1. **Read the state.** Run `hedge hub status` and `hedge packs`. You now
+   know this machine's name and role, the hub or that none is named, and
+   the packs that are on. The machines already added are the `devboxes`
+   list in the profile's `hedge.json`, plus the ones `hedge machine` lists
+   on the hub.
+
+   The profile uses Coder only when one of these holds: `hedge packs` lists
+   a team pack that is on, with any mark but `·`, whose summary or setup
+   note says its machines are Coder workspaces, or the hub or a machine already added has
+   an SSH host that starts with `coder.`. Otherwise never name, install, or run Coder, unless
+   the person asks for it and `coder whoami` passes on the machine that runs
+   the add.
 2. **Ask for what is missing.** Ask only what step 1 left open, with your
    question tool, one question per entry, your recommendation first:
    - **The machine.** Its SSH host, as `~/.ssh/config` names it on the
-     machine that runs the add. A Coder workspace is `coder.<workspace>`.
+     machine that runs the add, such as `my-vm` or `hetzner-1`. Offer this
+     first, and "I have no SSH host yet" second. For the second, ask for the
+     `<user>@<address>` they log in with and the path of their SSH key, and
+     add a host to `~/.ssh/config` there, as "Linux 1" in `SETUP.md` shows.
+     Only when the profile uses Coder, also offer a Coder workspace,
+     `coder.<workspace>`.
      Take only a host of lowercase letters, digits, dots, and dashes that
      starts with a letter or a digit and not with `box-`, the names
      `hedge machine add` takes. Ask again for any other answer, and never
@@ -46,9 +60,9 @@ yet, and offer the nearest step that works:
    - **The hub**, only when none is named and the person wants one. Say
      that the hub cannot move later. Recommend this machine when
      `uname -s` prints `Linux` and it stays on. Otherwise recommend a Linux
-     cloud box, set up as the hub by `SETUP.md`. For this machine, also ask
-     the SSH name that the other machines reach it by, such as
-     `coder.<workspace>`, with the same rule as the host.
+     machine that stays on, set up as "Hedge on a Linux machine" in
+     `SETUP.md` says. For this machine, also ask the SSH name that the other
+     machines reach it by, such as `my-hub`, with the same rule as the host.
 3. **Place the hub**, when the person picked this machine. Check that
    `uname -s` prints `Linux`. On any other system, stop: tell the person
    that a Mac hub is not supported yet, and that `hedge hub here` does not
@@ -63,9 +77,14 @@ yet, and offer the nearest step that works:
    ```
 
    On the machine that runs the add, `ssh -o BatchMode=yes <ssh host> true`
-   passes before you go on. For a plain Linux machine outside Coder, read
-   "A plain Linux machine" in `SETUP.md` first. It names what the machine
-   needs before the add.
+   passes before you go on. Read "A plain Linux machine" in `SETUP.md`
+   first. It names what the machine needs before the add. When
+   `hedge hub status` names a hub, the new machine reaches the hub under
+   the hub's host, as that section says: on the new machine
+   `ssh -o BatchMode=yes <hub host> true` passes too before you go on.
+   Skip this check only when both the new machine's host and the hub's
+   host start with `coder.`: then the add signs the new machine in to
+   Coder itself.
 5. **Add the machine.** Before it starts, tell the person which sign-ins
    come: GitHub, Claude when their plan uses Claude, ChatGPT when it uses
    Codex, and T3 Connect. Run the add in the background and read its output
