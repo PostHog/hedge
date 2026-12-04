@@ -196,6 +196,7 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
       `Merge [example/product#42](https://github.com/example/product/pull/42/../43) at ${head}? ${held}`,
       `Merge example/product#42 at <sha>? ${held}`,
       `Merge example/product#42 at ${head}, subject to release-manager sign-off? ${held}`,
+      `Merge example/product#42 at ${head}, with the panel? ${held}`,
       `Subject to release-manager sign-off. Merge example/product#42 at ${head}? ${held}`,
       `Merge [example/product#42](https://elsewhere.example/?to=https://github.com/example/product/pull/42) at ${head}? ${held}`,
       `Merge [example/product#42](https://github.com/example/product/pull/42 "${id} for prod-shape") at ${head}?`,
@@ -212,6 +213,7 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
     await expect(record(overCap)).rejects.toThrow("is not the merge card");
     for (const fits of [
       `Merge [example/product#42](https://github.com/example/product/pull/42)\nat ${head}?  An  agent accepted ${id} for prod-shape.`,
+      `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}? An agent accepted ${id}\nfor prod-shape.`,
       `Ready to merge example/product#42 ([#42](https://github.com/example/product/pull/42)) at head ${head}, with the prod-shape gap accepted (${id} for prod-shape)?`,
     ]) expect(await precheck(fits)).toBeUndefined();
     const unnamed = `Merge example/product#42 at ${head}?`;

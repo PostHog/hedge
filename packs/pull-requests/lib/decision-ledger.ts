@@ -78,15 +78,14 @@ export const namesFullSha = (text: string) => /(?<![0-9a-f])[0-9a-f]{40}(?![0-9a
 const heldId = String.raw`d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?`;
 const heldMention = new RegExp(`(?<![\\w-])${heldId}(?![\\w-])`, "gi");
 const plain = (question: string) => question.replace(/\s+/g, " ").trim();
-export const heldNames = (question: string) => [...new Set([...plain(question).matchAll(heldMention)].map(([name]) => name))];
 const heldWords = new Set<string>(["with", "the", "an", "agent", "agent-accepted", "accepted", "accepting", "held", "gap", "gaps", "and", "decision", "decisions", ...gapKinds]);
-const onlyHeld = (rest: string) => rest.replace(heldMention, " held ").replace(/[(),]/g, " ").split(" ").filter(Boolean).every((word) => heldWords.has(word.toLowerCase()));
+const onlyHeld = (rest: string) => !rest.trim() || (new RegExp(heldMention.source, "i").test(rest) && rest.replace(heldMention, " held ").replace(/[(),]/g, " ").split(" ").filter(Boolean).every((word) => heldWords.has(word.toLowerCase())));
 
 const pullUrl = String.raw`https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\/?`;
 const refForm = String.raw`(?:[\w.-]+\/[\w.-]+#\d+|${pullUrl}|\[(?:(?:[\w.-]+\/)?[\w.-]+)?#\d+\]\(${pullUrl}\))`;
 const prSlot = String.raw`${refForm}(?: \(${refForm}\))?`;
 const headSlot = String.raw`at (?:(?:its |the )?head )?(?<head>[0-9a-f]{40})`;
-const heldTail = String.raw`(?: an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
+const heldTail = String.raw`(?<tail> an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
 const mergeShape = new RegExp(String.raw`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prSlot} ${headSlot}(?:,? (?<rest>[^?]*))?\?${heldTail}$`, "i");
 const levelShape = new RegExp(String.raw`^(?:which|what) review level (?:does|should|will) ${prSlot}(?: ${headSlot})? get\?$`, "i");
 
@@ -101,12 +100,17 @@ export function isLevelCard(question: string, ref: PrRef, head?: string) {
   return asked !== undefined && (asked.head === undefined || asked.head.toLowerCase() === head?.toLowerCase());
 }
 
+export function heldNames(question: string) {
+  const asked = mergeShape.exec(plain(question))?.groups;
+  return [...new Set([...`${asked?.rest ?? ""} ${asked?.tail ?? ""}`.matchAll(heldMention)].map(([name]) => name.toLowerCase()))];
+}
+export const namesHeld = (question: string, name: string) => heldNames(question).includes(name.toLowerCase());
+
 export function isMergeCard(question: string, ref: PrRef, head: string) {
   const asked = card(question, mergeShape, ref);
   return asked?.head?.toLowerCase() === head.toLowerCase() && onlyHeld(asked.rest ?? "") && mergeCardQuestion(ref, head, heldNames(question)).length < answeredCap;
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
-export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
 export { HubUnreachable, type Env, type Ssh, type SshResult };
 
