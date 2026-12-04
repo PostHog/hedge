@@ -183,22 +183,27 @@ async function botHeads(home: string, identity: ProofIdentity) {
   return new Set(heads.flat());
 }
 
-export async function permitBotRound(home: string, identity: ProofIdentity, level: ReviewLevel) {
-  if ((await botHeads(home, identity)).has(identity.commit)) return;
-  const { spent, names, elsewhere } = await readsSpent(home, identity);
+export type BotAdmission = { counted: true } | { counted: false; pin?: Pin; startedAt: string };
+
+export async function admitBotRound(home: string, identity: ProofIdentity, levelOf: () => Promise<ReviewLevel>, now: Date): Promise<BotAdmission> {
+  if ((await botHeads(home, identity)).has(identity.commit)) return { counted: true };
+  const level = await levelOf();
+  const { spent } = await readsSpent(home, identity);
+  const startedAt = now.toISOString();
   if ("ungraded" in level) {
-    if (spent) throw new Error(`${levelLine(level)}. An ungraded PR gets one review bot round, so its panel keeps a read: add the merge-risk callout with its grade and Tier line, then run this command again`);
-    return;
+    if (spent) throw new Error(`${levelLine(level)}. An ungraded PR gets one review bot round: add the merge-risk callout with its grade and Tier line, then run this command again`);
+    return { counted: false, startedAt };
   }
   const cap = capOf(level);
   if (spent >= cap) throw new Error(capReached(roundSpent(level), level));
-  if (!names.length && !elsewhere && spent + 1 >= cap) throw new Error(`The review budget of ${cap} reads at review level ${level.level} has one read left, and it is the panel's: run hedge proof review before you ask the review bot again.`);
+  if (spent + 1 >= cap) throw new Error(`The review budget of ${cap} reads at review level ${level.level} has one read left, and the review bot never takes it: hedge proof review needs it to read HEAD.`);
+  return { counted: false, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, startedAt };
 }
 
-export async function recordBotRound(home: string, identity: ProofIdentity) {
+export async function recordBotRound(home: string, identity: ProofIdentity, { pin, startedAt }: { pin?: Pin; startedAt: string }) {
   const directory = join(pullRequestDirectory(home, identity), "review-bot");
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, `${identity.commit}.json`), JSON.stringify({ head: identity.commit }) + "\n", { flag: "wx", mode: 0o600 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+  await writeFile(join(directory, `${identity.commit}.json`), JSON.stringify({ startedAt, ...pin ? { pin } : {} }) + "\n", { flag: "wx", mode: 0o600 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
 }
 
 export async function reviewLevelOf(home: string, identity: ProofIdentity, body: string, ledger: Ledger): Promise<ReviewLevel> {
@@ -219,17 +224,18 @@ async function spellingsOf(home: string, identity: ProofIdentity) {
 export const levelLockDirectory = (home: string, identity: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-level-locks", ...identity.repository.toLowerCase().split("/"), String(identity.pr));
 
 export async function pinnedLevel(home: string, identity: ProofIdentity): Promise<Pin | undefined> {
-  const reviews = (await spellingsOf(home, identity)).map((directory) => join(directory, "reviews"));
-  const rounds = await Promise.all(reviews.map(async (directory) => {
+  const rounds = await Promise.all((await spellingsOf(home, identity)).map(async (pullRequest) => {
+    const directory = join(pullRequest, "reviews");
     const dropped = droppedDirectory(directory);
-    const places = [...(await reviewNames(directory)).map((round) => join(directory, round)), ...(await entries(dropped)).filter((entry) => droppedEntry.test(entry)).map((entry) => join(dropped, entry))];
+    const bot = join(pullRequest, "review-bot");
+    const places = [...(await reviewNames(directory)).map((round) => join(directory, round, "round.json")), ...(await entries(dropped)).filter((entry) => droppedEntry.test(entry)).map((entry) => join(dropped, entry, "round.json")), ...(await entries(bot)).filter((entry) => botRound.test(entry)).map((entry) => join(bot, entry))];
     return Promise.all(places.map(pinOf));
   })).then((all) => all.flat());
   return rounds.filter((round) => round !== undefined).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0]?.pin;
 }
 
-async function pinOf(directory: string) {
-  const round = await readJson<{ startedAt?: string; pin?: unknown } | undefined>(join(directory, "round.json"), undefined);
+async function pinOf(file: string) {
+  const round = await readJson<{ startedAt?: string; pin?: unknown } | undefined>(file, undefined);
   return round && isPin(round.pin) ? { startedAt: round.startedAt ?? "", pin: round.pin } : undefined;
 }
 

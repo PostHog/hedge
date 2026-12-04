@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { bunScript } from "../../../src/runner/bun.ts";
 import { hubLedger, tierOf, type Ledger } from "./decision-ledger.ts";
 import { runGh, type Gh } from "./gh.ts";
-import { permitBotRound, recordBotRound, reviewLevelOf, type ProofIdentity } from "./proof.ts";
+import { admitBotRound, recordBotRound, reviewLevelOf, type BotAdmission, type ProofIdentity } from "./proof.ts";
 
 type Env = Record<string, string | undefined>;
 export type ReviewBotAction = "review" | "stamp" | "forecast";
@@ -13,7 +13,7 @@ export type ReviewRound =
   | { outcome: "reviewed" | "other-head"; asked: string; reviewed: string; exitCode: number }
   | { outcome: "no-answer" | "crashed"; asked: string; exitCode: number }
   | { outcome: "failed"; asked?: string; reason: string; exitCode: number };
-export type ReviewBudget = { home: string; ledger: () => Ledger };
+export type ReviewBudget = { home: string; ledger: () => Ledger; now: () => Date };
 type HandlerResult = { outcome: "reviewed"; head: string } | { outcome: "failed"; reason: string } | { outcome: "no-answer" };
 
 const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -59,7 +59,7 @@ export function handlerArgs(request: ReviewBotRequest): string[] {
 }
 
 export async function askReviewBot(request: ReviewBotRequest, home: string, env: Env = Bun.env): Promise<number> {
-  if (request.action === "review") return (await reviewRound(request, env, runGh, { home, ledger: () => hubLedger(home, env) })).exitCode;
+  if (request.action === "review") return (await reviewRound(request, env, runGh, { home, ledger: () => hubLedger(home, env), now: () => new Date() })).exitCode;
   const handler = handlerOf(env);
   if (handler) return runHandler(handler, handlerArgs(request), env);
   printFallback(request, env);
@@ -80,10 +80,10 @@ export async function reviewRound(request: ReviewBotRequest, env: Env, gh: Gh, b
     return { outcome: "failed", reason, exitCode: 1 };
   }
   const identity = { repository: request.repo, pr: request.pr!, commit: pull.head };
-  const refusal = await refusalOf(identity, pull.body, budget);
-  if (refusal) {
-    console.log(refusal);
-    return { outcome: "failed", asked: pull.head, reason: refusal, exitCode: 1 };
+  const admission = await admissionOf(identity, pull.body, budget);
+  if ("refusal" in admission) {
+    console.log(admission.refusal);
+    return { outcome: "failed", asked: pull.head, reason: admission.refusal, exitCode: 1 };
   }
   const deep = request.deep || tierOf(pull.body) === "critical";
   if (deep && !request.deep) console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
@@ -92,17 +92,16 @@ export async function reviewRound(request: ReviewBotRequest, env: Env, gh: Gh, b
     const path = join(dir, "result.json");
     const exitCode = await runHandler(handler, handlerArgs({ ...request, deep }), { ...env, HEDGE_REVIEW_RESULT: path });
     const round = roundOf(pull.head, readResult(path), exitCode);
-    if (round.outcome === "reviewed") await recordBotRound(budget.home, identity);
+    if (round.outcome === "reviewed" && !admission.counted) await recordBotRound(budget.home, identity, admission);
     return round;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-async function refusalOf(identity: ProofIdentity, body: string, { home, ledger }: ReviewBudget) {
-  try { await permitBotRound(home, identity, await reviewLevelOf(home, identity, body, ledger())); }
-  catch (error) { return (error as Error).message; }
-  return undefined;
+async function admissionOf(identity: ProofIdentity, body: string, { home, ledger, now }: ReviewBudget): Promise<BotAdmission | { refusal: string }> {
+  try { return await admitBotRound(home, identity, () => reviewLevelOf(home, identity, body, ledger()), now()); }
+  catch (error) { return { refusal: (error as Error).message }; }
 }
 
 async function readPull(request: ReviewBotRequest, gh: Gh): Promise<{ body: string; head: string }> {

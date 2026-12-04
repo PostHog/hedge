@@ -14,10 +14,13 @@
   reads. A second review of the same head counts nothing, and neither does
   a failed or unanswered request, a crashed handler, or a review of another
   commit. Hedge finds the count under any case of the repository name.
-- Past the budget, `hedge pr review` asks the bot nothing and prints the
-  revert and Known issues steps that `hedge proof review` prints. Before the
-  first panel, it keeps the last read for the panel, and an ungraded pull
-  request gets one round.
+- Past the budget, a review of a new head asks the bot nothing and prints
+  the revert and Known issues steps that `hedge proof review` prints. A head
+  the budget already counted still runs. The bot never takes the last read,
+  which `hedge proof review` needs to read HEAD, and an ungraded pull request
+  gets one round.
+- The first bot round of a graded pull request pins its review level, as
+  the first read does.
 
 ### The review bot says which commit it reviewed
 
