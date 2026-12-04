@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Each review level has a hard cap on reads
+
+- A pull request gets 2 reads at review level low, 3 at medium, and 4 at
+  high. Medium no longer reads `pull-requests.reviewCeiling`; that setting
+  now limits only the judge.
+- No read runs past the cap: `hedge proof review` refuses it with
+  `--agent` and with the user's `--override`, in every mode, and also when
+  the user set the level. The refusal names the two ways out: revert the
+  production commits since the last read, or list each open blocker or
+  major under `## Known issues`.
+- Panel rounds, final reads, and review bot rounds share one budget. Each
+  head that `hedge pr review` reads counts as one read, and once the budget
+  is spent it asks the bot nothing and exits 1 with the way out.
+
 ### Hedge tells you what changed after an update
 
 - When `hedge update` moves the engine, it prints the heading of each

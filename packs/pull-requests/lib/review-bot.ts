@@ -46,18 +46,20 @@ export function handlerArgs(request: ReviewBotRequest): string[] {
   return [request.action, "--repo", request.repo, ...source(request), "--minutes", String(request.minutes), ...(request.deep ? ["--deep"] : [])];
 }
 
-export async function askReviewBot(request: ReviewBotRequest, env: Env = Bun.env): Promise<number> {
-  const handler = (JSON.parse(env.HEDGE_HANDLERS || "{}") as Record<string, string>)["review-bot"];
-  if (handler) return runHandler(handler, handlerArgs(await deepWhenCritical(request)), env);
+export const botHandler = (env: Env) => (JSON.parse(env.HEDGE_HANDLERS || "{}") as Record<string, string>)["review-bot"];
+
+export async function askReviewBot(request: ReviewBotRequest, env: Env = Bun.env, body?: string): Promise<number> {
+  const handler = botHandler(env);
+  if (handler) return runHandler(handler, handlerArgs(await deepWhenCritical(request, body)), env);
   const fallback = fallbackText(request.action, env);
   console.log(`${noBot[request.action]} ${fallback.replaceAll("{repo}", request.repo).replaceAll("{pr}", String(request.pr ?? request.branch ?? request.paths))}`);
   return 2;
 }
 
-async function deepWhenCritical(request: ReviewBotRequest): Promise<ReviewBotRequest> {
+async function deepWhenCritical(request: ReviewBotRequest, known?: string): Promise<ReviewBotRequest> {
   if (request.action !== "review" || request.deep || request.pr === undefined) return request;
   try {
-    const { body } = JSON.parse(await runGh(["api", "--hostname", "github.com", `repos/${request.repo}/pulls/${request.pr}`])) as { body: string | null };
+    const body = known ?? (JSON.parse(await runGh(["api", "--hostname", "github.com", `repos/${request.repo}/pulls/${request.pr}`])) as { body: string | null }).body;
     if (tierOf(body ?? "") !== "critical") return request;
     console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
     return { ...request, deep: true };

@@ -6,6 +6,7 @@ import { readT3Threads, recordHandover } from "./pr-owners.ts";
 import { prSize } from "./pr-size.ts";
 import { botThreads, parsePrArgs } from "./pr-threads.ts";
 import { askReviewBot, parseReviewBotArgs, runHandler } from "./review-bot.ts";
+import { reviewBotRead } from "./proof-cli.ts";
 
 export const help = `hedge pr: review threads, blockers, review bots, and handovers of a pull request
 
@@ -17,7 +18,9 @@ export const help = `hedge pr: review threads, blockers, review bots, and handov
                      List what blocks a PR; with --record, exit 3 when a fix left the same blockers
   hedge pr review --repo <owner/repo> --pr <number> [--deep] [--minutes <n>]
                      Ask the review bot to review the PR's head and print its findings; exit 1 on findings, 2 without a bot.
-                     It asks for a Deep review when you pass --deep or the merge-risk Tier of the PR body is critical
+                     It asks for a Deep review when you pass --deep or the merge-risk Tier of the PR body is critical.
+                     Each head it reads counts as one read of the PR's review budget (hedge proof review --help);
+                     once the budget is spent it asks the bot nothing and exits 1 with the way out
   hedge pr stamp --repo <owner/repo> --pr <number> [--minutes <n>]
                      Ask the review bot to approve the PR and print its verdict; exit 0 only when it approved, 2 without a bot
   hedge pr forecast --repo <owner/repo> (--pr <number> [--request] | --branch <name> | --paths <file>)
@@ -61,7 +64,8 @@ export async function prCommand(args: string[], home: string, env: Env = Bun.env
     return console.log(JSON.stringify({ refusal: (await organizeRefusal(action, threadId, home, liveDeps(), undefined, false)) ?? null })), 0;
   }
   if (word === "handover") return console.log(JSON.stringify(await recordHandover(args.slice(1), home, env.T3CODE_THREAD_ID, now, () => readT3Threads(home)))), 0;
-  if (args[0] === "review" || args[0] === "stamp" || args[0] === "forecast") return askReviewBot(parseReviewBotArgs(args[0], args.slice(1)));
+  if (args[0] === "review") return reviewBotRead(parseReviewBotArgs("review", args.slice(1)), { home, cwd: process.cwd(), env, print: (line) => console.log(line), now: () => now });
+  if (args[0] === "stamp" || args[0] === "forecast") return askReviewBot(parseReviewBotArgs(args[0], args.slice(1)));
   const report = args[0] === "size" ? await prSize(args.slice(1), process.cwd()) : args[0] === "blockers"
     ? await prBlockers(parseBlockerArgs(args.slice(1)), runGh, join(home, ".local/state/hedge/pr-blockers"), new Date())
     : await botThreads(parsePrArgs(args), runGh);

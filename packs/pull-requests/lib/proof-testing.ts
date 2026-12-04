@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { proofCommand, type ProofContext } from "./proof-cli.ts";
+import { proofCommand, reviewBotRead, type ProofContext } from "./proof-cli.ts";
+import { parseReviewBotArgs } from "./review-bot.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
@@ -249,6 +250,16 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     const code = await proofCommand(args, context);
     return { code, output: lines.join("\n") };
   };
+  const botLog = join(directory, "bot-runs");
+  const reviewBot = async (exitCode: number, repo = "example/product") => {
+    const handler = join(directory, "review-bot.ts");
+    writeFileSync(handler, `require("fs").appendFileSync(${JSON.stringify(botLog)}, "ran\\n");\nprocess.exit(${exitCode});\n`);
+    const lines: string[] = [];
+    const before = existsSync(botLog) ? readFileSync(botLog, "utf8").length : 0;
+    const code = await reviewBotRead(parseReviewBotArgs("review", ["--repo", repo, "--pr", "42"]), { home, cwd: repository, env: { ...env, HEDGE_HANDLERS: JSON.stringify({ "review-bot": handler }) }, print: (line) => lines.push(line), now: () => clock.now, ssh: hub.ssh, threads: () => t3.threads() });
+    return { code, output: lines.join("\n"), ran: (existsSync(botLog) ? readFileSync(botLog, "utf8").length : 0) > before };
+  };
+  const botRuns = () => existsSync(botLog) ? readFileSync(botLog, "utf8").trim().split("\n").length : 0;
   const hedgeIn = (cwd: string, ...args: string[]) => hedgeAt(cwd, process.pid, args);
   const hedge = (...args: string[]) => hedgeIn(repository, ...args);
   const hedgeAs = (pid: number, ...args: string[]) => hedgeAt(repository, pid, args);
@@ -260,7 +271,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
+  return { home, repository, pullRequest, env, git, commit, reviewBot, botRuns, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, timeline, githubHead, githubCalls, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
