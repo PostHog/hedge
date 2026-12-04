@@ -42,7 +42,7 @@ fleet_on_mac() {
     launchctl list 2>/dev/null | cut -f 3-
   } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
   [ -z "$old_jobs" ] || return 0
-  for old in .config/fleet .local/state/fleet .local/share/fleet .local/share/fleet-cli-proxy .local/share/fleet-hub-https .local/share/fleet-mcphub; do
+  for old in .config/fleet .local/state/fleet .local/share/fleet .local/share/fleet-cli-proxy .local/share/fleet-hub-https .local/share/fleet-mcphub .ssh/fleet_ed25519 .ssh/fleet_ed25519.pub .ssh/fleet-allowed-signers .ssh/fleet-coder-git.pub .ssh/fleet-peers.conf; do
     if [ -e "$HOME/$old" ] || [ -L "$HOME/$old" ]; then return 0; fi
   done
   return 1

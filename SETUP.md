@@ -219,10 +219,13 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
 An earlier Hedge or Fleet that runs on this Mac stays as it is until the hub
 works. Then offer to stop it. Do not run `get.sh` here: on a Mac without an
 earlier Fleet, it installs Hedge. Stop and turn off each launchd job of an
-earlier Fleet with this command, which keeps their files:
+earlier Fleet with this command, which keeps their files. It exits non-zero
+when it cannot list the jobs or a job is not off, and names each such job.
+Then give the person `launchctl bootout gui/<uid>/<label>` and
+`launchctl disable gui/<uid>/<label>` for each job it names:
 
 ```sh
-for label in $({ ls ~/Library/LaunchAgents; launchctl list | cut -f 3-; } 2>/dev/null | sed 's/[.]plist$//' | grep -E '^(dev|com)[.]fleet[.][A-Za-z0-9._-]+$' | sort -u); do launchctl bootout "gui/$(id -u)/$label"; launchctl disable "gui/$(id -u)/$label"; done
+uid=$(id -u); listed=$(launchctl list) && bad= && for label in $({ ls ~/Library/LaunchAgents 2>/dev/null | sed -n 's/[.]plist$//p'; printf '%s\n' "$listed" | cut -f 3-; } | grep -E '^(dev|com)[.]fleet[.][A-Za-z0-9._-]+$' | sort -u); do launchctl bootout "gui/$uid/$label" 2>/dev/null; launchctl disable "gui/$uid/$label"; launchctl print "gui/$uid/$label" >/dev/null 2>&1; loaded=$?; if [ "$loaded" -ne 113 ] || ! launchctl print-disabled "gui/$uid" | grep -F "\"$label\" =>" | grep -Eq '=> (disabled|true)$'; then bad="$bad $label"; fi; done && if [ -n "$bad" ]; then echo "These Fleet jobs are not off:$bad"; false; fi
 ```
 
 Leave the `dev.hedge.*` jobs of an earlier Hedge out of it: stop each one with

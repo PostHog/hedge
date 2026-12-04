@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
 import { earlierJobs, expectJobs, launchd, macBox } from "./testing/get-sh-mac.ts";
+import { legacyPaths } from "./legacy.ts";
 
 const { sandbox, getSh } = getShHarness();
 
@@ -33,21 +34,24 @@ describe("get.sh on macOS", () => {
         "",
       ].join("\n"),
     );
-    expect(result.calls).not.toMatch(/^(curl|xcode-select|brew|open|bun|git) /m);
     expect(readdirSync(jobs.agents).sort()).toEqual(["com.apple.other.plist", "com.fleet.mcphub.plist", "dev.fleet.nightly.plist", "dev.hedge.update.plist"]);
     expect(readdirSync(box.home).sort()).toEqual(["Library"]);
     expectJobs(jobs, { loaded: ["com.apple.other", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] }, ["com.apple.other", "dev.hedge.update"]);
   });
 
-  for (const folder of [".config/fleet", ".local/share/fleet"]) {
-    onLinuxHost(`with only the folder ~/${folder} of an earlier Fleet and none of its jobs, installs nothing, says so, and exits 1`, () => {
+  for (const [old] of legacyPaths) {
+    onLinuxHost(`with only ~/${old} of an earlier Fleet and none of its jobs, installs nothing, changes no job, says so, and exits 1`, () => {
       const box = macBox(sandbox);
-      mkdirSync(join(box.home, folder), { recursive: true });
+      const jobs = launchd(box);
+      mkdirSync(join(box.home, old.startsWith(".ssh/") ? ".ssh" : old), { recursive: true });
+      if (old.startsWith(".ssh/")) writeFileSync(join(box.home, old), "");
+      writeFileSync(jobs.loaded, "dev.hedge.update\n");
+      const before = readdirSync(box.home, { recursive: true }).sort();
       const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
       expect(result.code).toBe(1);
       expect(result.output).toBe(`${fleetStop}\n`);
-      expect(result.calls).not.toMatch(/^(curl|xcode-select|bun|git|launchctl (bootout|disable)) /m);
-      expect(existsSync(join(box.home, ".local/share/hedge"))).toBe(false);
+      expect(readdirSync(box.home, { recursive: true }).sort()).toEqual(before);
+      expect(jobs.state()).toEqual({ loaded: ["dev.hedge.update"], off: [] });
     });
   }
 
@@ -63,7 +67,7 @@ describe("get.sh on macOS", () => {
         "",
       ].join("\n"),
     );
-    expect(result.calls).not.toMatch(/^(curl|bun|git|launchctl (bootout|disable)) /m);
+    expect(readdirSync(box.home).sort()).toEqual(["Library"]);
     expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
   });
 

@@ -581,16 +581,30 @@ describe("the agent setup guide", () => {
     expect(codeIn(cloudPath()).filter((code) => /(^|[\s;&|])sh [^ ]*get\.sh|get\.sh[^\n]*\|\s*sh\b/.test(code) && !code.includes("ssh "))).toEqual([]);
   });
 
-  test("on the cloud path, stops and turns off each launchd job of an earlier Fleet on the Mac, and leaves Hedge's and other jobs alone", async () => {
+  test("on the cloud path, stops and turns off each launchd job of an earlier Fleet on the Mac, leaves Hedge's and other jobs alone, and fails and names a job that does not stop", async () => {
     const stop = blocksIn(cloudPath()).find((code) => code.includes("launchctl bootout"))!;
-    const home = temp.make("home-");
-    mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
-    for (const label of ["dev.fleet.nightly", "dev.hedge.update", "com.apple.other"]) writeFileSync(join(home, `Library/LaunchAgents/${label}.plist`), "");
-    const calls = join(home, "calls");
-    const launchctl = fakeTools({ launchctl: `[ "$1" = list ] && printf 'PID\tStatus\tLabel\n-\t0\tcom.fleet.mcphub\n-\t0\tdev.hedge.update\n' && exit 0; echo "$*" >> "${calls}"` });
-    const result = await runShell(stop, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
-    const uid = Bun.spawnSync(["id", "-u"]).stdout.toString().trim();
-    expect({ code: result.code, calls: readFileSync(calls, "utf8") }).toEqual({ code: 0, calls: ["com.fleet.mcphub", "dev.fleet.nightly"].flatMap((label) => [`bootout gui/${uid}/${label}`, `disable gui/${uid}/${label}`]).join("\n") + "\n" });
+    const run = async (keepRunning: string) => {
+      const home = temp.make("home-");
+      mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+      for (const file of ["dev.fleet.nightly.plist", "dev.fleet.old.plist.bak", "dev.hedge.update.plist", "com.apple.other.plist"]) writeFileSync(join(home, "Library/LaunchAgents", file), "");
+      const loaded = join(home, "loaded");
+      const off = join(home, "off");
+      writeFileSync(loaded, "com.fleet.mcphub\ndev.fleet.nightly\ndev.hedge.update\n");
+      writeFileSync(off, "");
+      const launchctl = fakeTools({ launchctl: `label=\${2##*/}
+case "$1" in
+  list) printf 'PID\\tStatus\\tLabel\\n'; while IFS= read -r job; do printf -- '-\\t0\\t%s\\n' "$job"; done < "${loaded}" ;;
+  bootout) [ "$label" = "${keepRunning}" ] && exit 5; grep -vx "$label" "${loaded}" > "${loaded}.new"; mv "${loaded}.new" "${loaded}" ;;
+  disable) echo "$label" >> "${off}" ;;
+  print) grep -qx "$label" "${loaded}" || exit 113 ;;
+  print-disabled) echo 'disabled services = {'; while read -r job; do printf '\\t"%s" => disabled\\n' "$job"; done < "${off}"; echo '}' ;;
+esac` });
+      const result = await runShell(stop, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
+      const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean).sort();
+      return { code: result.code, output: result.stdout.trim(), loaded: lines(loaded), off: lines(off) };
+    };
+    expect(await run("none")).toEqual({ code: 0, output: "", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] });
+    expect(await run("dev.fleet.nightly")).toEqual({ code: 1, output: "These Fleet jobs are not off: dev.fleet.nightly", loaded: ["dev.fleet.nightly", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] });
   });
 
   test("says how to use each line the page's prompt can carry", async () => {
@@ -922,7 +936,7 @@ describe("the Mac path of the agent setup guide", () => {
     expect([top.includes(`\`${macLine}\``), prompt.split("\n").filter((line) => line === macLine).length]).toEqual([true, 1]);
   });
 
-  test("its install command runs get.sh here with the PATH line, which goes on to install on a new Mac and installs nothing on a Mac that ran Fleet", async () => {
+  test("its install command runs get.sh here with the PATH line, which goes past every Mac check to the tools step on a new Mac, and installs nothing on a Mac that ran Fleet", async () => {
     const install = blockWith(macPath(), `export PATH="${guidePath}"; `, "get.sh --install-only");
     expect(install).toBe(`export PATH="${guidePath}"; sh ~/.cache/hedge-setup/get.sh --install-only`);
     const onMac = fakeTools({ uname: "echo Darwin", launchctl: "true", shasum: "true", ditto: "true", "xcode-select": 'case "$1" in -p) exit 2 ;; --install) echo requested ;; esac' });
