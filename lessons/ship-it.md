@@ -7,15 +7,15 @@ after: You know what runs in every mode, what each mode decides and when it asks
 
 ## Who decides, and when it ships
 
-Your first build is back. A draft pull request. Tested, reviewed, and proven. Two questions are left. Who decides, and when it ships. One thread can open several pull requests. A stack of changes. Or parallel lanes in a map. Each pull request walks one path. Draft. Ready. Merge. Then the rollout. Your thread's mode decides how often you are asked. And a phrase moves one pull request.
-
-## Some work runs in every mode
-
-Some work never waits for you. In every mode, the agent writes the tests. It gets CI green. It fixes or answers every review bot comment. And it runs the proof gate. All of that happens before it comes to you. The merge gate holds in every mode too. The agent never merges past a failed gate. Only you can override one. And after any merge, in every mode, it watches the deploy and the rollout.
+Your first build is back. A draft pull request, tested, reviewed, and proven. Now, who decides, and when it ships. One thread can open several pull requests. Each walks one path. Draft, ready, merge, then the rollout.
 
 ## Your mode is a dial
 
-Your mode is a dial. It sets how often the agent stops to ask you. Mode supervised asks before every decision. Mode auto decides the routine calls. Mode full decides alone, with a council for hard calls. Supervised is the default. Only you turn the dial. Say mode supervised, mode auto, or mode full.
+Your mode is a dial for how often it asks you. Supervised asks before every decision, and is the default. Auto decides the routine calls. Full decides alone, with a council for hard calls. Only you turn the dial. Say mode supervised, mode auto, or mode full. And a phrase can still move one pull request.
+
+## Some work runs in every mode
+
+Some work never waits for you. In every mode, supervised, auto, and full, the agent writes the tests. It gets CI green. It fixes or answers every review bot comment. And it runs the proof gate. All of that happens before it comes to you. The merge gate holds in every mode too. The agent never merges past a failed gate. Only you can override one. And after any merge, in every mode, it watches the deploy and the rollout.
 
 ## Mode supervised asks you often
 
