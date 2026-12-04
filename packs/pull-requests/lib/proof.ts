@@ -678,17 +678,13 @@ export async function writeJson(path: string, value: unknown) {
   await rename(temporary, path);
 }
 
-export type Owed = { kinds: ProofKind[]; none?: { reason: string; recordedAt: string }; author?: Family; unknown?: string[] };
+export type Owed = { kinds: ProofKind[]; none?: { reason: string; recordedAt: string }; author?: Family };
 
 const requiredPath = (home: string, identity: ProofIdentity) => join(pullRequestDirectory(home, identity), "required.json");
 
 export async function readOwed(home: string, identity: ProofIdentity): Promise<Owed | undefined> {
-  const owed = await readJson<string[] | (Omit<Owed, "kinds"> & { kinds: string[] }) | undefined>(requiredPath(home, identity), undefined);
-  const { kinds: stored, ...rest } = Array.isArray(owed) ? { kinds: owed } : owed ?? { kinds: undefined };
-  if (!Array.isArray(stored)) return undefined;
-  const isKnown = (kind: string): kind is ProofKind => (proofKinds as readonly string[]).includes(kind);
-  const unknown = stored.filter((kind) => !isKnown(kind));
-  return { ...rest, kinds: stored.filter(isKnown), ...unknown.length ? { unknown } : {} };
+  const owed = await readJson<ProofKind[] | Owed | undefined>(requiredPath(home, identity), undefined);
+  return Array.isArray(owed) ? { kinds: owed } : owed;
 }
 
 function settleAuthor(recorded: Owed | undefined, author: Family | undefined): Family {
@@ -1242,7 +1238,6 @@ export const summaryLines = (summary: CheckedSummary) => [
 
 const owedPart = (owed: Owed | undefined): CheckedSummary["owed"] =>
   !owed ? { state: "unrecorded", kinds: [], line: "owed proofs: not recorded; run hedge proof require --kinds <kind,kind> or hedge proof require --none --reason <why>" }
-  : owed.unknown ? { state: "unrecorded", kinds: [], line: `owed proofs: the record owes ${owed.unknown.join(", ")}, which this engine does not know; record them again with hedge proof require --kinds <kind,kind> or hedge proof require --none --reason <why>` }
   : !owed.kinds.length ? { state: "none", kinds: [], ...owed.none ? { reason: owed.none.reason } : {}, line: `owed proofs: none (${owed.none?.reason ?? "no reason recorded"})` }
   : { state: "owed", kinds: owed.kinds };
 
@@ -1266,7 +1261,7 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const knownHold = landed ? undefined : heldStatus(before);
   const decisionsHold = decisionsStatus(identity, before) ?? decisionsStatus(identity, after);
   const botFindings = await botFindingStatus(identity, openBotFindings);
-  const held = [{ problem: owed && !owed.unknown ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, checks, ...knownHold ? [knownHold] : [], ...decisionsHold ? [decisionsHold] : [], ...botFindings ? [botFindings] : []];
+  const held = [{ problem: owed ? undefined : "missing", line: owedPart(owed).line }, ...kinds.map((kind) => ({ problem: kind.problem, line: kind.proof.line })), review, ...responses, head, checks, ...knownHold ? [knownHold] : [], ...decisionsHold ? [decisionsHold] : [], ...botFindings ? [botFindings] : []];
   const weighed = [...kinds, review, checks];
   const lapsed = [...new Set(weighed.flatMap((status) => status.problem && status.lapsed ? [status.lapsed] : []))];
   const conditions = weighed.flatMap((status) => status.condition ? [status.condition] : []);

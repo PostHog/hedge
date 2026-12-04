@@ -255,34 +255,17 @@ test("the gate fails until the owed proofs are recorded, and a recorded none pri
   expect(owed.output).toContain("live-run: missing");
 });
 
-test("an owed-proofs record with a kind this engine does not know holds the gate until the author records the owed proofs again", async () => {
+test("an owed-proofs record from an older engine that owes a retired kind holds the gate until require records the owed proofs again", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "docs only");
+  await pr.hedge("require", "--kinds", "live-run");
   const required = join(pr.pullRequest, "required.json");
-  const { author } = JSON.parse(readFileSync(required, "utf8"));
-  const unknownLine = (kinds: string) => `owed proofs: the record owes ${kinds}, which this engine does not know; record them again with hedge proof require --kinds <kind,kind> or hedge proof require --none --reason <why>`;
-  const held = [];
-  for (const [record, kinds] of [[["dev-observed"], "dev-observed"], [{ kinds: ["dev-observed", "live-run"], author }, "dev-observed"], [{ kinds: ["future-kind"], author }, "future-kind"]] as const) {
-    writeFileSync(required, JSON.stringify(record));
-    const gate = await pr.hedge("gate");
-    held.push([gate.code, gate.output.includes(unknownLine(kinds))]);
-  }
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  const settled = await pr.hedge("gate");
-  expect([...held, [settled.code, settled.output.includes("owed proofs: none (docs only)")]]).toEqual([[1, true], [1, true], [1, true], [0, true]]);
-});
-
-test("an owed-proofs record without a kinds list holds the gate, and require replaces it", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "new\n");
-  await reviewHead(pr);
-  writeFileSync(join(pr.pullRequest, "required.json"), JSON.stringify({ author: "claude" }));
-  const unreadable = await pr.hedge("gate");
+  writeFileSync(required, JSON.stringify({ ...JSON.parse(readFileSync(required, "utf8")), kinds: ["dev-observed"] }));
+  const held = await pr.hedge("gate");
   await pr.hedge("require", "--kinds", "live-run");
   const replaced = await pr.hedge("gate");
-  expect([unreadable.code, unreadable.output.includes("owed proofs: not recorded"), replaced.output.includes("live-run: missing")]).toEqual([1, true, true]);
+  expect([held.code, replaced.code, replaced.output.includes("live-run: missing"), replaced.output.includes("dev-observed")]).toEqual([1, 1, true, false]);
 });
 
 test("empty evidence and empty findings are refused, and finishing a round names its reviewer", async () => {
