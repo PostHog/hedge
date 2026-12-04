@@ -571,19 +571,6 @@ test("a first final read from the panel commit reads with the Correctness lens t
   expect(reviewer.prompts().at(-1)!).toContain("This is the last read: the diff holds every fix since the panel. Read it with the Correctness lens");
 });
 
-test("hedge proof miss records --introduced-by-fix on the case", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet the new member\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  await panelReview(pr);
-
-  const recorded = await pr.hedge("miss", "--source", "human", "--finding", "The fix drops the member's name", "--introduced-by-fix");
-  expect(JSON.parse(recorded.output)).toMatchObject({ introducedByFix: true });
-  await pr.hedge("miss", "--source", "bot", "--finding", "The greeting skips the welcome email");
-  const cases = readFileSync(join(pr.home, ".local/state/hedge/proof/misses.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  expect(cases.map((miss) => miss.introducedByFix)).toEqual([true, undefined]);
-});
-
 test("a revert of a PR commit, or a commit that only deletes test files, keeps the review, and a revert of a base commit does not", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });

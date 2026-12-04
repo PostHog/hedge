@@ -1360,11 +1360,4 @@ export async function reviewRecords(home: string, identity: ProofIdentity) {
 
 export const panelCommit = async (home: string, identity: ProofIdentity) => (await finishedReviews(home, identity)).find((review) => review.panel)?.commit;
 
-export async function reviewOfCommit(home: string, identity: ProofIdentity) {
-  const review = (await finishedReviews(home, identity)).filter((finished) => finished.commit === identity.commit).at(-1);
-  if (!review) return undefined;
-  const reservation = await readJson<Reservation | undefined>(join(pullRequestDirectory(home, identity), "reviews", review.name, "round.json"), undefined);
-  return { label: reviewLabel(review.name), scope: reservation?.scope ?? "full", from: reservation?.from ?? reservation?.base, reviewer: review.reviewer };
-}
-
 export const judgeDirectory = (home: string, identity: ProofIdentity) => join(pullRequestDirectory(home, identity), "judge");
