@@ -163,9 +163,11 @@ the person's own subscriptions, never for someone else's.
   weekly used percent with its reset, read from the response. It keeps no
   account, key, address, header or error text. The proxy holds its records
   in memory for one hour, so a missed run loses nothing; a proxy restart
-  loses the records it held. Each run writes a `started` row and then a
-  `done` or `failed` row to `cost/drains.jsonl`. A `started` row without
-  its end marks records that may be lost.
+  loses the records it held and leaves no trace. Each run writes a
+  `started` row and then a `done` or `failed` row to `cost/drains.jsonl`.
+  A `started` row without its end marks records that may be lost. Turning
+  Own-account balancing off stops the collector and its 14-day cleanup:
+  delete `~/.local/state/hedge/cost` to drop the rows it kept.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the
