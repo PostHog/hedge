@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
-import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
+import { agentsAcceptance, covers, fold, keptOwed, refText, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep } from "./proof-delta.ts";
 import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts";
@@ -14,7 +14,7 @@ import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
 import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
-import { capOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
+import { capOf, effectiveLevel, isPin, levelLine, type Pin, type ReadLimits, type ReviewLevel } from "./review-level.ts";
 import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
@@ -167,13 +167,47 @@ const reservationsIn = async (reviews: string) => (await Promise.all((await revi
 async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []) {
   const spent = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
   const elsewhere = (await Promise.all((await otherStores(home, identity)).map(reservationsIn))).flat();
-  return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length, elsewhere: elsewhere.length };
+  const bot = (await botHeads(home, identity)).size;
+  return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length + bot, elsewhere: elsewhere.length, bot };
 }
 
 export const readsOf = async (home: string, identity: ProofIdentity) => {
-  const { names, elsewhere } = await readsSpent(home, identity);
-  return names.length + elsewhere;
+  const { names, elsewhere, bot } = await readsSpent(home, identity);
+  return names.length + elsewhere + bot;
 };
+
+const botRound = /^([0-9a-f]{40})\.json$/;
+
+async function botHeads(home: string, identity: ProofIdentity) {
+  const heads = await Promise.all((await spellingsOf(home, identity)).map(async (directory) => (await entries(join(directory, "review-bot"))).flatMap((entry) => botRound.exec(entry)?.[1] ?? [])));
+  return new Set(heads.flat());
+}
+
+export async function permitBotRound(home: string, identity: ProofIdentity, level: ReviewLevel) {
+  if ((await botHeads(home, identity)).has(identity.commit)) return;
+  const { spent, names, elsewhere } = await readsSpent(home, identity);
+  if ("ungraded" in level) {
+    if (spent) throw new Error(`${levelLine(level)}. An ungraded PR gets one review bot round, so its panel keeps a read: add the merge-risk callout with its grade and Tier line, then run this command again`);
+    return;
+  }
+  const cap = capOf(level);
+  if (spent >= cap) throw new Error(capReached(roundSpent(level), level));
+  if (!names.length && !elsewhere && spent + 1 >= cap) throw new Error(`The review budget of ${cap} reads at review level ${level.level} has one read left, and it is the panel's: run hedge proof review before you ask the review bot again.`);
+}
+
+export async function recordBotRound(home: string, identity: ProofIdentity) {
+  const directory = join(pullRequestDirectory(home, identity), "review-bot");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, `${identity.commit}.json`), JSON.stringify({ head: identity.commit }) + "\n", { flag: "wx", mode: 0o600 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+}
+
+export async function reviewLevelOf(home: string, identity: ProofIdentity, body: string, ledger: Ledger): Promise<ReviewLevel> {
+  const pin = await pinnedLevel(home, identity);
+  const decisions = pin ? [] : await readDecisions(ledger);
+  const level = effectiveLevel(body, Array.isArray(decisions) ? decisions : undefined, identity, pin);
+  if (level) return level;
+  throw new Error(`hedge cannot read the decision ledger (${(decisions as { unreachable: string }).unreachable}), so it cannot tell whether a level is set for ${refText(identity)}. Run this command again once the ledger can be read`);
+}
 
 async function spellingsOf(home: string, identity: ProofIdentity) {
   const [owner, name] = identity.repository.toLowerCase().split("/");

@@ -18,6 +18,7 @@ export const help = `hedge pr: review threads, blockers, review bots, and handov
   hedge pr review --repo <owner/repo> --pr <number> [--deep] [--minutes <n>]
                      Ask the review bot to review the PR's head commit and print its findings; exit 1 on findings, 2 without a bot.
                      It asks nothing and exits 1 when GitHub names no head commit, and exits 1 when the bot reviewed another commit.
+                     A review of a new head counts one read in the PR's review budget; past it, it asks nothing and exits 1.
                      It asks for a Deep review when you pass --deep or the merge-risk Tier of the PR body is critical
   hedge pr stamp --repo <owner/repo> --pr <number> [--minutes <n>]
                      Ask the review bot to approve the PR and print its verdict; exit 0 only when it approved, 2 without a bot
@@ -62,7 +63,7 @@ export async function prCommand(args: string[], home: string, env: Env = Bun.env
     return console.log(JSON.stringify({ refusal: (await organizeRefusal(action, threadId, home, liveDeps(), undefined, false)) ?? null })), 0;
   }
   if (word === "handover") return console.log(JSON.stringify(await recordHandover(args.slice(1), home, env.T3CODE_THREAD_ID, now, () => readT3Threads(home)))), 0;
-  if (args[0] === "review" || args[0] === "stamp" || args[0] === "forecast") return askReviewBot(parseReviewBotArgs(args[0], args.slice(1)));
+  if (args[0] === "review" || args[0] === "stamp" || args[0] === "forecast") return askReviewBot(parseReviewBotArgs(args[0], args.slice(1)), home, env);
   const report = args[0] === "size" ? await prSize(args.slice(1), process.cwd()) : args[0] === "blockers"
     ? await prBlockers(parseBlockerArgs(args.slice(1)), runGh, join(home, ".local/state/hedge/pr-blockers"), new Date())
     : await botThreads(parsePrArgs(args), runGh);

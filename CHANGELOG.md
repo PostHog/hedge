@@ -7,6 +7,18 @@
 - `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
   longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
 
+### The review bot's rounds count in the review budget
+
+- Each head the review bot reviewed through `hedge pr review` counts one
+  read in the pull request's review budget, beside the panel and the final
+  reads. A second review of the same head counts nothing, and neither does
+  a failed or unanswered request, a crashed handler, or a review of another
+  commit. Hedge finds the count under any case of the repository name.
+- Past the budget, `hedge pr review` asks the bot nothing and prints the
+  revert and Known issues steps that `hedge proof review` prints. Before the
+  first panel, it keeps the last read for the panel, and an ungraded pull
+  request gets one round.
+
 ### The review bot says which commit it reviewed
 
 - `hedge pr review` reads the PR's head commit before it asks the review

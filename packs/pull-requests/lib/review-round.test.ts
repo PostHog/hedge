@@ -2,7 +2,9 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
+import { localLedger } from "./decision-ledger.ts";
 import { reviewRound } from "./review-bot.ts";
+import type { Gh } from "./gh.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -26,6 +28,11 @@ function bot(script: string) {
 
 const writes = (text: string, exitCode: number) => `await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!, ${JSON.stringify(text)});\nprocess.exit(${exitCode});`;
 
+const ask = (env: Record<string, string | undefined>, gh: Gh) => {
+  const home = temp.make("hedge-review-home-");
+  return reviewRound(request, env, gh, { home, ledger: () => localLedger(home) });
+};
+
 async function quietly<T>(run: () => Promise<T>): Promise<{ value: T; printed: string[] }> {
   const printed: string[] = [];
   const print = spyOn(console, "log").mockImplementation((...line: unknown[]) => void printed.push(line.join(" ")));
@@ -36,28 +43,28 @@ async function quietly<T>(run: () => Promise<T>): Promise<{ value: T; printed: s
 test("a review at the head it asked for reports that head as reviewed, and the next round cannot reuse its result", async () => {
   const once = join(temp.make("hedge-review-once-"), "answered");
   const box = bot(`if (!(await Bun.file(${JSON.stringify(once)}).exists())) {\n  await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!, ${JSON.stringify(fixture)});\n  await Bun.write(${JSON.stringify(once)}, "");\n}\nprocess.exit(1);`);
-  const first = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
+  const first = await quietly(() => ask(box.env, box.pull(reviewed)));
   expect(first.value).toEqual({ outcome: "reviewed", asked: reviewed, reviewed, exitCode: 1 });
   expect(box.asked.some((args) => args.includes("repos/acme/widgets/pulls/12"))).toBe(true);
-  const second = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
+  const second = await quietly(() => ask(box.env, box.pull(reviewed)));
   expect(second.value).toEqual({ outcome: "crashed", asked: reviewed, exitCode: 1 });
 });
 
 test("a review of another commit than the head it asked for is not a review of that head", async () => {
   const box = bot(writes(fixture, 0));
-  const { value, printed } = await quietly(() => reviewRound(request, box.env, box.pull(newer)));
+  const { value, printed } = await quietly(() => ask(box.env, box.pull(newer)));
   expect(value).toEqual({ outcome: "other-head", asked: newer, reviewed, exitCode: 1 });
   expect(printed).toEqual([`The review bot reviewed ${reviewed}, not the head ${newer} it was asked about.`]);
 });
 
 test("a failed request reports that no review ran, and why", async () => {
   const box = bot(writes(JSON.stringify({ outcome: "failed", reason: "Resolve is running" }), 1));
-  expect((await quietly(() => reviewRound(request, box.env, box.pull(reviewed)))).value).toEqual({ outcome: "failed", asked: reviewed, reason: "Resolve is running", exitCode: 1 });
+  expect((await quietly(() => ask(box.env, box.pull(reviewed)))).value).toEqual({ outcome: "failed", asked: reviewed, reason: "Resolve is running", exitCode: 1 });
 });
 
 test("a request no answer came for reports that no review ran", async () => {
   const box = bot(writes(JSON.stringify({ outcome: "no-answer" }), 1));
-  expect((await quietly(() => reviewRound(request, box.env, box.pull(reviewed)))).value).toEqual({ outcome: "no-answer", asked: reviewed, exitCode: 1 });
+  expect((await quietly(() => ask(box.env, box.pull(reviewed)))).value).toEqual({ outcome: "no-answer", asked: reviewed, exitCode: 1 });
 });
 
 test.each([
@@ -68,7 +75,7 @@ test.each([
   ["writes a result of an unknown shape", writes(JSON.stringify({ outcome: "reviewed", head: "abc" }), 0), 0],
 ])("a handler that %s crashed, so no review is counted", async (_, script, exitCode) => {
   const box = bot(script);
-  const { value, printed } = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
+  const { value, printed } = await quietly(() => ask(box.env, box.pull(reviewed)));
   expect(value).toEqual({ outcome: "crashed", asked: reviewed, exitCode });
   expect(printed.at(-1)).toBe(`The review bot handler exited ${exitCode} without a result, so no review of ${reviewed} is known.`);
 });
@@ -79,7 +86,7 @@ test.each([
   ["GitHub names a head that is no commit", async () => JSON.stringify({ body: "", head: { sha: "main" } })],
 ])("when %s, review asks the bot nothing and no review ran", async (_, gh) => {
   const box = bot(writes(fixture, 0));
-  const { value, printed } = await quietly(() => reviewRound(request, box.env, gh));
+  const { value, printed } = await quietly(() => ask(box.env, gh));
   expect(value.outcome).toBe("failed");
   expect(value.exitCode).toBe(1);
   expect(printed[0]).toStartWith("GitHub did not name the head commit of acme/widgets#12, so this asks the review bot nothing");
@@ -88,7 +95,7 @@ test.each([
 
 test("without a review bot, no review ran and GitHub is not asked", async () => {
   const asked: string[][] = [];
-  const { value } = await quietly(() => reviewRound(request, { HEDGE_SETTINGS: "{}" }, async (args) => (asked.push(args), "{}")));
+  const { value } = await quietly(() => ask({ HEDGE_SETTINGS: "{}" }, async (args) => (asked.push(args), "{}")));
   expect(value).toEqual({ outcome: "failed", reason: "No review bot is on for this machine.", exitCode: 2 });
   expect(asked).toEqual([]);
 });

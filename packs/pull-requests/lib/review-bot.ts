@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bunScript } from "../../../src/runner/bun.ts";
-import { tierOf } from "./decision-ledger.ts";
+import { hubLedger, tierOf, type Ledger } from "./decision-ledger.ts";
 import { runGh, type Gh } from "./gh.ts";
+import { permitBotRound, recordBotRound, reviewLevelOf, type ProofIdentity } from "./proof.ts";
 
 type Env = Record<string, string | undefined>;
 export type ReviewBotAction = "review" | "stamp" | "forecast";
@@ -12,6 +13,7 @@ export type ReviewRound =
   | { outcome: "reviewed" | "other-head"; asked: string; reviewed: string; exitCode: number }
   | { outcome: "no-answer" | "crashed"; asked: string; exitCode: number }
   | { outcome: "failed"; asked?: string; reason: string; exitCode: number };
+export type ReviewBudget = { home: string; ledger: () => Ledger };
 type HandlerResult = { outcome: "reviewed"; head: string } | { outcome: "failed"; reason: string } | { outcome: "no-answer" };
 
 const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -56,15 +58,15 @@ export function handlerArgs(request: ReviewBotRequest): string[] {
   return [request.action, "--repo", request.repo, ...source(request), "--minutes", String(request.minutes), ...(request.deep ? ["--deep"] : [])];
 }
 
-export async function askReviewBot(request: ReviewBotRequest, env: Env = Bun.env): Promise<number> {
-  if (request.action === "review") return (await reviewRound(request, env)).exitCode;
+export async function askReviewBot(request: ReviewBotRequest, home: string, env: Env = Bun.env): Promise<number> {
+  if (request.action === "review") return (await reviewRound(request, env, runGh, { home, ledger: () => hubLedger(home, env) })).exitCode;
   const handler = handlerOf(env);
   if (handler) return runHandler(handler, handlerArgs(request), env);
   printFallback(request, env);
   return 2;
 }
 
-export async function reviewRound(request: ReviewBotRequest, env: Env = Bun.env, gh: Gh = runGh): Promise<ReviewRound> {
+export async function reviewRound(request: ReviewBotRequest, env: Env, gh: Gh, budget: ReviewBudget): Promise<ReviewRound> {
   const handler = handlerOf(env);
   if (!handler) {
     printFallback(request, env);
@@ -77,16 +79,30 @@ export async function reviewRound(request: ReviewBotRequest, env: Env = Bun.env,
     console.log(reason);
     return { outcome: "failed", reason, exitCode: 1 };
   }
+  const identity = { repository: request.repo, pr: request.pr!, commit: pull.head };
+  const refusal = await refusalOf(identity, pull.body, budget);
+  if (refusal) {
+    console.log(refusal);
+    return { outcome: "failed", asked: pull.head, reason: refusal, exitCode: 1 };
+  }
   const deep = request.deep || tierOf(pull.body) === "critical";
   if (deep && !request.deep) console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
   const dir = mkdtempSync(join(tmpdir(), "hedge-review-"));
   try {
     const path = join(dir, "result.json");
     const exitCode = await runHandler(handler, handlerArgs({ ...request, deep }), { ...env, HEDGE_REVIEW_RESULT: path });
-    return roundOf(pull.head, readResult(path), exitCode);
+    const round = roundOf(pull.head, readResult(path), exitCode);
+    if (round.outcome === "reviewed") await recordBotRound(budget.home, identity);
+    return round;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+async function refusalOf(identity: ProofIdentity, body: string, { home, ledger }: ReviewBudget) {
+  try { await permitBotRound(home, identity, await reviewLevelOf(home, identity, body, ledger())); }
+  catch (error) { return (error as Error).message; }
+  return undefined;
 }
 
 async function readPull(request: ReviewBotRequest, gh: Gh): Promise<{ body: string; head: string }> {
