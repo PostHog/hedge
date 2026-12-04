@@ -53,7 +53,7 @@ test("the merge card line names each held decision once, with every kind it acce
     writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": "" }));
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
     const where = { home, env: { HEDGE_SETTINGS: "{}" }, github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined } };
-    const question = `Merge example/product#42 at ${head}? An agent accepted ${id} for prod-shape, ${other} for cross-version/live-run.`;
+    const question = `Merge example/product#42 at ${head}? An agent accepted ${id} for prod-shape, ${other} for cross-version/live-run, ${other} for live-run/cross-version.`;
     const precheck = async (asked: string) => (await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question: asked, header: "Merge", options: [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }], multiSelect: false }] } }, where))?.hookSpecificOutput.permissionDecisionReason;
     expect(await precheck(question)).toBeUndefined();
     expect(await precheck(`Merge example/product#42 at ${head}? An agent accepted ${id} for prod-shape/prod-shape, ${other} for cross-version/live-run.`)).toBeUndefined();
@@ -197,6 +197,7 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
     const held = `An agent accepted ${id} for prod-shape.`;
     const wrong = [
       `Merge example/product#7 at ${head}? ${held}`,
+      `Merge example/product#042 at ${head}? ${held}`,
       `Merge example/product#42 and example/product#7 at ${head}? ${held}`,
       `Merge example/product#42 at ${head}, together with #43? ${held}`,
       `Merge [example/product#43](https://github.com/example/product/pull/42) at ${head}? ${held}`,

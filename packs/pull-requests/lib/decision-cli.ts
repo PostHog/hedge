@@ -178,7 +178,7 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   return (heard) => {
     const [ref] = scope.prs;
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
-    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks only to merge ${refText(ref)} at its full head ${head}, followed by nothing but the held decisions, and names no other PR and no other head: put context in your message before it, such as "${mergeCardQuestion(ref, head)}", in a card whose plain form fits the ${answeredCap - 1} characters T3 keeps. To lift an agent's proof gaps it also names each held decision as the merge hook names it, such as d-1a2b3c4d. Ask them again. The question: ${heard.answered}`);
+    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks only to merge ${refText(ref)} at its full head ${head}, followed by nothing but the held decisions, and names no other PR and no other head: put context in your message before it, such as "${mergeCardQuestion(ref, head)}", in a card whose plain form fits the ${answeredCap} characters T3 keeps. To lift an agent's proof gaps it also names each held decision as the merge hook names it, such as d-1a2b3c4d. Ask them again. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
@@ -383,7 +383,9 @@ function asCard(decision: Decision, scope: Scope, known: Decision[]): Decision {
   const [ref] = scope.prs;
   const head = mergeCardHead(scope);
   if (decision.mark === "🤖" || !ref || !head || !/^\d{4}-\d{2}-\d{2} "/.test(decision.answer)) return decision;
-  return { ...decision, question: mergeCardQuestion(ref, head, inLedgerOrder(heldNames(decision.question), known)) };
+  const question = mergeCardQuestion(ref, head, inLedgerOrder(heldNames(decision.question), known));
+  if (question.length > answeredCap) throw new Error(`The merge card the user answered is recorded as "${question.slice(0, 80)}…", ${question.length} characters, past the ${answeredCap} T3 keeps. Settle some held decisions with their own proof first, then ask the card the merge hook names`);
+  return { ...decision, question };
 }
 
 async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Ledger) {

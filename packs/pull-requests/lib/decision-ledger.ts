@@ -54,8 +54,8 @@ export const namesFullSha = (text: string) => /(?<![0-9a-f])[0-9a-f]{40}(?![0-9a
 const heldId = String.raw`d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?`;
 const plain = (question: string) => question.replace(/\s+/g, " ").trim();
 
-const pullUrl = String.raw`https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\/?`;
-const refForm = String.raw`(?:[\w.-]+\/[\w.-]+#\d+|${pullUrl}|\[(?:(?:[\w.-]+\/)?[\w.-]+)?#\d+\]\(${pullUrl}\))`;
+const pullUrl = String.raw`https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\/?`;
+const refForm = String.raw`(?:[\w.-]+\/[\w.-]+#[1-9]\d*|${pullUrl}|\[(?:(?:[\w.-]+\/)?[\w.-]+)?#[1-9]\d*\]\(${pullUrl}\))`;
 const prSlot = String.raw`(?<pr>${refForm}(?: \(${refForm}\))?)`;
 const headSlot = String.raw`at (?:(?:its |the )?head )?(?<head>[0-9a-f]{40})`;
 const heldTail = String.raw`(?<tail> an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
@@ -79,7 +79,7 @@ function slotPr(slot: string): PrRef | undefined {
 function card(question: string, shape: RegExp, ref: PrRef) {
   const asked = shape.exec(plain(question))?.groups;
   const named = asked && slotPr(asked.pr!);
-  return question.length < answeredCap && named && sameRef(named, ref) ? asked : undefined;
+  return question.length <= answeredCap && named && sameRef(named, ref) ? asked : undefined;
 }
 
 export function isLevelCard(question: string, ref: PrRef, head?: string) {
@@ -88,8 +88,8 @@ export function isLevelCard(question: string, ref: PrRef, head?: string) {
 }
 
 const heldReference = /(?<![\w-])d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?![\w-])/gi;
-export const heldNames = (question: string) => [...new Set([...(mergeShape.exec(plain(question))?.groups?.tail ?? "").matchAll(heldReference)].map(([name]) => name.toLowerCase()))];
 const heldKey = (name: string) => { const [id, kinds] = name.toLowerCase().split(" for "); return kinds ? `${id} for ${[...new Set(kinds.split("/"))].sort().join("/")}` : id!; };
+export const heldNames = (question: string) => [...new Map([...(mergeShape.exec(plain(question))?.groups?.tail ?? "").matchAll(heldReference)].map(([name]) => [heldKey(name), name.toLowerCase()])).values()];
 export const inLedgerOrder = (names: string[], decisions: Decision[]) => names.map((name) => {
   const id = name.split(" for ")[0]!;
   const kinds = decisions.find((decision) => decision.id === id)?.scope.kinds;
@@ -99,7 +99,7 @@ export const inLedgerOrder = (names: string[], decisions: Decision[]) => names.m
 export const namesHeld = (question: string, name: string) => heldNames(question).map(heldKey).includes(heldKey(name));
 export function isMergeCard(question: string, ref: PrRef, head: string) {
   const asked = card(question, mergeShape, ref);
-  return asked?.head?.toLowerCase() === head.toLowerCase() && mergeCardQuestion(ref, head, heldNames(question)).length < answeredCap;
+  return asked?.head?.toLowerCase() === head.toLowerCase() && mergeCardQuestion(ref, head, heldNames(question)).length <= answeredCap;
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 

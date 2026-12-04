@@ -98,6 +98,7 @@ test("a level card counts by its structure: a reworded one that asks the level o
   const head = await pr.git("rev-parse", "HEAD");
   const refused = [
     "Which review level does example/product#7 get?",
+    "Which review level does example/product#042 get?",
     "Which review level do example/product#42 and example/product#7 get?",
     `Which review level does example/product#42 at ${"c".repeat(40)} get?`,
     `Which review level does example/product#42 at ${head} get, after ${"c".repeat(40)}?`,
