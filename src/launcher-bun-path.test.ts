@@ -34,11 +34,11 @@ async function launch(engine: string, env: Record<string, string>) {
 }
 
 describe("hedge launcher finds Bun", () => {
-  test("runs the Bun in ~/.bun/bin when PATH omits it, and gives the CLI ~/.local/bin and ~/.bun/bin", async () => {
+  test("runs the Bun in ~/.bun/bin when PATH omits it, and gives the CLI ~/.local/bin, then ~/.bun/bin, as get.sh does", async () => {
     const { engine, tools, home } = launcherSetup();
     realBunIn(join(home, ".bun/bin"));
     mkdirSync(join(home, ".local/bin"), { recursive: true });
-    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 0, stderr: "", cli: { path: `${tools}:${home}/.bun/bin:${home}/.local/bin`, args: ["mode", "show"] } });
+    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 0, stderr: "", cli: { path: `${tools}:${home}/.local/bin:${home}/.bun/bin`, args: ["mode", "show"] } });
   });
 
   test("keeps a Bun earlier on PATH ahead of the one in ~/.bun/bin", async () => {
@@ -53,7 +53,7 @@ describe("hedge launcher finds Bun", () => {
     const { engine, tools, home } = launcherSetup();
     realBunIn(join(home, ".bun/bin"));
     wrongBunIn(join(home, ".local/bin"), "1.2.0");
-    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 0, stderr: "", cli: { path: `${tools}:${home}/.bun/bin:${home}/.local/bin`, args: ["mode", "show"] } });
+    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 0, stderr: "", cli: { path: `${tools}:${home}/.local/bin:${home}/.bun/bin`, args: ["mode", "show"] } });
   });
 
   test("leaves PATH alone when it already holds ~/.bun/bin", async () => {
@@ -64,6 +64,6 @@ describe("hedge launcher finds Bun", () => {
 
   test("says Bun is missing and exits 1 when neither PATH nor ~/.bun/bin has it", async () => {
     const { engine, tools, home } = launcherSetup();
-    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 1, stderr: "Hedge needs Bun 1.3.3 or newer, and bun is not on PATH. Install it from https://bun.sh, then try again.\n", cli: "" });
+    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 1, stderr: "Hedge needs Bun 1.3.3 or newer, and found no bun on PATH or in ~/.bun/bin. Install it from https://bun.sh, then try again.\n", cli: "" });
   });
 });
