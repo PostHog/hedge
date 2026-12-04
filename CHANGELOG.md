@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Skills point at `hedge` help instead of copying its rules
+
+- `qa-swarm`, `pr-description`, the mode skills and the PR guide no longer
+  copy the review levels, read budgets, lane casting or gate checks. They
+  point at `hedge proof review --help`, `hedge proof level` and
+  `hedge proof gate --help`, which own those rules.
+- The steps for machines without the `hedge` CLI are gone.
+- A Live run or a UI walk follows the repository's verify skill when it has
+  one.
+- The default `agent-skills` pin moves to `46e8cd2`.
+
 ### Each machine maps its agent sessions to threads
 
 - With Own-account balancing on, the hub and each devbox write one row for
