@@ -86,14 +86,4 @@ export async function followKeptOwed(events: LedgerEvent[], ref: PrRef, repoId: 
   return events.map((event) => event.type === "decide" && keptIds.has(event.decision.id) ? renamedScope(event, same, ref.repository) : event);
 }
 
-export async function seenUnderOtherNames(decisions: DecisionState[], ref: PrRef, repoId: RepoId): Promise<string[]> {
-  const agents = decisions.filter(agentGap);
-  const names = [...otherNames(agents, ref.repository, [ref.pr])];
-  const id = names.length ? await repoId(ref.repository).catch(() => undefined) : undefined;
-  if (id === undefined) return [];
-  const found = await Promise.all(names.map((name) => repoId(name).then((other) => other === id, () => false)));
-  const same = new Set(names.filter((_, index) => found[index]));
-  return agents.filter((decision) => decision.scope.prs.some((text) => { const other = refOf(text); return other !== undefined && other.pr === ref.pr && same.has(lower(other.repository)); })).map((decision) => decision.id);
-}
-
 export const keptOwedLedger = (ledger: Ledger, ref: PrRef, repoId: RepoId): Ledger => ({ read: async () => followKeptOwed(await ledger.read(), ref, repoId), append: (...events) => ledger.append(...events) });

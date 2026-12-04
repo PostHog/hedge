@@ -82,52 +82,9 @@ async function gapUnderOldName() {
   return { pr, merge };
 }
 
-test("a clean gate under the new name sees an agent's gap recorded under the old name, so the merge hook stops holding it", async () => {
+test("a clean gate under the new name leaves an agent's gap under the old name holding the merge", async () => {
   const { pr, merge } = await gapUnderOldName();
   renamedTo(pr);
-  expect((await pr.hedge("gate")).code).toBe(0);
-  expect(await merge()).toBeUndefined();
-});
-
-test("a clean gate that GitHub cannot answer for the old name leaves the agent's gap holding the merge", async () => {
-  const { pr, merge } = await gapUnderOldName();
-  repository(pr, "example/product", renamed);
-  repository(pr, "example/old-name", "{}", "502 Bad Gateway");
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(await merge()).toContain("an agent accepted proof gaps of example/product#42");
-});
-
-test("a clean gate asks GitHub nothing for a voided agent decision under another name", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  pr.ci([{ name: "test", bucket: "pass" }]);
-  const voided: LedgerEvent = { type: "decide", decision: { id: "d-gone", at: "2026-10-25T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the prod-shape gap? example/other#42", answer: "Accept the gap", scope: { prs: ["example/other#42"], kinds: ["prod-shape"] }, effect: "accept", where: { thread: "t", message: "m-gone", machine: "hub" } } };
-  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(voided)}\n${JSON.stringify({ type: "void", id: "d-gone", reason: "wrong PR", at: "2026-10-25T09:00:00Z" })}\n`);
-  expect((await pr.hedge("gate")).code).toBe(0);
-  expect(readFileSync(join(github(pr), "calls"), "utf8")).not.toContain("repos/example/other");
-});
-
-test("a clean gate marks a gap under a confirmed old name as seen while GitHub fails for another name", async () => {
-  const { pr } = await gapUnderOldName();
-  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/other#42", "--question", "Accept the live-run gap? example/other#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "Docs only");
-  renamedTo(pr);
-  repository(pr, "example/other", "{}", "502 Bad Gateway");
-  expect((await pr.hedge("gate")).code).toBe(0);
-  const events = readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent);
-  const oldName = events.flatMap((event) => event.type === "decide" && event.decision.scope.prs.includes("example/old-name#42") ? [event.decision.id] : []);
-  const seen = events.flatMap((event) => event.type === "gate" && event.passed ? event.seenGaps ?? [] : []);
-  expect(oldName).toHaveLength(1);
-  expect(seen).toContain(oldName[0]);
-});
-
-test("a clean gate asks GitHub for the PR's own repository once, however many other names and checks need it", async () => {
-  const { pr } = await gapUnderOldName();
-  keptOwedAs(pr, "example/old-name#42");
-  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/other#42", "--question", "Accept the live-run gap? example/other#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "Docs only");
-  renamedTo(pr);
-  repository(pr, "example/other", JSON.stringify({ ...JSON.parse(renamed), id: 102, full_name: "example/other" }));
-  expect((await pr.hedge("gate")).code).toBe(0);
-  expect(readFileSync(join(github(pr), "calls"), "utf8").split("\n").filter((call) => call === "api -i repos/example/product")).toHaveLength(1);
 });
