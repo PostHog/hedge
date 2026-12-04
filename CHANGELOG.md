@@ -7,6 +7,29 @@
 - `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
   longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
 
+### Ship it, draft PR and stamp it: one delivery path
+
+- "ship it" is the one merge word, and "draft PR" the stop word. "full
+  send", "ship it to production" and "full stop" no longer start a skill:
+  the pinned agent-skills rename `full-send` to `ship-it` and `full-stop` to
+  `draft-pr`, and `hedge update` removes the old skill links.
+- "stamp it" only asks the approval bot for its stamp. Your mode, or "ship
+  it" said with it, decides the merge: "stamp it, ship it" stamps and
+  merges, and "stamp it" alone in mode supervised or auto leaves the pull
+  request open.
+- `ship-it` holds the one path, with three stops: Draft, Ready and Merge.
+  Your word for a pull request picks its stop in any mode, else the
+  thread's mode does, else Draft.
+- The agent watches the deploy and rollout of every merge it learns of, in
+  every mode, also when you merge a pull request yourself.
+- Mode auto and mode full drop their copies of the stamp steps. In mode
+  full, the questions a stamp would ask you are the agent's: it stamps
+  another team's code and puts the message for that team in its final
+  report, leaves a pull request with a danger-area hunk open, and merges on
+  a person's approval in a repository without an approval bot.
+- The quality-loop and signal-loop prompts keep each lane at the Draft stop
+  with Ready on green off, whatever its mode.
+
 ### A thread knows its mode while the hub is down
 
 - When the decision ledger cannot be read, such as while the hub is down,

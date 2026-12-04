@@ -1,6 +1,6 @@
 # PR workflow
 
-The workflow that the mode skills, `full-stop`, `full-send`, and `stamp-pr` follow.
+The workflow that the mode skills and the delivery path in `ship-it` follow.
 
 ## Steps
 
