@@ -327,6 +327,50 @@
       "after": "cli-proxy-codex"
     }
   ],
+  "files": [
+    {
+      "path": "hooks/cost-session.ts",
+      "target": ".config/hedge/hooks/SessionStart/cost-session.ts",
+      "roles": [
+        "hub",
+        "devbox"
+      ],
+      "plans": [
+        "claude",
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "path": "hooks/cost-session.ts",
+      "target": ".config/hedge/hooks/UserPromptSubmit/cost-session.ts",
+      "roles": [
+        "hub",
+        "devbox"
+      ],
+      "plans": [
+        "claude",
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "path": "hooks/cost-session.ts",
+      "target": ".config/hedge/hooks/PostToolUse/cost-session.ts",
+      "roles": [
+        "hub",
+        "devbox"
+      ],
+      "plans": [
+        "claude",
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    }
+  ],
   "jobs": [
     {
       "id": "box-sweep",
@@ -876,7 +920,8 @@
       "left"
     ],
     "cost": [
-      "collect"
+      "collect",
+      "sessions"
     ]
   }
 }

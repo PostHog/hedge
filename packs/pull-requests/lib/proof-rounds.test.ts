@@ -285,7 +285,7 @@ test("on the both plan, review is cross-family: the review row reads Claude's co
   await pr.hedge("require", "--repo", "example/product", "--pr", "43", "--none", "--reason", "docs only", "--author", "gpt");
   const claude = recordingModel(pr, "claude", "No findings.");
   expect((await pr.hedge("review", "--single", "--repo", "example/product", "--pr", "43")).code).toBe(0);
-  expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model review-codex-model --effort high --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools Read,Grep,Glob --permission-mode dontAsk --add-dir \S+\/\.agents\/skills --add-dir \S+\/43\/reviews\/1$/)]);
+  expect(claude.calls()).toEqual([expect.stringMatching(/^--session-id [0-9a-f-]{36} -p --model review-codex-model --effort high --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools Read,Grep,Glob --permission-mode dontAsk --add-dir \S+\/\.agents\/skills --add-dir \S+\/43\/reviews\/1$/)]);
 });
 
 test("a Codex reviewer's session start leaves what changed in Hedge for the next session a person starts", async () => {
@@ -322,7 +322,7 @@ test("on a single plan, the reviewer is a fresh session of that provider, whatev
   const claude = recordingModel(pr, "claude", "No findings.");
 
   expect((await pr.hedge("review", "--single")).code).toBe(0);
-  expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model solo-review-model --effort high .*--no-session-persistence/)]);
+  expect(claude.calls()).toEqual([expect.stringMatching(/^--session-id [0-9a-f-]{36} -p --model solo-review-model --effort high .*--no-session-persistence/)]);
   expect(claude.prompt()).toContain("in a fresh session, apart from the session that wrote it");
   expect(claude.prompt()).not.toContain("model family that did not write it");
 

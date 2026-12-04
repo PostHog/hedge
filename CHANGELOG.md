@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Each machine maps its agent sessions to threads
+
+- With Own-account balancing on, the hub and each devbox write one row for
+  each Claude Code or Codex session start, prompt and skill: the session
+  id, its T3 thread, its repository as `owner/name`, and its branch. No path
+  or prompt text is kept.
+- `claude -p` helpers that Hedge starts get their own session id and row,
+  and helpers keep the thread that started them.
+- `hedge cost sessions --since <time>` prints the rows with each thread's
+  parent and linked pull requests from T3.
+
 ### The hub records what each request costs
 
 - With Own-account balancing on, the hub runs `hedge cost collect` every 5

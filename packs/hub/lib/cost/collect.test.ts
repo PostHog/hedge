@@ -44,7 +44,7 @@ const rowsOf = (path: string) => readFileSync(path, "utf8").trim().split("\n").m
 
 async function collect(home: string, fetch: typeof globalThis.fetch | ReturnType<typeof fakeQueue>["fetch"], at = now) {
   const lines: string[] = [];
-  const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH }, fetch, now: () => at, log: (line) => lines.push(line) });
+  const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH }, fetch, now: () => at, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
   return { code, lines };
 }
 
@@ -163,5 +163,5 @@ test("hedge cost collect runs only on the hub, records a failed drain without th
   expect(code).toBe(1);
   expect(lines.join("\n")).toContain("Run hedge cli-proxy install");
   expect(rowsOf(join(costDir(keyless), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
-  await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {} })).rejects.toThrow("Usage: hedge cost collect");
+  await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost collect");
 });

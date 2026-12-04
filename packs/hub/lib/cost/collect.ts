@@ -1,10 +1,12 @@
-import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Fetch } from "../../../mcp-gateway/lib/client.ts";
 import { management, readManagementKey, shortId } from "../cli-proxy-balance.ts";
 import type { Env } from "../coder.ts";
-import { requireHubRole, stateDir, underLock } from "../hub-job.ts";
+import { requireHubRole, underLock } from "../hub-job.ts";
+import { append, costDir, pruneDays, utcDay } from "../../../base/lib/cost-log.ts";
+import { sessions, sessionsUsage, type SessionsDeps } from "./sessions.ts";
 
 export type CostDeps = { home: string; env: Env; fetch: Fetch; now(): number; log(line: string): void };
 type Week = { used: number; resetsAt: number };
@@ -21,12 +23,8 @@ type QueueRecord = {
 };
 
 const page = 500;
-const keptDays = 14;
 const weekMinutes = "10080";
-const day = 86_400_000;
 
-const costDir = (home: string, env: Env) => join(stateDir(home, env), "cost");
-const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 const header = (headers: Headers, name: string) => headers[name]?.[0];
 
 function seconds(value: string | undefined): number | undefined {
@@ -66,26 +64,6 @@ function requestRow(record: QueueRecord): RequestRow {
   };
 }
 
-function endsMidRow(path: string): boolean {
-  let file: number;
-  try { file = openSync(path, "r"); } catch { return false; }
-  try {
-    const { size } = fstatSync(file);
-    const last = Buffer.alloc(1);
-    return size > 0 && readSync(file, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
-  } finally { closeSync(file); }
-}
-
-function append(path: string, rows: unknown[]) {
-  const text = rows.map((row) => `${JSON.stringify(row)}\n`).join("");
-  if (text) appendFileSync(path, endsMidRow(path) ? `\n${text}` : text, { mode: 0o600 });
-}
-
-function pruneDays(dir: string, now: number) {
-  const oldest = utcDay(now - keptDays * day);
-  for (const name of readdirSync(dir).filter((file) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(file) && file.slice(0, 10) <= oldest)) rmSync(join(dir, name));
-}
-
 async function drain(deps: CostDeps, requests: string, drains: string, at: number): Promise<number> {
   let count = 0;
   try {
@@ -121,7 +99,8 @@ async function collect(deps: CostDeps): Promise<number> {
   });
 }
 
-export async function costCommand(args: string[], deps: CostDeps): Promise<number> {
-  if (args.length !== 1 || args[0] !== "collect") throw new Error("Usage: hedge cost collect");
+export async function costCommand(args: string[], deps: CostDeps & SessionsDeps): Promise<number> {
+  if (args[0] === "sessions") return sessions(args, deps);
+  if (args.length !== 1 || args[0] !== "collect") throw new Error(`Usage: hedge cost collect\n${sessionsUsage}`);
   return collect(deps);
 }
