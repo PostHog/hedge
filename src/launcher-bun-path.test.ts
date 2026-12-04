@@ -54,6 +54,15 @@ describe("hedge launcher finds Bun", () => {
     expect(await launch(engine, { HOME: home, PATH: `${home}/.bun/bin:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${home}/.bun/bin:${tools}:${home}/.local/bin`, args: ["mode", "show"] } });
   });
 
+  test("leaves PATH alone when the home folder has a colon, which no PATH entry can hold", async () => {
+    const { engine, tools } = launcherSetup();
+    const home = join(temp.make("home-"), "a:b");
+    realBunIn(join(home, ".bun/bin"));
+    const earlier = temp.make("earlier-");
+    realBunIn(earlier);
+    expect(await launch(engine, { HOME: home, PATH: `${earlier}:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${earlier}:${tools}`, args: ["mode", "show"] } });
+  });
+
   test("keeps get.sh's order, so an old Bun in ~/.local/bin asks for an upgrade", async () => {
     const { engine, tools, home } = launcherSetup();
     realBunIn(join(home, ".bun/bin"));
