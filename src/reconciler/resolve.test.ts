@@ -347,6 +347,16 @@ describe("resolve", () => {
       }
     });
 
+    test("names in doctor a caller whose SKILL.md is a folder, and links nothing from it", async () => {
+      const folder = callerProfile();
+      rmSync(join(folder.dir, "skills/caller/SKILL.md"));
+      mkdirSync(join(folder.dir, "skills/caller/SKILL.md"));
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(folder, mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md is not a file."]);
+    });
+
     test("names in doctor front matter that has no closing line of its own, and links nothing from it", async () => {
       const draft = callerProfile();
       writeFileSync(join(draft.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata:\n  requires: code-review\n---draft\n");
