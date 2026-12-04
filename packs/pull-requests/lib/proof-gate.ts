@@ -21,7 +21,7 @@ import { effectiveLevel, levelLine, levelValue } from "./review-level.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
-import { keptOwedLedger, repoIdThrough, seenUnderOtherNames } from "./repo-identity.ts";
+import { keptOwedLedger, onceEach, repoIdThrough, seenUnderOtherNames, type RepoId } from "./repo-identity.ts";
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
@@ -56,16 +56,17 @@ async function fingerprintOf(home: string, ref: PrRef, files: string, decisions:
 const keyOf = (pull: PullRequest, landed: boolean, fingerprint: string): GateKey =>
   ({ head: pull.head, base: pull.base, baseSha: pull.baseSha, tier: tierOf(pull.body), callout: createHash("sha256").update(riskCalloutOf(pull.body) ?? "").digest("hex"), landed, fingerprint, endTable: true, shape: true });
 
-const gateLedger = (ledger: Ledger, ref: PrRef, run: Run) => keptOwedLedger(ledger, ref, repoIdThrough(run));
+const gateLedger = (ledger: Ledger, ref: PrRef, run: Run, repoId: RepoId = repoIdThrough(run)) => keptOwedLedger(ledger, ref, repoId);
 
 export async function finalGate(head: ProofIdentity, context: JudgingContext, { landed = false }: { landed?: boolean } = {}): Promise<FinalGate> {
   const { home, env, run, now, ssh } = context;
   let pull: PullRequest | undefined;
   const pushedHead = pushedHeadOf(head, run, (read) => { pull ??= read; });
   const files = await proofFiles(home, head);
+  const repoId = onceEach(repoIdThrough(run));
   const checked = await proofGate(home, head, {
     landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
-    pushedHead, openBotFindings: botFindingsOf(head, run), ledger: gateLedger(hubLedger(home, env, ssh), head, run), now: now?.(), devPull: devPullOf(run),
+    pushedHead, openBotFindings: botFindingsOf(head, run), ledger: gateLedger(hubLedger(home, env, ssh), head, run, repoId), now: now?.(), devPull: devPullOf(run),
   });
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, pull as PullRequest | undefined) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   const reread = verdict.code === 0 ? pushedHead() : undefined;
@@ -87,7 +88,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const read = pull as PullRequest;
   await writeJson(savedPath(home, head, head.commit), { key: keyOf(read, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions } satisfies SavedGate);
   if (gate.code !== 0) return gate;
-  const seenGaps = Array.isArray(checked.decisions) ? [...checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id), ...await seenUnderOtherNames(checked.decisions, head, repoIdThrough(run))] : [];
+  const seenGaps = Array.isArray(checked.decisions) ? [...checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id), ...await seenUnderOtherNames(checked.decisions, head, repoId)] : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }

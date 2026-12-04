@@ -31,8 +31,8 @@ export function apiAnswer(answer: string, code: number, path: string): unknown {
 export function repoIdIn(answer: string, code: number, path: string): number | undefined {
   const body = apiAnswer(answer, code, path) as { id?: unknown } | undefined;
   if (body === undefined) return undefined;
-  if (typeof body.id !== "number") throw new Error(`GitHub gave no repository id for ${path}`);
-  return body.id;
+  if (!Number.isSafeInteger(body.id) || (body.id as number) <= 0) throw new Error(`GitHub gave no repository id for ${path}`);
+  return body.id as number;
 }
 
 export const repoIdThrough = (run: Run): RepoId => async (repository) => {

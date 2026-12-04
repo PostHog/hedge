@@ -132,6 +132,8 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
   test("a hold under another name refuses the merge when GitHub shows no repository under the PR's name", async () => {
     const gone = github({ "repos/example/product": { status: 404 } });
     expect(await machine(gone, [pass("example/product"), gap("example/old-name#9")])(enqueue("example/product"))).toContain("GitHub shows no repository example/product");
+    const zero = github({ "repos/example/product": { ...renamed, id: 0 } });
+    expect(await machine(zero, [pass("example/product"), gap("example/old-name#9")])(enqueue("example/product"))).toContain("GitHub gave no repository id for repos/example/product");
   });
 
   test("a merge card is refused when GitHub cannot answer for a name a hold uses", async () => {
