@@ -319,7 +319,7 @@ describe("resolve", () => {
 
     test("names in doctor front matter it cannot read that mentions requires, in any YAML form", async () => {
       expect(await doctor(plan(callerProfile("code-review", { description: "Use when: the user asks." }), mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
-      for (const metadata of ["{requires: code-review", '{"requires": code-review', "\n  ? requires # all of them\n  : [code-review"]) {
+      for (const metadata of ["{requires: code-review", '{"requires": code-review', "\n  ? requires # all of them\n  : [code-review", '{"requir\\u0065s": [code-review']) {
         const flow = callerProfile();
         writeFileSync(join(flow.dir, "skills/caller/SKILL.md"), `---\nname: caller\ndescription: A skill.\nmetadata: ${metadata}\n---\n`);
         expect(await doctor(plan(flow, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
@@ -412,11 +412,34 @@ describe("resolve", () => {
       expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
     });
 
-    test("finds a required skill under any case, and links it by its folder's name", () => {
-      const matt = skillSource("matt", { "engineering/code-review": undefined });
-      const result = plan(callerProfile("Code-Review code-review"), mac, [engine, agentSkills, matt]);
+    test("finds a required skill in a folder of any case, and links it by its folder's name", () => {
+      const matt = skillSource("matt", { "engineering/Code-Review": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["Code-Review"]).toBe(join(matt.dir, "skills/engineering/Code-Review"));
+    });
+
+    test("names in doctor a required name that is no skill name, and links nothing for it", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined, "misc/café": undefined });
+      const result = plan(callerProfile("Code-Review café code-review"), mac, [engine, agentSkills, matt]);
       expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
-      expect(linked(result)["Code-Review"]).toBeUndefined();
+      expect(linked(result)["café"]).toBeUndefined();
+      expect(await doctor(result)).toEqual([
+        "Hedge leaves out the skill Code-Review: caller needs it, and a skill name has only lowercase letters, digits and hyphens.",
+        "Hedge leaves out the skill café: caller needs it, and a skill name has only lowercase letters, digits and hyphens.",
+      ]);
+    });
+
+    test("names in doctor a requires key that the front matter declares twice", async () => {
+      const twice = callerProfile();
+      writeFileSync(join(twice.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata:\n  requires: code-review\n  requires: ''\n---\n");
+      expect(await doctor(plan(twice, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: it declares requires more than once."]);
+    });
+
+    test("treats a source served from an older cache as unreachable, so it adds no required link", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, { ...matt, stale: "v1 from owner/matt does not load; using v0 instead" }]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the matt source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
     });
 
     test("names in doctor copies that differ only by case", async () => {

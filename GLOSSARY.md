@@ -37,7 +37,7 @@ A Git repo that holds packs, fetched at a pinned ref. The engine repo is one, an
 _Avoid_: Registry, marketplace, tap
 
 **Required skill**:
-A skill that a linked skill names in `metadata.requires` in its `SKILL.md`, as a space-separated string of skill names. Hedge links it from `skills/<name>` or `skills/<group>/<name>` in the fetched skill sources at their pinned refs, even when no pack names it, and never from a `deprecated` or `in-progress` folder. A skill that a pack or the profile already links counts. Hedge reads `metadata.requires` only from a `SKILL.md` that is a plain file, and links a required skill only when its `SKILL.md` is one. `hedge doctor` names a required skill that no source has, or that the sources have more than one copy of.
+A skill that a linked skill names in `metadata.requires` in its `SKILL.md`, as a space-separated string of skill names of lowercase letters, digits and hyphens. Hedge links it from `skills/<name>` or `skills/<group>/<name>` in the fetched skill sources at their pinned refs, even when no pack names it, and never from a `deprecated` or `in-progress` folder. A skill that a pack or the profile already links counts. Hedge reads `metadata.requires` only from a `SKILL.md` that is a plain file, and links a required skill only when its `SKILL.md` is one. `hedge doctor` names a required skill that no source has, or that the sources have more than one copy of.
 _Avoid_: Dependency, transitive skill
 
 **Profile**:

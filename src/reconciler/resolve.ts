@@ -622,6 +622,8 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
 }
 
+const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
 
 type SkillLink = { pack: string; dir: string; path: string };
@@ -637,15 +639,19 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       continue;
     }
     for (const name of required.names) {
-      if (searched.has(name.toLowerCase())) continue;
-      searched.add(name.toLowerCase());
+      if (!skillName.test(name)) {
+        plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a skill name has only lowercase letters, digits and hyphens`, shown: true });
+        continue;
+      }
+      if (searched.has(name)) continue;
+      searched.add(name);
       search ??= searchSkills(sources);
       if (search.unreachable.length) continue;
-      if (shipped.has(name.toLowerCase())) {
+      if (shipped.has(name)) {
         plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a pack ships files in its skill folder, so Hedge links no copy of it`, shown: true });
         continue;
       }
-      const found = search.offered.get(name.toLowerCase()) ?? [];
+      const found = search.offered.get(name) ?? [];
       if (found.length === 1) links.set(basename(found[0]!), { pack, dir: found[0]!, path: basename(found[0]!) });
       else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
     }
@@ -680,10 +686,11 @@ function requiredNames(skillFile: string): { names: string[] } | { problem: stri
   try {
     header = Bun.YAML.parse(front) as typeof header;
   } catch {
-    return /\brequires\b/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
+    return /\brequires\b|\\/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
   }
   const requires = header?.metadata?.requires;
   if (requires === undefined) return { names: [] };
+  if ((front.match(/["']?\brequires\b["']?\s*:/g) ?? []).length > 1) return { problem: "it declares requires more than once" };
   return typeof requires === "string" ? { names: requires.split(/\s+/).filter(Boolean) } : { problem: "it is not a space-separated string of skill names" };
 }
 
@@ -711,7 +718,7 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
     }
   };
   for (const source of sources) {
-    if ("error" in source) {
+    if ("error" in source || source.stale) {
       unreachable.push(source.ref.name);
       continue;
     }
