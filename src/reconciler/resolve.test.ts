@@ -392,6 +392,41 @@ describe("resolve", () => {
       }
     });
 
+    test("names in doctor a pack folder that differs from a required skill only by case", async () => {
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "notes.md", target: ".agents/skills/Code-Review/notes.md" }] }, { "notes.md": "notes\n" });
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
+    });
+
+    test("while a source is unreachable, keeps a required skill's links when a pack starts shipping files in its folder, and names the source", async () => {
+      const home = temp.make("home-");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      await apply(plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]), { home });
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "notes.md", target: ".agents/skills/code-review/notes.md" }] }, { "notes.md": "notes\n" });
+      const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the never source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
+      await apply(result, { home });
+      for (const root of [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"]) expect(readlinkSync(join(home, root, "code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("while a source is unreachable, keeps a skill link that a pack file at the same path would replace", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
+      const result = plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
+      await apply({ ...result, files: [...result.files, { target: ".agents/skills/code-review", content: "not a skill\n" }] }, { home });
+      expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("names in doctor broken front matter with an explicit requires key", async () => {
+      const explicit = callerProfile();
+      writeFileSync(join(explicit.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata:\n  ? requires\n  : [code-review\n---\n");
+      expect(await doctor(plan(explicit, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
+    });
+
     test("ends front matter at its first closing line, also when it is empty", async () => {
       const empty = callerProfile();
       writeFileSync(join(empty.dir, "skills/caller/SKILL.md"), "---\n---\n\n# Caller\n\nmetadata:\n  requires: code-review\n---\n");

@@ -629,7 +629,7 @@ export const requiredSkillsItem = "required skills";
 type SkillLink = { pack: string; dir: string; path: string };
 
 function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>) {
-  const shipped = new Set([...packTargets].flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!)));
+  const shipped = new Set([...packTargets].flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!.toLowerCase())));
   const searched = new Set<string>();
   let search: SkillSearch | undefined;
   for (const [caller, { pack, dir }] of links) {
@@ -641,12 +641,12 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
     for (const name of required.names) {
       if (links.has(name) || searched.has(name)) continue;
       searched.add(name);
-      if (shipped.has(name)) {
+      search ??= searchSkills(sources);
+      if (search.unreachable.length) continue;
+      if (shipped.has(name.toLowerCase())) {
         plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a pack ships files in its skill folder, so Hedge links no copy of it`, shown: true });
         continue;
       }
-      search ??= searchSkills(sources);
-      if (search.unreachable.length) continue;
       const found = search.offered.get(name) ?? [];
       if (found.length === 1) links.set(name, { pack, dir: found[0]!, path: name });
       else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
@@ -682,7 +682,7 @@ function requiredNames(skillFile: string): { names: string[] } | { problem: stri
   try {
     header = Bun.YAML.parse(front) as typeof header;
   } catch {
-    return /(^|[{,])\s*["']?requires["']?\s*:/m.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
+    return /(^|[{,])\s*["']?requires["']?\s*:|^\s*\?\s*["']?requires["']?\s*$/m.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
   }
   const requires = header?.metadata?.requires;
   if (requires === undefined) return { names: [] };

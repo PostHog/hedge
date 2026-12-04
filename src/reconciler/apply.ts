@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { install, plan as planFiles } from "../files/install.ts";
 import { packName } from "../pack/manifest.ts";
@@ -44,7 +44,7 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const held = (action: Action) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && isUnderSkillLink(home, action));
+    const held = (action: Action) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && isUnderSkillLink(home, action, plan.files));
     const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action));
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
@@ -66,12 +66,21 @@ export const filesAdapter: Adapter = {
   },
 };
 
-function isUnderSkillLink(home: string, { operation, target }: Action) {
+function isUnderSkillLink(home: string, { operation, target }: Action, files: Plan["files"]) {
   const root = skillLinkRoots.find((prefix) => target.startsWith(prefix));
   if (!root) return false;
   const top = `${root}${target.slice(root.length).split("/")[0]}`;
-  if (operation === "replace" && top === target) return false;
+  if (operation === "replace" && top === target && linksFolder(files.find((file) => file.target === target))) return false;
   return lstatSync(join(home, top), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+}
+
+function linksFolder(file: Plan["files"][number] | undefined) {
+  if (!file || !("source" in file)) return false;
+  try {
+    return statSync(file.source).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function keptFindings(kept: Action[]): Finding[] {
