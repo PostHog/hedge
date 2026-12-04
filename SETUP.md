@@ -226,10 +226,7 @@ delete `~/.local/share/hedge` by hand afterwards.
 
 Hedge does not move an earlier Fleet on a Mac yet, so leave it as it is.
 Do not run `get.sh` on this Mac: on a Mac without an earlier Fleet, it
-installs Hedge. Tell the person that Fleet still runs on this Mac, and that
-on a Mac that ran Fleet the install line only stops and turns off Fleet's
-launchd jobs and installs nothing, so they can run it themselves to turn
-Fleet off.
+installs Hedge.
 
 ## 2. Ask everything in one call
 

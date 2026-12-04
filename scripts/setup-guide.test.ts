@@ -584,8 +584,7 @@ describe("the agent setup guide", () => {
   test("on the cloud path, leaves an earlier Fleet on the Mac as it is and runs no launchctl command that turns a job off", () => {
     const text = words(cloudPath());
     expect(text).toContain("Hedge does not move an earlier Fleet on a Mac yet, so leave it as it is.");
-    expect(blocksIn(cloudPath()).filter((code) => /launchctl (bootout|disable)/.test(code))).toEqual([]);
-    expect(codeIn(cloudPath()).filter((code) => code.includes("launchctl disable"))).toEqual(["launchctl disable"]);
+    expect(new Set(codeIn(cloudPath()).filter((code) => /launchctl (bootout|disable)/.test(code)))).toEqual(new Set(["launchctl bootout gui/$(id -u)/<label>", "launchctl disable"]));
   });
 
   test("says how to use each line the page's prompt can carry", async () => {

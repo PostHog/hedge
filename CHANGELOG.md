@@ -22,8 +22,7 @@
   a profile in a Fleet path, they say that Hedge does not move an earlier
   Fleet on a Mac yet, and name no `get.sh`.
 - The setup guide's Mac path is no longer marked as a preview. Its Coder path
-  no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is and
-  says that the install line stops Fleet's jobs on a Mac that ran Fleet.
+  no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is.
 
 ### Each machine maps its agent sessions to threads
 

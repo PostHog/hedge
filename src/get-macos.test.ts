@@ -1,11 +1,13 @@
 import { describe, expect } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
 import { earlierJobs, expectJobs, launchd, macBox } from "./testing/get-sh-mac.ts";
 import { legacyPaths } from "./legacy.ts";
 
 const { sandbox, getSh } = getShHarness();
+const madeDir = (box: { home: string }, path: string) => (mkdirSync(join(box.home, path), { recursive: true }), join(box.home, path));
+const listHome = (home: string) => readdirSync(home, { recursive: true }).map(String).sort();
 
 describe("get.sh on macOS", () => {
   const fleetStop = "Hedge: Hedge does not move an earlier Fleet on a Mac yet, so get.sh installed nothing here. To set up Hedge on a Linux machine instead, follow https://posthog.github.io/hedge/#start";
@@ -95,25 +97,34 @@ echo "${join(box.root, "CommandLineTools")}"`);
     });
   }
 
-  for (const [why, broken] of [
-    ["launchctl list fails", (box: ReturnType<typeof macBox>) => box.stub("launchctl", "exit 5")],
-    ["~/Library/LaunchAgents cannot be read", (box: ReturnType<typeof macBox>) => {
-      mkdirSync(join(box.home, "Library/LaunchAgents"), { recursive: true });
-      chmodSync(join(box.home, "Library/LaunchAgents"), 0o000);
-    }],
-    ["~/Library cannot be searched", (box: ReturnType<typeof macBox>) => {
-      mkdirSync(join(box.home, "Library"));
-      chmodSync(join(box.home, "Library"), 0o600);
-    }],
+  onLinuxHost("with only a Fleet plist that links to nowhere, stops and turns off that job, and installs nothing", () => {
+    const box = macBox(sandbox);
+    const jobs = launchd(box);
+    symlinkSync(join(box.root, "gone.plist"), join(madeDir(box, "Library/LaunchAgents"), "dev.fleet.nightly.plist"));
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toBe(`Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.\n${fleetStop}\n`);
+    expect(listHome(box.home)).toEqual(["Library", "Library/LaunchAgents", "Library/LaunchAgents/dev.fleet.nightly.plist"]);
+    expect(jobs.state()).toEqual({ loaded: [], off: ["dev.fleet.nightly"] });
+  });
+
+  const unsure = "so it cannot rule out an earlier Fleet on this Mac, and it installed nothing";
+  for (const [why, broken, said, made] of [
+    ["launchctl list fails", (box: ReturnType<typeof macBox>) => box.stub("launchctl", "exit 5"), () => `launchctl list failed, ${unsure}. Run launchctl list to see why, then run the same command again.`, []],
+    ["~/Library cannot be searched", (box: ReturnType<typeof macBox>) => chmodSync(madeDir(box, "Library"), 0o600), (home: string) => `get.sh could not read ${home}/Library, ${unsure}. Make it a folder you can read, then run the same command again.`, ["Library"]],
+    ["~/Library/LaunchAgents cannot be read", (box: ReturnType<typeof macBox>) => chmodSync(madeDir(box, "Library/LaunchAgents"), 0o300), (home: string) => `get.sh could not read ${home}/Library/LaunchAgents, ${unsure}. Make it a folder you can read, then run the same command again.`, ["Library", "Library/LaunchAgents"]],
+    ["~/Library/LaunchAgents can be read but not searched", (box: ReturnType<typeof macBox>) => chmodSync(madeDir(box, "Library/LaunchAgents"), 0o600), (home: string) => `get.sh could not read ${home}/Library/LaunchAgents, ${unsure}. Make it a folder you can read, then run the same command again.`, ["Library", "Library/LaunchAgents"]],
+    ["~/Library/LaunchAgents is a link to nowhere", (box: ReturnType<typeof macBox>) => symlinkSync(join(box.root, "gone"), join(madeDir(box, "Library"), "LaunchAgents")), (home: string) => `get.sh could not read ${home}/Library/LaunchAgents, ${unsure}. Make it a folder you can read, then run the same command again.`, ["Library", "Library/LaunchAgents"]],
+    ["sort fails on the launchd jobs", (box: ReturnType<typeof macBox>) => box.stub("sort", "exit 2"), () => `get.sh could not sort the launchd jobs on this Mac, ${unsure}. Run the same command again.`, []],
   ] as const) {
-    onLinuxHost(`when ${why}, says it cannot rule out Fleet, installs nothing, and exits 1`, () => {
+    onLinuxHost(`when ${why}, says so, installs nothing, and exits 1`, () => {
       const box = macBox(sandbox);
       broken(box);
       const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
-      for (const dir of ["Library", "Library/LaunchAgents"]) if (existsSync(join(box.home, dir))) chmodSync(join(box.home, dir), 0o755);
+      for (const dir of ["Library", "Library/LaunchAgents"]) if (existsSync(join(box.home, dir)) && !lstatSync(join(box.home, dir)).isSymbolicLink()) chmodSync(join(box.home, dir), 0o755);
       expect(result.code).toBe(1);
-      expect(result.output).toBe("Hedge: get.sh could not list the launchd jobs on this Mac, so it cannot rule out an earlier Fleet, and it installed nothing. Check that launchctl list and ls ~/Library/LaunchAgents work, then run the same command again.\n");
-      expect(readdirSync(box.home, { recursive: true })).toEqual(why === "launchctl list fails" ? [] : ["Library", ...(why.includes("LaunchAgents") ? ["Library/LaunchAgents"] : [])]);
+      expect(result.output).toBe(`Hedge: ${said(box.home)}\n`);
+      expect(listHome(box.home)).toEqual([...made]);
     });
   }
 
