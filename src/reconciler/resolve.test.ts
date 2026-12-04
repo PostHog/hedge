@@ -382,15 +382,21 @@ describe("resolve", () => {
       expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md cannot be read."]);
     });
 
-    test("searches a source only through a skills folder that is a real folder", () => {
-      const outside = skillSource("outside", { "x/code-review": undefined });
+    test("finds nothing in a source whose skills entry is a file, and still links from a healthy source", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
       const flat = temp.make("flat-");
       writeFileSync(join(flat, "skills"), "not a folder\n");
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "flat", repo: "owner/flat", ref: "v1" }, dir: flat, packs: [] }]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("finds nothing through a skills folder that is a link, and still links from a healthy source", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const outside = skillSource("outside", { "x/code-review": undefined });
       const borrowed = temp.make("borrowed-");
       symlinkSync(join(outside.dir, "skills"), join(borrowed, "skills"));
-      const extra = [flat, borrowed].map((dir) => ({ ref: { name: dir.split("/").at(-1)!, repo: "owner/x", ref: "v1" }, dir, packs: [] }));
-      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, ...extra]);
-      expect(linked(result)["code-review"]).toBeUndefined();
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "borrowed", repo: "owner/borrowed", ref: "v1" }, dir: borrowed, packs: [] }]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
     });
 
     test("offers no skill whose SKILL.md is a link", () => {
