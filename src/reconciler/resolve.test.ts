@@ -213,6 +213,8 @@ describe("resolve", () => {
 
     const linked = (result: Plan) => Object.fromEntries(result.files.filter((item) => "source" in item && item.target.startsWith(".agents/skills/")).map((item) => [item.target.slice(".agents/skills/".length), "source" in item ? item.source : ""]));
 
+    const doctor = async (result: Plan) => (await check(result, { home: temp.make("home-") })).findings.map((finding) => finding.say).filter((say) => say.startsWith("Hedge leaves out"));
+
     test("links each skill a linked skill requires from any skill source, and what those require in turn", () => {
       const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined, "engineering/tdd": undefined });
       const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
@@ -220,10 +222,17 @@ describe("resolve", () => {
       expect(linked(result).tdd).toBeUndefined();
     });
 
-    test("reads names split by any whitespace, after a byte order mark, and stops at a cycle", () => {
-      const matt = skillSource("matt", { "engineering/code-review": "caller retro", "engineering/retro": "code-review" });
+    test("reads names split by any whitespace, after a byte order mark", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined, "engineering/retro": undefined });
       const result = plan(callerProfile("|\n    code-review\n    retro", { start: "\uFEFF" }), mac, [engine, agentSkills, matt]);
       expect(Object.keys(linked(result)).sort()).toEqual(["caller", "code-review", "full-stop", "retro", "writing-voice"]);
+    });
+
+    test("stops at a cycle without naming a skill in doctor", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": "caller retro", "engineering/retro": "code-review" });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(Object.keys(linked(result)).sort()).toEqual(["caller", "code-review", "full-stop", "retro", "writing-voice"]);
+      expect(await doctor(result)).toEqual([]);
     });
 
     test("keeps a skill a pack or the profile already links in place of a source's copy", () => {
@@ -238,8 +247,6 @@ describe("resolve", () => {
       expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
       expect(linked(result).handoff).toBeUndefined();
     });
-
-    const doctor = async (result: Plan) => (await check(result, { home: temp.make("home-"), run: async () => 0 })).findings.map((finding) => finding.say).filter((say) => say.startsWith("Hedge leaves out"));
 
     test("names in doctor a required skill that no source has, or that two sources have, and keeps the caller", async () => {
       const matt = skillSource("matt", { "engineering/retro": undefined });
