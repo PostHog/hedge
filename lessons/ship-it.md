@@ -2,24 +2,24 @@
 title: Ship it
 shelf: build
 for: Your first proven pull request, before you ship it.
-after: You know what happens by default, after full send, and after stamp it, and what still waits for you.
+after: You know the three stops, how the mode picks one, which phrase changes it for one pull request, and what still waits for you.
 ---
 
 ## How far should it go?
 
-Your first build is back. A draft pull request. Tested, reviewed, and proven. One question is left. How far should it go? The agent never decides that alone. You decide, with a phrase. Say nothing. Say full send. Or say stamp it. This lesson shows all three.
+Your first build is back. A draft pull request. Tested, reviewed, and proven. One question is left. How far should it go? Every pull request takes one path. The path has three stops. Draft. Ready. Merge. Your thread's mode picks the stop. And a phrase can change it.
 
-## By default, you ship it
+## The mode sets the stop
 
-By default, the agent stops at the draft. It never marks it ready. It never merges. You read the pull request first. The risk callout, the testing section, the known issues. Then you mark it ready yourself. A teammate reviews it, as always. And you merge it. Nothing ships until you ship it.
+Each thread runs in a mode. Mode supervised is the default. It stops at the draft. It asks you before each decision. You read the pull request first. Then you mark it ready yourself. Mode auto goes one stop further. It marks the pull request ready. It asks your approval bot, if you have one. Then it brings you one merge card. Mode full goes all the way. It decides alone, and merges. Then it watches the rollout. Only you switch the mode. Say mode supervised, mode auto, or mode full.
 
-## Full send ships it for you
+## A phrase changes one pull request
 
-Do you trust the proof? Then say full send. Or say ship it to production. Now the agent owns the rest. First, the QA swarm reviews it. Then it marks the pull request ready. It keeps the checks green. It answers the review bots. Once a teammate approves, it merges. So say it only for work you would merge yourself.
+Is one pull request different? Then say so. Say full stop, and it holds at the draft. Even in mode full. Say full send, or ship it to production. It merges once a teammate approves. Even in mode supervised. Say stamp it, and your approval bot approves. The phrase covers that pull request only. The mode stays as it was.
 
 ## The merge waits for a gate
 
-Full send is not a blank check. The merge waits for a gate. Every check is green. Every bot finding is fixed, or answered. A person approved it. And no comment from a teammate waits for you. Does a teammate ask a question? Then the merge holds, until you answer. Is the change risky? Or a one-way door? Then it asks you once more, before the merge.
+The merge stop is no blank check. The merge waits for a gate. Every check is green. Every bot finding is fixed, or answered. A teammate or your bot approved it. And no comment from a teammate waits for you. Does a teammate ask a question? Then the merge holds, until you answer. Is the change risky? Or a one-way door? Then it asks you first. In mode full, it asks a council of models.
 
 ## Then it watches the rollout
 
@@ -33,6 +33,6 @@ What if the errors climb? The agent checks again, half an hour later. Still bad?
 
 Some teams have an approval bot. It reads a pull request, and approves it. Name yours once, with one setting. Then say stamp it. It is full send, with the bot in place of a teammate. But some code always goes to a person. Such as sign-in and permissions. Secrets. Billing. Database migrations. Code that another team owns? Then it asks you first. And with no bot set, stamp it works like full send.
 
-## Pick the phrase per change
+## Pick your pace
 
-So you pick, change by change. Say nothing, and you ship it yourself. Say full send, and a teammate's approval lets the agent ship it. Say stamp it, and your bot's approval does. Start with the default. Use the phrases once you trust the proof. The next lesson is the QA swarm. It shows what the reviewers check. And how to read a proven pull request.
+So the mode sets your pace. Supervised stops at the draft. Auto stops at ready, with one merge card. Full merges, and watches the rollout. A phrase changes one pull request. Full stop holds it. Full send and stamp it ship it. Start in mode supervised. Move up once you trust the proof.
