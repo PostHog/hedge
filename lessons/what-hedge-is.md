@@ -12,7 +12,7 @@ While you watch, Hedge sets up your Mac. It takes a few minutes. This tour shows
 
 ## Packs: Base first, then Everyday
 
-Hedge gives your agents a way of working. That way of working comes in packs. Base is always on. It holds the safety rules and the model table. It tunes the defaults and updates every night. It guards your disk and cleans up old worktrees. The Everyday preset adds four packs. Quality gates: tests first, a second model reviews, proof before merge. Orchestration: type `/build`, and an idea becomes a sized plan. Big work becomes a map, built by parallel threads. Communication: short updates, outcome first, in your voice. Memory: notes on what your agents learn. More packs live on the Hedge website. Add them any time.
+Hedge gives your agents a way of working. That way of working comes in packs. Base is always on. It holds the safety rules and the model table. It tunes the defaults and updates every night. It keeps your skills fresh and cleans up old worktrees. The Everyday preset adds four packs. Quality gates: tests first, a second model reviews, proof before merge. Orchestration: type `/build`, and an idea becomes a sized plan. Big work becomes a map, built by parallel threads. Communication: short updates, outcome first, in your voice. Memory: notes on what your agents learn. More packs live on the Hedge website. Add them any time.
 
 ## Your profile: settings, context, and memory
 
@@ -20,7 +20,7 @@ Setup saves your choices in a private repository. Hedge calls it your profile. I
 
 ## Threads come to you
 
-By default, Hedge works tightly with T3 Code. Each task is a thread with its own worktree. You do not watch threads. A thread comes to you when it finishes. Or when it needs a decision. A decision comes as a question card. The card has a recommended answer. So most answers take one tap. Every thread ends with one next step for you. Waiting on someone else? It snoozes until there is news. When the work is done, you settle it. Watch the T3 Code video for a deep dive. It shows how it works, and what Hedge adds.
+By default, Hedge works tightly with T3 Code. Each task is a thread with its own worktree. You do not watch threads. A thread comes to you when it finishes. Or when it needs a decision. A decision comes as a question card. The card has a recommended answer. So most answers take one tap. Every thread ends with one next step for you. Not now? Snooze it until tomorrow. When the work is done, you settle it. Watch the T3 Code video for a deep dive. It shows how it works, and what Hedge adds.
 
 ## Grow past your Mac
 
