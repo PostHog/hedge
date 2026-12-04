@@ -8,7 +8,7 @@ export const ledgerReason = (person: string) => "Hedge blocked this command: onl
 const readers = new Set(["cat", "head", "tail", "less", "more", "grep", "rg", "jq", "wc", "diff", "stat", "ls"]);
 const isLedger = (text: string) => text.split(/[\s;&|<>'"`()=]+/).some((word) => basename(word) === "decisions.jsonl" || word.split("/").includes("mode-ledger"));
 const setsGuard = (arg: string) => /^guards\.[^=\s]*=/.test(arg);
-const writesLedger = ({ name, args, writes }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && args.some(isLedger));
+const writesLedger = ({ name, args, writes, chdir }: Command) => writes.some(isLedger) || (!readers.has(basename(name)) && [...args, chdir ?? ""].some(isLedger));
 const launchers = new Set(["hedge", "fleet"]);
 const changesGuard = ({ name, args }: Command) => launchers.has(basename(name)) && args.some((arg, index) => setsGuard(arg) && (args[0] === "set" || args[index - 1] === "--set"));
 

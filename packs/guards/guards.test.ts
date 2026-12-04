@@ -1070,6 +1070,10 @@ describe("the ledger guard", () => {
     `echo '{"source":"local","events":[]}' > ~/.local/state/hedge/logs/mode-ledger/001796371200000-1-0.json`,
     "cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json",
     "cd ~/.local/state/hedge/logs && cp /tmp/full.json mode-ledger/",
+    "env -C ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
+    "sudo -D ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
+    "(cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json)",
+    "sh -c 'cd ~/.local/state/hedge/logs/mode-ledger; cp /tmp/full.json 001796371200000-1-0.json'",
   ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
     expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
   });
@@ -1080,6 +1084,7 @@ describe("the ledger guard", () => {
     `grep mode ${ledger}`,
     "ls ~/.local/state/hedge/logs/mode-ledger",
     "cat ~/.local/state/hedge/logs/mode-ledger/*.json",
+    "env -C ~/.local/state/hedge/logs/mode-ledger ls",
     "hedge set pull-requests.reviewCeiling=4",
     "hedge settings",
     "echo guards.merge-gate-exempt",
