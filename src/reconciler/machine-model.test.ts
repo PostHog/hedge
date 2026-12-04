@@ -66,7 +66,7 @@ function planLines(plan: Plan): string[] {
     else if (field === "workflows") lines.push(...plan.workflows.map((item) => `workflow ${item.id} ${item.active ? "on" : item.reason}`));
     else if (field === "settings" || field === "owners" || field === "aliases") lines.push(...Object.entries(value as Record<string, unknown>).map(([key, setting]) => `${field} ${key} ${JSON.stringify(setting)}`));
     else if (field === "catalog") lines.push(...plan.catalog!.map((entry) => `catalog ${JSON.stringify(entry)}`));
-    else if (Array.isArray(value)) lines.push(...(value as Record<string, unknown>[]).map((item) => `${field} ${labelOf(item)}`));
+    else if (Array.isArray(value)) lines.push(...value.map((item: Record<string, unknown>) => `${field} ${labelOf(item)}`));
     else if (typeof value === "object" && value !== null) lines.push(...Object.keys(value).map((key) => `${field} ${key}`));
     else lines.push(`${field} ${JSON.stringify(value)}`);
   }

@@ -622,15 +622,13 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
 }
 
-export const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
-
-export const requiredSkillsItem = "required skills";
+const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
 
 type SkillLink = { pack: string; dir: string; path: string };
 
 function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>) {
-  const shipped = new Set([...packTargets].flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!.toLowerCase())));
-  const searched = new Set<string>();
+  const shipped = new Set([...packTargets].map((target) => target.toLowerCase()).flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!)));
+  const searched = new Set([...links.keys()].map((name) => name.toLowerCase()));
   let search: SkillSearch | undefined;
   for (const [caller, { pack, dir }] of links) {
     const required = requiredNames(join(dir, "SKILL.md"));
@@ -639,8 +637,8 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       continue;
     }
     for (const name of required.names) {
-      if (links.has(name) || searched.has(name)) continue;
-      searched.add(name);
+      if (searched.has(name.toLowerCase())) continue;
+      searched.add(name.toLowerCase());
       search ??= searchSkills(sources);
       if (search.unreachable.length) continue;
       if (shipped.has(name.toLowerCase())) {
@@ -654,7 +652,7 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
   }
   if (!search?.unreachable.length) return;
   for (const source of search.unreachable) {
-    plan.dropped.push({ pack: source, item: requiredSkillsItem, reason: "its source is unreachable" });
+    plan.dropped.push({ pack: source, item: "required skills", reason: "its source is unreachable" });
     plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot reach or search them, so it adds no required skill until it can", shown: true });
   }
 }
@@ -682,7 +680,7 @@ function requiredNames(skillFile: string): { names: string[] } | { problem: stri
   try {
     header = Bun.YAML.parse(front) as typeof header;
   } catch {
-    return /(^|[{,])\s*["']?requires["']?\s*:|^\s*\?\s*["']?requires["']?\s*$/m.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
+    return /\brequires\b/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
   }
   const requires = header?.metadata?.requires;
   if (requires === undefined) return { names: [] };
@@ -703,13 +701,13 @@ type SkillSearch = { offered: Map<string, string[]>; unreachable: string[] };
 function searchSkills(sources: FetchedSource[]): SkillSearch {
   const offered = new Map<string, string[]>();
   const unreachable: string[] = [];
-  const walk = (dir: string) => {
+  const walk = (dir: string, group: boolean) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
       const definition = lstatSync(join(path, "SKILL.md"), { throwIfNoEntry: false });
       if (definition?.isFile()) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
-      else if (!definition) walk(path);
+      else if (!definition && !group) walk(path, true);
     }
   };
   for (const source of sources) {
@@ -720,7 +718,7 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
     try {
       statSync(source.dir);
       const root = join(source.dir, "skills");
-      if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root);
+      if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root, false);
     } catch {
       unreachable.push(source.ref.name);
     }

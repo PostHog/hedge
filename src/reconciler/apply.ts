@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { install, plan as planFiles } from "../files/install.ts";
 import { packName } from "../pack/manifest.ts";
@@ -7,7 +7,7 @@ import { cannotTell, waitsForPerson } from "../pack/types.ts";
 import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, Report } from "../pack/types.ts";
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
-import { hublessReason, listedPack, requiredSkillsItem, skillLinkRoots } from "./resolve.ts";
+import { hublessReason, listedPack } from "./resolve.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
@@ -31,9 +31,7 @@ const retiredTargets = [".codex/rules/fleet.rules"];
 /**
  * Files keeps whatever it cannot safely change: a local edit or an unmanaged
  * file (a conflict), and during a source outage every file it would replace or
- * remove, because the plan lacks the unreachable packs' parts, and while a
- * source of required skills is unreachable, every link in a skills folder it
- * would remove or write into. Held files keep
+ * remove, because the plan lacks the unreachable packs' parts. Held files keep
  * their ownership record, so a later apply still knows them.
  */
 export const filesAdapter: Adapter = {
@@ -44,15 +42,14 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const held = (action: Action) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && isUnderSkillLink(home, action, plan.files));
-    const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action));
+    const parked = outage.length ? first.filter((action) => action.operation === "remove" || action.operation === "replace") : [];
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
     if (claimed.length) return { actions: [...claimed, ...kept], findings: [...claimFindings(claimed), ...keptFindings(kept)], blocked: true };
     const hold = [...kept, ...parked].map((action) => action.target);
     const findings = [...keptFindings(kept), ...retiredFindings(first)];
     if (parked.length) {
-      findings.push({ id: "outage", pack: "engine", say: `Left ${parked.map((action) => action.target).join(", ")} as they are until ${[...outage.everything, ...outage.skillLinks].join(", ")} can be fetched.`, repair: "apply" });
+      findings.push({ id: "outage", pack: "engine", say: `Left ${parked.map((action) => action.target).join(", ")} as they are until ${outage.join(", ")} can be fetched.`, repair: "apply" });
     }
     const preview = hold.length ? await planFiles(home, plan.files, filesGroup, { ...choices, hold }) : first;
     if (dryRun) {
@@ -65,23 +62,6 @@ export const filesAdapter: Adapter = {
     return { actions: [...actions, ...kept], findings };
   },
 };
-
-function isUnderSkillLink(home: string, { operation, target }: Action, files: Plan["files"]) {
-  const root = skillLinkRoots.find((prefix) => target.startsWith(prefix));
-  if (!root) return false;
-  const top = `${root}${target.slice(root.length).split("/")[0]}`;
-  if (operation === "replace" && top === target && linksFolder(files.find((file) => file.target === target))) return false;
-  return lstatSync(join(home, top), { throwIfNoEntry: false })?.isSymbolicLink() === true;
-}
-
-function linksFolder(file: Plan["files"][number] | undefined) {
-  if (!file || !("source" in file)) return false;
-  try {
-    return statSync(file.source).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 function keptFindings(kept: Action[]): Finding[] {
   return kept.map((action) => ({
@@ -501,12 +481,11 @@ function waiter(plan: Plan, run: Runner) {
   };
 }
 
-/** What this plan lacks because a source could not be fetched: packs and named skills hold every file, required skills hold only the removal of their own links. */
+/** The sources whose packs or skills this plan lacks because they could not be fetched. */
 function unreachable(plan: Plan) {
   const packs = plan.packs.filter((pack) => !pack.available && pack.reason?.startsWith("not found; unreachable")).map((pack) => `the ${pack.name} pack`);
-  const lacking = plan.dropped.filter((item) => item.reason === "its source is unreachable");
-  const named = (items: typeof lacking) => items.map((item) => `${item.item} of ${item.pack}`);
-  return { everything: [...packs, ...named(lacking.filter((item) => item.item !== requiredSkillsItem))], skillLinks: named(lacking.filter((item) => item.item === requiredSkillsItem)) };
+  const skills = plan.dropped.filter((item) => item.reason === "its source is unreachable").map((item) => `${item.item} of ${item.pack}`);
+  return [...packs, ...skills];
 }
 
 const packOf = (plan: Plan) => (name: string) => listedPack(plan, name);
