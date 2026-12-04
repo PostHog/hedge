@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { addedEntries } from "../../../src/whats-new.ts";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
 import { cleanFixtures, settings, lookup, checkout, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout, reviewJson } from "./proof-testing.ts";
 
@@ -297,6 +298,10 @@ test("a Codex reviewer's session start leaves what changed in Hedge for the next
 
   expect(readFileSync(join(pr.home, "lane-session-start"), "utf8")).toBe("");
   expect(readFileSync(join(pr.home, ".local/state/hedge/announced-changelog.md"), "utf8")).toBe("# Changelog\n");
+  const { HEDGE_HEADLESS: _, ...unmarked } = process.env;
+  const person = Bun.spawn([process.execPath, sessionStart, "codex"], { env: { ...unmarked, HOME: pr.home }, stdin: new Blob(['{"session_id":"person","source":"startup"}']), stdout: "pipe" });
+  const [newest] = addedEntries("", readFileSync(join(import.meta.dir, "../../../CHANGELOG.md"), "utf8"));
+  expect(await new Response(person.stdout).text()).toContain(`- ${newest}`);
 });
 
 test("on a single plan, the reviewer is a fresh session of that provider, whatever family wrote the PR", async () => {
