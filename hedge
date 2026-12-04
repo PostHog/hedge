@@ -11,6 +11,18 @@ in_fleet_path() {
   return 1
 }
 if in_fleet_path "$launched_from" || in_fleet_path "$hedge_root"; then export HEDGE_INERT=1; else unset HEDGE_INERT; fi
+case "${HOME:-}" in
+  "" | [!/]* | *:*) ;;
+  *)
+    for dir in "$HOME/.local/bin" "$HOME/.bun/bin"; do
+      case ":${PATH:-}:" in *":$dir:"*) ;; *) PATH=${PATH+$PATH:}$dir ;; esac
+    done
+    export PATH ;;
+esac
+if ! command -v bun >/dev/null 2>&1; then
+  echo "Hedge needs Bun 1.3.3 or newer, and bun is not on PATH. Install it from https://bun.sh, then try again." >&2
+  exit 1
+fi
 bun_version=$(bun --version)
 case "$bun_version" in 0.* | 1.[0-2].* | 1.3.[0-2] | 1.3.[0-2]-*)
   echo "Hedge needs Bun 1.3.3 or newer, and this is Bun $bun_version. Run: bun upgrade" >&2
