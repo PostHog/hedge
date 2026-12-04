@@ -387,7 +387,7 @@ function asCard(decision: Decision, scope: Scope, run: Run): Decision {
   if (decision.mark === "🤖" || !ref || !answered) return decision;
   const head = mergeCardHead(scope);
   if (head) return { ...decision, question: mergeCardQuestion(ref, head, heldNames(decision.question)) };
-  const levelCard = scope.class === "review" && /^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) && /\b(?:which|what)\s+review\s+level\b/i.test(decision.question.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, ""));
+  const levelCard = scope.class === "review" && /^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) && /\b(?:which|what)\s+(\w+)\s+level\b/i.exec(decision.question.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, ""))?.[1]?.toLowerCase() === "review";
   if (!levelCard) return decision;
   if (scope.prs.length !== 1) throw new Error("A level card sets the review level of one PR: ask it for each PR on its own and record each answer with its own --pr");
   return { ...decision, question: levelQuestion(ref), answer: `${answered[1]} "${levelCardAt(decision.question, answered[2]!, ref, run)}"` };

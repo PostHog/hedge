@@ -142,13 +142,15 @@ test("decision record files a reworded level card at the PR's GitHub head as lev
   expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-4:0")).code).toBe(0);
   pr.choose("High", "What risk level should we report for example/product#42, given the review level already chosen?");
   expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-5:0")).code).toBe(0);
+  pr.choose("High", "What risk level should we report for example/product#42, regardless of which review level it gets?");
+  expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-6:0")).code).toBe(0);
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
   const card = `What review level should example/product#42 at ${head} get?`;
   pr.githubHead("d".repeat(40));
   pr.choose("High", card);
-  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-6:0")).rejects.toThrow(`no head but ${"d".repeat(40)}`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-7:0")).rejects.toThrow(`no head but ${"d".repeat(40)}`);
   pr.githubHead(undefined);
-  expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-6:0")).code).toBe(0);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-7:0")).code).toBe(0);
   expect((await pr.hedge("level")).output).toMatch(setLine("high"));
 });
 
