@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { roleHome } from "../run-testing.ts";
@@ -22,12 +22,13 @@ function fakeQueue(records: QueueItem[], { failWith }: { failWith?: number } = {
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${managementKey}`) return new Response("no", { status: 401 });
-    if (url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
+    if ((init?.method ?? "GET") !== "GET" || url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
     if (failWith) return new Response("broken", { status: failWith });
-    const count = Number(url.searchParams.get("count") ?? "1");
+    const count = Number(url.searchParams.get("count"));
+    if (!Number.isInteger(count) || count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
     return Response.json(queue.splice(0, count));
   };
-  return { fetch, queue };
+  return { fetch };
 }
 
 function hub() {
@@ -50,7 +51,6 @@ test("hedge cost collect drains the proxy's usage queue into one row per request
   const home = hub();
   const queue = fakeQueue(fixture);
   expect((await collect(home, queue.fetch)).code).toBe(0);
-  expect(queue.queue).toEqual([]);
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toEqual([{
     at: Date.parse("2026-12-04T23:59:58.100Z"), provider: "claude", session: "11111111-1111-4111-8111-111111111111", parent: "22222222-2222-4222-8222-222222222222",
     subscription: "01234567", model: "claude-opus-5-5", failed: false, compaction: false,
@@ -108,7 +108,6 @@ test("a full page drains again until the queue is empty", async () => {
   const many = Array.from({ length: 1201 }, (_, index) => ({ ...fixture[0]!, timestamp: new Date(Date.parse("2026-12-04T12:00:00Z") + index).toISOString() }));
   const queue = fakeQueue(many);
   await collect(home, queue.fetch);
-  expect(queue.queue).toEqual([]);
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toHaveLength(1201);
   expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "done", count: 1201 }]);
 });
@@ -133,13 +132,26 @@ test("a drain that fails at once writes no request rows", async () => {
   expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
 });
 
-test("request days older than 14 days are removed; newer days stay", async () => {
+test("14 request days stay, today included; older days are removed, also when the proxy key is gone", async () => {
   const home = hub();
   const requests = join(costDir(home), "requests");
   mkdirSync(requests, { recursive: true });
   for (const name of ["2026-11-20.jsonl", "2026-11-21.jsonl", "2026-11-22.jsonl"]) writeFileSync(join(requests, name), "{}\n");
   await collect(home, fakeQueue([]).fetch, Date.parse("2026-12-05T00:03:00Z"));
-  expect(readdirSync(requests).sort()).toEqual(["2026-11-21.jsonl", "2026-11-22.jsonl"]);
+  expect(readdirSync(requests).sort()).toEqual(["2026-11-22.jsonl"]);
+  rmSync(join(home, ".local/share/hedge-cli-proxy/management.env"));
+  await expect(collect(home, fakeQueue([]).fetch, Date.parse("2026-12-06T00:03:00Z"))).rejects.toThrow("Run hedge cli-proxy install");
+  expect(readdirSync(requests)).toEqual([]);
+});
+
+test("a row cut short by a full disk stays on its own line, so the next run's rows still parse", async () => {
+  const home = hub();
+  mkdirSync(join(costDir(home), "requests"), { recursive: true });
+  writeFileSync(join(costDir(home), "requests/2026-12-04.jsonl"), '{"at":17964');
+  await collect(home, fakeQueue([fixture[0]!]).fetch);
+  const [cut, row] = readFileSync(join(costDir(home), "requests/2026-12-04.jsonl"), "utf8").trim().split("\n");
+  expect(cut).toBe('{"at":17964');
+  expect(JSON.parse(row!).session).toBe("11111111-1111-4111-8111-111111111111");
 });
 
 test("hedge cost collect runs only on the hub, needs the management key, and names its usage", async () => {

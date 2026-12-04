@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Fetch } from "../../../mcp-gateway/lib/client.ts";
@@ -66,13 +66,24 @@ function requestRow(record: QueueRecord): RequestRow {
   };
 }
 
+function endsMidRow(path: string): boolean {
+  let file: number;
+  try { file = openSync(path, "r"); } catch { return false; }
+  try {
+    const { size } = fstatSync(file);
+    const last = Buffer.alloc(1);
+    return size > 0 && readSync(file, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+  } finally { closeSync(file); }
+}
+
 function append(path: string, rows: unknown[]) {
-  if (rows.length) appendFileSync(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(""), { mode: 0o600 });
+  const text = rows.map((row) => `${JSON.stringify(row)}\n`).join("");
+  if (text) appendFileSync(path, endsMidRow(path) ? `\n${text}` : text, { mode: 0o600 });
 }
 
 function pruneDays(dir: string, now: number) {
   const oldest = utcDay(now - keptDays * day);
-  for (const name of readdirSync(dir).filter((file) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(file) && file.slice(0, 10) < oldest)) rmSync(join(dir, name));
+  for (const name of readdirSync(dir).filter((file) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(file) && file.slice(0, 10) <= oldest)) rmSync(join(dir, name));
 }
 
 async function drain(deps: CostDeps, key: string, requests: string, drains: string, at: number): Promise<number> {
@@ -97,13 +108,13 @@ async function drain(deps: CostDeps, key: string, requests: string, drains: stri
 
 async function collect(deps: CostDeps): Promise<number> {
   requireHubRole(deps.home, "cost collect");
-  const key = await readManagementKey(deps.home);
   const dir = costDir(deps.home, deps.env);
   const requests = join(dir, "requests");
   return underLock({ ...deps, self: hostname() }, "cost-collect", "hedge cost collect", async () => {
     const at = deps.now();
     mkdirSync(requests, { recursive: true, mode: 0o700 });
     pruneDays(requests, at);
+    const key = await readManagementKey(deps.home);
     const drains = join(dir, "drains.jsonl");
     append(drains, [{ at, state: "started" }]);
     return drain(deps, key, requests, drains, at);
