@@ -172,6 +172,6 @@ export async function readT3Threads(home: string, environmentId?: string): Promi
     if (environmentId && environmentId !== await localEnvironment(client)) {
       return asShellThreads(await listLinkedThreads(client, environmentId, { allProjects: true, includeSubagents: true }));
     }
-    return (await readSnapshots(client)).flatMap((snapshot) => snapshot.threads);
+    return (await readSnapshots(client)).flatMap((snapshot) => snapshot.threads ?? []);
   }, { home }).catch(() => undefined);
 }

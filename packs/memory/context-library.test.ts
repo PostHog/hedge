@@ -494,7 +494,7 @@ console.log(JSON.stringify({ type: "result", is_error: false, structured_output:
       if (lane === undefined) delete process.env.T3CODE_THREAD_ID; else process.env.T3CODE_THREAD_ID = lane;
     }
     const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { argv: string[]; cwd: string; files: string[]; stdin: string; memory: string; lane: string };
-    expect(seen.argv).toEqual(["--session-id", expect.any(String), "-p", "--model", "claude-sonnet", "--effort", "high", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+    expect(seen.argv.filter((_, index) => seen.argv[index] !== "--session-id" && seen.argv[index - 1] !== "--session-id")).toEqual(["-p", "--model", "claude-sonnet", "--effort", "high", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--disable-slash-commands", "--no-session-persistence", "--tools", "", "--permission-mode", "dontAsk", "--output-format", "json", "--json-schema", seen.argv.at(-1)!]);
     expect(JSON.parse(seen.argv.at(-1)!).required).toEqual(["path", "text"]);
     expect(seen.files).toEqual([]);

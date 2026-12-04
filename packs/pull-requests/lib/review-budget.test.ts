@@ -436,7 +436,7 @@ test("each reviewer runs without the user's harness, and its token use lands in 
   const lens = (name: string) => JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/lenses", `${name}.json`), "utf8"));
   expect(lens("fresh-eyes").usage).toEqual({ input: 12, cacheRead: 3, cacheWrite: 40, output: 7, costUsd: 0.25 });
   expect(lens("correctness").usage).toEqual({ input: 30, cacheRead: 20, output: 5 });
-  const claudeCall = readFileSync(calls, "utf8").split("\n").find((line) => line.startsWith("--session-id "))!;
+  const claudeCall = readFileSync(calls, "utf8").split("\n").find((line) => / -p --model /.test(` ${line}`))!;
   for (const flag of ["--setting-sources  ", "--strict-mcp-config", "--no-session-persistence", "--output-format json"]) expect(claudeCall).toContain(flag);
 
   const reviewed = await pr.git("rev-parse", "HEAD");

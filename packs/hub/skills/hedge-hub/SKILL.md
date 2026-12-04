@@ -171,13 +171,15 @@ the person's own subscriptions, never for someone else's.
 - **The session map.** On the hub and each devbox, Hedge's hooks write one
   row to `~/.local/state/hedge/cost/sessions/<UTC day>.jsonl` when a Claude
   Code or Codex session starts or resumes, at each prompt, and when the
-  session loads a skill. A row holds the time, provider, session id, the
+  session loads a skill: Claude's Skill tool, or a Codex shell command that
+  reads a `SKILL.md` under `~/.agents/skills` or `~/.codex/skills`. A row holds the time, provider, session id, the
   T3 thread, the repository as `owner/name` from its GitHub origin, and the
   branch. It keeps no path and no prompt text. A `claude -p` helper that
   Hedge starts gets its own session id and writes its own row, and helpers
   keep the thread that started them. `hedge cost sessions --since <time>`
   prints the rows as JSON, with each thread's parent thread and linked pull
-  requests from T3 on that machine. Rows are kept 14 days. Turning
+  requests from T3 on that machine. It reads the last 14 days at most; the
+  first row of a new day deletes older files. Turning
   Own-account balancing off removes the hooks.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`

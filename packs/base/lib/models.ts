@@ -41,7 +41,7 @@ export function modelSessionEnv(env: Record<string, string | undefined>) {
   return thread ? { ...rest, HEDGE_COST_THREAD_ID: thread } : rest;
 }
 
-export function leanClaude(argv: string[], home: string, env: Env, cwd = process.cwd()): { argv: string[]; env: Env } {
+export function leanClaude(argv: string[], home: string, env: Env, cwd: string): { argv: string[]; env: Env } {
   // Only an absolute config dir counts: an empty or relative one would read settings from the checkout under review.
   const configured = env.CLAUDE_CONFIG_DIR;
   const path = join(configured && isAbsolute(configured) ? configured : join(home, ".claude"), "settings.json");

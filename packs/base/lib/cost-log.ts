@@ -1,5 +1,5 @@
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { githubRepository } from "../../orchestration/lib/tracker.ts";
 
 type Env = Record<string, string | undefined>;
@@ -9,7 +9,9 @@ const keptDays = 14;
 const day = 86_400_000;
 const dayFile = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 
-export const costDir = (home: string, env: Env) => join(env.XDG_STATE_HOME ?? join(home, ".local/state"), "hedge", "cost");
+const stateHome = (home: string, env: Env) => (env.XDG_STATE_HOME && isAbsolute(env.XDG_STATE_HOME) ? env.XDG_STATE_HOME : join(home, ".local/state"));
+export const costDir = (home: string, env: Env) => join(stateHome(home, env), "hedge", "cost");
+export const keptSince = (now: number) => now - keptDays * day;
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 export const costHookPath = (home: string) => join(home, ".config/hedge/hooks/SessionStart/cost-session.ts");
 export const mapsSessions = (home: string) => existsSync(costHookPath(home));
@@ -32,8 +34,8 @@ export function append(path: string, rows: unknown[]) {
 }
 
 export function pruneDays(dir: string, now: number) {
-  const oldest = utcDay(now - keptDays * day);
-  for (const name of readdirSync(dir).filter((file) => dayFile.test(file) && file.slice(0, 10) <= oldest)) rmSync(join(dir, name));
+  const oldest = utcDay(keptSince(now));
+  for (const name of readdirSync(dir).filter((file) => dayFile.test(file) && file.slice(0, 10) <= oldest)) rmSync(join(dir, name), { force: true });
 }
 
 function git(cwd: string, args: string[]) {
@@ -42,7 +44,7 @@ function git(cwd: string, args: string[]) {
 }
 
 export function sessionPlace(cwd: string | undefined, env: Env): Pick<SessionRow, "thread" | "repo" | "branch"> {
-  const origin = cwd ? git(cwd, ["config", "--get", "remote.origin.url"]) : undefined;
+  const origin = cwd ? git(cwd, ["config", "--get-all", "remote.origin.url"])?.split("\n")[0] : undefined;
   const repo = origin ? githubRepository(origin) : undefined;
   const branch = cwd ? git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) : undefined;
   const thread = costThread(env);
@@ -58,12 +60,15 @@ export function recordSession(home: string, env: Env, row: SessionRow) {
 }
 
 function rowsIn(path: string): SessionRow[] {
-  return readFileSync(path, "utf8").split("\n").flatMap((line) => {
+  let text: string;
+  try { text = readFileSync(path, "utf8"); } catch { return []; }
+  return text.split("\n").flatMap((line) => {
     try { return line ? [JSON.parse(line) as SessionRow] : []; } catch { return []; }
   });
 }
 
-export function readSessions(home: string, env: Env, since: number): SessionRow[] {
+export function readSessions(home: string, env: Env, asked: number, now: number): SessionRow[] {
+  const since = Math.max(asked, keptSince(now));
   const dir = sessionsDir(home, env);
   if (!existsSync(dir)) return [];
   const days = readdirSync(dir).filter((file) => dayFile.test(file) && file.slice(0, 10) >= utcDay(since)).sort();
