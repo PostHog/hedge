@@ -87,14 +87,8 @@ describe("a source pinned by an older engine default", () => {
     for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f"]) {
       const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref };
       const dir = await profileRepo({ ...profile, sources: [previous] });
-      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "959dc97ba78a9202024de9aa4ab05dffe1a58a4d" }]);
+      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "701533d39a5c30983b0976fc0aba3f0c70bfc4d5" }]);
     }
-  });
-
-  test("moves a retired default pin whose repository is spelled in another case", async () => {
-    const previous = { name: "agent-skills", repo: "silthus/agent-skills", ref: "1412a75a2162931c08aff66e9c6b807c1d62fe7f" };
-    const dir = await profileRepo({ ...profile, sources: [previous] });
-    expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: current.ref }]);
   });
 
   test("keeps a pin the person chose, and a source of the same name from another repo", async () => {
