@@ -12,7 +12,7 @@ in_fleet_path() {
 }
 if in_fleet_path "$launched_from" || in_fleet_path "$hedge_root"; then export HEDGE_INERT=1; else unset HEDGE_INERT; fi
 if [ -n "${HOME:-}" ]; then
-  for dir in "$HOME/.local/bin" "$HOME/.bun/bin"; do
+  for dir in "$HOME/.bun/bin" "$HOME/.local/bin"; do
     case ":${PATH:-}:" in *":$dir:"*) ;; *) [ ! -d "$dir" ] || PATH=${PATH:+$PATH:}$dir ;; esac
   done
   export PATH

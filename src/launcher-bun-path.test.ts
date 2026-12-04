@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot } from "./testing/cli.ts";
 import { tempDirs } from "./testing/git.ts";
@@ -7,55 +7,63 @@ import { tempDirs } from "./testing/git.ts";
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
-function fakeBun(dir: string, name: string, report: string) {
+function realBunIn(dir: string) {
   mkdirSync(dir, { recursive: true });
-  const script = `#!/bin/sh\n[ "$1" = --version ] && { echo 1.3.5; exit 0; }\nprintf '%s\\n%s\\n%s\\n' ${name} "$PATH" "\${HEDGE_INERT:-unset}" > "${report}"\n`;
-  writeFileSync(join(dir, "bun"), script, { mode: 0o755 });
+  symlinkSync(process.execPath, join(dir, "bun"));
+}
+
+function wrongBunIn(dir: string, version: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "bun"), `#!/bin/sh\n[ "$1" = --version ] && { echo ${version}; exit 0; }\necho "wrong bun ran" >&2\nexit 3\n`, { mode: 0o755 });
 }
 
 function launcherSetup() {
   const engine = temp.make("engine-");
   cpSync(join(repoRoot, "hedge"), join(engine, "hedge"));
+  mkdirSync(join(engine, "src"));
+  writeFileSync(join(engine, "src/cli.ts"), `console.log(JSON.stringify({ path: process.env.PATH, args: process.argv.slice(2) }));\n`);
   const tools = temp.make("tools-");
   symlinkSync(Bun.which("dirname") ?? "/usr/bin/dirname", join(tools, "dirname"));
-  const home = temp.make("home-");
-  return { engine, tools, home, report: join(home, "ran.txt") };
+  return { engine, tools, home: temp.make("home-") };
 }
 
 async function launch(engine: string, env: Record<string, string>) {
-  const child = Bun.spawn(["/bin/sh", join(engine, "hedge"), "version"], { env, stdout: "pipe", stderr: "pipe" });
-  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-  return { code, stderr };
+  const child = Bun.spawn(["/bin/sh", join(engine, "hedge"), "mode", "show"], { env, stdout: "pipe", stderr: "pipe" });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, stderr, cli: code === 0 ? JSON.parse(stdout) : stdout };
 }
 
 describe("hedge launcher finds Bun", () => {
-  test("runs the Bun in ~/.bun/bin when PATH omits it, and gives children ~/.local/bin and ~/.bun/bin", async () => {
-    const { engine, tools, home, report } = launcherSetup();
-    fakeBun(join(home, ".bun/bin"), "home-bun", report);
+  test("runs the Bun in ~/.bun/bin when PATH omits it, and gives the CLI ~/.local/bin and ~/.bun/bin", async () => {
+    const { engine, tools, home } = launcherSetup();
+    realBunIn(join(home, ".bun/bin"));
     mkdirSync(join(home, ".local/bin"), { recursive: true });
-    expect(await launch(engine, { HOME: home, PATH: tools, HEDGE_INERT: "1" })).toEqual({ code: 0, stderr: "" });
-    expect(readFileSync(report, "utf8")).toBe(`home-bun\n${tools}:${home}/.local/bin:${home}/.bun/bin\nunset\n`);
+    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 0, stderr: "", cli: { path: `${tools}:${home}/.bun/bin:${home}/.local/bin`, args: ["mode", "show"] } });
   });
 
   test("keeps a Bun earlier on PATH ahead of the one in ~/.bun/bin", async () => {
-    const { engine, tools, home, report } = launcherSetup();
-    fakeBun(join(home, ".bun/bin"), "home-bun", report);
+    const { engine, tools, home } = launcherSetup();
+    wrongBunIn(join(home, ".bun/bin"), "1.3.5");
     const earlier = temp.make("earlier-");
-    fakeBun(earlier, "path-bun", report);
-    expect(await launch(engine, { HOME: home, PATH: `${earlier}:${tools}` })).toEqual({ code: 0, stderr: "" });
-    expect(readFileSync(report, "utf8")).toBe(`path-bun\n${earlier}:${tools}:${home}/.bun/bin\nunset\n`);
+    realBunIn(earlier);
+    expect(await launch(engine, { HOME: home, PATH: `${earlier}:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${earlier}:${tools}:${home}/.bun/bin`, args: ["mode", "show"] } });
+  });
+
+  test("prefers the Bun in ~/.bun/bin over an old one in ~/.local/bin", async () => {
+    const { engine, tools, home } = launcherSetup();
+    realBunIn(join(home, ".bun/bin"));
+    wrongBunIn(join(home, ".local/bin"), "1.2.0");
+    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 0, stderr: "", cli: { path: `${tools}:${home}/.bun/bin:${home}/.local/bin`, args: ["mode", "show"] } });
   });
 
   test("leaves PATH alone when it already holds ~/.bun/bin", async () => {
-    const { engine, tools, home, report } = launcherSetup();
-    fakeBun(join(home, ".bun/bin"), "home-bun", report);
-    expect(await launch(engine, { HOME: home, PATH: `${home}/.bun/bin:${tools}` })).toEqual({ code: 0, stderr: "" });
-    expect(readFileSync(report, "utf8")).toBe(`home-bun\n${home}/.bun/bin:${tools}\nunset\n`);
+    const { engine, tools, home } = launcherSetup();
+    realBunIn(join(home, ".bun/bin"));
+    expect(await launch(engine, { HOME: home, PATH: `${home}/.bun/bin:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${home}/.bun/bin:${tools}`, args: ["mode", "show"] } });
   });
 
   test("says Bun is missing and exits 1 when neither PATH nor ~/.bun/bin has it", async () => {
-    const { engine, tools, home, report } = launcherSetup();
-    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 1, stderr: "Hedge needs Bun 1.3.3 or newer, and bun is not on PATH. Install it from https://bun.sh, then try again.\n" });
-    expect(existsSync(report)).toBe(false);
+    const { engine, tools, home } = launcherSetup();
+    expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 1, stderr: "Hedge needs Bun 1.3.3 or newer, and bun is not on PATH. Install it from https://bun.sh, then try again.\n", cli: "" });
   });
 });
