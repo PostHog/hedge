@@ -53,8 +53,8 @@ const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toL
 
 export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
 
-export function levelCardChoice(question: string, choice: string, head: PrRef & { commit: string }) {
-  if (!asksAbout(question, "level", head, head.commit)) throw new Error(`The user answered "${question}", not the level card. A level card asks the review level of ${refText(head)} and names no other PR and no head but ${head.commit}, such as "${levelQuestion(head)}", with the options low, medium and high`);
+export function levelCardChoice(question: string, choice: string, head: PrRef & { commit?: string }) {
+  if (!asksAbout(question, "review level", head, head.commit)) throw new Error(`The user answered "${question}", not the level card. A level card asks the review level of ${refText(head)} and names no other PR and ${head.commit ? `no head but ${head.commit}` : "no head"}, such as "${levelQuestion(head)}", with the options low, medium and high`);
   const level = /^(low|medium|high)(?: \(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
   if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
   return level;

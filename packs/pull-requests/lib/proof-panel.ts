@@ -12,7 +12,6 @@ import type { ReviewLevel } from "./review-level.ts";
 
 type Lane = "review" | "fresh-eyes" | "security";
 type LensSpec = { title: string; lane: Lane; context: boolean };
-export type PanelGuide = { brief: string; lenses: Map<string, LensSpec & { text: string }> };
 export type Lens = { name: string; title: string; family?: Family; row: ModelRow; security: boolean; text: string; knowledge: string; context: boolean };
 export type BriefInput = { title: string; body: string; base: string; from: string; commit: string; diff: string; diffFile: string; note: string; settled: string; owed: string; rubric: string };
 export type Cast = { family?: Family; model: string; row: ModelRow; security?: true };
@@ -38,24 +37,23 @@ const lensSpecs: Record<string, LensSpec> = {
   sweep: { title: "Sweep", lane: "review", context: true },
 };
 
-export const panelDirectory = join(import.meta.dir, "panel");
+const panelDirectory = join(import.meta.dir, "panel");
 const panelText = (name: string) => readFileSync(join(panelDirectory, `${name}.md`), "utf8").trim();
 
-export const panelGuide: PanelGuide = {
-  brief: panelText("brief"),
-  lenses: new Map(Object.entries(lensSpecs).map(([name, spec]) => [name, { ...spec, text: panelText(name) }])),
-};
+const brief = panelText("brief");
+export const panelLenses = new Map(Object.entries(lensSpecs).map(([name, spec]) => [name, { ...spec, text: panelText(name) }]));
+export const panelTexts = [brief, ...[...panelLenses.values()].map(({ text }) => text)];
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ");
 
-export function resolveLens(guide: PanelGuide, argument: string, author: Family, knowledge: Map<string, string[]>, env: Record<string, string | undefined>): Lens {
+export function resolveLens(argument: string, author: Family, knowledge: Map<string, string[]>, env: Record<string, string | undefined>): Lens {
   const match = /^([a-z0-9-]+)(?::(same|other))?$/.exec(argument);
   if (!match) throw new Error(`--lens takes <name>[:same|:other], not ${argument}`);
   const [, name = "", side] = match;
   if (name === "team") throw new Error("Team runs one lens per review perspective: pass --lens <perspective> --knowledge <perspective>=<file with its body>");
-  const known = guide.lenses.get(name);
+  const known = panelLenses.get(name);
   const extra = knowledge.get(name) ?? [];
-  if (!known && !extra.length) throw new Error(`Unknown lens ${name}. The lenses are ${[...guide.lenses.keys()].join(", ")}; a Team perspective needs --knowledge ${name}=<file>`);
+  if (!known && !extra.length) throw new Error(`Unknown lens ${name}. The lenses are ${[...panelLenses.keys()].join(", ")}; a Team perspective needs --knowledge ${name}=<file>`);
   const same = side ? side === "same" : known?.lane === "fresh-eyes";
   const security = side || known?.lane !== "security" ? undefined : securityRow(env);
   const row = security ?? (same ? sameFamilyRow(author, env) : reviewerRow(author, env));
@@ -74,7 +72,7 @@ export function combinedLens(lenses: Lens[], author: Family): Lens {
   };
 }
 
-export function lensBrief(guide: PanelGuide, lens: Lens, input: BriefInput) {
+export function lensBrief(lens: Lens, input: BriefInput) {
   const fromDescription = "see the PR description";
   const fills: Record<string, string> = {
     goal: input.title, "the PRs below this one, or none": fromDescription, base: input.base, sha: input.commit,
@@ -86,10 +84,10 @@ export function lensBrief(guide: PanelGuide, lens: Lens, input: BriefInput) {
   };
   const required = ["goal", "lens name and hunting grounds", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
   const diffLine = /^<output of git diff[^\n]*$/m;
-  if (!diffLine.test(guide.brief)) throw briefDrift("<output of git diff ...>");
+  if (!diffLine.test(brief)) throw briefDrift("<output of git diff ...>");
   const marker = "\u0000diff\u0000";
   const seen = new Set<string>();
-  const template = lens.context ? guide.brief : guide.brief.replace(/^Context \([^\n]*(?:\n[^\n]+)*\n\n?/m, "");
+  const template = lens.context ? brief : brief.replace(/^Context \([^\n]*(?:\n[^\n]+)*\n\n?/m, "");
   const filled = template.replace(diffLine, marker).replace(/<([^<>]+)>/g, (whole, inner: string) => {
     const key = oneLine(inner);
     if (!(key in fills)) return whole;

@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { answeredCap } from "../../base/lib/t3/index.ts";
 import { HubUnreachable, remoteHub, runSsh, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
@@ -54,11 +55,11 @@ export function onlyPr(text: string): PrRef | undefined {
   return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
 }
 const fullShas = (text: string) => new Set([...text.matchAll(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/gi)].map(([sha]) => sha.toLowerCase()));
-const asksWord = (text: string, word: string) => new RegExp(`(?<![\\w/-])${word}(?![\\w-])`, "i").test(text);
+const asksWord = (text: string, words: string) => new RegExp(`(?<![\\w/-])${words.replace(/ /g, "\\s+")}(?![\\w-])`, "i").test(text);
 
-export function asksAbout(question: string, subject: string, ref: PrRef, head: string) {
+export function asksAbout(question: string, subject: string, ref: PrRef, head?: string) {
   const asked = onlyPr(question);
-  return asked !== undefined && sameRef(asked, ref) && asksWord(question, subject) && [...fullShas(question)].every((sha) => sha === head.toLowerCase());
+  return question.length < answeredCap && asked !== undefined && sameRef(asked, ref) && asksWord(question, subject) && [...fullShas(question)].every((sha) => sha === head?.toLowerCase());
 }
 
 export const isMergeCard = (question: string, ref: PrRef, head: string) => asksAbout(question, "merge", ref, head) && fullShas(question).has(head.toLowerCase());

@@ -13,7 +13,7 @@ import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts"
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
-import { combinedLens, lensBrief, lensIdle, lensLog, panelGuide, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, withSlot, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelGuide, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
+import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, panelTexts, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, withSlot, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { evalsPath, promptTemplateHash, readRuns, reportLines, saveRun, scoreCases, type EvalIO } from "./proof-eval.ts";
 import { hashOf, missesPath, missSource, missSources, readMisses, recordMiss } from "./proof-misses.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
@@ -343,9 +343,10 @@ the PR body: high when the grade is high or the Tier is critical, low when the g
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
-ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
-of their answer with --message, and --thread when they answered in another thread. The card names the PR as
-plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. ${coveredReadsHelp} It never grades an ungraded PR.
+ask the review level of the PR with your question tool once the draft PR exists, such as "Which review level does
+<owner/repo>#<n> get?", then pass the id of their answer with --message, and --thread when they answered in another
+thread. The card names that one PR, plain or as a link, and no head but the current one; hedge records the level as a
+👤 decision under that plain question. ${coveredReadsHelp} It never grades an ungraded PR.
 Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
@@ -795,7 +796,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
-  const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelGuide.lenses.get("correctness")?.text : undefined;
+  const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelLenses.get("correctness")?.text : undefined;
   const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, answered: historyOf(records) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
@@ -1055,7 +1056,6 @@ const detachHedge = ({ cwd, env }: CommandContext) => async (args: string[], log
 async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, print, env } = context;
   const author = await authorOf(home, head);
-  const guide = panelGuide;
   const knowledge = await knowledgeOf(lists.get("--knowledge") ?? [], context.cwd);
   requireCheckoutOfPull(options, head, context.run);
   const pending = await unfinishedReview(context.home, head, "hedge");
@@ -1063,11 +1063,11 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const planLevel = planned ? planned.level : level;
   const chosen = planned ? planned.arguments ?? (planned.lenses.some(({ name }) => name === "combined") ? [] : planned.lenses.map(({ name }) => name)) : ((options.get("--scope") ?? "full") === "full" ? levelLenses[level.level] : []);
   const lensArguments = withLenses(chosen, lists.get("--lens") ?? []);
-  const requested = lensArguments.map((argument) => resolveLens(guide, argument, author, knowledge, env));
+  const requested = lensArguments.map((argument) => resolveLens(argument, author, knowledge, env));
   const combined = planned ? planned.lenses.map(({ name }) => name).join() === "combined" : level.level === "low";
   const lenses = combined ? [combinedLens(requested, author)] : requested;
   if (pending) requireSameRequest(pending, options, context.run);
-  const directory = pending ? await rerunPanel(pending, options, head, lenses, guide, context) : await reservePanel(options, head, lenses, guide, context, { level, arguments: lensArguments });
+  const directory = pending ? await rerunPanel(pending, options, head, lenses, context) : await reservePanel(options, head, lenses, context, { level, arguments: lensArguments });
   const round = (await readJson<{ round: number | "final" }>(join(directory, "round.json"), { round: 0 })).round;
   print(JSON.stringify({ round, directory, ...planLevel ? { level: levelValue(planLevel) } : {}, lenses: lenses.map(({ name, family }) => ({ name, family })) }));
   print("The lenses run in the background. Run hedge proof review --wait for the findings, and hedge proof show to see each lens.");
@@ -1076,12 +1076,12 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
 
 const castOf = ({ family, row, security }: Lens, env: Record<string, string | undefined>) => ({ family, row, model: modelLabel("reviewer", row, env, security), ...(security ? { security: true as const } : {}) });
 
-async function reservePanel(options: Map<string, string>, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, context: CommandContext, chosen: Required<Pick<Plan, "level" | "arguments">>) {
+async function reservePanel(options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext, chosen: Required<Pick<Plan, "level" | "arguments">>) {
   const rubric = await readRubric(context.home);
   const reserved = await reserveHedgeReview(options, head, context, chosen.level as GradedLevel, true);
   return roundStep(reserved.directory, context, async () => {
     try {
-      const { plan, briefs } = await panelBriefs(reserved, head, lenses, guide, rubric, context);
+      const { plan, briefs } = await panelBriefs(reserved, head, lenses, rubric, context);
       await stagePanel(reserved.directory, { ...plan, ...chosen }, briefs);
     } catch (error) {
       await rm(reserved.directory, { recursive: true, force: true });
@@ -1102,7 +1102,7 @@ async function startIdleLenses(directory: string, context: CommandContext) {
   return directory;
 }
 
-async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, rubric: string, context: CommandContext) {
+async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], rubric: string, context: CommandContext) {
   const { home, cwd, env, run } = context;
   const from = reserved.from!;
   const pr = pullRequestDetails(head, run);
@@ -1121,10 +1121,10 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
     lenses: lenses.map((lens) => ({ name: lens.name, title: lens.title, ...castOf(lens, env) })),
     changedFiles, from, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory],
   };
-  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(guide, lens, input)])) };
+  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input)])) };
 }
 
-async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, context: CommandContext) {
+async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext) {
   const { directory, reservation } = pending;
   const plan = await readPlan(directory) ?? await stagedPlan(directory);
   if (!plan) throw new Error(`${directory} is reserved for one reviewer. Run hedge proof review without --lens to retry it`);
@@ -1136,7 +1136,7 @@ async function rerunPanel(pending: { directory: string; reservation: { scope: st
     if (await readPlan(directory)) {
       const casts = new Map(lenses.map((lens) => [lens.name, castOf(lens, context.env)]));
       const from = reservation.from ?? rangeStart(reservation.scope, reservation.base, head, context.run);
-      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, lenses, guide, await readRubric(context.home), context));
+      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, lenses, await readRubric(context.home), context));
     }
     return startIdleLenses(directory, context);
   });
@@ -1208,7 +1208,7 @@ async function runEval(options: Map<string, string>, lists: Map<string, string[]
     slot: (work) => withSlot(panelIO(context), work), rubric, references,
   };
   const results = await scoreCases(cases, io);
-  const inputs = [rubric, panelGuide.brief, ...[...panelGuide.lenses.values()].map(({ text }) => text), ...await Promise.all(references.map((path) => readFile(path, "utf8").catch(() => "")))];
+  const inputs = [rubric, ...panelTexts, ...await Promise.all(references.map((path) => readFile(path, "utf8").catch(() => "")))];
   const reviewers = [...new Set(results.flatMap((result) => result.reviewer ? [result.reviewer] : []))];
   const evaluation = { at: (now?.() ?? new Date()).toISOString(), reviewer: reviewers.join(", ") || "none", judge: modelLabel("eval-judge", judgeRow, env), promptHash: promptTemplateHash(), inputsHash: hashOf(inputs), cases: results };
   const previous = (await readRuns(home)).at(-1);

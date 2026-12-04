@@ -102,6 +102,8 @@ test("a level card counts by its structure: a reworded one that asks the level o
     `Which review level does example/product#42 at ${"c".repeat(40)} get?`,
     `Which review level does example/product#42 at ${head} get, after ${"c".repeat(40)}?`,
     "Which merge-risk grade does example/product#42 get?",
+    "Which merge-risk level does example/product#42 get?",
+    `Which review level does example/product#42 get? ${"x".repeat(1000)}`.slice(0, 1000),
   ];
   for (const [index, question] of refused.entries()) {
     pr.choose("Medium", question);
@@ -113,11 +115,11 @@ test("a level card counts by its structure: a reworded one that asks the level o
   expect((await pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 1}:0`)).output).toMatch(setLine("medium"));
 });
 
-test("a level the user picked with 👍 through decision record covers the reads it allows", async () => {
+test("a level the user picked with 👍 on a reworded card through decision record sets the level under the plain question and covers the reads it allows", async () => {
   const { pr, reviewer } = await supervisedAt("low");
-  pr.choose("medium", levelCard);
+  pr.choose("Medium (Recommended)", "It touches the gate: what review level should [example/product#42](https://github.com/example/product/pull/42) get?");
   expect((await pr.decide("record", "--mark", "👍", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).code).toBe(0);
-  expect((await pr.hedge("level")).output).toContain("Review level: medium (set by 👍");
+  expect((await pr.hedge("level")).output).toContain(`Review level: medium (set by 👍 on 2026-10-25: ${levelCard})`);
   let base = await panel(pr);
   reviewer.answer(clean);
   for (const step of [1, 2, 3]) {
@@ -274,4 +276,3 @@ test("reads the user's level covered leave the agent its own 3 reads past the bu
   await pr.commit("feature.ts", "greet 7\n");
   await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "one more look")).rejects.toThrow("3 reads past the budget ran on the agent's reasons");
 });
-

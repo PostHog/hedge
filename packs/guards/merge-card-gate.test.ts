@@ -178,7 +178,7 @@ test("when one card cannot be checked or stalls, a refusal of another card in th
   expect(await reason(claudeCall([`Merge example/product#9 at ${head}?`, "Merge it now?"]) as ReturnType<typeof ask>, { ...stalled, deadline: new Promise<void>((done) => setImmediate(done)) })).toContain("its question names no PR");
 });
 
-test("a card of exactly T3's 1,000-character cap goes out, and one character more is refused", async () => {
+test("a card shorter than T3's 1,000-character cap goes out, one that reaches it is refused, and a card in other words that fits goes out where the template would not", async () => {
   const kinds = { "ui-walk": 0, "live-run": 1, "post-deploy-watch": 10 };
   const sized = (length: number) => {
     const named: { id: string; kind: keyof typeof kinds }[] = [];
@@ -194,10 +194,13 @@ test("a card of exactly T3's 1,000-character cap goes out, and one character mor
     const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
     return { question: question(), ledger: [counted!, gate, ...unseen] };
   };
-  const fitting = sized(1000);
-  expect(fitting.question.length).toBe(1000);
+  const fitting = sized(999);
+  expect(fitting.question.length).toBe(999);
   expect(await reason(ask(fitting.question), { ledger: fitting.ledger })).toBeUndefined();
-  const over = sized(1001);
-  expect(over.question.length).toBe(1001);
-  expect(await reason(ask(over.question), { ledger: over.ledger })).toContain("is 1001 characters, and T3 keeps 1000");
+  const over = sized(1000);
+  expect(over.question.length).toBe(1000);
+  expect(await reason(ask(over.question), { ledger: over.ledger })).toContain("its question is 1000 characters, and T3 keeps 999");
+  const compact = over.question.replace("[example/product#9](https://github.com/example/product/pull/9)", "example/product#9");
+  expect(compact.length).toBeLessThan(999);
+  expect(await reason(ask(compact), { ledger: over.ledger })).toBeUndefined();
 });

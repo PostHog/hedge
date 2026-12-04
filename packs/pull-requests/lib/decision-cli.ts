@@ -1,5 +1,6 @@
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
+import { levelCardChoice, levelQuestion } from "./review-level.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
@@ -367,11 +368,19 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
-  const decisions = await appendDecision(ledger, decision);
+  const decisions = await appendDecision(ledger, decision = asLevelCard(decision, scope));
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
   if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
+}
+
+function asLevelCard(decision: Decision, scope: Scope): Decision {
+  const [ref] = scope.prs;
+  const answered = /^(\d{4}-\d{2}-\d{2}) "(.*)"$/s.exec(decision.answer);
+  if (decision.mark === "🤖" || scope.class !== "review" || scope.prs.length !== 1 || !ref || !answered) return decision;
+  try { return { ...decision, question: levelQuestion(ref), answer: `${answered[1]} "${levelCardChoice(decision.question, answered[2]!, ref)}"` }; }
+  catch { return decision; }
 }
 
 async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Ledger) {

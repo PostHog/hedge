@@ -625,7 +625,7 @@ const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => rec
 export const isCardAsk = (ask: CardAsk) => offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2;
 
-const fits = (question: string) => question.length <= answeredCap;
+const fits = (question: string) => question.length < answeredCap;
 const cardLifts = (decisions: DecisionState[], layer: Layer, gaps: string[], ask: CardAsk) => fits(ask.question) && choicesFit(ask) && isMergeCard(ask.question, layer, layer.head) && gaps.every((id) => cardNames(decisions, id, ask.question));
 const cardTemplate = `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`;
 const choicesText = `two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}"`;
@@ -637,6 +637,7 @@ function keptOpen(decisions: DecisionState[], layer: Layer, thread: string | und
 }
 
 async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
+  if (!fits(ask.question)) return { refusal: `Hedge blocked this merge card: its question is ${ask.question.length} characters, and T3 keeps ${answeredCap - 1} of a question it can show whole, so the recorded answer could miss a PR, a head or a held decision. Ask it shorter: name the PR as owner/repo#n and drop other words.` };
   const ref = onlyPr(ask.question);
   if (!ref) return { refusal: `Hedge blocked this merge card: its question ${prMentions(ask.question).length ? "names more than one PR" : "names no PR"}, and a merge card names exactly one, as owner/repo#n or by its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the held decisions. A merge card asks to merge the PR at its full head sha, such as \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
   const pull = await io.pull(ref.repository, ref.pr);
@@ -663,8 +664,6 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (ungated.length) return { refusal: `Hedge blocked this merge card: \`hedge proof gate\` has not passed at the head of ${name} or a layer below it, so the hook cannot tell yet which held decisions the card must name. Run ${ungated.join(", ")} until it exits 0, then ask the card the merge hook names.` };
   const exactFor = ({ layer, gaps }: HeldLayer) => mergeCardQuestion(layer, layer.head, gaps.map((id) => heldName(decisions, id)));
   const exact = exactFor({ layer: top, gaps });
-  const tooLong = [{ layer: top, gaps }, ...lower.filter((held) => !keptOpen(decisions, held.layer, io.thread))].map(exactFor).find((question) => !fits(question));
-  if (tooLong) return { refusal: `Hedge blocked this merge card: the question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.` };
   const recordFor = ({ repository, pr, head }: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${repository}#${pr} --condition '${head}: merge card'\``;
   const lowerCard = (held: HeldLayer) => {
     const kept = keptOpen(decisions, held.layer, io.thread);
