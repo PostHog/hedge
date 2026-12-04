@@ -200,7 +200,7 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
     expect(await precheck(unnamed)).toContain(id!);
     expect((await record(unnamed)).code).toBe(0);
     expect(await merges()).toBe(false);
-    const reworded = `CI is green and the panel is done. Shall we merge https://github.com/example/product/pull/42 at ${head}? ${held}`;
+    const reworded = `CI is green and the panel is done. Shall we merge https://github.com/example/product/pull/42 at ${head}, with ${id} for prod-shape accepted?`;
     expect(await precheck(reworded)).toBeUndefined();
     expect((await record(reworded)).code).toBe(0);
     const recorded = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1);

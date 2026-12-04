@@ -65,7 +65,7 @@ const fullShas = (text: string) => new Set([...text.matchAll(/(?<![0-9a-f])[0-9a
 export const namesFullSha = (text: string) => fullShas(text).size > 0;
 const heldName = /d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?/gi;
 const heldTail = new RegExp(`\\s+an agent accepted ${heldName.source}(?:, ${heldName.source})*\\.$`, "i");
-export const heldNames = (question: string) => [...heldTail.exec(question.trim())?.[0].matchAll(heldName) ?? []].map(([name]) => name);
+export const heldNames = (question: string) => [...new Set([...question.matchAll(new RegExp(`(?<![\\w-])${heldName.source}(?![\\w-])`, "gi"))].map(([name]) => name))];
 export const mergeSubject = /^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge\b/i;
 export const levelSubject = /^(?:which|what) review level\b/i;
 const condition = /\b(?:not|never|no|after|before|once|when|whenever|until|unless|if|later|instead|wait)\b|n['’]t\b/i;
