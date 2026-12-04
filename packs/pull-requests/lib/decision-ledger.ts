@@ -1,7 +1,6 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { answeredCap } from "../../base/lib/t3/index.ts";
 import { HubUnreachable, remoteHub, runSsh, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
@@ -48,53 +47,14 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held: string[] = []) =>
   `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
-export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "dev-observed"] as const;
-export const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
-const heldId = String.raw`d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?`;
-const plain = (question: string) => question.replace(/\s+/g, " ").trim();
-
-const pullUrl = String.raw`https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\/?`;
-const refForm = String.raw`(?:[\w.-]+\/[\w.-]+#[1-9]\d*|${pullUrl}|\[(?:(?:[\w.-]+\/)?[\w.-]+)?#[1-9]\d*\]\(${pullUrl}\))`;
-const prSlot = String.raw`(?<pr>${refForm}(?: \(${refForm}\))?)`;
-const headSlot = String.raw`at (?:(?:its |the )?head )?(?<head>[0-9a-f]{40})`;
-const heldTail = String.raw`(?<tail> an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
-const mergeShape = new RegExp(String.raw`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prSlot} ${headSlot}\?${heldTail}$`, "i");
-const slotRef = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)|\[(?:(?:([\w.-]+)\/)?([\w.-]+))?#(\d+)\]|([\w.-]+)\/([\w.-]+)#(\d+)/gi;
-const realName = (name: string | undefined) => name !== "." && name !== "..";
-
-function slotPr(slot: string): PrRef | undefined {
-  const named = [...slot.matchAll(slotRef)].map((match) => {
-    const [owner, repo, pr] = match[1] ? [match[1], match[2], match[3]] : match[6] ? [match[4], match[5], match[6]] : [match[7], match[8], match[9]];
-    return { owner, repo, pr: Number(pr) };
-  });
-  const full = named.find(({ owner, repo }) => owner && repo);
-  if (!full || !named.every(({ owner, repo }) => realName(owner) && realName(repo))) return undefined;
-  const ref = { repository: `${full.owner}/${full.repo}`, pr: full.pr };
-  const same = (a: string | undefined, b: string) => a === undefined || a.toLowerCase() === b.toLowerCase();
-  return named.every(({ owner, repo, pr }) => pr === ref.pr && same(owner, full.owner!) && same(repo, full.repo!)) ? ref : undefined;
-}
-
-function card(question: string, shape: RegExp, ref: PrRef) {
-  const asked = shape.exec(plain(question))?.groups;
-  const named = asked && slotPr(asked.pr!);
-  return question.length < answeredCap && named && sameRef(named, ref) ? asked : undefined;
-}
-
-const heldReference = /(?<![\w-])d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?![\w-])/gi;
-const heldKey = (name: string) => { const [id, kinds] = name.toLowerCase().split(" for "); return kinds ? `${id} for ${[...new Set(kinds.split("/"))].sort().join("/")}` : id!; };
-export const heldNames = (question: string) => [...new Map([...(mergeShape.exec(plain(question))?.groups?.tail ?? "").matchAll(heldReference)].map(([name]) => [heldKey(name), name.toLowerCase()])).values()];
-export const inLedgerOrder = (names: string[], decisions: Decision[]) => names.map((name) => {
-  const id = name.split(" for ")[0]!;
-  const kinds = decisions.find((decision) => decision.id === id)?.scope.kinds;
-  const stored = kinds?.length ? `${id} for ${kinds.join("/")}` : id;
-  return heldKey(stored) === heldKey(name) ? stored : name;
-});
-export const namesHeld = (question: string, name: string) => heldNames(question).map(heldKey).includes(heldKey(name));
-export function isMergeCard(question: string, ref: PrRef, head: string) {
-  const asked = card(question, mergeShape, ref);
-  return asked?.head?.toLowerCase() === head.toLowerCase() && mergeCardQuestion(ref, head, heldNames(question)).length < answeredCap;
+const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
+export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
+  const asked = question.replace(/\s+/g, " ").trim().toLowerCase();
+  const card = mergeCardQuestion(ref, head).toLowerCase();
+  return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
+export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
 export { HubUnreachable, type Env, type Ssh, type SshResult };
 

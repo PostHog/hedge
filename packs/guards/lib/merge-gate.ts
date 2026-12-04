@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { fold, gateOverride, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesHeld, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, gateOverride, sameThread, live, keepOpenChoice, isMergeCard, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, overrideChoice, hubLedger, prRef, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
@@ -519,7 +519,7 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
 
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
-const cardNames = (decisions: DecisionState[], id: string, question: string) => namesHeld(question, heldName(decisions, id));
+const cardNames = (decisions: DecisionState[], id: string, question: string) => namesId(question, heldName(decisions, id));
 
 const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
   : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));
@@ -530,7 +530,7 @@ const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (
 async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
   const layer = { repository: target.repository, pr: target.pr, head: pull.head };
   const ref = `${target.repository}#${target.pr}`;
-  const card = `Ask ${person} on a merge card that asks to merge ${ref} at ${pull.head}, such as "${mergeCardQuestion(layer, pull.head)}", with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\`.`;
+  const card = `Ask ${person} on a merge card with exactly the question "${mergeCardQuestion(layer, pull.head)}", with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\`.`;
   if (target.direct?.head !== undefined && target.direct.head !== pull.head) return `Hedge blocked this merge: the merge names the head ${target.direct.head}, but ${ref} is at ${pull.head} on GitHub, the head the merge gate checked. Check that head, then name it.`;
   if (!io.thread) return `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
   const holds = decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since);
@@ -557,7 +557,7 @@ const overrideHint = (person: string) => `For an incident fix that cannot wait f
   + `with \`hedge decision record --mark 👤 --class merge --kind ${gateOverride} --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 
 const heldReason = (held: string[], person: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
-  + `Show it on a merge card: ask ${person} with the question tool to merge the PR at its full head sha, naming each held decision as this message names it, such as \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted d-1a2b3c4d for live-run/prod-shape.\`, with the options "${mergeCardChoice}" and "${keepOpenChoice}". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "${mergeCardChoice}". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
+  + `Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "${mergeCardChoice}" and "${keepOpenChoice}". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "${mergeCardChoice}". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
 
 const unreadReason = (repositories: string[]) => `Hedge blocked this merge: the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories.join(", ")} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 
@@ -625,8 +625,16 @@ const offers = (ask: CardAsk, choice: string) => ask.options.some((label) => rec
 export const isCardAsk = (ask: CardAsk) => offers(ask, mergeCardChoice) && offers(ask, keepOpenChoice);
 const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 2;
 
-const fits = (question: string) => question.length < answeredCap;
-const cardLifts = (decisions: DecisionState[], layer: Layer, gaps: string[], ask: CardAsk) => choicesFit(ask) && isMergeCard(ask.question, layer, layer.head) && gaps.every((id) => cardNames(decisions, id, ask.question));
+const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
+  .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
+
+function askedPr(question: string): { repository: string; pr: number } | undefined {
+  const refs = prRefs(question);
+  return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
+}
+
+const fits = (question: string) => question.length <= answeredCap;
+const cardLifts = (decisions: DecisionState[], layer: Layer, gaps: string[], ask: CardAsk) => fits(ask.question) && choicesFit(ask) && isMergeCard(ask.question, layer, layer.head) && gaps.every((id) => cardNames(decisions, id, ask.question));
 const cardTemplate = `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`;
 const choicesText = `two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}"`;
 type HeldLayer = { layer: Layer; gaps: string[] };
@@ -636,18 +644,9 @@ function keptOpen(decisions: DecisionState[], layer: Layer, thread: string | und
   return hold && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, thread) && Date.parse(decision.at) > hold.since) ? hold.id : undefined;
 }
 
-const prRefs = (question: string) => [...question.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi)]
-  .map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
-
-function askedPr(question: string): { repository: string; pr: number } | undefined {
-  const refs = prRefs(question);
-  return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
-}
-
 async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
-  if (!fits(ask.question)) return { refusal: `Hedge blocked this merge card: its question is ${ask.question.length} characters, and T3 keeps the first ${answeredCap}, so Hedge cannot tell a whole question of that length from a cut one, and the recorded answer could miss a PR, a head, a held decision or a condition. Ask it shorter: name the PR as owner/repo#n and drop other words.` };
   const ref = askedPr(ask.question);
-  if (!ref) return { refusal: `Hedge blocked this merge card: its question ${prRefs(ask.question).length ? "names more than one PR" : "names no PR"}, and a merge card names exactly one, as owner/repo#n or by its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the held decisions. A merge card asks to merge the PR at its full head sha, such as \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
+  if (!ref) return { refusal: `Hedge blocked this merge card: its question ${prRefs(ask.question).length ? "names more than one PR" : "names no PR"}, and a merge card names exactly one, as owner/repo#n or by its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the exact question. A merge card asks exactly \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
   const pull = await io.pull(ref.repository, ref.pr);
   if (!pull) return { unchecked: `GitHub shows this machine no PR ${ref.repository}#${ref.pr}` };
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
@@ -672,6 +671,8 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (ungated.length) return { refusal: `Hedge blocked this merge card: \`hedge proof gate\` has not passed at the head of ${name} or a layer below it, so the hook cannot tell yet which held decisions the card must name. Run ${ungated.join(", ")} until it exits 0, then ask the card the merge hook names.` };
   const exactFor = ({ layer, gaps }: HeldLayer) => mergeCardQuestion(layer, layer.head, gaps.map((id) => heldName(decisions, id)));
   const exact = exactFor({ layer: top, gaps });
+  const tooLong = [{ layer: top, gaps }, ...lower.filter((held) => !keptOpen(decisions, held.layer, io.thread))].map(exactFor).find((question) => !fits(question));
+  if (tooLong) return { refusal: `Hedge blocked this merge card: the exact question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.` };
   const recordFor = ({ repository, pr, head }: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${repository}#${pr} --condition '${head}: merge card'\``;
   const lowerCard = (held: HeldLayer) => {
     const kept = keptOpen(decisions, held.layer, io.thread);
@@ -679,9 +680,8 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     return kept ? `${ref} is held by ${person}'s "${keepOpenChoice}" (${kept}): ask ${person} what should change before you ask its card again` : `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`;
   };
   const stack = lower.length ? ` Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lower.toReversed().map(lowerCard).join("; ")}.` : "";
-  if (!fits(exact)) return { refusal: `Hedge blocked this merge card: the plain card that names every held decision of ${name}, which Hedge records, is ${exact.length} characters, and Hedge records only a card shorter than the ${answeredCap} T3 keeps. Settle some of those decisions with their own proof first, then ask the card the merge hook names.` };
   if (!cardLifts(decisions, top, gaps, ask)) {
-    return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count. Ask a card that asks only to merge ${name} at its full head sha, followed by nothing but each held decision the hook names, and names no other PR and no other head, such as "${exact}", with ${choicesText}, and put any context in your message before the card. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
+    return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count. Ask exactly the question "${exact}" with ${choicesText}, and put any context in your message before the card. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
   }
   if (lower.length) return { refusal: `Hedge blocked this merge card: the card for ${name} is right, but the merge hook also holds a lower layer of its stack, so ${person} would be asked again.${stack}` };
   return {};

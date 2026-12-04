@@ -1,4 +1,3 @@
-import { answeredCap } from "../../base/lib/t3/index.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
@@ -6,7 +5,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, heldNames, inLedgerOrder, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -42,11 +41,9 @@ what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", 
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
 lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. Only 👤
 records it. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
-on a merge card, which asks only to merge that one PR at its full head sha, followed by nothing but the held decisions,
-and names no other PR, with any context in the message before the card, such as "Merge
-[<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?", lifts the hold on each gap an agent
-accepted that the card names as the hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape.
-Hedge records the card under that plain question with the gaps it named, so an older Hedge reads it too. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
+on a merge card, which asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?",
+lifts the hold on each gap an agent accepted that the card adds as " An agent accepted <decisions>.", each named as the
+hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
 or enqueue from there in the same turn. Their choice of "${keepOpenChoice}" records a hold: the merge hook refuses every
 direct agent merge of that PR, and agents do not enqueue it, until a newer "${mergeCardChoice}" card at its head in the thread that merges. Any other choice is refused.
 Each option other than --pr and --kind is taken once.
@@ -178,7 +175,7 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   return (heard) => {
     const [ref] = scope.prs;
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
-    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks only to merge ${refText(ref)} at its full head ${head}, followed by nothing but the held decisions, and names no other PR and no other head: put context in your message before it, such as "${mergeCardQuestion(ref, head)}", in a card whose question and plain form are shorter than the ${answeredCap} characters T3 keeps. To lift an agent's proof gaps it also names each held decision as the merge hook names it, such as d-1a2b3c4d. Ask them again. The question: ${heard.answered}`);
+    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks exactly "${mergeCardQuestion(ref, head)}", and only to lift an agent's proof gaps it adds " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
@@ -235,13 +232,12 @@ export async function hearUser(input: Hearing, context: DecisionContext, ledger:
     try {
       fits(heard, input);
       const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
-      const at = answeredAt(word);
       const earlier = answerUse(await reachHub(() => ledger.read()), messageKey(where));
       if (earlier) { used ??= withNewer(alreadyUsed(earlier), refusals); continue; }
       const usedOn = await usedAnswer(context.home, heard);
       if (usedOn) { used ??= withNewer(new Error(usedOn), refusals); continue; }
       return {
-        id: newId(), at, class: input.class, mark: input.mark, question: word.answered, answer: `${at.slice(0, 10)} "${word.text}"`, scope: scopeOf(input),
+        id: newId(), at: answeredAt(word), class: input.class, mark: input.mark, question: word.answered, answer: `${word.at.slice(0, 10)} "${word.text}"`, scope: scopeOf(input),
         ...input.class === "proof-gap" ? { effect: input.keepOwed ? "keep-owed" as const : "accept" as const } : {}, where,
       };
     } catch (error) { refusals.push(error as Error); }
@@ -371,22 +367,11 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
     decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
-  const known = mergeCardHead(scope) ? fold(await reachHub(() => ledger.read())) : [];
-  const decisions = await appendDecision(ledger, decision = asCard(decision, scope, known));
+  const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
   const head = mergeCardHead(scope);
   if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
-}
-
-
-function asCard(decision: Decision, scope: Scope, known: Decision[]): Decision {
-  const [ref] = scope.prs;
-  const head = mergeCardHead(scope);
-  if (decision.mark === "🤖" || !ref || !head || !/^\d{4}-\d{2}-\d{2} "/.test(decision.answer)) return decision;
-  const ordered = mergeCardQuestion(ref, head, inLedgerOrder(heldNames(decision.question), known));
-  if (ordered.length >= answeredCap) throw new Error(`The merge card answer is not recorded: the card that names each held decision with the kinds the ledger gives it, which Hedge records and an older Hedge engine reads back, is ${ordered.length} characters, and Hedge records only a card shorter than the ${answeredCap} T3 keeps. Settle some of those decisions with their own proof first, then ask the card the merge hook names`);
-  return { ...decision, question: ordered };
 }
 
 async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
