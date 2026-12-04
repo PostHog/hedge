@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -104,6 +104,17 @@ test("a PR whose records an older engine kept under two spellings of the reposit
   const read = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.ts", "greet 2\n");
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", read)).rejects.toThrow(spent(2, "low"));
+});
+
+test("past the budget a full panel an older engine reserved without the panel flag still uses the first-panel pass", async () => {
+  const { pr, reviewer } = await pullRequestAt("low");
+  const base = await panel(pr);
+  const reservation = join(pr.pullRequest, "reviews", "1", "round.json");
+  const { panel: _, ...unflagged } = JSON.parse(readFileSync(reservation, "utf8"));
+  writeFileSync(reservation, JSON.stringify(unflagged));
+  await finalRead(pr, reviewer, base, 1, clean);
+  await pr.commit("feature.ts", "greet past the cap\n");
+  await expect(pr.hedge("review")).rejects.toThrow(spent(2, "low"));
 });
 
 test("a level the user set on the level card allows no read past its cap either", async () => {

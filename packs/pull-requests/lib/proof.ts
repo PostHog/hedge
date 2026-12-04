@@ -162,7 +162,7 @@ async function otherStores(home: string, identity: ProofIdentity) {
 
 const inodeOf = (path: string) => stat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
 
-const reservationsIn = async (reviews: string) => (await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs & { panel?: boolean } | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round !== undefined);
+const reservationsIn = async (reviews: string) => (await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round !== undefined);
 
 async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []) {
   const spent = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
@@ -177,7 +177,11 @@ export const readsOf = async (home: string, identity: ProofIdentity) => {
 
 export async function fullPanelReserved(home: string, identity: ProofIdentity) {
   const stores = [join(pullRequestDirectory(home, identity), "reviews"), ...await otherStores(home, identity)];
-  return (await Promise.all(stores.map(reservationsIn))).flat().some((round) => round.panel === true && round.scope === "full");
+  for (const reviews of stores) for (const name of await reviewNames(reviews)) {
+    const round = await readJson<{ panel?: boolean; scope?: string } | undefined>(join(reviews, name, "round.json"), undefined);
+    if (round?.scope === "full" && (round.panel === true || await panelOutcome(join(reviews, name)) !== "none")) return true;
+  }
+  return false;
 }
 
 async function spellingsOf(home: string, identity: ProofIdentity) {
