@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
+import { type Dirent, existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
 import type {
   AiPlan,
   AvailableSource,
@@ -650,15 +650,15 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
 }
 
 function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
-  if (!isOwnSkillFile(skillFile)) return { names: [] };
   let text: string;
   try {
+    if (!statSync(skillFile, { throwIfNoEntry: false })?.isFile()) return { names: [] };
     text = readFileSync(skillFile, "utf8");
   } catch {
     return { problem: "its SKILL.md cannot be read" };
   }
-  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1];
-  if (!front) return { names: [] };
+  const front = frontMatter(text);
+  if (front === undefined) return { names: [] };
   let header: { metadata?: { requires?: unknown } } | undefined;
   try {
     header = Bun.YAML.parse(front) as typeof header;
@@ -670,15 +670,28 @@ function requiredNames(skillFile: string): { names: string[] } | { problem: stri
   return typeof requires === "string" ? { names: requires.split(/\s+/).filter(Boolean) } : { problem: "it is not a space-separated string of skill names" };
 }
 
+function frontMatter(text: string) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (lines[0]?.trimEnd() !== "---") return undefined;
+  const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  return end < 0 ? undefined : lines.slice(1, end).join("\n");
+}
+
 const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);
 
 function offeredSkills(sources: FetchedSource[]) {
   const offered = new Map<string, string[]>();
   const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
       if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
-      if (isOwnSkillFile(join(path, "SKILL.md"))) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
+      if (isRegularFile(join(path, "SKILL.md"))) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
       else walk(path);
     }
   };
@@ -737,11 +750,9 @@ function within(root: string, path: string, pack: string) {
   return full;
 }
 
-function isOwnSkillFile(path: string) {
+function isRegularFile(path: string) {
   try {
-    const real = realpathSync(path);
-    const inFolder = relative(realpathSync(dirname(path)), real);
-    return inFolder !== ".." && !inFolder.startsWith(`..${sep}`) && !isAbsolute(inFolder) && statSync(real).isFile();
+    return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
   } catch {
     return false;
   }
