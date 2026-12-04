@@ -364,7 +364,7 @@ test("at the review budget a supervised thread runs no fixes round: --agent is n
   await finishRound(pr, "final-1");
   await pr.commit("feature.txt", "fix 3\n");
   const fourth = ["review-start", "--scope", "fixes", "--base", fixes];
-  const stop = "The review budget of 3 reads at review level medium is spent. At review level medium no further read runs, --agent and --override alike. For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body";
+  const stop = /The review budget of 3 reads at review level medium is spent, and no read checks the production changes since [0-9a-f]{7}\. At review level medium no further read runs, --agent and --override alike\. Revert each commit of the PR since [0-9a-f]{7}/;
 
   await expect(pr.hedge(...fourth)).rejects.toThrow(stop);
   await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
