@@ -648,7 +648,7 @@ describe("hedge mode", () => {
       await expect(show(run)).rejects.toThrow(tooOld);
     });
 
-    test("a failed read keeps the last good read, and a later good read replaces it with the mode rows alone", async () => {
+    test("a failed read keeps the last good read, a later good read replaces it with the mode rows alone, and an unreadable read stays until a person removes it", async () => {
       const printed: string[] = [];
       let clock = new Date(cachedAt);
       const run = grantStrict({ ...context([], threads, printed), now: () => clock });
@@ -663,10 +663,12 @@ describe("hedge mode", () => {
       rmSync(ledgerPath(run.home), { recursive: true });
       writeFileSync(ledgerPath(run.home), ledger);
       saveRead(run.home, "2026-12-04T21:00:00.000Z", "{not json");
-            await show(run);
-      expect(readdirSync(readsIn(run.home))).toHaveLength(1);
+      await show(run);
+      expect(readdirSync(readsIn(run.home))).toHaveLength(2);
       expect(savedText(run.home)).not.toContain("a".repeat(40));
       breakLedger(run);
+      await expect(show(run)).rejects.toThrow(`No mode: the decision ledger could not be read (${unreadable})`);
+      rmSync(join(readsIn(run.home), `${String(Date.parse("2026-12-04T21:00:00.000Z")).padStart(15, "0")}-1.json`));
       await show(run);
       expect(printed.at(-1)).toEndWith(cachedLine("0 minutes", "2026-12-05T09:00:00.000Z"));
     });

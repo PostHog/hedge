@@ -80,7 +80,7 @@ async function keepModeRead(home: string, source: string, events: LedgerEvent[],
   const staged = join(directory, `.${own.name}`);
   await writeFile(staged, JSON.stringify({ at: readAt.toISOString(), source, events: own.events }), { mode: 0o600 });
   await rename(staged, join(directory, own.name));
-  const stale = (await savedReads(home)).filter(({ at, read }) => read ? read.source === source && laterFirst(own, read) < 0 : at < own.at);
+  const stale = (await savedReads(home)).filter(({ read }) => read?.source === source && laterFirst(own, read) < 0);
   for (const { name } of stale) await rm(join(directory, name), { force: true });
 }
 
