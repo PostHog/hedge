@@ -47,6 +47,19 @@
   ledger can be read, because only the ledger shows a proof gap that an
   agent accepted.
 
+### Each review level has a hard cap on reads
+
+- A pull request gets 2 reads at review level low, 3 at medium, and 4 at
+  high. Medium no longer reads `pull-requests.reviewCeiling`; that setting
+  now limits only the judge.
+- No read runs past the cap: `hedge proof review` refuses it with
+  `--agent` and with the user's `--override`, in every mode, and also when
+  the user set the level. The refusal names the two ways out: revert the
+  production commits since the last read, or list each open blocker or
+  major under `## Known issues`.
+- Reads under every spelling of the repository count in one budget, and
+  the PR's first full panel runs even when earlier reads spent it.
+
 ### Hedge tells you what changed after an update
 
 - When `hedge update` moves the engine, it prints the heading of each

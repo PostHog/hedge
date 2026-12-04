@@ -563,7 +563,7 @@ test("commits are listed in the order they were proved or reviewed, HEAD last", 
   inMode(pr, "auto");
   pr.pullRequestState({ body: template });
   const reviewed: string[] = [];
-  for (const [round, text] of ["greet", "greet them", "greet them all", "greet them all by name"].entries()) {
+  for (const [round, text] of ["greet", "greet them", "greet them all"].entries()) {
     reviewed.push(await pr.commit("feature.txt", `${text}\n`));
     if (round === 0) await reviewHead(pr, productionMajor("feature.txt:1", text)); else await reviewAgain(pr, round + 1, "gpt-6.1-sol", productionMajor("feature.txt:1", text));
     await answerFixed(pr, String(round + 1));

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
 import { derivedLevel, reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
@@ -13,10 +13,9 @@ const jsonLine = (output: string) => JSON.parse(output.split("\n").find((line) =
 const knownIssuesStep = `list it in a "## Known issues" section of the PR body`;
 const override = `2026-10-25 "Run one more round"`;
 
-async function pullRequestAt(body: string, ceiling = 3) {
+async function pullRequestAt(body: string) {
   const pr = await checkout();
   inMode(pr, "auto");
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": ceiling });
   pr.pullRequestState({ body });
   await pr.commit("feature.ts", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
@@ -290,22 +289,19 @@ test("at review level low the first read is one combined lens, the second checks
   expect((await pr.hedge("respond", "--round", "final-1", "responses.md")).code).toBe(0);
 });
 
-test("at review level medium a clean read counts, and after the ceiling at most 3 --agent reads run before --agent is refused", async () => {
+test("at review level medium the panel runs three lenses, a clean read counts, and the third read is the last, --agent included", async () => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "medium"));
   const { started, reviewed } = await panel(pr);
   expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["correctness", "risk", "fresh-eyes"]);
   let base = (await fixThenRead(pr, reviewer, reviewed, 1, clean)).reviewed;
   base = (await fixThenRead(pr, reviewer, base, 2, major("greet 2"))).reviewed;
   await pr.commit("feature.ts", "greet three\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", base)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
-  for (const read of [3, 4, 5]) base = (await fixThenRead(pr, reviewer, base, read, read === 4 ? clean : major(`greet ${read}`), "--agent", `read ${read}`)).reviewed;
-
-  await pr.commit("feature.ts", "greet 6\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "read 6")).rejects.toThrow("3 reads past the budget ran on the agent's reasons, so no further --agent read runs. Cut the scope, split the PR, or");
+  await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "read 3")).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
+  await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "read 3")).rejects.toThrow("At review level medium no further read runs, --agent and --override alike");
 });
 
-test("at review level high the panel adds the security lens, no ceiling stops a read, and the PR is done at its first clean read", async () => {
-  const { pr, reviewer } = await pullRequestAt(graded("critical (b)", "high"), 1);
+test("at review level high the panel adds the security lens, and the PR is done at its first clean read", async () => {
+  const { pr, reviewer } = await pullRequestAt(graded("critical (b)", "high"));
   const { started, reviewed } = await panel(pr);
   expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"]);
   const base = (await fixThenRead(pr, reviewer, reviewed, 1, major("greet 1"))).reviewed;
@@ -314,15 +310,7 @@ test("at review level high the panel adds the security lens, no ceiling stops a 
   expect((await pr.hedge("gate")).code).toBe(0);
   await expect(pr.hedge("review", "--scope", "fixes", "--base", last.reviewed)).rejects.toThrow("found no bug in production code that the PR introduced, so the review loop stops");
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues\n");
-  await expect(pr.hedge("respond", "--round", "final-1", "responses.md")).rejects.toThrow("At review level high no cap ends the reads");
-});
-
-test("at review level high three failing final reads in a row hold the next read for a scope cut", async () => {
-  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "high"));
-  let base = (await panel(pr)).reviewed;
-  for (const read of [1, 2, 3]) base = (await fixThenRead(pr, reviewer, base, read, major(`greet ${read}`))).reviewed;
-  await pr.commit("feature.ts", "greet 4\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", base)).rejects.toThrow("Final reads final-1, final-2 and final-3 each found a blocker or major the PR introduced");
+  await expect(pr.hedge("respond", "--round", "final-1", "responses.md")).rejects.toThrow("Answer a finding \"known\" only once the review budget of 4 reads at review level high is spent; 3 ran");
 });
 
 function germanGit(pr: Checkout) {
@@ -398,13 +386,23 @@ test("a merge of the base without a conflict, with an edit made before its commi
   await expect(pr.hedge("review", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"))).rejects.toThrow("The review budget of 2 reads at review level low is spent");
 });
 
-test("a panel after the ceiling is spent needs --agent like any read", async () => {
-  const { pr } = await pullRequestAt(graded("non-critical", "medium"), 1);
-  fakeModel(pr, "REVIEWER", clean);
+test("at review level medium the first panel runs after author reads spent the budget, and no read runs after it", async () => {
+  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "medium"));
+  reviewer.answer(clean);
+  let base = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), clean);
   expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  await expect(pr.hedge("review")).rejects.toThrow("The review budget of 1 reads at review level medium is spent");
+  for (const read of [1, 2]) {
+    await pr.commit("feature.ts", `greet ${read}\n`);
+    expect((await pr.hedge("review-start", "--scope", "final", "--base", base)).code).toBe(0);
+    expect((await pr.hedge("review-finish", "--round", `final-${read}`, "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+    base = await pr.git("rev-parse", "HEAD");
+  }
+  expect(jsonLine((await pr.hedge("review")).output)).toMatchObject({ round: 2 });
+  expect((await pr.hedge("review", "--wait", "--round", "2")).code).toBe(0);
+  await pr.commit("feature.ts", "greet 3\n");
+  await expect(pr.hedge("review", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "one more")).rejects.toThrow("At review level medium no further read runs");
 });
 
 test("the merge card and the receipt carry the review level, the reads and the minutes since the PR opened", async () => {

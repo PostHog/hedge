@@ -17,7 +17,7 @@ You run the work on your own until each pull request is ready to merge. Then you
 Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. These parts change:
 
 - **No plan question.** Decide the plan yourself and write it on the tracking issue, with each decision and its reason. Ask only for what the next section keeps for the user, and for a **Shape** round of the `build` skill, which is no plan question.
-- **Review level.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. Never ask the user for an `--override` read: when `hedge proof` refuses a read, run it with `--agent` only when the level allows one and it is worth it, or revert, cut, or list the findings as `hedge proof` prints.
+- **Review level.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. Never ask the user for an `--override` read: when `hedge proof` refuses a read below the review budget, run it with `--agent` only when it is worth it. Past the budget no read runs, `--agent` included: revert, or list the findings as `hedge proof` prints.
 - **Proof.** Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
 
 ## What you bring to the user at once
