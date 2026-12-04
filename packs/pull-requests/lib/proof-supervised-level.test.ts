@@ -1,20 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { localLedger } from "./decision-ledger.ts";
-import { answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, settings, type Checkout } from "./proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
 const major = "FINDINGS:\n- feature.ts:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet\nCOVERED: feature.ts\n";
 const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
 const levelCard = "Which review level does example/product#42 get?";
+const capReached = "The review budget of 3 reads at review level medium is spent";
 const roundCard = "Ask the user with your question tool. Question: \"Run one more review round? example/product#42:";
 
 async function supervisedAt(grade: string) {
   const pr = await checkout();
   inMode(pr, "supervised");
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
   pr.pullRequestState({ body: graded("non-critical", grade) });
   await pr.commit("feature.ts", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
@@ -107,166 +105,59 @@ test("a level card with words after the question is refused before its answer is
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
 });
 
-test("a level the user picked with 👍 through decision record covers the reads it allows", async () => {
+test("a level the user picked with 👍 through decision record sets the level, and its budget ends the reads", async () => {
   const { pr, reviewer } = await supervisedAt("low");
   pr.choose("medium", levelCard);
   expect((await pr.decide("record", "--mark", "👍", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).code).toBe(0);
   expect((await pr.hedge("level")).output).toContain("Review level: medium (set by 👍");
   let base = await panel(pr);
   reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
+  for (const step of [1, 2]) {
     expect((await cleanRead(pr, base, step)).code).toBe(0);
     base = await pr.git("rev-parse", "HEAD");
   }
+  await expect(cleanRead(pr, base, 3)).rejects.toThrow(capReached);
 });
 
-test("in mode supervised a level the user set runs the reads it allows with no card, and the read past them asks for one", async () => {
+test("in mode supervised a level the user set runs the reads of its budget with no card, and the read past it is refused, not asked", async () => {
   const { pr, reviewer } = await supervisedAt("medium");
   pr.choose("Medium", levelCard);
   await pr.hedge("level", "set", "medium", "--message", "request-1:0");
   let base = await panel(pr);
   reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
+  for (const step of [1, 2]) {
     expect((await cleanRead(pr, base, step)).code).toBe(0);
     base = await pr.git("rev-parse", "HEAD");
   }
-  await expect(cleanRead(pr, base, 4)).rejects.toThrow(roundCard);
+  const refused = await cleanRead(pr, base, 3).then(() => "ran", (error: Error) => error.message);
+  expect(refused).toContain(capReached);
+  expect(refused).not.toContain(roundCard);
 });
 
-test("a pin an earlier engine wrote for the user's level, without the user flag, still covers the reads it allows", async () => {
+test("a read under another spelling of the repository counts in the same budget", async () => {
   const { pr, reviewer } = await supervisedAt("medium");
-  pr.choose("Medium", levelCard);
-  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
-  let base = await panel(pr);
-  const round = join(pr.pullRequest, "reviews/1/round.json");
-  const { pin: { level, source }, ...reservation } = JSON.parse(readFileSync(round, "utf8"));
-  writeFileSync(round, JSON.stringify({ ...reservation, pin: { level, source } }));
-  reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
-    expect((await cleanRead(pr, base, step)).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-  await expect(cleanRead(pr, base, 4)).rejects.toThrow(roundCard);
-});
-
-test("a numbered round past the ceiling is a covered read, and counts toward the 3", async () => {
-  const { pr, reviewer } = await supervisedAt("medium");
-  pr.choose("Medium", levelCard);
-  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
-  const reviewed = await panel(pr);
-  await pr.commit("feature.ts", "greet 1\n");
-  reviewer.answer(clean);
-  expect((await pr.hedge("review", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
-  let base = await pr.git("rev-parse", "HEAD");
-  for (const step of [2, 3]) {
-    expect((await cleanRead(pr, base, step)).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-  await expect(cleanRead(pr, base, 4)).rejects.toThrow(roundCard);
-});
-
-test("covered reads under another spelling of the repository count toward the same 3", async () => {
-  const { pr, reviewer } = await supervisedAt("medium");
-  pr.choose("Medium", levelCard);
-  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
   let base = await panel(pr);
   reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
+  for (const step of [1, 2]) {
     expect((await cleanRead(pr, base, step)).code).toBe(0);
     base = await pr.git("rev-parse", "HEAD");
   }
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
-  reviewer.answer(major);
-  await pr.commit("feature.ts", "greet 4\n");
-  await pr.hedge("review", ...respelled);
-  expect((await pr.hedge("review", "--wait", ...respelled)).code).toBe(0);
-  writeFileSync(join(pr.repository, "responses.md"), "1. fixed: the change keeps the case\n2. fixed: the change keeps the case\n3. fixed: the change keeps the case\n");
-  expect((await pr.hedge("respond", "--round", "1", "responses.md", ...respelled)).code).toBe(0);
-  const respelledBase = await pr.git("rev-parse", "HEAD");
-  reviewer.answer(clean);
-  await pr.commit("feature.ts", "greet 5\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", respelledBase, ...respelled)).rejects.toThrow(roundCard.replace("example/product", "Example/Product"));
+  await pr.commit("feature.ts", "greet 3\n");
+  await expect(pr.hedge("review", ...respelled)).rejects.toThrow(capReached);
 });
 
-async function unreadableUnderAnotherSpelling(pr: Checkout) {
-  const respelled = join(pr.pullRequest, "../../../Example/Product/42/reviews/1");
-  mkdirSync(respelled, { recursive: true });
-  writeFileSync(join(respelled, "round.json"), "{}");
-  writeFileSync(join(respelled, "findings.md"), "FINDINGS:\n(none)\n");
-  chmodSync(join(respelled, "findings.md"), 0);
-}
-
-test("a high level the user set never reads the reviews under another spelling of the repository", async () => {
-  const { pr } = await supervisedAt("low");
-  pr.choose("High", levelCard);
-  await pr.hedge("level", "set", "high", "--message", "request-1:0");
-  await unreadableUnderAnotherSpelling(pr);
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-});
-
-test("covered reads under another spelling count from their reservations alone, so an unreadable findings file there blocks nothing", async () => {
-  const { pr } = await supervisedAt("low");
-  pr.choose("Medium", levelCard);
-  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
-  await unreadableUnderAnotherSpelling(pr);
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-});
-
-test("a review the user's level does not cover never reads the reviews under another spelling of the repository", async () => {
-  const { pr } = await supervisedAt("high");
-  await unreadableUnderAnotherSpelling(pr);
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-});
-
-test("in mode supervised a derived level asks for a card at the first read past the ceiling, as before", async () => {
+test("reads under two spellings of the repository land in one record, so either spelling shows each read", async () => {
   const { pr, reviewer } = await supervisedAt("medium");
   const base = await panel(pr);
   reviewer.answer(clean);
-  await expect(cleanRead(pr, base, 1)).rejects.toThrow(roundCard);
-});
-
-test("reads the agent ran on its own reasons in mode auto leave the user's covered reads whole", async () => {
-  const { pr, reviewer } = await supervisedAt("medium");
-  pr.choose("Medium", levelCard);
-  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
-  let base = await panel(pr);
-  reviewer.answer(clean);
-  inMode(pr, "auto");
-  for (const step of [1, 2]) {
-    await pr.commit("feature.ts", `greet ${step}\n`);
-    expect((await pr.hedge("review", "--scope", "final", "--base", base, "--agent", "one more look")).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-  inMode(pr, "supervised");
-  for (const step of [3, 4, 5]) {
-    expect((await cleanRead(pr, base, step)).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-  await expect(cleanRead(pr, base, 6)).rejects.toThrow(roundCard);
-});
-
-test("reads the user's level covered leave the agent its own 3 reads past the budget after a switch to mode auto", async () => {
-  const { pr, reviewer } = await supervisedAt("medium");
-  pr.choose("Medium", levelCard);
-  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
-  let base = await panel(pr);
-  reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
-    expect((await cleanRead(pr, base, step)).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-  inMode(pr, "auto");
-  for (const step of [4, 5, 6]) {
-    await pr.commit("feature.ts", `greet ${step}\n`);
-    expect((await pr.hedge("review", "--scope", "final", "--base", base, "--agent", "one more look")).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-  await pr.commit("feature.ts", "greet 7\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "one more look")).rejects.toThrow("3 reads past the budget ran on the agent's reasons");
+  const respelled = ["--repo", "Example/Product", "--pr", "42"];
+  await pr.commit("feature.ts", "greet 1\n");
+  const read = await pr.hedge("review", "--scope", "final", "--base", base, ...respelled).then(({ code }) => `exit ${code}`, (error: Error) => error.message);
+  expect(read).toBe("exit 0");
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("final-1");
+  expect((await pr.hedge("show", "--round", "1", ...respelled)).output).toContain("round 1");
 });
 
 test("a level card that names the PR as a Markdown link is refused before its answer is used", async () => {

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, reviewHeadFixed, settings, verdict, reviewJson, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, markPanel, productionMajor, reviewHeadFixed, graded, verdict, reviewJson, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -10,8 +10,9 @@ const reviews = (pr: Checkout) => join(pr.pullRequest, "reviews");
 const finalRead = (pr: Checkout, base: string) => pr.hedge("review", "--scope", "final", "--base", base);
 const firstLine = (output: string) => reviewJson(output) as { round: string; id: string };
 
-async function prWithStrayRead(strayGreeting?: string) {
+async function prWithStrayRead({ strayGreeting, body }: { strayGreeting?: string; body?: string } = {}) {
   const pr = await checkout();
+  if (body) pr.pullRequestState({ body });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
@@ -29,8 +30,10 @@ async function prWithStrayRead(strayGreeting?: string) {
   return { pr, reviewed, fixed, stray, head, reviewer };
 }
 
+const fourReads = { body: graded("critical (b)", "high") };
+
 test("a final read continues from the latest review on HEAD's history, and the gate holds the read of another branch until it is answered", async () => {
-  const { pr, fixed, head, reviewer } = await prWithStrayRead();
+  const { pr, fixed, head, reviewer } = await prWithStrayRead(fourReads);
 
   const read = await finalRead(pr, fixed);
 
@@ -47,30 +50,26 @@ test("a final read continues from the latest review on HEAD's history, and the g
   expect((await pr.hedge("gate")).output).not.toContain("unanswered findings");
 });
 
-test("at the review ceiling, a final read from the latest review on HEAD's history names that review's commit as the start of the unread changes, not the other branch's", async () => {
+test("at the review budget, a final read from the latest review on HEAD's history names that review's commit as the start of the unread changes, not the other branch's", async () => {
   const { pr, fixed, stray } = await prWithStrayRead();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
 
   const read = await finalRead(pr, fixed).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 2 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
-  expect(read).toContain(`When they choose "Stop here": Revert each commit of the PR since ${short(fixed)}`);
+  expect(read).toStartWith(`The review budget of 3 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. At review level medium no further read runs, --agent and --override alike. Revert each commit of the PR since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
 
-test("at the review ceiling, a final read from the other branch's latest review names the latest review on HEAD's history as the start of the unread changes", async () => {
+test("at the review budget, a final read from the other branch's latest review names the latest review on HEAD's history as the start of the unread changes", async () => {
   const { pr, fixed, stray } = await prWithStrayRead();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
 
   const read = await finalRead(pr, stray).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 2 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. Ask the user`);
-  expect(read).toContain(`When they choose "Stop here": Revert each commit of the PR since ${short(fixed)}`);
+  expect(read).toStartWith(`The review budget of 3 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}. At review level medium no further read runs, --agent and --override alike. Revert each commit of the PR since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
 
 test("a final read from the latest reviewed commit keeps a final read of another branch", async () => {
-  const { pr, stray } = await prWithStrayRead();
+  const { pr, stray } = await prWithStrayRead(fourReads);
 
   const read = await finalRead(pr, stray);
 
@@ -99,7 +98,7 @@ test("a final read from a clean base merge of the latest review on HEAD's histor
 });
 
 for (const phase of ["review", "babysit"]) test(`a ${phase} final read from the latest review on HEAD's history is refused when the first panel read another branch`, async () => {
-  const { pr, fixed, stray } = await prWithStrayRead("greet the new member\n");
+  const { pr, fixed, stray } = await prWithStrayRead({ strayGreeting: "greet the new member\n" });
   for (const file of ["panel.json", "lenses"]) rmSync(join(reviews(pr), "1", file), { recursive: true });
   markPanel(pr, "final-2");
 
