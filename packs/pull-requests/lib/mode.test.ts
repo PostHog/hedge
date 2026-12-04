@@ -635,6 +635,14 @@ describe("hedge mode", () => {
       }
     });
 
+    test("a last read of another ledger gives no mode, so a new hub that is down never shows the old ledger's grants", async () => {
+      const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
+      await show(run);
+      const down: Ssh = async () => ({ code: 255, stdout: "", stderr: "ssh: connect to host new-hub port 22: Connection refused" });
+      const moved = { ...run, env: settings({ "hub.alias": "new-hub" }), ssh: down };
+      await expect(show(moved)).rejects.toThrow("No mode: the decision ledger could not be read (hub new-hub unreachable over SSH (ssh: connect to host new-hub port 22: Connection refused)). Hedge gives no lower or higher mode in its place.");
+    });
+
     test("the proof and decision commands never read this machine's last read", async () => {
       const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
       await show(run);

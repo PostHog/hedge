@@ -6,7 +6,8 @@
 
 - When the decision ledger cannot be read, such as while the hub is down,
   `hedge mode show` now prints the mode from the last read of the ledger on
-  this machine, up to 24 hours old. A last line that starts with `ledger:`
+  this machine, up to 24 hours old, when that read was of the same ledger:
+  after a switch to another hub, it gives no mode. A last line that starts with `ledger:`
   says that the ledger could not be read and how old the read is. Each
   `hedge mode show` that reads the ledger keeps its mode rows in
   `~/.local/state/hedge/logs/mode-ledger.json`.
