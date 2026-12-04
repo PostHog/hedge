@@ -618,12 +618,12 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   for (const { manifest, dir } of order) for (const path of manifest.skills ?? []) add(manifest.name, dir, path);
   for (const path of profile.overrides?.skills ?? []) add("profile", profile.dir, path);
   linkRequiredSkills(links, sources, plan);
-  return [...links].flatMap(([name, { dir }]) => [
-    { target: `.agents/skills/${name}`, source: dir },
-    { target: `.claude/skills/${name}`, source: dir },
-    { target: `.gemini/config/skills/${name}`, source: dir },
-  ]);
+  return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
 }
+
+export const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
+
+export const requiredSkillsItem = "required skills";
 
 type SkillLink = { pack: string; dir: string; path: string };
 
@@ -647,7 +647,7 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
     }
   }
   for (const source of search?.unreachable ?? []) {
-    plan.dropped.push({ pack: source, item: "required skills", reason: "its source is unreachable" });
+    plan.dropped.push({ pack: source, item: requiredSkillsItem, reason: "its source is unreachable" });
     plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot reach or search them, so it adds no required skill until it can", shown: true });
   }
 }

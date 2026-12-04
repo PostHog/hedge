@@ -7,7 +7,7 @@ import { cannotTell, waitsForPerson } from "../pack/types.ts";
 import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, Report } from "../pack/types.ts";
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
-import { hublessReason, listedPack } from "./resolve.ts";
+import { hublessReason, listedPack, requiredSkillsItem, skillLinkRoots } from "./resolve.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
@@ -42,14 +42,15 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const parked = outage.length ? first.filter((action) => action.operation === "remove" || action.operation === "replace") : [];
+    const held = (target: string) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && skillLinkRoots.some((root) => target.startsWith(root)));
+    const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action.target));
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
     if (claimed.length) return { actions: [...claimed, ...kept], findings: [...claimFindings(claimed), ...keptFindings(kept)], blocked: true };
     const hold = [...kept, ...parked].map((action) => action.target);
     const findings = [...keptFindings(kept), ...retiredFindings(first)];
     if (parked.length) {
-      findings.push({ id: "outage", pack: "engine", say: `Left ${parked.map((action) => action.target).join(", ")} as they are until ${outage.join(", ")} can be fetched.`, repair: "apply" });
+      findings.push({ id: "outage", pack: "engine", say: `Left ${parked.map((action) => action.target).join(", ")} as they are until ${[...outage.everything, ...outage.skillLinks].join(", ")} can be fetched.`, repair: "apply" });
     }
     const preview = hold.length ? await planFiles(home, plan.files, filesGroup, { ...choices, hold }) : first;
     if (dryRun) {
@@ -481,11 +482,12 @@ function waiter(plan: Plan, run: Runner) {
   };
 }
 
-/** The sources whose packs or skills this plan lacks because they could not be fetched. */
+/** What this plan lacks because a source could not be fetched: packs and named skills hold every file, required skills hold only skill links. */
 function unreachable(plan: Plan) {
   const packs = plan.packs.filter((pack) => !pack.available && pack.reason?.startsWith("not found; unreachable")).map((pack) => `the ${pack.name} pack`);
-  const skills = plan.dropped.filter((item) => item.reason === "its source is unreachable").map((item) => `${item.item} of ${item.pack}`);
-  return [...packs, ...skills];
+  const lacking = plan.dropped.filter((item) => item.reason === "its source is unreachable");
+  const named = (items: typeof lacking) => items.map((item) => `${item.item} of ${item.pack}`);
+  return { everything: [...packs, ...named(lacking.filter((item) => item.item !== requiredSkillsItem))], skillLinks: named(lacking.filter((item) => item.item === requiredSkillsItem)) };
 }
 
 const packOf = (plan: Plan) => (name: string) => listedPack(plan, name);

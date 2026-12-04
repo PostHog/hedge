@@ -282,6 +282,18 @@ describe("resolve", () => {
       expect(report.findings.map((finding) => finding.say)).toContainEqual(expect.stringContaining("until required skills of matt can be fetched"));
     });
 
+    test("while a source is unreachable, holds only skill links and updates every other file", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const withNote = (result: Plan, note: string) => ({ ...result, files: [...result.files, { target: ".agents/note.md", content: note }] });
+      await apply(withNote(plan(caller, mac, [engine, agentSkills, matt]), "first\n"), { home });
+      writeSkill(join(caller.dir, "skills/caller"), "code-review handoff");
+      await apply(withNote(plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), "second\n"), { home });
+      expect(readFileSync(join(home, ".agents/note.md"), "utf8")).toBe("second\n");
+      expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
     test("names in doctor a requires value that is not a space-separated string", async () => {
       for (const requires of ["[code-review]", ""]) {
         expect(await doctor(plan(callerProfile(requires), mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: it is not a space-separated string of skill names."]);
