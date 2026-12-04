@@ -989,7 +989,7 @@ describe("what changed in Hedge", () => {
     expect(readdirSync(state).sort()).toEqual(["announced-changelog.md"]);
   });
 
-  test("a resumed or compacted session, or a start without a known source, leaves what changed for the next new session, and a fork is a new one", async () => {
+  test("a resumed or compacted session, or a start without a known source, leaves what changed for the next new session, and a fork or a clear is a new one", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
     await startSession(engineDir, home);
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
@@ -999,7 +999,11 @@ describe("what changed in Hedge", () => {
     expect(await startSession(engineDir, home, "compact")).toBeUndefined();
     expect(await startSession(engineDir, home, "")).toBeUndefined();
     expect(await startSession(engineDir, home, 42 as unknown as string)).toBeUndefined();
+    expect(await startSession(engineDir, home, "a later kind of start")).toBeUndefined();
     expect((await startSession(engineDir, home, "fork"))?.additionalContext).toContain("- A merge card asks once");
+    await commitChangelog(remote, changelog(pushWaits, mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+    expect((await startSession(engineDir, home, "clear"))?.additionalContext).toContain("- A push waits for its review round");
   });
 
   test("changes from two updates before the next session reach that session together", async () => {
