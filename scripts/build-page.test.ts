@@ -98,7 +98,7 @@ describe("the site build", () => {
     const cards = growCards(page("index.html")).map((card) => visibleText(card).trim().replace(/ ([.,])/g, "$1"));
     expect(cards).toHaveLength(3);
     expect(cards[0]).toStartWith("Today Start on your Mac Download T3 Code and paste one prompt.");
-    expect(cards[0]).toContain("hands you /build");
+    expect(cards[0]).toContain("hands you a first prompt for your project.");
     expect(cards[1]).toStartWith("When you need always-on Add any Linux VM Add any Linux machine you reach over SSH: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, and a user that is not root.");
     expect(cards[2]).toStartWith("For many machines Add a hub Make one always-on Linux VM your hub with hedge hub here.");
   });
@@ -121,6 +121,9 @@ describe("the site build", () => {
     const plain = await buildSite({ audience: "public", lessons: [] });
     expect(page("index.html", plain)).not.toMatch(/id="watch"|<video|assets\/lessons\//);
     expect(stepOf(page("start/index.html", plain), "how-it-works")).not.toContain("<video");
+    expect(visibleText(stepOf(page("start/index.html", plain), "prompt"))).toContain("Read how Hedge works while setup runs.");
+    expect(visibleText(stepOf(page("start/index.html", plain), "how-it-works"))).toContain("Read this while it runs");
+    expect(visibleText(page("start/index.html", plain))).not.toMatch(/\bWatch\b/);
     for (const [path, html] of pagesOf(plain)) expect([path, localTargets(path, html).filter((target) => !(target in plain))]).toEqual([path, []]);
   });
 
@@ -141,6 +144,10 @@ describe("the site build", () => {
     expect(stepOf(html, "download")).toContain('href="https://t3.codes"');
     expect(attributesOf(stepOf(html, "how-it-works").match(/<video\b[^>]*>/)![0]).src).toBe("../assets/lessons/tour.mp4");
     expect(stepOf(html, "how-it-works")).toContain('<a href="../#grow">How Hedge grows</a>');
+    expect(visibleText(stepOf(html, "download"))).toContain("Starting on a Linux VM instead? Install it there with one line");
+    expect(stepOf(html, "download")).toContain('<a href="#linux">Install it there with one line</a>');
+    expect(visibleText(stepOf(html, "how-it-works"))).toContain("When setup is done, your agent gives you a first prompt. Start a new thread in a project of yours, and paste it.");
+    expect(visibleText(html)).not.toContain("/build");
   });
 
   test("step 2 of the start route offers the packs of the first setup on your Mac, each switch on, and no hub", () => {
@@ -165,7 +172,7 @@ describe("the site build", () => {
   });
 
   test("step 2 of the start route offers a Linux VM instead, with the one line that installs Hedge there and what the machine needs", () => {
-    const linux = stepOf(page("start/index.html"), "prompt").match(/<details class="by-hand">[\s\S]*?<\/details>/)![0];
+    const linux = stepOf(page("start/index.html"), "prompt").match(/<details class="by-hand" id="linux">[\s\S]*?<\/details>/)![0];
     expect(visibleText(linux.match(/<summary>[\s\S]*?<\/summary>/)![0]).trim()).toBe("Start on a Linux VM instead");
     expect(visibleText(linux)).toContain("It needs x86_64 or arm64, systemd with lingering on, and a user that is not root.");
     expect(unescaped(linux.match(/<pre id="by-hand-text"[^>]*>([\s\S]*?)<\/pre>/)![1]!)).toBe(installLine(data.engineRepo));
@@ -476,7 +483,9 @@ describe("the site build", () => {
     const out = join(temp.make("out-"), "site");
     const run = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--audience", "posthog", "--source", source, "--out", out], { cwd: root });
     expect([run.exitCode, run.stderr]).toEqual([0, ""]);
-    expect(readFileSync(join(out, "start/index.html"), "utf8")).toContain('"teamPacks":["posthog"]');
+    const written = readFileSync(join(out, "start/index.html"), "utf8");
+    expect(visibleText(boxOf(stepOf(written, "prompt")))).toContain("Posthog");
+    expect(promptOn(written, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, posthog");
     for (const path of ["packs/index.html", "packs/posthog/index.html", "assets/art/posthog-logo-light.svg", "assets/art/heart-hog.png"]) expect([path, existsSync(join(out, path))]).toEqual([path, true]);
     const single = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--out", join(out, "index.html")], { cwd: root });
     expect([single.exitCode, single.stderr.trim()]).toEqual([2, "build-page: --out takes a directory. The site has one HTML file for each route"]);

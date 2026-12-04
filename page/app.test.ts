@@ -131,6 +131,15 @@ describe("the start route in a browser", () => {
     return held;
   };
 
+  test("the Linux VM link of step 1 opens step 2 with the Linux VM panel open and its summary in focus, and so does an address that names the panel", () => {
+    const window = route();
+    press(window, "download", "Install it there with one line");
+    const panel = (from: Window) => from.document.getElementById("linux") as unknown as HTMLDetailsElement;
+    expect([states(window), panel(window).open, window.document.activeElement?.textContent]).toEqual([openOnly(1), true, "Start on a Linux VM instead"]);
+    const cold = route("#linux");
+    expect([states(cold), panel(cold).open]).toEqual([openOnly(1), true]);
+  });
+
   test("opens on step 1 alone", () => {
     expect(states(route())).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
   });
@@ -385,8 +394,13 @@ describe("the start route in a browser", () => {
 });
 
 describe("the packs and the prompt of the start route in a browser", () => {
+  const atPrompt = (files = site) => {
+    const window = visit("start/index.html", { files, url: "https://hedge.test/hedge-engine/start/#prompt" });
+    expect((window.document.getElementById("prompt") as unknown as HTMLElement).hidden).toBe(false);
+    return window;
+  };
   test("a switch rewrites the prompt under the box, its T3 Code link, and the status for a screen reader", () => {
-    const window = visit("start/index.html");
+    const window = atPrompt();
     expect([text(window, "start-text").split("\n")[1], line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["Where Hedge runs: this Mac", "pull-requests, orchestration, communication, memory", "hub"]);
     switchOf(window, "communication").click();
     expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, memory", "hub"]);
@@ -399,7 +413,7 @@ describe("the packs and the prompt of the start route in a browser", () => {
   });
 
   test("switching Quality gates off switches Orchestration off, and switching Orchestration on brings Quality gates back", () => {
-    const window = visit("start/index.html");
+    const window = atPrompt();
     switchOf(window, "pull-requests").click();
     expect(switches(window)).toEqual(["communication", "memory"]);
     expect(line(window, "Packs on the first setup")).toBe("communication, memory");
@@ -413,7 +427,7 @@ describe("the packs and the prompt of the start route in a browser", () => {
   });
 
   test("Copy prompt puts the prompt that shows on the clipboard and says so on the button", async () => {
-    const window = visit("start/index.html");
+    const window = atPrompt();
     switchOf(window, "communication").click();
     const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
     button.click();
@@ -423,7 +437,7 @@ describe("the packs and the prompt of the start route in a browser", () => {
 
   test("an older page whose chooser lacks a switch that the newer script knows still updates its prompt and copies it", async () => {
     const older = { ...site, "start/index.html": (site["start/index.html"] as string).replace(/<input type="checkbox" role="switch" class="switch" name="start:communication"[^>]*>/, "") };
-    const window = visit("start/index.html", { files: older });
+    const window = atPrompt(older);
     switchOf(window, "orchestration").click();
     expect(line(window, "Packs on the first setup")).toBe("pull-requests, communication, memory");
     const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
@@ -510,6 +524,8 @@ describe("the Packs page in a browser", () => {
     expect([selected(picker), text(picker, "install-count"), command(picker)]).toEqual([["hub", "acme"], "3 packs selected", expected]);
     const own = visit("packs/acme/index.html", { files });
     expect([command(own), (await copied(own)).match(/^ {3}(hedge packs .*)$/m)?.[1], t3Prompt(own, "install")]).toEqual([expected, expected, text(own, "install-text")]);
+    const where = (window: Window, selector: string) => window.document.querySelector(`${selector} .tag.where`)!.textContent;
+    expect([where(picker, 'li.pack-card:has(#pick-acme)'), where(own, "main")]).toEqual(["Needs an always-on Linux hub", "Needs an always-on Linux hub"]);
     const hub = await namedHubWithTeam([acme, helper]);
     expect((await pushedAnswers(hub.home)).packs).not.toContain("hub");
     expect(await run(hub.hedge, "hedge packs --add helper --add acme")).toBe(2);

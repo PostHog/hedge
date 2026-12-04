@@ -17,7 +17,7 @@ type Frame = { root: string; title: string; description: string; current?: "pack
 type GrowStep = { when: string; title: string; line: string; art: Art; tone: Tone; notLiveYet?: string };
 
 const growth: GrowStep[] = [
-  { when: "Today", title: "Start on your Mac", line: "Download T3 Code and paste one prompt. Hedge installs your rules, skills, and packs on your Mac, saves your answers in a private GitHub profile repo, and hands you <code>/build</code>.", art: scenes.mac, tone: "yellow" },
+  { when: "Today", title: "Start on your Mac", line: "Download T3 Code and paste one prompt. Hedge installs your rules, skills, and packs on your Mac, saves your answers in a private GitHub profile repo, and hands you a first prompt for your project.", art: scenes.mac, tone: "yellow" },
   { when: "When you need always-on", title: "Add any Linux VM", line: "Add any Linux machine you reach over SSH: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, and a user that is not root. It reads the same profile and the same memory, so nothing drifts, and agents keep working while your Mac sleeps.", art: scenes.vm, tone: "sky", notLiveYet: "adding a Mac over SSH" },
   { when: "For many machines", title: "Add a hub", line: "Make one always-on Linux VM your hub with <code>hedge hub here</code>. It links T3 Code across your machines, keeps the secrets of your packs, and runs shared MCP servers.", art: scenes.hub, tone: "lilac", notLiveYet: "a Mac as the hub, and moving the hub to another machine" },
 ];
@@ -121,7 +121,7 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
   };
 
   const learnBand = (root: string) => {
-    const start = lessons.slice(0, 3);
+    const start = lessons.filter((lesson) => lesson !== firstLesson).slice(0, 3);
     if (!start.length) return "";
     return `<section class="band" aria-labelledby="learn-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">Learn Hedge</p><h2 id="learn-h">Watch how Hedge works.</h2><p class="lead">Short lessons with a narrator and drawings, each with its full text below the video.</p></header>
@@ -225,23 +225,24 @@ ${learnBand(root)}`;
 <section class="band band-tight"><div class="wrap">
   <ol class="steps" id="steps">
     ${startStep("download", "Download T3 Code", `<p>T3 Code is the app your agents work in. Download the desktop app on your Mac, and open it once. Its Welcome page sets up Claude Code or Codex.</p>
-      <p class="cta"><a class="btn btn-yellow big" href="https://t3.codes" target="_blank" rel="noopener" data-next="prompt">Download</a><a class="btn btn-line big" href="#prompt">I already have it</a></p>`)}
+      <p class="cta"><a class="btn btn-yellow big" href="https://t3.codes" target="_blank" rel="noopener" data-next="prompt">Download</a><a class="btn btn-line big" href="#prompt">I already have it</a></p>
+      <p>Starting on a Linux VM instead? <a href="#linux">Install it there with one line</a>.</p>`)}
     ${startStep("prompt", "Pick your packs, and paste the prompt", `<p>Switch packs on or off, and the prompt changes. Start a new thread in T3 Code on your Mac, and paste it. Your agent installs Hedge on your Mac, asks its questions as cards, and opens each sign-in in your browser. Hedge on a Mac is a preview, and your agent says what that means.</p>
       <form id="chooser" class="chooser" autocomplete="off">
         ${box(root)}
         ${promptCard("start", "Your start prompt", startPrompt(data, firstStart), "how-it-works")}
       </form>
-      <details class="by-hand"><summary>Start on a Linux VM instead</summary>
+      <details class="by-hand" id="linux"><summary>Start on a Linux VM instead</summary>
         <p>Any Linux machine you reach over SSH works: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, and a user that is not root. Log in to it over SSH as that user, and paste this line. Setup asks its questions there.</p>
         <div class="line"><pre id="by-hand-text" tabindex="0">${esc(installLine(data.engineRepo))}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
       </details>
-      <p><a href="#how-it-works">Watch how Hedge works</a> while setup runs.</p>`)}
-    ${startStep("how-it-works", "How Hedge works", `<p>Setup starts once you send the prompt in T3 Code, or run the line on your Linux VM. Watch this while it runs, and answer its questions when they come.</p>
+      <p><a href="#how-it-works">${firstLesson ? "Watch" : "Read"} how Hedge works</a> while setup runs.</p>`)}
+    ${startStep("how-it-works", "How Hedge works", `<p>Setup starts once you send the prompt in T3 Code, or run the line on your Linux VM. ${firstLesson ? "Watch" : "Read"} this while it runs, and answer its questions when they come.</p>
       ${firstLesson ? lessonInPlace(root, firstLesson) : ""}
       <ul class="ticks step-points">
         <li><span><b>Your profile.</b> A private GitHub repo with your answers. Every machine you add reads it.</span></li>
         <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
-        <li><span><b>Then /build.</b> When setup is done, start a new thread in your project, and type <code>/build</code> and what you want.</span></li>
+        <li><span><b>Then your first prompt.</b> When setup is done, your agent gives you a first prompt. Start a new thread in a project of yours, and paste it.</span></li>
       </ul>
       <p>When you want more, ask your agent to add a Linux VM or a hub. <a href="../#grow">How Hedge grows</a></p>`)}
   </ol>

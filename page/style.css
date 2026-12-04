@@ -219,6 +219,7 @@ label.pack-main::after { content: ""; position: absolute; inset: 0; border-radiu
 .pack-card:has(input:checked) .check { background: var(--blue); border-color: var(--blue); }
 .pack-card:has(input:checked) .check::after { transform: rotate(-45deg) scale(1); }
 .pack-line { font-size: 0.93rem; line-height: 1.4; color: var(--muted); }
+.pack-meta .tag { white-space: normal; line-height: 1.25; }
 .pack-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; padding-top: 4px; font-size: 0.88rem; }
 .more { margin-left: auto; position: relative; z-index: 1; }
 .tray { position: sticky; top: 18px; display: grid; gap: 12px; }
@@ -366,7 +367,7 @@ details > summary::-webkit-details-marker { display: none; }
 .watch-band .band-head { margin-bottom: 0; }
 .watch-band .after { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 0; }
 .band-ink .link-arrow { color: #eeefe9; }
-.tag.where { background: transparent; border: 1.5px solid currentColor; padding: 4px 6px; }
+.tag.where { background: transparent; border: 1.5px solid currentColor; padding: 4px 6px; white-space: normal; line-height: 1.25; text-align: left; }
 .steps { list-style: none; padding: 0; display: grid; gap: 18px; counter-reset: step; max-width: 960px; }
 .step { counter-increment: step; display: grid; grid-template-columns: 46px minmax(0, 1fr); column-gap: 18px; padding: 22px 24px; border: 2px solid var(--edge); border-radius: 22px; background: var(--surface); box-shadow: 0 7px 0 var(--shadow); }
 .step::before { content: counter(step); grid-row: 1 / span 3; width: 44px; height: 44px; border: 2px solid var(--edge); border-radius: 12px; background: var(--yellow); color: var(--ink); display: grid; place-items: center; font: 700 1.1rem var(--f-mono); }

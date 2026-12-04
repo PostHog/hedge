@@ -104,14 +104,13 @@ export const installCommand = (selected: string[]) => `hedge packs ${selected.ma
 
 function findWhere(data: PromptData, named: string[], guide: string, notes: boolean) {
   const hubOnly = named.filter((name) => data.needsHubPacks.includes(name));
-  const titles = hubOnly.map((name) => data.packs.find((pack) => pack.name === name)?.title ?? name);
+  const titles = listed(hubOnly.map((name) => data.packs.find((pack) => pack.name === name)?.title ?? name));
   return [
     "Find where my Hedge runs. Run `hedge hub status` here.",
-    `When \`hedge\` is not found, or it prints "no profile on this machine", ask me whether my Hedge runs on a hub that I reach over SSH. When it does, ask me for the hub's SSH name, and go on with it as the hub. When my Hedge runs nowhere yet, offer to set it up first with ${guide}.`,
-    'When it prints "The hub: not named.", run each command of this prompt here, without SSH.',
-    `Otherwise the name after "The hub:" is the SSH name of the hub. Run each command of this prompt on the hub over SSH, or here when this machine is the hub. ${notes ? "In each SSH command of a note, put that whole name in place of the host that holds `<hub>`." : ""}`.trimEnd(),
+    `When it names a hub, the name after "The hub:" is the SSH name of the hub. Run each command of this prompt on the hub over SSH, or here when this machine is the hub.${notes ? " In each SSH command of a note, put that whole name in place of the host that holds `<hub>`." : ""}`,
+    `When it prints "The hub: not named." or "no profile on this machine", or \`hedge\` is not found, ask me where my Hedge runs: on this machine, or on another machine that I reach over SSH, such as my hub or a Linux VM. For another machine, ask me for its SSH name, and run \`hedge hub status\` there. When that names a hub, use the hub as above. Otherwise run each command of this prompt on the machine where my Hedge runs, here without SSH or there over SSH. When my Hedge runs nowhere yet, offer to set it up first with ${guide}.`,
     ...(hubOnly.length
-      ? [`${listed(titles)} ${hubOnly.length === 1 ? "needs" : "need"} an always-on Linux hub. When the hub is not named, tell me, and offer to set one up first with steps 5, 7, and 9 of ${guide}. To make a Linux machine that already runs Hedge the hub, skip step 5 for it.`]
+      ? [`${titles} ${hubOnly.length === 1 ? "needs" : "need"} an always-on Linux hub. When no hub is named, tell me. When my Hedge runs on a Linux machine that stays on, offer to make it the hub: run \`hedge hub here <SSH name>\` on it, with the SSH name that my other machines use for it. Otherwise offer to set up a hub first with ${guide}. When I turn both down, leave ${titles} out of every command of this prompt, and stop when no pack is left.`]
       : []),
   ].join(" ");
 }
@@ -133,7 +132,7 @@ export function installPrompt(data: PromptData, picks: string[]) {
   const notes = packs.filter((pack) => pack.setupNote);
   const steps = [
     findWhere(data, named, guide, notes.length > 0),
-    "Run `hedge update` there, so it has the newest engine and packs. Then run `hedge packs` there, and leave out each pack that is already on.",
+    "Run `hedge update` there, so it has the newest engine, packs, and profile. Then run `hedge hub status` there again. When it now names a hub that step 1 did not use, go on with that hub as step 1 says. Then run `hedge packs` there, and leave out each pack that is already on.",
     ...(notes.length ? [noteStep(notes)] : []),
     `Turn the packs on with one command there${notes.length ? ", and add the flags that the notes name" : ""}:\n   ${installCommand(named)}`,
     ...(notes.length ? ["Do the steps that each note puts after the command."] : []),

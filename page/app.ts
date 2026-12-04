@@ -85,7 +85,9 @@ function moveToStep(id: string) {
   location.hash = id;
 }
 
-const addressedStep = () => [...document.querySelectorAll<HTMLElement>("li.step")].find((step) => `#${step.id}` === location.hash) ?? document.querySelector<HTMLElement>("li.step");
+const addressedTarget = () => (location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null);
+
+const addressedStep = () => addressedTarget()?.closest<HTMLElement>("li.step") ?? document.querySelector<HTMLElement>("li.step");
 
 function copyButtons() {
   document.addEventListener("click", async (event) => {
@@ -120,6 +122,8 @@ function startSteps(list: HTMLElement) {
   const steps = [...list.querySelectorAll<HTMLElement>(":scope > li.step")];
   const show = () => {
     const open = steps.indexOf(addressedStep()!);
+    const target = addressedTarget();
+    if (target instanceof HTMLDetailsElement) target.open = true;
     steps.forEach((step, index) => {
       if (index === open && (step.hidden || step.classList.contains("done"))) stepVisits++;
       step.hidden = index > open;
@@ -141,8 +145,9 @@ function startSteps(list: HTMLElement) {
   });
   window.addEventListener("hashchange", () => {
     const step = show();
-    step.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    if (location.hash === movedByPage) step.querySelector<HTMLElement>(".step-title")!.focus({ preventScroll: true });
+    const inside = step.contains(addressedTarget()) && addressedTarget() !== step ? addressedTarget()! : undefined;
+    (inside ?? step).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (location.hash === movedByPage) (inside?.querySelector<HTMLElement>("summary") ?? step.querySelector<HTMLElement>(".step-title")!).focus({ preventScroll: true });
     movedByPage = undefined;
   });
   list.classList.add("stepped");

@@ -102,8 +102,8 @@ describe("the install prompt", () => {
         "",
         `Hedge runs on this machine, or on my hub. Begin each command with the \`PATH\` line of ${guide}, also over SSH. Ask me each choice with your question tool, and run every command yourself.`,
         "",
-        `1. Find where my Hedge runs. Run \`hedge hub status\` here. When \`hedge\` is not found, or it prints "no profile on this machine", ask me whether my Hedge runs on a hub that I reach over SSH. When it does, ask me for the hub's SSH name, and go on with it as the hub. When my Hedge runs nowhere yet, offer to set it up first with ${guide}. When it prints "The hub: not named.", run each command of this prompt here, without SSH. Otherwise the name after "The hub:" is the SSH name of the hub. Run each command of this prompt on the hub over SSH, or here when this machine is the hub. In each SSH command of a note, put that whole name in place of the host that holds \`<hub>\`.`,
-        "2. Run `hedge update` there, so it has the newest engine and packs. Then run `hedge packs` there, and leave out each pack that is already on.",
+        `1. Find where my Hedge runs. Run \`hedge hub status\` here. When it names a hub, the name after "The hub:" is the SSH name of the hub. Run each command of this prompt on the hub over SSH, or here when this machine is the hub. In each SSH command of a note, put that whole name in place of the host that holds \`<hub>\`. When it prints "The hub: not named." or "no profile on this machine", or \`hedge\` is not found, ask me where my Hedge runs: on this machine, or on another machine that I reach over SSH, such as my hub or a Linux VM. For another machine, ask me for its SSH name, and run \`hedge hub status\` there. When that names a hub, use the hub as above. Otherwise run each command of this prompt on the machine where my Hedge runs, here without SSH or there over SSH. When my Hedge runs nowhere yet, offer to set it up first with ${guide}.`,
+        "2. Run `hedge update` there, so it has the newest engine, packs, and profile. Then run `hedge hub status` there again. When it now names a hub that step 1 did not use, go on with that hub as step 1 says. Then run `hedge packs` there, and leave out each pack that is already on.",
         '3. Read the setup note of each pack. Ask me what it asks, and collect the flags that it names. Where a note names "the setup command" or "the command in item 2 of step 9", use the `hedge packs` command of this prompt. Do not run a step that a note puts after that command yet.',
         "   - Guards: ~/.local/share/hedge/engine/packs/guards/SETUP.md",
         "   - Memory: ~/.local/share/hedge/engine/packs/memory/SETUP.md",
@@ -130,11 +130,15 @@ describe("the install prompt", () => {
     expect(select("base")).toEqual([]);
   });
 
-  test("for any selection, finds where Hedge runs in the words hedge hub status prints, runs here on a Mac without a hub, and names no cloud-only setup", async () => {
+  test("for any selection, finds where Hedge runs in the words hedge hub status prints, asks me where it runs before it runs anything without a hub, checks the hub again after the update, and names no cloud-only setup", async () => {
     for (const selected of [select("communication"), select("mcp-gateway"), select("memory", "slack"), everyPack()]) {
       const text = installPrompt(data, selected);
-      expect(step(text, "Find where my Hedge runs")).toStartWith("1. Find where my Hedge runs. Run `hedge hub status` here.");
-      expect(step(text, "Find where my Hedge runs")).toContain('When it prints "The hub: not named.", run each command of this prompt here, without SSH.');
+      const where = step(text, "Find where my Hedge runs")!;
+      expect(where).toStartWith("1. Find where my Hedge runs. Run `hedge hub status` here.");
+      expect(where).toContain('When it prints "The hub: not named." or "no profile on this machine", or `hedge` is not found, ask me where my Hedge runs: on this machine, or on another machine that I reach over SSH, such as my hub or a Linux VM.');
+      expect(where).toContain("Otherwise run each command of this prompt on the machine where my Hedge runs, here without SSH or there over SSH.");
+      expect(where.indexOf("ask me where my Hedge runs")).toBeLessThan(where.indexOf("Otherwise run each command"));
+      expect(step(text, "Run `hedge update` there")).toContain("Then run `hedge hub status` there again. When it now names a hub that step 1 did not use, go on with that hub as step 1 says. Then run `hedge packs` there");
       expect(text).not.toMatch(/in the cloud|not on my Mac|Install nothing from Hedge here|cloud boxes/);
     }
     const mac = temp.make("home-");
@@ -149,14 +153,18 @@ describe("the install prompt", () => {
     expect(box.output()).toContain("\nThe hub: coder.hedge-hub");
   });
 
-  test("offers to set up a hub first only for the packs that need one, and names them", () => {
-    const offer = "offer to set one up first with steps 5, 7, and 9 of https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md";
+  test("for the packs that need a hub, offers to make a Linux machine that runs Hedge the hub or to set one up, and leaves those packs out when I turn both down", async () => {
+    const guide = "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md";
+    const offer = "offer to make it the hub: run `hedge hub here <SSH name>` on it, with the SSH name that my other machines use for it.";
     expect(data.needsHubPacks.toSorted()).toEqual(["hub", "incident-io", "mcp-gateway", "security", "slack"]);
-    expect(step(installPrompt(data, select("communication", "memory")), "Find where my Hedge runs")).not.toContain(offer);
-    expect(step(installPrompt(data, select("memory", "slack")), "Find where my Hedge runs")).toContain(`Slack needs an always-on Linux hub. When the hub is not named, tell me, and ${offer}.`);
-    expect(step(installPrompt(data, select("security")), "Find where my Hedge runs")).toContain(`MCP gateway and Security need an always-on Linux hub.`);
-    const guide = readFileSync(join(root, "SETUP.md"), "utf8");
-    for (const heading of ["\n## 5. Create the hub and the nodes\n", "\n## 7. Set up Hedge on the hub\n", "\n## 9. Add the hub packs and the nodes\n"]) expect(guide).toContain(heading);
+    expect(step(installPrompt(data, select("communication", "memory")), "Find where my Hedge runs")).not.toContain("hedge hub here");
+    expect(step(installPrompt(data, select("memory", "slack")), "Find where my Hedge runs")).toContain(`Slack needs an always-on Linux hub. When no hub is named, tell me. When my Hedge runs on a Linux machine that stays on, ${offer} Otherwise offer to set up a hub first with ${guide}. When I turn both down, leave Slack out of every command of this prompt, and stop when no pack is left.`);
+    expect(step(installPrompt(data, select("security")), "Find where my Hedge runs")).toContain("MCP gateway and Security need an always-on Linux hub.");
+    expect(step(installPrompt(data, select("security")), "Find where my Hedge runs")).toContain("leave MCP gateway and Security out of every command of this prompt");
+    const box = await hubWithHedge();
+    expect(await box.hedge(["hub", "here", "my-linux-vm"])).toBe(0);
+    expect(await box.hedge(["hub", "status"])).toBe(0);
+    expect(box.output()).toContain("\nThe hub: my-linux-vm.");
   });
 
   test("with the name that hedge hub status prints put in where it says, each setup note's SSH snippet and the command it runs on the hub parse with sh -n, and each SSH command outside a comment line names the hub as its host", async () => {

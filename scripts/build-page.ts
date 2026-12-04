@@ -52,6 +52,7 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
   };
   const holds = (need: Need) => !needPacks[need] || names.has(needPacks[need]!);
   const runsOnHub = (pack: LoadedPack) => existsSync(join(pack.dir, "SETUP.md")) && readFileSync(join(pack.dir, "SETUP.md"), "utf8").includes("<hub>");
+  const hubRooted = new Set([...needsHubPacks, ...[...engine, ...team].filter(runsOnHub).map((pack) => pack.manifest.name)]);
   const noteOn = (loaded: LoadedPack[], folder: string) => loaded.filter((pack) => existsSync(join(pack.dir, "SETUP.md"))).map((pack) => [pack.manifest.name, `${folder}/packs/${pack.manifest.name}/SETUP.md`]);
   const setupNotes: Record<string, string> = Object.fromEntries([...noteOn(engine, "~/.local/share/hedge/engine"), ...noteOn(team, "~/.local/share/hedge/sources/<source>")]);
   const grouped = packGroups.flatMap((group) => group.packs);
@@ -66,7 +67,7 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
     teamPacks: shownNames(teamManifests.map((manifest) => manifest.name)),
     startPacks: shownNames(start.packs),
     hubStartPacks: shownNames(start.hubPacks ?? []),
-    needsHubPacks: shownNames([...new Set([...needsHubPacks, ...[...engine, ...team].filter(runsOnHub).map((pack) => pack.manifest.name)])]),
+    needsHubPacks: shownNames([...loaded.keys()].filter((name) => [...needed([name])].some((need) => hubRooted.has(packNamed(aliases, need))))),
     needLabels: Object.fromEntries(Object.entries(needLabels).filter(([need]) => used.has(need as Need))),
   };
 }
