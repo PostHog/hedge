@@ -581,7 +581,7 @@ describe("hedge mode", () => {
   describe("while the decision ledger cannot be read", () => {
     const unreadable = "EISDIR: illegal operation on a directory, read";
     const cachedAt = "2026-12-04T08:00:00.000Z";
-    const source = "this machine";
+    const source = "local";
     const noLedger = `No mode: the decision ledger could not be read (${unreadable}). Hedge gives no lower or higher mode in its place.`;
     const breakLedger = (run: ModeContext) => { rmSync(ledgerPath(run.home)); mkdirSync(ledgerPath(run.home)); };
     const show = (run: ModeContext) => modeCommand(["show", "--thread", "side-fix", "--repo", "own/strict"], run);
@@ -662,7 +662,7 @@ describe("hedge mode", () => {
       await expect(show(run)).rejects.toThrow(tooOld);
       rmSync(ledgerPath(run.home), { recursive: true });
       writeFileSync(ledgerPath(run.home), ledger);
-      saveRead(run.home, "2026-12-06T09:00:00.000Z", "{not json");
+      saveRead(run.home, "2026-12-04T21:00:00.000Z", "{not json");
       saveRead(run.home, "2026-12-04T09:00:00.000Z", JSON.stringify({ at: "2026-12-04T09:00:00.000Z", source: "old-hub", events: [repoRow("auto", "2026-11-27T08:00:00.000Z", "a"), repoRow("full", "2026-11-27T09:00:00.000Z", "b")] }));
       await show(run);
       expect(readdirSync(readsIn(run.home))).toHaveLength(1);
@@ -695,11 +695,33 @@ describe("hedge mode", () => {
       }
     });
 
-    test("a read of another ledger gives no mode, so a new hub that is down never shows the old ledger's grants", async () => {
+    test("a read of another ledger gives no mode, so a new hub that is down never shows the old ledger's grants, also when its name is the local ledger's tag", async () => {
       const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
       await show(run);
       const down: Ssh = async () => ({ code: 255, stdout: "", stderr: "ssh: connect to host new-hub port 22: Connection refused" });
       await expect(show({ ...run, env: settings({ "hub.alias": "new-hub" }), ssh: down })).rejects.toThrow("No mode: the decision ledger could not be read (hub new-hub unreachable over SSH (ssh: connect to host new-hub port 22: Connection refused)). Hedge gives no lower or higher mode in its place.");
+      for (const alias of ["this machine", "local"]) await expect(show({ ...run, env: settings({ "hub.alias": alias }), ssh: down })).rejects.toThrow(`No mode: the decision ledger could not be read (hub ${alias} unreachable over SSH`);
+    });
+
+    test("a slow read of the old hub that lands after a switch to a new hub keeps the new hub's read", async () => {
+      const printed: string[] = [];
+      let clock = new Date(cachedAt);
+      const oldHub = fakeHub();
+      const newHub = fakeHub();
+      newHub.grant(repoRow("auto", "2026-11-27T08:00:00.000Z", "strict"));
+      const onOld = onHub(oldHub, printed, () => clock);
+      const onNew = { ...onOld, env: settings({ "hub.alias": "new-hub" }), ssh: newHub.ssh };
+      oldHub.hold = true;
+      const slow = show(onOld);
+      const read = await oldHub.next();
+      const seen = read.run();
+      clock = new Date("2026-12-04T08:01:00.000Z");
+      expect(await firstLine(onNew, printed)).toBe("Mode: Auto");
+      read.answer(seen);
+      await slow;
+      expect(printed.at(-1)).toStartWith(noGrant);
+      newHub.down = true;
+      expect(await firstLine(onNew, printed)).toBe("Mode: Auto");
     });
 
     test("the age counts from when a good read starts to when the failed read ends, so a slow read neither outlives 24 hours nor misses a show that read meanwhile", async () => {
@@ -754,6 +776,19 @@ describe("hedge mode", () => {
       expect(printed.at(-1)).toStartWith(strictAuto);
       hub.down = true;
       expect(await firstLine(run, printed)).toBe("Mode: Supervised");
+    });
+
+    test("a good read removes a read dated after now, so a clock that ran ahead never brings an expired read back", async () => {
+      const printed: string[] = [];
+      let clock = new Date("2026-12-07T08:00:00.000Z");
+      const run = grantStrict({ ...context([], threads, printed), now: () => clock });
+      await show(run);
+      clock = new Date(cachedAt);
+      await show(run);
+      expect(readdirSync(readsIn(run.home))).toHaveLength(1);
+      breakLedger(run);
+      clock = new Date("2026-12-07T09:00:00.000Z");
+      await expect(show(run)).rejects.toThrow(`this machine's last read of it, of ${cachedAt}, is older than 24 hours`);
     });
 
     test("set saves the read it checks the answer against, also when it refuses the answer", async () => {
