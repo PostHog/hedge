@@ -896,30 +896,14 @@ describe("what changed in Hedge", () => {
     expect(await startSession(engineDir, home)).toBeUndefined();
   });
 
-  test("the first session after an engine move by any updater, the one before this feature included, names what the move added", async () => {
-    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+  test("on a fresh machine, two updates before the first session both reach that session", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog());
+    await commitChangelog(remote, changelog(reviewLevel));
+    await updateTrack(engineDir, remote, home);
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
-    await spawnGit(engineDir, "fetch", "-q", "origin", "main");
-    await spawnGit(engineDir, "checkout", "-q", "--detach", "FETCH_HEAD");
-
-    const context = (await startSession(engineDir, home))?.additionalContext;
-
-    expect(context).toContain("- A merge card asks once");
-    expect(context).not.toContain("A review level");
-  });
-
-  test("an engine that the updater before this feature moved, and hedge update then moves again before any session, names both moves", async () => {
-    const { remote, engineDir, home } = await engineOn(changelog(pushWaits));
-    await commitChangelog(remote, changelog(reviewLevel, pushWaits));
-    await spawnGit(engineDir, "fetch", "-q", "origin", "main");
-    await spawnGit(engineDir, "checkout", "-q", "--detach", "FETCH_HEAD");
-    await commitChangelog(remote, changelog(mergeCard, reviewLevel, pushWaits));
-
     await updateTrack(engineDir, remote, home);
 
-    const context = (await startSession(engineDir, home))?.additionalContext;
-    expect(context).toContain("- A merge card asks once\n- A review level sets how far the review loop goes");
-    expect(context).not.toContain("A push waits");
+    expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once\n- A review level sets how far the review loop goes");
   });
 
   test("Hedge's own headless agent runs leave what changed for the next session a person starts", async () => {

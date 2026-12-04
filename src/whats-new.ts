@@ -4,7 +4,6 @@ import { dirname, join } from "node:path";
 import { checkParents } from "./files/install.ts";
 import { writePrivateFile } from "./files/private.ts";
 import { refuseLegacyPath } from "./legacy.ts";
-import { withoutRepoEnv } from "./repo-env.ts";
 
 export function addedEntries(before: string, after: string) {
   const left = new Map<string, number>();
@@ -27,7 +26,7 @@ const announcedFile = ".local/state/hedge/announced-changelog.md";
 export async function keepChangelogBeforeUpdate(home: string, engineDir: string) {
   const path = await announcedPath(home);
   if (await Bun.file(path).exists()) return;
-  const before = (await changelogBeforeLastMove(engineDir)) ?? (await readText(join(engineDir, "CHANGELOG.md")));
+  const before = await readText(join(engineDir, "CHANGELOG.md"));
   if (before !== undefined) await saveAnnounced(path, before);
 }
 
@@ -37,7 +36,7 @@ export async function takeWhatsNew(home: string, engineDir: string): Promise<str
   if (current === undefined) return undefined;
   const path = await announcedPath(home);
   const saved = await readText(path);
-  const entries = addedEntries(saved ?? (await changelogBeforeLastMove(engineDir)) ?? current, current);
+  const entries = addedEntries(saved ?? current, current);
   if (saved !== current) await saveAnnounced(path, current);
   if (!entries.length) return undefined;
   return [
@@ -59,12 +58,6 @@ async function announcedPath(home: string) {
 async function readText(path: string) {
   const file = Bun.file(path);
   return (await file.exists()) ? await file.text() : undefined;
-}
-
-async function changelogBeforeLastMove(engineDir: string) {
-  const child = Bun.spawn(["git", "-C", engineDir, "show", "HEAD@{1}:CHANGELOG.md"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: withoutRepoEnv() });
-  const [code, text] = await Promise.all([child.exited, new Response(child.stdout).text()]);
-  return code === 0 ? text : undefined;
 }
 
 async function saveAnnounced(path: string, changelog: string) {
