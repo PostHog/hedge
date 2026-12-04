@@ -1,6 +1,6 @@
 ---
 name: learn-hedge
-description: Teach the person Hedge, one lesson at a time, from the engine on this machine. Use when the person asks how Hedge works, what to learn or do next, or what a Hedge word means, such as a pack, a mode, `/build`, the hub, or a node.
+description: Teach Hedge as short lessons from the engine on this machine. Use when the person asks to learn Hedge, asks for a lesson or what to learn next, or asks what a Hedge word means.
 ---
 
 # Learn Hedge
@@ -16,34 +16,40 @@ Read what the topic needs:
 | Topic | Read |
 | --- | --- |
 | Lessons | `lessons/<id>.md`. Its front matter has `title`, `shelf` (`start`, `build`, or `live`), `for` (when it fits), `after` (what the person can do after it), and `next` (the next lesson's id). Each `##` headline starts a chapter of narration. |
-| Lesson videos | `lessons/<id>.cut.json`. A lesson with this file has a video. `video` names its file, and `chapters` holds the start second of each chapter. |
-| Packs | `packs/*/pack.json`: `title`, `summary`, `day`, `cost`, `risk`, `workflows`, and `skills`. `hedge packs` lists the packs this person has on. |
+| Lesson videos | A lesson with a `lessons/<id>.cut.json` has a video. Its `chapters` hold the start second of each chapter. |
+| Packs | `packs/*/pack.json`: `title`, `summary`, `day`, `cost`, `risk`, `workflows`, and `skills`. `hedge packs` lists every pack and marks the ones that are on with `✓`. |
 | Presets | `presets.json` |
 | Setup and machines | `SETUP.md`, `docs/`, and `hedge hub status` |
 | Words | `GLOSSARY.md`. Use its words, never the words it marks _Avoid_. |
 | Commands | `hedge help` |
 
+When `hedge` is not found, run `~/.local/bin/hedge`.
+
 ## Steps
 
 1. **Find where the person is.** Run `hedge packs` and `hedge hub status`.
-   You now know their packs, their hub, and this machine's role.
+   You now know which packs are on, the hub, and this machine's role.
 2. **Pick the lesson.**
    - **With a topic:** pick the lesson whose `title`, `for`, or `after`
      covers it. When no lesson covers it, teach the topic from the sources
      above, as one short lesson.
-   - **Without a topic, or "what next?":** the lessons run in a chain of
-     `next` links. Recommend `build-your-first-feature` once Hedge is set
-     up, and `what-hedge-is` before. When the person did that lesson,
-     recommend its `next`.
+   - **Without a topic, or "what next?":** the lessons form a chain of
+     `next` links. Ask which lessons the person has seen, and recommend the
+     first lesson of the chain after those.
 
    Ask with your question tool: the recommended lesson first, then two or
-   three topics that fit their setup, such as the packs they have on,
-   modes, `/build`, or more machines.
-3. **Show the video**, when the lesson has a cut. Link its page,
-   `https://posthog.github.io/hedge/learn/<id>/`, which plays it with
-   chapters and captions. When `lessons/media/<video>` exists in the
-   engine, show that file inline when your harness can. To point at one
-   chapter, give its time from `chapters`.
+   three topics that fit their setup, such as a pack they have on, modes,
+   `/build`, or more machines.
+3. **Show the video**, when the lesson has a cut. Download it and show it
+   inline when your harness can play a local video file:
+
+   ```sh
+   mkdir -p ~/.cache/hedge-lessons && curl -fsSL -o ~/.cache/hedge-lessons/<id>.mp4 https://posthog.github.io/hedge/assets/lessons/<id>.mp4
+   ```
+
+   Under it, link the lesson page, `https://posthog.github.io/hedge/learn/<id>/`,
+   which plays it with chapters and captions. To point at one chapter, give
+   its time from `chapters`.
 4. **Teach chapter by chapter.** For each chapter, say its point in two or
    three sentences, in your own words. Tie it to the person's own setup: a
    pack they have on, their hub, their machines. Then ask one short check
@@ -52,8 +58,8 @@ Read what the topic needs:
 5. **Close the lesson.** Name the next lesson from `next`, and offer two
    ways on: the next lesson, or real work.
 6. **Start real work**, when the person knows what to build. Ask for one
-   sentence that says what. When `hedge packs` lists the Orchestration pack,
-   the first prompt is `/build <their sentence>`. Otherwise it is the
+   sentence that says what. When `hedge packs` marks `orchestration` with
+   `✓`, the first prompt is `/build <their sentence>`. Otherwise it is the
    sentence alone. Offer to start it in a new T3 Code thread in their
    project: use `t3_thread_launch` when you have it, and link the thread.
    Without it, give the person the prompt to paste into a new thread.
