@@ -1262,9 +1262,10 @@ with, the path of their SSH key, such as `~/.ssh/id_ed25519`, and a name
 for the host. Take each answer only when it is one line without control
 characters: the user of letters, digits, dots, dashes, and underscores, the
 address of letters, digits, dots, dashes, and colons, and a key path
-without a double quote. Ask again for any other answer. Write a new file
+without a double quote. Ask again for any other answer, and for a name
+that a `Host` line of `~/.ssh/config` names already. Write a new file
 that holds this entry first, with the key path in double quotes, and then
-every line of `~/.ssh/config`. SSH takes the first value it reads, so the
+every line of `~/.ssh/config`, when it exists. SSH takes the first value it reads, so the
 entry must come before a `Host *` block that sets the same options. Its
 last line, `Host *`, keeps the lines at the top of the old file for every
 host, as they were:
@@ -1281,9 +1282,11 @@ Check that SSH reads that whole file as the person said: the `hostname`
 and `user` lines of `ssh -G -F <new file> <ssh host>` name the address and
 the user, and for each other host that a `Host` line of the old file names
 without `*` or `?`, `ssh -G -F <new file> <host>` prints the same as
-`ssh -G <host>`. Show the entry, ask before you change `~/.ssh/config`,
-then copy `~/.ssh/config` to `~/.ssh/config.before-hedge` and move the new
-file over it.
+`ssh -G -F ~/.ssh/config <host>`. Both read only the file they name, so
+the system's own SSH settings do not count. Show the entry, ask before you
+change `~/.ssh/config`, then copy `~/.ssh/config`, when it exists, to
+`~/.ssh/config.before-hedge`, and move the new file over it with mode
+`600`, in `~/.ssh` with mode `700`.
 
 When they have an SSH host already, show where it leads with
 `ssh -G <ssh host>`: its `hostname` and `user` lines. Ask them to confirm
@@ -1425,8 +1428,10 @@ for once the hub runs, and "Not now" otherwise: the add-hedge-machine skill
 places the hub when they add a second machine. Say that the hub cannot move
 later.
 
-When `hedge hub status` on the machine names a hub already, ask nothing
-about the hub and skip `hedge hub here`: go on with the check and the hub
+When `hedge hub status` on the machine names a hub that is not this
+machine, skip this step: the hub packs are set up on the hub. When it
+names this machine as the hub already, ask nothing about the hub and skip
+`hedge hub here`: go on with the check and the hub
 packs below, with that name as `<hub name>`, and turn on only the packs that
 `hedge packs` does not mark `✓` yet.
 
