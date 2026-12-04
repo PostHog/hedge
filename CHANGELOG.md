@@ -9,10 +9,13 @@
   in any mode, else the thread's mode does, else Draft. "full stop", "full
   send", "ship it to production" and "stamp it" keep their meaning;
   `full-stop` and `stamp-pr` now only name their stop.
-- The mode skills name their stop on that path and keep only their decision
-  rules. In mode full, the questions a stamp would ask you are the agent's:
-  it stamps another team's code and drafts their message, and leaves a pull
-  request with a danger-area hunk open for the final report.
+- Mode auto and mode full drop their copies of the stamp steps. In mode
+  full, the questions a stamp would ask you are the agent's: it stamps
+  another team's code and puts the message for that team in its final
+  report, leaves a pull request with a danger-area hunk open, and merges on
+  a person's approval in a repository without an approval bot.
+- The quality-loop and signal-loop prompts keep each lane a draft without
+  naming `full-send`, which `full-stop` now runs to its Draft stop.
 
 ### Hedge tells you what changed after an update
 

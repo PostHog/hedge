@@ -188,7 +188,7 @@ describe("the Orchestration pack", () => {
     const ids = (folder: string) => ["quality-loop", "signal-loop"].map((loop) => `hedge:${loop}:${basename(folder)}`);
     expect(both.sent.map((task) => [task.id, task.project]).sort()).toEqual([...ids(web).map((id) => [id, web]), ...ids(api).map((id) => [id, api])].sort());
     for (const { prompt } of both.sent) {
-      expect(prompt).toContain("Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys");
+      expect(prompt).toContain("Every lane stops at a draft pull request: no lane marks it ready, asks the approval bot, merges, or deploys");
       expect(prompt).toContain("Never ask a question");
       expect(prompt).toContain("NEEDS_HUMAN:");
     }
