@@ -163,7 +163,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
-test("a merge card counts by its structure: a reworded one that names this PR, its full head and each held decision passes the precheck, the recorder and the merge hook, is recorded under the plain card an older Hedge reads, and one that names another PR, a second PR in any form, another head, no head, a condition, words after the question or no held decision counts for nothing", async () => {
+test("a merge card counts by its structure: a reworded one that names this PR, its full head and each held decision passes the precheck, the recorder and the merge hook, is recorded under the plain card an older Hedge reads, and one that names another PR, a second PR in any form, another head, no head, words around the question or no held decision counts for nothing", async () => {
   const { pr, head, id } = await agentAcceptedGap();
   expect((await pr.hedge("gate")).code).toBe(0);
   const other = join(tmpdir(), `merge-card-precheck-${process.pid}-${Date.now()}`);
@@ -196,6 +196,10 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
       `Merge [example/product#42](https://github.com/example/product/pull/42/../43) at ${head}? ${held}`,
       `Merge example/product#42 at <sha>? ${held}`,
       `Merge example/product#42 at ${head}, subject to release-manager sign-off? ${held}`,
+      `Subject to release-manager sign-off. Merge example/product#42 at ${head}? ${held}`,
+      `Merge [example/product#42](https://elsewhere.example/?to=https://github.com/example/product/pull/42) at ${head}? ${held}`,
+      `Merge [example/product#42](https://github.com/example/product/pull/42 "${id} for prod-shape") at ${head}?`,
+      `Merge [example/product#42](https://github.com/example/product/pull/42) at [${head.slice(0, 20)}](https://github.com)${head.slice(20)}? ${held}`,
     ];
     for (const question of wrong) {
       expect(await precheck(question)).toStartWith("Hedge blocked this merge card");
@@ -207,15 +211,14 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
     expect(await precheck(overCap)).toStartWith("Hedge blocked this merge card");
     await expect(record(overCap)).rejects.toThrow("is not the merge card");
     for (const fits of [
-      `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}?  An  agent accepted ${id} for prod-shape.`,
-      `Merge [Fix: greet new members](https://github.com/example/product/pull/42) at ${head}? ${held}`,
-      `Merge https://github.com/example/product/pull/42/files?diff=split at ${head}? ${held}`,
+      `Merge [example/product#42](https://github.com/example/product/pull/42)\nat ${head}?  An  agent accepted ${id} for prod-shape.`,
+      `Ready to merge example/product#42 ([#42](https://github.com/example/product/pull/42)) at head ${head}, with the prod-shape gap accepted (${id} for prod-shape)?`,
     ]) expect(await precheck(fits)).toBeUndefined();
-    const unnamed = `CI is green. Merge example/product#42 at ${head}?`;
+    const unnamed = `Merge example/product#42 at ${head}?`;
     expect(await precheck(unnamed)).toContain(id!);
     expect((await record(unnamed)).code).toBe(0);
     expect(await merges()).toBe(false);
-    const reworded = `CI is green and the panel is done. Shall we merge https://github.com/example/product/pull/42 at ${head}, with ${id} for prod-shape accepted?`;
+    const reworded = `Shall we merge https://github.com/example/product/pull/42 at its head ${head}, with ${id} for prod-shape accepted?`;
     expect(await precheck(reworded)).toBeUndefined();
     expect((await record(reworded)).code).toBe(0);
     const recorded = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1);

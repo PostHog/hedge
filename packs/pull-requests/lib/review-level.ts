@@ -1,4 +1,4 @@
-import { asksAbout, covers, levelClause, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
+import { covers, isLevelCard, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
@@ -54,7 +54,7 @@ const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toL
 export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
 
 export function levelCardChoice(question: string, choice: string, head: PrRef & { commit?: string }) {
-  if (!asksAbout(question, levelClause, head, head.commit)) throw new Error(`The user answered "${question}", not the level card. A level card ends with the question which review level ${refText(head)} gets, with any context before it and no condition such as after, once or not, and names no other PR and ${head.commit ? `no head but ${head.commit}` : "no head"}, such as "${levelQuestion(head)}", with the options low, medium and high`);
+  if (!isLevelCard(question, head, head.commit)) throw new Error(`The user answered "${question}", not the level card. A level card asks only which review level ${refText(head)} gets, with no other words: put context in your message before it. It names no other PR and ${head.commit ? `no head but ${head.commit}` : "no head"}, such as "${levelQuestion(head)}", with the options low, medium and high`);
   const level = /^(low|medium|high)(?: \(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
   if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
   return level;

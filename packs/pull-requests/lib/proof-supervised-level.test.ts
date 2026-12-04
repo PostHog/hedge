@@ -93,7 +93,7 @@ test("in mode supervised level set refuses a choice that joins the level and its
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "Medium(Recommended)", which names no level`);
 });
 
-test("a level card counts by its structure: a reworded one that asks the level of this PR, at its head when it names one, sets the level at the PR's GitHub head, and one that names another PR, a second PR in any form, another head, a condition, or no level is refused", async () => {
+test("a level card counts by its structure: a reworded one that asks the level of this PR, at its head when it names one, sets the level at the PR's GitHub head, and one that names another PR, a second PR in any form, another head, words around the question, or no level is refused", async () => {
   const { pr } = await supervisedAt("low");
   const head = await pr.git("rev-parse", "HEAD");
   const refused = [
@@ -110,6 +110,8 @@ test("a level card counts by its structure: a reworded one that asks the level o
     "What review level did example/product#42 get last time?",
     "Only if CI passes: which review level does example/product#42 get?",
     "Which review level does [example/product#42](https://github.com/example/product/pull/42/../43) get?",
+    "It touches the gate. Which review level does example/product#42 get?",
+    "Which review [level](https://github.com/example/product/pull/42) does example/product#42 get?",
     `Which review level does example/product#42 get? ${"x".repeat(1000)}`.slice(0, 1000),
   ];
   for (const [index, question] of refused.entries()) {
@@ -118,7 +120,7 @@ test("a level card counts by its structure: a reworded one that asks the level o
   }
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
-  const reworded = `It touches the gate. What review level should [example/product#42](https://github.com/example/product/pull/42) at ${head} get?`;
+  const reworded = `What review level should [example/product#42](https://github.com/example/product/pull/42) at ${head} get?`;
   pr.githubHead("d".repeat(40));
   pr.choose("Medium", reworded);
   await expect(pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 1}:0`)).rejects.toThrow(`no head but ${"d".repeat(40)}`);
@@ -145,7 +147,7 @@ test("decision record files a reworded level card at the PR's GitHub head as lev
 
 test("a level the user picked with 👍 on a reworded card through decision record sets the level under the plain question and covers the reads it allows", async () => {
   const { pr, reviewer } = await supervisedAt("low");
-  pr.choose("Medium (Recommended)", "It touches the gate: what review level should [example/product#42](https://github.com/example/product/pull/42) get?");
+  pr.choose("Medium (Recommended)", "What review level should [example/product#42](https://github.com/example/product/pull/42) get?");
   expect((await pr.decide("record", "--mark", "👍", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).code).toBe(0);
   expect((await pr.hedge("level")).output).toContain(`Review level: medium (set by 👍 on 2026-10-25: ${levelCard})`);
   let base = await panel(pr);

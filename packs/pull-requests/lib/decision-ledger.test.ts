@@ -67,6 +67,15 @@ test("one answer whose question names three PRs accepts the gap on each of them 
   await expect(pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#45", "--message", "request-1:0")).rejects.toThrow("The question the user answered does not name example/product#45");
 });
 
+test("a gap answer names its PR by a link to one of its commits or files, as before, and a link that climbs out of the PR names none", async () => {
+  const pr = await checkout();
+  await owing(pr, "prod-shape");
+  pr.choose("Accept the gap", `Accept the prod-shape gap? https://github.com/example/product/pull/42/commits/${"a".repeat(40)}: No sandbox`);
+  expect((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42")).code).toBe(0);
+  pr.choose("Accept the gap", `Accept the prod-shape gap? ${["https://github.com/example/product/pull/43", "..", "44"].join("/")}: No sandbox`);
+  await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", "request-2:0")).rejects.toThrow("does not name example/product#43");
+});
+
 test("a gap record whose latest answer asks another question refuses, says how to list the ids, and --message then records each PR's gap answer", async () => {
   const pr = await checkout();
   pr.chooseGap("panel", "A prune lane runs no QA swarm", "Accept the gap", 42);

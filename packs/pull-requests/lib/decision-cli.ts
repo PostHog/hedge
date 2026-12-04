@@ -43,8 +43,8 @@ what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", 
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
 lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. Only 👤
 records it. With --class merge and --condition '<full head sha>: merge card', the user's 👤 choice of "${mergeCardChoice}"
-on a merge card, which ends with one plain question that asks to merge that one PR at its full head sha, with no
-condition such as after, once or not, and names no other PR, such as "Merge
+on a merge card, which asks only to merge that one PR at its full head sha, followed by nothing but the held decisions,
+and names no other PR, with any context in the message before the card, such as "Merge
 [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?", lifts the hold on each gap an agent
 accepted that the card names as the hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape.
 Hedge records the card under that plain question with the gaps it named, so an older Hedge reads it too. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
@@ -179,7 +179,7 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   return (heard) => {
     const [ref] = scope.prs;
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
-    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card ends with one plain question that asks to merge ${refText(ref)} at its full head ${head}, with no condition such as after, once or not, and names no other PR and no other head, such as "${mergeCardQuestion(ref, head)}", in a card whose plain form fits the ${answeredCap - 1} characters T3 keeps. To lift an agent's proof gaps it also names each held decision as the merge hook names it, such as d-1a2b3c4d. Ask them again. The question: ${heard.answered}`);
+    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks only to merge ${refText(ref)} at its full head ${head}, followed by nothing but the held decisions, and names no other PR and no other head: put context in your message before it, such as "${mergeCardQuestion(ref, head)}", in a card whose plain form fits the ${answeredCap - 1} characters T3 keeps. To lift an agent's proof gaps it also names each held decision as the merge hook names it, such as d-1a2b3c4d. Ask them again. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
@@ -387,7 +387,7 @@ function asCard(decision: Decision, scope: Scope, run: Run): Decision {
   if (decision.mark === "🤖" || !ref || !answered) return decision;
   const head = mergeCardHead(scope);
   if (head) return { ...decision, question: mergeCardQuestion(ref, head, heldNames(decision.question)) };
-  const levelCard = scope.class === "review" && /^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) && /\breview\s+level\b/i.test(decision.question);
+  const levelCard = scope.class === "review" && /^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) && /\blevel\b/i.test(decision.question);
   if (!levelCard) return decision;
   if (scope.prs.length !== 1) throw new Error("A level card sets the review level of one PR: ask it for each PR on its own and record each answer with its own --pr");
   return { ...decision, question: levelQuestion(ref), answer: `${answered[1]} "${levelCardAt(decision.question, answered[2]!, ref, run)}"` };
