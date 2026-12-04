@@ -6,7 +6,7 @@ import { finishedReviews, summaryGaps, type GapProof, type ProofIdentity, type P
 export const isCommitSha = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 
 export type Sized = DiffSize & { commit: string; from: string };
-export type Growth = { rounds: number; finalReads: number; pastBudget?: number; first?: Sized; final?: Sized };
+export type Growth = { rounds: number; finalReads: number; first?: Sized; final?: Sized };
 export type EndRow = { ref: PrRef; summary: ProofSummary; reason: (kind: string, reason: string) => string };
 
 const isRound = (name: string) => /^\d+$/.test(name);
@@ -23,8 +23,7 @@ export async function measureGrowth(home: string, head: ProofIdentity, run: Run,
   const start = opening?.scope !== "full" ? undefined : isCommitSha(opening.forkBase) ? forkPoint({ ...head, commit: opening.commit }, run, opening.forkBase) : opening.from;
   const first = !opening || !start ? undefined : start === opening.commit ? { production: 0, tests: 0, docs: 0, commit: start, from: start } : sizeAt({ ...head, commit: opening.commit }, run, start);
   const final = sizeAt(head, run, isCommitSha(baseSha) ? forkPoint(head, run, baseSha) : undefined);
-  const pastBudget = reviews.filter((review) => review.pastBudget).length;
-  return { rounds: rounds.length, finalReads: reviews.length - rounds.length, ...pastBudget ? { pastBudget } : {}, ...first ? { first } : {}, ...final ? { final } : {} };
+  return { rounds: rounds.length, finalReads: reviews.length - rounds.length, ...first ? { first } : {}, ...final ? { final } : {} };
 }
 
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -34,7 +33,7 @@ const span = (from: number | undefined, to: number | undefined) => `${figure(fro
 export function roundsCell(growth: Growth | undefined) {
   if (!growth) return "not measured";
   if (!growth.rounds && !growth.finalReads) return "no review";
-  return [counted(growth.rounds, "round"), ...growth.finalReads ? [counted(growth.finalReads, "final read")] : [], ...growth.pastBudget ? [`${growth.pastBudget} past the budget`] : []].join(", ");
+  return [counted(growth.rounds, "round"), ...growth.finalReads ? [counted(growth.finalReads, "final read")] : []].join(", ");
 }
 
 function linesCell(growth: Growth | undefined) {

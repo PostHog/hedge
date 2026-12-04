@@ -8,4 +8,4 @@
 - For the pull request I name, in any mode: "ship it" runs the `ship-it` skill and is my merge word for it, and "draft PR" runs `draft-pr`. "stamp it" runs `stamp-pr`, which only asks the approval bot for its stamp: my mode, or "ship it" said with it, decides the merge, so "stamp it, ship it" stamps and merges. Watch the deploy and rollout of every merge you learn of, in every mode.
 - In replies to me, write each pull request link as a plain Markdown link, [#1234](https://url-to-pr), never wrapped in backticks.
 - Read the **PR workflow**, `~/.agents/guides/pull-requests.md`, before you start work that ends in a pull request, when you review, prove, or babysit one, and when I say one is ready.
-- Read the **Standing rules and decisions**, `~/.agents/guides/standing-rules.md`, before you ask me to accept a proof gap, set a review level, or decide a read past its budget, and before you decide one yourself.
+- Read the **Standing rules and decisions**, `~/.agents/guides/standing-rules.md`, before you ask me to accept a proof gap or set a review level, and before you decide one yourself.

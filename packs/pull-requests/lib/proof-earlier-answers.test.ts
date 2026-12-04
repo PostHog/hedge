@@ -177,25 +177,6 @@ test("the gate passes a final read whose only finding is a minor repeat of an an
   expect(gate.code).toBe(0);
 });
 
-test("a final read whose only finding repeats a rejected one breaks a run of failing reads, so the brake lets the next read run", async () => {
-  const { pr, reviewer } = await pullRequest(major("greet"));
-  const prompts = join(pr.home, "reviewer-prompts");
-  const reply = join(pr.home, "reviewer-answer");
-  const repeat = join(pr.home, "repeat-answer");
-  writeFileSync(repeat, repeated);
-  pr.env.HEDGE_PROOF_REVIEWER = `prompt="${prompts}/$(date +%s%N).txt"; cat > "$prompt"; if [ "$(cat "${reply}")" != REPEAT ]; then cat "${reply}"; elif grep -q '^1\\.1 rejected: ' "$prompt"; then cat "${repeat}"; else printf '%s' '${major("greet")}'; fi`;
-  let base = await panelRejected(pr);
-  for (const step of [1, 2]) {
-    reviewer.answer(major(`greet ${step}`, `the greeting drops title ${step}`));
-    base = await read(pr, base, step);
-    await respond(pr, `final-${step}`, "1. fixed: the greeting keeps the title\n");
-  }
-  reviewer.answer("REPEAT");
-  base = await read(pr, base, 3);
-  await pr.commit("feature.ts", "greet 4\n");
-  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
-});
-
 test("a read's history stays whole when no read alone carries a secret, even when text of two reads would look like one joined", async () => {
   const sha = "0123456789abcdef".repeat(3).slice(0, 40);
   const cookie = ["metabase", "SESSION"].join(".");
