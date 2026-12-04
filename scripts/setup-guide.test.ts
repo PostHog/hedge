@@ -583,13 +583,14 @@ describe("the agent setup guide", () => {
 
   test("on the cloud path, stops and turns off each launchd job of an earlier Fleet on the Mac, leaves Hedge's and other jobs alone, and fails and names a job it cannot check off", async () => {
     const stop = blocksIn(cloudPath()).find((code) => code.includes("launchctl bootout"))!;
-    const run = async ({ keepRunning = "", disabledFails = false, agents = "readable" }: { keepRunning?: string; disabledFails?: boolean; agents?: "readable" | "unreadable" | "missing" }) => {
+    const run = async ({ keepRunning = "", disabledFails = false, agents = "readable" }: { keepRunning?: string; disabledFails?: boolean; agents?: "readable" | "unreadable" | "unsearchable" | "missing" }) => {
       const home = temp.make("home-");
       const agentDir = join(home, "Library/LaunchAgents");
       if (agents !== "missing") {
         mkdirSync(agentDir, { recursive: true });
         for (const file of ["dev.fleet.nightly.plist", "dev.fleet.old.plist.bak", "dev.fleet.idle.plist", "dev.hedge.update.plist", "com.apple.other.plist"]) writeFileSync(join(agentDir, file), "");
         if (agents === "unreadable") chmodSync(agentDir, 0o000);
+        if (agents === "unsearchable") chmodSync(join(home, "Library"), 0o600);
       }
       const loaded = join(home, "loaded");
       const off = join(home, "off");
@@ -604,12 +605,13 @@ esac
 label=\${2#gui/$uid/}
 case "$1" in
   list) printf 'PID\\tStatus\\tLabel\\n'; while IFS= read -r job; do printf -- '-\\t0\\t%s\\n' "$job"; done < "${loaded}" ;;
-  bootout) [ "$label" = "${keepRunning}" ] && exit 5; grep -vx "$label" "${loaded}" > "${loaded}.new"; mv "${loaded}.new" "${loaded}" ;;
+  bootout) grep -qx "$label" "${loaded}" || exit 113; [ "$label" = "${keepRunning}" ] && exit 5; grep -vx "$label" "${loaded}" > "${loaded}.new"; mv "${loaded}.new" "${loaded}" ;;
   disable) echo "$label" >> "${off}" ;;
   print) grep -qx "$label" "${loaded}" && exit 0; exit 113 ;;
   print-disabled) echo 'disabled services = {'; while read -r job; do printf '\\t"%s" => disabled\\n' "$job"; done < "${off}"; echo '}'; ${disabledFails ? "exit 1" : ":"} ;;
 esac` });
       const result = await runShell(stop, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
+      if (agents === "unsearchable") chmodSync(join(home, "Library"), 0o755);
       if (agents === "unreadable") chmodSync(agentDir, 0o755);
       const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean).sort();
       return { code: result.code, output: result.stdout.trim(), loaded: lines(loaded), off: lines(off) };
@@ -618,9 +620,11 @@ esac` });
     expect(await run({ agents: "missing" })).toEqual({ code: 0, output: "", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] });
     expect(await run({ keepRunning: "dev.fleet.nightly" })).toEqual({ code: 1, output: "These Fleet jobs are not off: dev.fleet.nightly", loaded: ["dev.fleet.nightly", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.idle", "dev.fleet.nightly"] });
     expect(await run({ disabledFails: true })).toEqual({ code: 1, output: "These Fleet jobs are not off: com.fleet.mcphub dev.fleet.idle dev.fleet.nightly", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.idle", "dev.fleet.nightly"] });
-    const unreadable = await run({ agents: "unreadable" });
-    expect(unreadable.code).not.toBe(0);
-    expect(unreadable).toMatchObject({ output: "", loaded: ["com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] });
+    for (const agents of ["unreadable", "unsearchable"] as const) {
+      const result = await run({ agents });
+      expect(result.code).not.toBe(0);
+      expect(result).toMatchObject({ output: "", loaded: ["com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] });
+    }
   });
 
   test("says how to use each line the page's prompt can carry", async () => {

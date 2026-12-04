@@ -44,6 +44,12 @@ again.
 With `-- --dry-run` on such a Mac, it changes no launchd job. It only names
 each Fleet job that it would stop and turn off.
 
+A Mac that has Hedge's `~/.local/bin/hedge` already got Hedge from an
+earlier `get.sh` run. On such a Mac, `get.sh` stops and turns off each
+Fleet job as above, and then installs Hedge again, so that a repair with
+`get.sh` still works there. On a Mac, `get.sh` never runs `retire-fleet` or
+`import-fleet`, and never relinks Fleet's `~/.local/bin/fleet`.
+
 On every other Mac, it does the tools step:
 
 1. It checks Apple's Command Line Tools: `xcode-select -p` must name a
@@ -76,7 +82,7 @@ installs the engine and its packages, and the `PATH` line in the login
 file. Then it runs no setup. With `--profile <dir>` as well, it previews
 the apply.
 
-**Code.** `get.sh`: `fleet_on_mac`, `retire_mac_jobs`, `chip`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
+**Code.** `get.sh`: `fleet_on_mac`, `hedge_installed`, `retire_mac_jobs`, `chip`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
 
 **Tests.** `src/get-macos.test.ts`, in `get.sh on macOS`, and
 `src/get-macos-tools.test.ts`, in `get.sh tools step on macOS`.

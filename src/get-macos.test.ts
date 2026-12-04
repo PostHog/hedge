@@ -19,6 +19,37 @@ describe("get.sh on macOS", () => {
     expect(result.calls).toContain("bun install ran in");
     expect(readFileSync(join(box.home, ".local/bin/hedge"), "utf8")).toContain(join(box.home, ".local/share/hedge/engine/hedge"));
     expect(existsSync(join(box.home, ".local/bin/t3"))).toBe(false);
+    expect(result.calls).not.toMatch(/retire-fleet|import-fleet/);
+  });
+
+  onLinuxHost("on a Mac without an earlier Fleet, --dry-run installs the engine, runs no setup, and names no Fleet step", () => {
+    const box = macBox(sandbox);
+    const result = getSh(box, ["--ref", "v0.1.0", "--", "--dry-run"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("Hedge: A preview without --profile runs no setup.");
+    expect(result.output).not.toMatch(/Fleet|rename/);
+    expect(result.calls).not.toMatch(/retire-fleet|import-fleet/);
+  });
+
+  onLinuxHost("on a Mac that already has Hedge and an earlier Fleet, stops and turns off Fleet's launchd jobs, installs Hedge again, and copies, stops or relinks nothing else of Fleet", () => {
+    const box = macBox(sandbox);
+    expect(getSh(box, ["--ref", "v0.1.0", "--install-only"]).code).toBe(0);
+    const jobs = earlierJobs(box);
+    mkdirSync(join(box.home, ".config/fleet/profile"), { recursive: true });
+    writeFileSync(join(box.home, ".config/fleet/profile/fleet.json"), "{}\n");
+    const fleetLauncher = `#!/bin/sh\n# Fleet\nexec sh '${join(box.home, ".local/share/fleet/engine")}/fleet' "$@"\n`;
+    writeFileSync(join(box.home, ".local/bin/fleet"), fleetLauncher);
+    const before = readFileSync(box.log, "utf8").length;
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
+    const calls = result.calls.slice(before);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("Hedge: stopped and turned off the launchd job com.fleet.mcphub of an earlier Fleet, and kept its files.\nHedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.\n");
+    expect(result.output).not.toContain("installed nothing");
+    expect(calls).toContain("bun install ran in");
+    expect(calls).not.toMatch(/retire-fleet|import-fleet/);
+    expect(readFileSync(join(box.home, ".local/bin/fleet"), "utf8")).toBe(fleetLauncher);
+    expect(readdirSync(join(box.home, ".config"), { recursive: true }).sort()).toEqual(["fleet", "fleet/profile", "fleet/profile/fleet.json"]);
+    expectJobs(jobs, { loaded: ["com.apple.other", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] }, ["com.apple.other", "dev.hedge.update"]);
   });
 
   onLinuxHost("with an earlier Fleet on the Mac, stops and turns off each of its launchd jobs, leaves the current Hedge's jobs running, keeps every file, installs nothing, and says so", () => {

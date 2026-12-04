@@ -224,7 +224,7 @@ when it cannot list or check the jobs. When a job is not off, it names each
 such job. Then tell the person which jobs are not off, and stop here:
 
 ```sh
-uid=$(id -u) && listed=$(launchctl list) && agents= && { [ ! -e ~/Library/LaunchAgents ] || agents=$(ls ~/Library/LaunchAgents); } && bad= && for label in $({ printf '%s\n' "$agents" | sed -n 's/[.]plist$//p'; printf '%s\n' "$listed" | cut -f 3-; } | grep -E '^(dev|com)[.]fleet[.][A-Za-z0-9._-]+$' | sort -u); do launchctl bootout "gui/$uid/$label" 2>/dev/null; launchctl disable "gui/$uid/$label"; launchctl print "gui/$uid/$label" >/dev/null 2>&1; loaded=$?; disabled=$(launchctl print-disabled "gui/$uid") && printf '%s\n' "$disabled" | grep -F "\"$label\" =>" | grep -Eq '=> (disabled|true)$' && [ "$loaded" -eq 113 ] || bad="$bad $label"; done && if [ -n "$bad" ]; then echo "These Fleet jobs are not off:$bad"; false; fi
+uid=$(id -u) && listed=$(launchctl list) && agents= && { [ ! -e ~/Library ] || [ -x ~/Library ]; } && { [ ! -e ~/Library/LaunchAgents ] || agents=$(ls ~/Library/LaunchAgents); } && bad= && for label in $({ printf '%s\n' "$agents" | sed -n 's/[.]plist$//p'; printf '%s\n' "$listed" | cut -f 3-; } | grep -E '^(dev|com)[.]fleet[.][A-Za-z0-9._-]+$' | sort -u); do launchctl bootout "gui/$uid/$label" 2>/dev/null; launchctl disable "gui/$uid/$label"; launchctl print "gui/$uid/$label" >/dev/null 2>&1; loaded=$?; disabled=$(launchctl print-disabled "gui/$uid") && printf '%s\n' "$disabled" | grep -F "\"$label\" =>" | grep -Eq '=> (disabled|true)$' && [ "$loaded" -eq 113 ] || bad="$bad $label"; done && if [ -n "$bad" ]; then echo "These Fleet jobs are not off:$bad"; false; fi
 ```
 
 Leave the `dev.hedge.*` jobs of an earlier Hedge out of it: stop each one with
