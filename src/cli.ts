@@ -32,6 +32,7 @@ import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
 import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { getShOn, hedgeOnMac, noProfile } from "./mac-preview.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
@@ -519,8 +520,8 @@ async function inPack(plan: Plan, loaded: LoadedPack, options: CliOptions, work:
   finally { assign(saved); }
 }
 
-export function packEnvironment(plan: Plan, options: Pick<CliOptions, "home" | "engineRoot">): Record<string, string | undefined> {
-  return withLegacyNames({ HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
+export function packEnvironment(plan: Plan, options: Pick<CliOptions, "home" | "engineRoot" | "env">): Record<string, string | undefined> {
+  return withLegacyNames({ ...loopbackBypass(options.env ?? Bun.env), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
 }
 
 function handlerPaths(plan: Plan) {

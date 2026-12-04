@@ -130,6 +130,29 @@ describe("hedge routing", () => {
     expect(checkout.preloaded()).toBe(false);
   });
 
+  test("sends a pack command's loopback requests past the user's HTTP proxy, and keeps the proxy exceptions already set", async () => {
+    const engine = engineWithCommands();
+    cpSync(join(repoRoot, "src"), join(engine, "src"), { recursive: true });
+    cpSync(join(repoRoot, "hedge"), join(engine, "hedge"));
+    symlinkSync(join(repoRoot, "node_modules"), join(engine, "node_modules"));
+    const home = temp.make("home-");
+    expect((await hedge(["apply", "--profile", profileDir(["tools"])], home, engine)).code).toBe(0);
+    const [proxy, target] = [countingListener(), countingListener()];
+    try {
+      const report = join(home, "exceptions.json");
+      writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `await fetch(${JSON.stringify(`${target.url}/v1/models`)});\nawait Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY, Bun.env.no_proxy]));\n`);
+      const inherited = Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !/^(HEDGE|FLEET)_|^NODE_ENV$|_proxy$/i.test(key)));
+      const child = Bun.spawn(["sh", join(engine, "hedge"), "hello"], { env: { ...inherited, HOME: home, HTTP_PROXY: proxy.url, NO_PROXY: "example.invalid", no_proxy: " intranet.invalid ,localhost" }, stdout: "ignore", stderr: "pipe" });
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      expect([code, stderr, proxy.connections(), target.connections()]).toEqual([0, "", 0, 1]);
+      const kept = "example.invalid,intranet.invalid,localhost,127.0.0.1";
+      expect(JSON.parse(readFileSync(report, "utf8"))).toEqual([kept, kept]);
+    } finally {
+      proxy.stop();
+      target.stop();
+    }
+  });
+
   test("refuses to start on a Bun that ignores --no-env-file, and says how to upgrade", async () => {
     const engine = engineWithCommands();
     cpSync(join(repoRoot, "hedge"), join(engine, "hedge"));
@@ -241,3 +264,9 @@ describe("hedge routing", () => {
     expect((await hedge(["nope"], home, engine)).output).toStartWith("hedge: unknown command nope");
   });
 });
+
+function countingListener() {
+  let opened = 0;
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open: () => { opened += 1; }, data: (socket) => { socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"); } } });
+  return { url: `http://127.0.0.1:${listener.port}`, connections: () => opened, stop: () => listener.stop(true) };
+}

@@ -7,6 +7,14 @@ export const codexProvider = "hedge-proxy";
 export const haikuModel = "claude-haiku-5-5";
 export const codexProviderTable = { name: "Hedge CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", keyHelper] } };
 
+const loopbackHosts = ["127.0.0.1", "localhost"];
+
+export function loopbackBypass(env: Record<string, string | undefined>) {
+  const kept = [env.NO_PROXY, env.no_proxy].flatMap((value) => (value ?? "").split(",")).map((entry) => entry.trim()).filter(Boolean);
+  const exceptions = [...new Set([...kept, ...loopbackHosts])].join(",");
+  return { NO_PROXY: exceptions, no_proxy: exceptions };
+}
+
 type RouteField = { path: string[]; value: unknown; rides?: true };
 type Route = { agent: string; fields: RouteField[]; beside(document: Document, leaving: string[][]): string[][] };
 
