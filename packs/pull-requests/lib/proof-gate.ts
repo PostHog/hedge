@@ -153,7 +153,9 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
   const today = now?.() ?? new Date();
   const weighedGap = await judgeGap(home, head, today, checked.decisions, checked.tier);
   const known = {
-    riskRubric: "missing" in riskRubric ? undefined : riskRubric.rubric, body: snapshot?.body ?? pullRequestDetails(head, run).body,
+    ..."missing" in riskRubric
+      ? { body: snapshot && snapshot.state !== "merged" && riskCalloutOf(snapshot.body) !== undefined ? snapshot.body : undefined }
+      : { riskRubric: riskRubric.rubric, body: snapshot?.body ?? pullRequestDetails(head, run).body },
     commit: head.commit, crossFamily: otherFamily(row, author), ci: checked.ci, owed: checked.owed!, ledger: checked.lines,
     evidence: checked.evidence, reviews: await reviewRecords(home, head), rubric: await readRubric(home), references: skillReferences(home),
     conditions: [...checked.conditions, ...weighedGap?.condition ? [weighedGap.condition] : []], criticalPaths: await readCriticalPaths(home, head.repository, env),

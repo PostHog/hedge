@@ -274,6 +274,17 @@ test("an owed-proofs record with a kind this engine does not know holds the gate
   expect([...held, [settled.code, settled.output.includes("owed proofs: none (docs only)")]]).toEqual([[1, true], [1, true], [1, true], [0, true]]);
 });
 
+test("an owed-proofs record without a kinds list holds the gate, and require replaces it", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  writeFileSync(join(pr.pullRequest, "required.json"), JSON.stringify({ author: "claude" }));
+  const unreadable = await pr.hedge("gate");
+  await pr.hedge("require", "--kinds", "live-run");
+  const replaced = await pr.hedge("gate");
+  expect([unreadable.code, unreadable.output.includes("owed proofs: not recorded"), replaced.output.includes("live-run: missing")]).toEqual([1, true, true]);
+});
+
 test("empty evidence and empty findings are refused, and finishing a round names its reviewer", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");

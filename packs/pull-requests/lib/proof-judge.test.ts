@@ -631,16 +631,20 @@ test("a verdict that answers the five questions passes the gate, whatever the bo
   expect([gate.code, gate.output.split("\n").at(-1), asked]).toEqual([0, "gate: pass (kinds: none; review: round 1 by gpt-6.1-sol; CI: green; judge: pass by judge-under-test)", ["proof", "owed", "review", "risk", "quality"]]);
 });
 
-test("without the merge-risk skill, the judge still reads the PR body", async () => {
+test("without the merge-risk skill, the judge reads the body of an open graded PR, and no other", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
   const judge = fakeModel(pr, "JUDGE", verdict());
-  pr.pullRequestState({ body: `Adds the greeting.\n\n## Known issues\n\nThe greeting is English only.\n${noDecisions}` });
-  await pr.hedge("gate");
-  const prompt = judge.prompts().at(-1)!;
-  expect([prompt.includes(`<untrusted source="PR body">\nAdds the greeting.`), prompt.includes("The greeting is English only."), prompt.includes("merge-risk rubric")]).toEqual([true, true, false]);
+  const reads = [];
+  for (const body of [`Adds the greeting.\n\n## Known issues\n\nThe greeting is English only.\n\n${graded("non-critical")}`, `Adds the greeting.\n\n## Known issues\n\nThe greeting is English only.\n${noDecisions}`]) {
+    pr.pullRequestState({ body });
+    await pr.hedge("gate");
+    const prompt = judge.prompts().at(-1)!;
+    reads.push([prompt.includes(`<untrusted source="PR body">\nAdds the greeting.`), prompt.includes("The greeting is English only."), prompt.includes("merge-risk rubric")]);
+  }
+  expect(reads).toEqual([[true, true, false], [false, false, false]]);
 });
 
 test("the judge reads a long body whole", async () => {

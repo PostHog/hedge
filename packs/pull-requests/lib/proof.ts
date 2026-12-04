@@ -684,8 +684,8 @@ const requiredPath = (home: string, identity: ProofIdentity) => join(pullRequest
 
 export async function readOwed(home: string, identity: ProofIdentity): Promise<Owed | undefined> {
   const owed = await readJson<string[] | (Omit<Owed, "kinds"> & { kinds: string[] }) | undefined>(requiredPath(home, identity), undefined);
-  if (!owed) return undefined;
-  const { kinds: stored, ...rest } = Array.isArray(owed) ? { kinds: owed } : owed;
+  const { kinds: stored, ...rest } = Array.isArray(owed) ? { kinds: owed } : owed ?? { kinds: undefined };
+  if (!Array.isArray(stored)) return undefined;
   const isKnown = (kind: string): kind is ProofKind => (proofKinds as readonly string[]).includes(kind);
   const unknown = stored.filter((kind) => !isKnown(kind));
   return { ...rest, kinds: stored.filter(isKnown), ...unknown.length ? { unknown } : {} };
