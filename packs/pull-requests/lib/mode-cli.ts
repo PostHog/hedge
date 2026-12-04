@@ -61,7 +61,7 @@ function parse(args: string[], valued: string[]): Parsed {
 
 const threadsOf = (context: ModeContext) => context.threads ?? t3Threads(context.home);
 const clockOf = (context: ModeContext) => () => context.now?.() ?? new Date();
-const keepRead = (context: ModeContext, events: LedgerEvent[], readAt: Date) => keepModeRead(context.home, context.env, events, readAt).catch(() => undefined);
+const keepRead = (context: ModeContext, source: string, events: LedgerEvent[], readAt: Date) => keepModeRead(context.home, source, events, readAt, clockOf(context)()).catch(() => undefined);
 
 function checkoutRepository(context: ModeContext) {
   if (context.repository) return context.repository();
@@ -77,7 +77,7 @@ function githubRepository(origin: string) {
 async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
-  const { events, lastRead } = await readShownLedger(context.home, context.env, () => ledgerOf(context).read(), clockOf(context));
+  const { events, lastRead } = await readShownLedger(context.home, context.env, ledgerOf(context), clockOf(context));
   const own = await grantOf(events, thread, threadsOf(context));
   const named = parsed.options.get("--repo");
   if (named !== undefined && (!isScope(named) || named.includes("*"))) throw new Error(`--repo takes owner/name, not ${named}. Run hedge mode --help`);
@@ -114,12 +114,14 @@ async function set(parsed: Parsed, context: ModeContext) {
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const readAt = clockOf(context)();
   const events = await ledger.read();
+  await keepRead(context, ledger.source, events, readAt);
   const same = events.find((event): event is ModeGrant => event.type === "mode" && "for" in event && event.message === grant.message && sameThread(event.thread, grant.thread) && sameThread(event.for, target));
   const newer = same ? undefined : newerGrant(events, grant, chain, lost);
   if (newer && lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} in mode ${newer.mode}, as new as this answer or newer. Without the lineage hedge cannot tell an ancestor's grant from another, so only an answer newer than every grant switches it; ${ask}`);
   if (newer) throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one or as new and stricter. Only a newer answer switches it; ${ask}`);
+  const appendAt = clockOf(context)();
   const recorded = same ? events : await appendHeard(ledger, grant);
-  await keepRead(context, recorded, readAt);
+  await keepRead(context, ledger.source, recorded, appendAt);
   const now = grantFor(recorded, chain)?.mode ?? threadMode(await grantOf(recorded, target, threadsOf(context))).of().mode;
   context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded while this answer was written decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
@@ -135,11 +137,13 @@ async function setRepo(mode: Mode, named: string, words: string, thread: string,
   const grant: RepoGrant = { type: "mode", mode, repo: scope, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const readAt = clockOf(context)();
   const events = await readModeLedger(context.env, () => ledger.read());
+  await keepRead(context, ledger.source, events, readAt);
   const same = events.filter(isRepoGrant).some((event) => event.repo.toLowerCase() === scope && event.mode === mode && event.message === grant.message && sameThread(event.thread, grant.thread));
   const newest = newestRepoGrants(events).find((event) => event.repo === scope);
   if (!same && newest && (Date.parse(newest.at) > Date.parse(grant.at) || (Date.parse(newest.at) === Date.parse(grant.at) && stricter(newest.mode, mode) === newest.mode))) throw new Error(`Repository ${scope} runs in mode ${newest.mode} on an answer of ${newest.at.slice(0, 10)} in thread ${newest.thread}, newer than this one or as new and as strict. Only a newer answer switches it; ${ask}`);
+  const appendAt = clockOf(context)();
   const after = same ? events : await appendHeard(ledger, grant);
-  await keepRead(context, after, readAt);
+  await keepRead(context, ledger.source, after, appendAt);
   const recorded = newestRepoGrants(after);
   const winner = recorded.find((event) => event.repo === scope);
   const now = winner?.mode ?? mode;

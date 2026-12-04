@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { readThreadWords } from "../../../src/integrations/t3/index.ts";
 import { startT3Stub, writeT3EventStore } from "../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, type Ssh } from "./decision-ledger.ts";
+import { hubLedger, ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant, type Ssh } from "./decision-ledger.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
 import { chainOf, commandModes, grantedBy, grantOf, keepModeRead, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
@@ -28,8 +28,6 @@ function ledgerHome(events: LedgerEvent[] | "unreadable") {
   else writeFileSync(ledgerPath(home), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
   return home;
 }
-
-const modeCachePath = (home: string) => join(home, ".local/state/hedge/logs/mode-ledger.json");
 
 const noLineage = (problem: string) => `No mode: the T3 lineage of thread lane could not be read (${problem}). Hedge gives no lower or higher mode in its place. Run the same command again once; when it fails again, stop and ask the user`;
 
@@ -583,10 +581,19 @@ describe("hedge mode", () => {
   describe("while the decision ledger cannot be read", () => {
     const unreadable = "EISDIR: illegal operation on a directory, read";
     const cachedAt = "2026-12-04T08:00:00.000Z";
+    const source = "this machine";
+    const noLedger = `No mode: the decision ledger could not be read (${unreadable}). Hedge gives no lower or higher mode in its place.`;
     const breakLedger = (run: ModeContext) => { rmSync(ledgerPath(run.home)); mkdirSync(ledgerPath(run.home)); };
     const show = (run: ModeContext) => modeCommand(["show", "--thread", "side-fix", "--repo", "own/strict"], run);
-    const cachedLine = (age: string) => `ledger: the decision ledger could not be read (${unreadable}). This is this machine's last read of it, of ${cachedAt}, ${age} old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.`;
+    const cachedLine = (age: string, at = cachedAt, problem = unreadable) => `ledger: the decision ledger could not be read (${problem}). This is this machine's last read of it, of ${at}, ${age} old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.`;
     const tooOld = `No mode: the decision ledger could not be read (${unreadable}; this machine's last read of it, of ${cachedAt}, is older than 24 hours). Hedge gives no lower or higher mode in its place.`;
+    const readsIn = (home: string) => join(home, ".local/state/hedge/logs/mode-ledger");
+    const saveRead = (home: string, at: string, text: string, pid = 1) => {
+      mkdirSync(readsIn(home), { recursive: true });
+      writeFileSync(join(readsIn(home), `${String(Date.parse(at)).padStart(15, "0")}-${pid}.json`), text);
+    };
+    const savedText = (home: string) => readdirSync(readsIn(home)).map((name) => readFileSync(join(readsIn(home), name), "utf8")).join("\n");
+    const firstLine = (run: ModeContext, printed: string[]) => show(run).then(() => printed.at(-1)!.split("\n")[0], (error: Error) => error.message);
 
     test("show gives the mode of this machine's last read of it, says how old the read is, and stops once the read is older than 24 hours", async () => {
       const printed: string[] = [];
@@ -618,60 +625,116 @@ describe("hedge mode", () => {
       rmSync(ledgerPath(run.home), { recursive: true });
       writeFileSync(ledgerPath(run.home), ledger);
       await show(run);
-      expect(readFileSync(modeCachePath(run.home), "utf8")).not.toContain("a".repeat(40));
+      expect(readdirSync(readsIn(run.home))).toHaveLength(1);
+      expect(savedText(run.home)).not.toContain("a".repeat(40));
       breakLedger(run);
       await show(run);
-      expect(printed.at(-1)).toEndWith(cachedLine("0 minutes").replace(cachedAt, "2026-12-05T09:00:00.000Z"));
+      expect(printed.at(-1)).toEndWith(cachedLine("0 minutes", "2026-12-05T09:00:00.000Z"));
     });
 
-    test("a last read that is broken, has a broken row, names another source, has no time Hedge wrote, or a time after now gives no mode", async () => {
+    test("a newest read that is broken, has a broken row, has no time Hedge wrote, or a time other than its name gives no mode; a read of another ledger or dated after now is passed over", async () => {
       const row = { type: "mode", mode: "full", repo: "own/strict", words: '2026-11-27 "mode full"', thread: "conductor", message: "forged", machine: "box", at: "2026-11-27T08:00:00.000Z" };
       const supervised = { ...row, mode: "supervised", words: '2026-11-27 "mode supervised"', at: "2026-11-27T09:00:00.000Z" };
-      const source = "this machine";
-      const saved = (text: string) => {
+      const good = JSON.stringify({ at: "2026-12-04T07:00:00.000Z", source, events: [row] });
+      const saved = (newest: string, at = cachedAt) => {
         const printed: string[] = [];
         const run = { ...context([], threads, printed), now: () => new Date("2026-12-04T08:30:00.000Z") };
         mkdirSync(ledgerPath(run.home), { recursive: true });
-        mkdirSync(dirname(modeCachePath(run.home)), { recursive: true });
-        writeFileSync(modeCachePath(run.home), text);
-        return show(run).then(() => printed.at(-1)!.split("\n")[0], (error: Error) => error.message);
+        saveRead(run.home, "2026-12-04T07:00:00.000Z", good);
+        saveRead(run.home, at, newest);
+        return firstLine(run, printed);
       };
-      expect(await saved(JSON.stringify({ at: cachedAt, source, events: [row] }))).toBe("Mode: Full");
       expect(await saved(JSON.stringify({ at: cachedAt, source, events: [row, supervised] }))).toBe("Mode: Supervised");
-      for (const text of ["{not json", "", "null", "[]", JSON.stringify({ source, events: [row] }), JSON.stringify({ at: cachedAt, events: [row] }), JSON.stringify({ at: cachedAt, source: "old-hub", events: [row] }),
+      expect(await saved(JSON.stringify({ at: cachedAt, source: "old-hub", events: [] }))).toBe("Mode: Full");
+      expect(await saved(JSON.stringify({ at: "2026-12-04T09:00:00.000Z", source, events: [] }), "2026-12-04T09:00:00.000Z")).toBe("Mode: Full");
+      for (const text of ["{not json", "", "null", "[]", JSON.stringify({ at: cachedAt, events: [] }),
         JSON.stringify({ at: cachedAt, source, events: [row, { ...supervised, message: "" }] }), JSON.stringify({ at: cachedAt, source, events: [row, { ...supervised, at: "late" }] }), JSON.stringify({ at: cachedAt, source, events: [row, "x"] }),
-        JSON.stringify({ at: "2026-12-04", source, events: [row] }), JSON.stringify({ at: "2026-12-04T08:00:00Z", source, events: [row] }), JSON.stringify({ at: "2026-12-04T09:00:00.000Z", source, events: [row] }), JSON.stringify({ at: cachedAt, source, events: "x" }), JSON.stringify({ at: 1, source, events: [row] })]) {
-        expect(await saved(text)).toStartWith(`No mode: the decision ledger could not be read (${unreadable}). Hedge gives no lower or higher mode in its place.`);
+        JSON.stringify({ source, events: [] }), JSON.stringify({ at: "2026-12-04T08:00:00Z", source, events: [] }), JSON.stringify({ at: "2026-12-04T07:59:00.000Z", source, events: [] }), JSON.stringify({ at: cachedAt, source, events: "x" }), JSON.stringify({ at: 1, source, events: [] })]) {
+        expect(await saved(text)).toStartWith(noLedger);
       }
     });
 
-    test("the age counts to when the failed read ends, so a read the ledger answers slowly neither outlives 24 hours nor misses a read saved meanwhile", async () => {
-      const printed: string[] = [];
-      const times: string[] = [];
-      const run = grantStrict({ ...context([], threads, printed), now: () => new Date(times.shift() ?? cachedAt) });
+    test("a read of another ledger gives no mode, so a new hub that is down never shows the old ledger's grants", async () => {
+      const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
       await show(run);
-      breakLedger(run);
-      times.push("2026-12-05T07:59:00.000Z", "2026-12-05T08:01:00.000Z");
-      await expect(show(run)).rejects.toThrow(tooOld);
-      await keepModeRead(run.home, run.env, [], new Date("2026-12-04T08:10:00.000Z"));
-      times.push("2026-12-04T08:05:00.000Z", "2026-12-04T08:20:00.000Z");
-      await show(run);
-      expect(printed.at(-1)).toBe(`Mode: Supervised\nfrom: no grant for this thread or its repository\nrepository: own/strict\nlabel: mode:supervised\n${cachedLine("10 minutes").replace(cachedAt, "2026-12-04T08:10:00.000Z")}`);
+      const down: Ssh = async () => ({ code: 255, stdout: "", stderr: "ssh: connect to host new-hub port 22: Connection refused" });
+      await expect(show({ ...run, env: settings({ "hub.alias": "new-hub" }), ssh: down })).rejects.toThrow("No mode: the decision ledger could not be read (hub new-hub unreachable over SSH (ssh: connect to host new-hub port 22: Connection refused)). Hedge gives no lower or higher mode in its place.");
     });
 
-    test("an older read never replaces a newer one, and set saves the read it records the answer in", async () => {
+    test("the age counts to when the failed read ends, so a slow read neither outlives 24 hours nor misses a read saved meanwhile", async () => {
       const printed: string[] = [];
-      const at = new Date(cachedAt);
-      const run = { ...context([card("mode full", modeQuestion("conductor"), "m1"), card("mode supervised", modeQuestion("conductor"), "m2", "2026-11-27T09:00:00.000Z")], threads, printed), now: () => at };
-      expect(await set(run, "full", "mode full", "m1")).toBe(0);
-      await modeCommand(["show", "--thread", "lane"], run);
-      expect(printed.at(-1)).toStartWith("Mode: Full");
-      const full = localLedger(run.home).read();
-      expect(await set(run, "supervised", "mode supervised", "m2")).toBe(0);
-      await keepModeRead(run.home, run.env, await full, new Date("2026-12-04T07:59:00.000Z"));
+      let clock = new Date(cachedAt);
+      let answer: (result: { code: number; stdout: string; stderr: string }) => void = () => {};
+      const row = JSON.stringify({ type: "mode", mode: "auto", repo: "own/strict", words: '2026-11-27 "mode auto"', thread: "conductor", message: "strict", machine: "box", at: "2026-11-27T08:00:00.000Z" });
+      let up = true;
+      const hub: Ssh = (_alias, _command) => up ? Promise.resolve({ code: 0, stdout: `${row}\n`, stderr: "" }) : new Promise((done) => { answer = done; });
+      const run = { ...context([], threads, printed), env: settings({ "hub.alias": "hub" }), ssh: hub, now: () => clock };
+      const refused = "hub hub unreachable over SSH (ssh: connect to host hub port 22: Connection refused)";
+      const slowShow = async (start: string, end: string, meanwhile = async () => {}) => {
+        clock = new Date(start);
+        const pending = show(run);
+        await Bun.sleep(0);
+        await meanwhile();
+        clock = new Date(end);
+        answer({ code: 255, stdout: "", stderr: "ssh: connect to host hub port 22: Connection refused" });
+        return pending.then(() => printed.at(-1), (error: Error) => error.message);
+      };
+      await show(run);
+      up = false;
+      expect(await slowShow("2026-12-05T07:59:00.000Z", "2026-12-05T08:01:00.000Z")).toStartWith(`No mode: the decision ledger could not be read (${refused}; this machine's last read of it, of ${cachedAt}, is older than 24 hours)`);
+      const meanwhile = () => keepModeRead(run.home, "hub", [], new Date("2026-12-04T08:10:00.000Z"), new Date("2026-12-04T08:10:00.000Z"));
+      expect(await slowShow("2026-12-04T08:05:00.000Z", "2026-12-04T08:20:00.000Z", meanwhile)).toBe(`${noGrant}\nrepository: own/strict\nlabel: mode:supervised\n${cachedLine("10 minutes", "2026-12-04T08:10:00.000Z", refused)}`);
+    });
+
+    test("an older read that lands last never replaces a newer one, and a good read removes reads dated after now", async () => {
+      const printed: string[] = [];
+      const run = { ...grantStrict(context([], threads, printed)), now: () => new Date(cachedAt) };
+      const full = (await localLedger(run.home).read()).map((event) => ({ ...event, mode: "full", words: '2026-11-27 "mode full"' }) as LedgerEvent);
+      saveRead(run.home, "2026-12-05T08:00:00.000Z", JSON.stringify({ at: "2026-12-05T08:00:00.000Z", source, events: full }));
+      await show(run);
+      expect(readdirSync(readsIn(run.home))).toHaveLength(1);
+      await keepModeRead(run.home, source, full, new Date("2026-12-04T07:59:00.000Z"), new Date(cachedAt));
       breakLedger(run);
-      await modeCommand(["show", "--thread", "lane"], run);
-      expect(printed.at(-1)).toStartWith("Mode: Supervised");
+      expect(await firstLine(run, printed)).toBe("Mode: Auto");
+    });
+
+    test("set saves the read it checks the answer against, also when it refuses the answer", async () => {
+      const printed: string[] = [];
+      const words = [card("mode full", modeQuestion("conductor"), "m1"), card("mode full", modeQuestion("conductor"), "m3", "2026-11-27T09:00:00.000Z")];
+      const run = { ...context(words, threads, printed), now: () => new Date(cachedAt) };
+      const lane = () => modeCommand(["show", "--thread", "lane"], run).then(() => printed.at(-1)!.split("\n")[0]);
+      expect(await set(run, "full", "mode full", "m1")).toBe(0);
+      expect(await lane()).toBe("Mode: Full");
+      appendFileSync(ledgerPath(run.home), `${JSON.stringify({ ...grant("supervised", "conductor", "2026-11-27T10:00:00.000Z"), message: "elsewhere" })}\n`);
+      await expect(set(run, "full", "mode full", "m3")).rejects.toThrow("Thread conductor runs in mode supervised");
+      breakLedger(run);
+      expect(await lane()).toBe("Mode: Supervised");
+    });
+
+    test("set stamps its read back with the time just before its write, so a show that read before the write never outranks it", async () => {
+      const printed: string[] = [];
+      let clock = new Date(cachedAt);
+      const hubHome = temp.make("mode-hub-");
+      const words = [card("mode full", modeQuestion("conductor"), "m1"), card("mode supervised", modeQuestion("conductor"), "m2", "2026-11-27T09:30:00.000Z")];
+      let onFirstRead: (() => Promise<void>) | undefined;
+      const hub: Ssh = async (_alias, command, input) => {
+        const ran = Bun.spawnSync(["sh", "-c", command], { env: { HOME: hubHome, PATH: process.env.PATH }, stdin: input === undefined ? "ignore" : Buffer.from(input) });
+        const hook = input === undefined ? onFirstRead : undefined;
+        onFirstRead = undefined;
+        await hook?.();
+        return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
+      };
+      const run = { ...context(words, threads, printed), env: settings({ "hub.alias": "hub" }), ssh: hub, now: () => clock };
+      expect(await set(run, "full", "mode full", "m1")).toBe(0);
+      const fullRead = await hubLedger(run.home, run.env, hub).read();
+      onFirstRead = async () => {
+        await keepModeRead(run.home, "hub", fullRead, new Date("2026-12-04T08:01:00.000Z"), new Date("2026-12-04T08:01:00.000Z"));
+        clock = new Date("2026-12-04T08:02:00.000Z");
+      };
+      expect(await set(run, "supervised", "mode supervised", "m2")).toBe(0);
+      const down: Ssh = async () => ({ code: 255, stdout: "", stderr: "refused" });
+      await modeCommand(["show", "--thread", "lane"], { ...run, ssh: down });
+      expect(printed.at(-1)!.split("\n")[0]).toBe("Mode: Supervised");
     });
 
     test("set --repo saves the read it records the answer in", async () => {
@@ -686,12 +749,18 @@ describe("hedge mode", () => {
       expect(printed.at(-1)).toStartWith(strictAuto);
     });
 
-    test("a last read of another ledger gives no mode, so a new hub that is down never shows the old ledger's grants", async () => {
-      const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
+    test("set --repo saves the read it refuses an older answer on", async () => {
+      const printed: string[] = [];
+      const question = `Which mode should repository \`own/strict\` run in? ${disclosure}`;
+      const run = { ...context([card("mode auto", question, "r1"), card("mode auto", question, "r3", "2026-11-27T09:00:00.000Z")], threads, printed), now: () => new Date(cachedAt) };
+      const repo = (message: string) => modeCommand(["set", "auto", "--thread", "conductor", "--message", message, "--words", '2026-11-27 "mode auto"', "--repo", "own/strict"], run);
+      await repo("r1");
       await show(run);
-      const down: Ssh = async () => ({ code: 255, stdout: "", stderr: "ssh: connect to host new-hub port 22: Connection refused" });
-      const moved = { ...run, env: settings({ "hub.alias": "new-hub" }), ssh: down };
-      await expect(show(moved)).rejects.toThrow("No mode: the decision ledger could not be read (hub new-hub unreachable over SSH (ssh: connect to host new-hub port 22: Connection refused)). Hedge gives no lower or higher mode in its place.");
+      expect(printed.at(-1)).toStartWith(strictAuto);
+      appendFileSync(ledgerPath(run.home), `${JSON.stringify({ type: "mode", mode: "supervised", repo: "own/strict", words: '2026-11-27 "mode supervised"', thread: "conductor", message: "elsewhere", machine: "box", at: "2026-11-27T10:00:00.000Z" })}\n`);
+      await expect(repo("r3")).rejects.toThrow("Repository own/strict runs in mode supervised");
+      breakLedger(run);
+      expect(await firstLine(run, printed)).toBe("Mode: Supervised");
     });
 
     test("the proof and decision commands never read this machine's last read", async () => {

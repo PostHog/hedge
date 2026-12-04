@@ -1,7 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { resolvedSettings } from "../../base/lib/settings.ts";
-import { remoteHub } from "../../hub/lib/hub-transport.ts";
 import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, validEvent, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
@@ -41,45 +40,58 @@ export async function readModeLedger(env: Env, read: () => Promise<LedgerEvent[]
 
 export const lastReadLimitHours = 24;
 const hourMs = 3_600_000;
-const modeCachePath = (home: string) => join(home, ".local/state/hedge/logs/mode-ledger.json");
+const readsDirectory = (home: string) => join(home, ".local/state/hedge/logs/mode-ledger");
+const readName = /^(\d{15})-\d+\.json$/;
 const isModeRow = (value: unknown): value is LedgerEvent => validEvent(value) && value.type === "mode";
 const isWrittenTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const count = (amount: number, unit: string) => `${amount} ${unit}${amount === 1 ? "" : "s"}`;
 const ageText = (ms: number) => ms < hourMs ? count(Math.floor(ms / 60_000), "minute") : count(Math.floor(ms / hourMs), "hour");
-const sourceOf = (home: string, env: Env) => remoteHub(home, env) ?? "this machine";
 
-async function savedRead(home: string, source: string) {
-  const saved: unknown = await readFile(modeCachePath(home), "utf8").then(JSON.parse).catch(() => undefined);
-  const { at, events, ...rest } = (saved ?? {}) as { at?: unknown; source?: unknown; events?: unknown };
-  if (rest.source !== source || !isWrittenTime(at) || !Array.isArray(events) || !events.every(isModeRow)) return undefined;
-  return { at, events };
+const savedReads = async (home: string) => (await readdir(readsDirectory(home)).catch(() => []))
+  .flatMap((name) => { const time = readName.exec(name)?.[1]; return time ? [{ name, at: Number(time) }] : []; })
+  .sort((a, b) => b.at - a.at || b.name.localeCompare(a.name));
+
+async function savedRead(home: string, source: string, now: Date) {
+  for (const { name, at: named } of await savedReads(home)) {
+    if (named > now.getTime()) continue;
+    const saved: unknown = await readFile(join(readsDirectory(home), name), "utf8").then(JSON.parse).catch(() => undefined);
+    if (typeof saved !== "object" || saved === null) return undefined;
+    const { at, events, ...rest } = saved as { at?: unknown; source?: unknown; events?: unknown };
+    if (typeof rest.source !== "string") return undefined;
+    if (rest.source !== source) continue;
+    if (!isWrittenTime(at) || Date.parse(at) !== named || !Array.isArray(events) || !events.every(isModeRow)) return undefined;
+    return { at, events };
+  }
+  return undefined;
 }
 
-export async function keepModeRead(home: string, env: Env, events: LedgerEvent[], readAt: Date) {
-  const source = sourceOf(home, env);
-  const saved = await savedRead(home, source);
-  if (saved && Date.parse(saved.at) > readAt.getTime()) return;
-  const path = modeCachePath(home);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const staged = `${path}.${process.pid}`;
+export async function keepModeRead(home: string, source: string, events: LedgerEvent[], readAt: Date, now: Date) {
+  const directory = readsDirectory(home);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const name = `${String(readAt.getTime()).padStart(15, "0")}-${process.pid}.json`;
+  const staged = join(directory, `.${name}`);
   await writeFile(staged, JSON.stringify({ at: readAt.toISOString(), source, events: events.filter(isModeRow) }), { mode: 0o600 });
-  await rename(staged, path);
+  await rename(staged, join(directory, name));
+  const stale = (await savedReads(home)).filter(({ at }) => at < readAt.getTime() || at > now.getTime());
+  for (const { name: old } of stale) await rm(join(directory, old), { force: true });
 }
 
 export type ShownLedger = { events: LedgerEvent[]; lastRead?: string };
+export type SourcedLedger = { read(): Promise<LedgerEvent[]>; source: string };
 
-export async function readShownLedger(home: string, env: Env, read: () => Promise<LedgerEvent[]>, clock: () => Date): Promise<ShownLedger> {
+export async function readShownLedger(home: string, env: Env, ledger: SourcedLedger, clock: () => Date): Promise<ShownLedger> {
   resolvedSettings(env);
   const readAt = clock();
   let problem: string;
   try {
-    const events = await read();
-    await keepModeRead(home, env, events, readAt).catch(() => undefined);
+    const events = await ledger.read();
+    await keepModeRead(home, ledger.source, events, readAt, clock()).catch(() => undefined);
     return { events };
   } catch (error) { problem = (error as Error).message; }
-  const kept = await savedRead(home, sourceOf(home, env));
-  const age = kept && clock().getTime() - Date.parse(kept.at);
-  if (!kept || age === undefined || age < 0) throw noMode("the decision ledger", problem);
+  const now = clock();
+  const kept = await savedRead(home, ledger.source, now);
+  if (!kept) throw noMode("the decision ledger", problem);
+  const age = now.getTime() - Date.parse(kept.at);
   if (age > lastReadLimitHours * hourMs) throw noMode("the decision ledger", `${problem}; this machine's last read of it, of ${kept.at}, is older than ${lastReadLimitHours} hours`);
   return { events: kept.events, lastRead: `the decision ledger could not be read (${problem}). This is this machine's last read of it, of ${kept.at}, ${ageText(age)} old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.` };
 }

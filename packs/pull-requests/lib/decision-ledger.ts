@@ -134,9 +134,11 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
   };
 }
 
-export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger {
+export const thisMachineLedger = "this machine";
+
+export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger & { source: string } {
   const hub = remoteHub(home, env);
-  return hub ? sshLedger(hub, ssh) : localLedger(home);
+  return hub ? { ...sshLedger(hub, ssh), source: hub } : { ...localLedger(home), source: thisMachineLedger };
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();

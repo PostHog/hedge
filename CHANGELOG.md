@@ -9,10 +9,12 @@
   this machine, up to 24 hours old, when that read was of the same ledger:
   after a switch to another hub, it gives no mode. A last line that starts
   with `ledger:` says that the ledger could not be read and how old the
-  read is. Each
-  `hedge mode show` and `hedge mode set` that reads the ledger keeps its
-  mode rows in `~/.local/state/hedge/logs/mode-ledger.json`, unless that
-  file already holds a newer read. A broken file gives no mode.
+  read is.
+- Each `hedge mode show` and `hedge mode set` that reads the ledger keeps
+  its mode rows in a file of its own in
+  `~/.local/state/hedge/logs/mode-ledger/`, named by the time the read
+  started, and removes the older files. The newest read counts, whichever
+  command wrote it last. A broken newest read gives no mode.
 - The proof and decision commands and the merge hook do not use that read.
   They still stop, and the merge hook still refuses every merge, until the
   ledger can be read, because only the ledger shows a proof gap that an
