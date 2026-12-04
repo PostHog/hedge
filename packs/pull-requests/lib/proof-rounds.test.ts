@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
 import { cleanFixtures, settings, lookup, checkout, graded, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout, reviewJson } from "./proof-testing.ts";
@@ -284,8 +284,17 @@ test("on the both plan, review is cross-family: the review row reads Claude's co
   pr.env.CLAUDE_CODE_SESSION_ID = undefined;
   await pr.hedge("require", "--repo", "example/product", "--pr", "43", "--none", "--reason", "docs only", "--author", "gpt");
   const claude = recordingModel(pr, "claude", "No findings.");
+  const bin = pr.env.PATH!.split(":")[0]!;
+  const argvDir = join(pr.home, "claude-argv");
+  mkdirSync(argvDir);
+  renameSync(join(bin, "claude"), join(bin, "claude-recorded"));
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nprintf '%s\\0' "$@" > "$(mktemp "${argvDir}/call-XXXXXX")"\nexec "${bin}/claude-recorded" "$@"\n`, { mode: 0o755 });
   expect((await pr.hedge("review", "--single", "--repo", "example/product", "--pr", "43")).code).toBe(0);
   expect(claude.calls()).toEqual([expect.stringMatching(/(?:^| )-p --model review-codex-model --effort high --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools Read,Grep,Glob --permission-mode dontAsk --add-dir \S+\/\.agents\/skills --add-dir \S+\/43\/reviews\/1$/)]);
+  const [argv, ...others] = readdirSync(argvDir).map((file) => readFileSync(join(argvDir, file), "utf8").split("\0").slice(0, -1));
+  expect(others).toEqual([]);
+  const option = (name: string) => argv![argv!.indexOf(name) + 1];
+  expect([option("--model"), option("--effort"), option("--setting-sources"), option("--output-format"), option("--tools"), option("--permission-mode")]).toEqual(["review-codex-model", "high", "", "json", "Read,Grep,Glob", "dontAsk"]);
 });
 
 test("a Codex reviewer's session start leaves what changed in Hedge for the next session a person starts", async () => {

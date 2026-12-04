@@ -166,8 +166,21 @@ test("hedge cost collect runs only on the hub, records a failed drain without th
   await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost collect");
 });
 
-test("a second hedge cost collect with a relative XDG_STATE_HOME ends while the first still drains the queue", async () => {
+async function collectInAnotherProcess(home: string, cwd: string, state: string) {
+  const script = join(cwd, "collect.ts");
+  writeFileSync(script, `import { costCommand } from ${JSON.stringify(join(import.meta.dir, "collect.ts"))};
+const lines: string[] = [];
+const code = await costCommand(["collect"], { home: process.argv[2]!, env: { PATH: process.env.PATH, XDG_STATE_HOME: process.argv[3] }, fetch: async () => Response.json([]), now: () => ${now}, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
+console.log(JSON.stringify({ code, lines }));
+`);
+  const child = Bun.spawn(["bun", script, home, state], { cwd, env: { PATH: process.env.PATH, HOME: home }, stdout: "pipe", stderr: "pipe" });
+  const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return { exit: code, answer: out.trim() ? JSON.parse(out) : undefined };
+}
+
+test("a second hedge cost collect, in another process with a relative XDG_STATE_HOME, ends while the first still drains the queue", async () => {
   const home = hub();
+  const cwd = temp.make("hedge-cost-cwd-");
   const relative = `relative-state-${crypto.randomUUID()}`;
   const queue = fakeQueue(fixture);
   let reached = () => {};
@@ -183,7 +196,8 @@ test("a second hedge cost collect with a relative XDG_STATE_HOME ends while the 
   try {
     const first = run({}, held);
     expect(await Promise.race([atQueue.then(() => "at the queue"), first.then((ended) => ended)])).toBe("at the queue");
-    expect(await run({ XDG_STATE_HOME: relative }, queue.fetch)).toEqual({ code: 0, lines: ["hedge cost collect is already running, so this run ends."] });
+    expect(await collectInAnotherProcess(home, cwd, relative)).toEqual({ exit: 0, answer: { code: 0, lines: ["hedge cost collect is already running, so this run ends."] } });
+    expect(existsSync(join(cwd, relative))).toBe(false);
     release();
     expect((await first).code).toBe(0);
     const requests = join(costDir(home), "requests/2026-12-04.jsonl");
