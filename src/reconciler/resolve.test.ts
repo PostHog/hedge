@@ -303,6 +303,17 @@ describe("resolve", () => {
       expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
     });
 
+    test("while a source is unreachable, keeps the links of what a held skill requires in turn", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined });
+      await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
+      await apply(plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), { home });
+      for (const root of [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"]) {
+        expect(readlinkSync(join(home, root, "handoff"))).toBe(join(matt.dir, "skills/productivity/handoff"));
+      }
+    });
+
     test("while a source is unreachable, holds only skill links and updates every other file", async () => {
       const home = temp.make("home-");
       const caller = callerProfile("code-review");

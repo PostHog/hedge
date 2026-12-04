@@ -653,7 +653,6 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
     }
   }
   if (!search?.unreachable.length) return;
-  plan.heldSkillLinks = [...searched].filter((name) => !links.has(name) && !shipped.has(name)).flatMap((name) => skillLinkRoots.map((root) => `${root}${name}`));
   for (const source of search.unreachable) {
     plan.dropped.push({ pack: source, item: requiredSkillsItem, reason: "its source is unreachable" });
     plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot reach or search them, so it adds no required skill until it can", shown: true });

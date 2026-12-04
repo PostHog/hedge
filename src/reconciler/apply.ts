@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { install, plan as planFiles } from "../files/install.ts";
 import { packName } from "../pack/manifest.ts";
@@ -7,7 +7,7 @@ import { cannotTell, waitsForPerson } from "../pack/types.ts";
 import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, Report } from "../pack/types.ts";
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
-import { hublessReason, listedPack, requiredSkillsItem } from "./resolve.ts";
+import { hublessReason, listedPack, requiredSkillsItem, skillLinkRoots } from "./resolve.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
@@ -31,7 +31,9 @@ const retiredTargets = [".codex/rules/fleet.rules"];
 /**
  * Files keeps whatever it cannot safely change: a local edit or an unmanaged
  * file (a conflict), and during a source outage every file it would replace or
- * remove, because the plan lacks the unreachable packs' parts. Held files keep
+ * remove, because the plan lacks the unreachable packs' parts, and while a
+ * source of required skills is unreachable, every link in a skills folder it
+ * would remove. Held files keep
  * their ownership record, so a later apply still knows them.
  */
 export const filesAdapter: Adapter = {
@@ -42,7 +44,7 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const held = (action: Action) => outage.everything.length > 0 || (action.operation === "remove" && (plan.heldSkillLinks ?? []).includes(action.target));
+    const held = (action: Action) => outage.everything.length > 0 || (action.operation === "remove" && outage.skillLinks.length > 0 && isSkillLink(home, action.target));
     const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action));
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
@@ -63,6 +65,11 @@ export const filesAdapter: Adapter = {
     return { actions: [...actions, ...kept], findings };
   },
 };
+
+function isSkillLink(home: string, target: string) {
+  if (!skillLinkRoots.some((root) => target.startsWith(root) && !target.slice(root.length).includes("/"))) return false;
+  return lstatSync(join(home, target), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+}
 
 function keptFindings(kept: Action[]): Finding[] {
   return kept.map((action) => ({
