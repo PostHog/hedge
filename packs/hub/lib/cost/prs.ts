@@ -35,6 +35,15 @@ function ownerOf(thread: string, lineage: Map<string, Seen>): Owner {
   return { none: true };
 }
 
+function readDaily(path: string): Daily | undefined {
+  try {
+    const daily = JSON.parse(readFileSync(path, "utf8")) as Daily;
+    return Array.isArray(daily?.threads) && daily.lineage && typeof daily.lineage === "object" && Array.isArray(daily.unreached) ? daily : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const bucket = (): Bucket => ({ tokens: noTokens(), pp: 0, threads: new Set() });
 const rounded = <T extends Bucket>({ threads, ...spend }: T) => ({ ...roundedSpend(spend), threads: threads.size });
 
@@ -46,8 +55,10 @@ export function prs(args: string[], deps: PrsDeps): number {
   const spent: Daily["threads"] = [];
   const days: string[] = [];
   const incomplete: string[] = [];
+  const unreadable: string[] = [];
   for (const file of existsSync(dir) ? readdirSync(dir).filter((name) => dayFile.test(name)).sort() : []) {
-    const daily = JSON.parse(readFileSync(join(dir, file), "utf8")) as Daily;
+    const daily = readDaily(join(dir, file));
+    if (!daily) { unreadable.push(file.slice(0, -".json".length)); continue; }
     for (const [thread, info] of Object.entries(daily.lineage)) {
       const known = lineage.get(thread);
       if (!known || known.builtAt <= daily.builtAt) lineage.set(thread, { ...info, builtAt: daily.builtAt });
@@ -69,7 +80,7 @@ export function prs(args: string[], deps: PrsDeps): number {
   const answer = {
     since: since || days[0] || null,
     prs: [...byPr.values()].map(rounded).sort((a, b) => b.pp - a.pp),
-    several: rounded(several), none: rounded(none), incomplete,
+    several: rounded(several), none: rounded(none), incomplete, unreadable,
   };
   if (json) {
     deps.print(`${JSON.stringify(answer)}\n`);
@@ -82,6 +93,7 @@ export function prs(args: string[], deps: PrsDeps): number {
     line("threads with several pull requests", answer.several),
     line("threads with no pull request", answer.none),
     ...(incomplete.length ? [`Days whose report missed a machine or its T3, so some threads may lack their pull request: ${incomplete.join(", ")}.`] : []),
+    ...(unreadable.length ? [`Daily reports it could not read, so their threads and links are left out: ${unreadable.join(", ")}.`] : []),
     "",
   ].join("\n"));
   return 0;

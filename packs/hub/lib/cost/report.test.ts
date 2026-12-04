@@ -462,6 +462,7 @@ test("hedge cost prs gives a thread's cost to its one pull request, else to its 
       several: summed(spendOf(conductor)),
       none: summed(spendOf(unknownThread)),
       incomplete: [],
+      unreadable: [],
     });
     expect((await cost(home, ["prs"], 0)).out).toContain(`threads  ${lanePr} (open)\n`);
   } finally {
@@ -496,6 +497,19 @@ test("hedge cost prs names the days whose report missed a machine or its T3", as
     await cost(home, ["report", "--day", "2026-12-05"], Date.parse("2026-12-05T00:20:00Z"), { "devbox-1": peer, "devbox-off": 255 });
     expect(JSON.parse((await cost(home, ["prs", "--json"], 0)).out).incomplete).toEqual(["2026-12-05"]);
     expect((await cost(home, ["prs"], 0)).out).toContain("Days whose report missed a machine or its T3, so some threads may lack their pull request: 2026-12-05.\n");
+  } finally {
+    await stub.stop();
+  }
+});
+
+test("hedge cost prs names a daily report it cannot read and sums the rest", async () => {
+  const { home, stub, spendOf } = await twoDays();
+  try {
+    writeFileSync(dailyPath(home, "2026-12-03"), '{"day": "2026-12-03", "thre');
+    const answer = JSON.parse((await cost(home, ["prs", "--since", "2026-12-05", "--json"], 0)).out);
+    expect(answer.unreadable).toEqual(["2026-12-03"]);
+    expect(answer.prs).toEqual([{ url: lonerPr, state: "open", ...summed(spendOf(loner, 1)) }, { url: lanePr, state: "open", ...summed(spendOf(helper, 1)) }]);
+    expect((await cost(home, ["prs"], 0)).out).toContain("Daily reports it could not read, so their threads and links are left out: 2026-12-03.\n");
   } finally {
     await stub.stop();
   }
