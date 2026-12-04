@@ -177,7 +177,8 @@ the person's own subscriptions, never for someone else's.
   Hedge starts gets its own session id and writes its own row, and helpers
   keep the thread that started them. Dream's `codex exec` helpers run with
   hooks off, so they write their own row with the session id Codex prints,
-  and take the proxy route when the machine's Codex config uses it. `hedge cost sessions --since <time>`
+  and take the proxy route when the machine's Codex config holds Hedge's
+  unedited route. `hedge cost sessions --since <time>`
   prints the rows as JSON, with each thread's parent thread and linked pull
   requests from T3 on that machine. It reads the last 14 days at most; the
   first row of a new day deletes older files. Turning

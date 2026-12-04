@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { mapsSessions, recordSession, sessionPlace } from "../../../base/lib/cost-log.ts";
 import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
 import { codexProvider, codexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
@@ -127,8 +127,10 @@ const configFlags = (key: string, value: unknown): string[] => value !== null &&
   ? Object.entries(value).flatMap(([field, inner]) => configFlags(`${key}.${field}`, inner))
   : ["-c", `${key}=${JSON.stringify(value)}`];
 
-async function codexProxyRoute(home: string) {
-  return await wholeRoute.codex(home) ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)] : [];
+const ownCodexHome = (home: string, env: Env) => Boolean(env.CODEX_HOME) && resolve(env.CODEX_HOME!) !== join(home, ".codex");
+
+async function codexProxyRoute(home: string, env: Env) {
+  return !ownCodexHome(home, env) && await wholeRoute.codex(home) ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)] : [];
 }
 
 const codexToolsOff = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
@@ -231,7 +233,7 @@ export type Ask<T> = (input: string, cwd: string) => Promise<T>;
 export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn, prompt: string, schema: object): Ask<T> {
   const refused = cliRow(row, "hedge dream runs its models");
   if (refused) throw new Error(refused);
-  const route = row.provider === "codex" ? codexProxyRoute(home) : Promise.resolve([]);
+  const route = row.provider === "codex" ? codexProxyRoute(home, env) : Promise.resolve([]);
   return async (input, cwd) => {
     if (row.provider === "claude") {
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env, cwd);

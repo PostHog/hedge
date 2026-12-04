@@ -55,7 +55,7 @@ async function sessions(home: string) {
 
 const configOf = (argv: string[]) => parse(argv.flatMap((arg, index) => (argv[index - 1] === "-c" ? [arg] : [])).join("\n"));
 
-test("a Dream Codex analyst, whose hooks are off, writes the session id Codex printed and the lane's thread into the session map, and reaches the machine's proxy route", async () => {
+test("a Dream Codex analyst, whose hooks are off, writes the session id Codex printed and the lane's thread into the session map", async () => {
   const home = machine();
   const session = fakeId();
   const codex = fakeCodex(fixture("codex-answered").replace("THREAD_ID", session));
@@ -63,6 +63,12 @@ test("a Dream Codex analyst, whose hooks are off, writes the session id Codex pr
   expect(await modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
   expect(await sessions(home)).toEqual([{ at: expect.any(Number), provider: "codex", session, thread: lane }]);
   expect(((await sessions(home))[0] as { at: number }).at).toBeGreaterThanOrEqual(before);
+});
+
+test("a Dream Codex run hands Codex Hedge's proxy route when the machine's Codex config holds it", async () => {
+  const home = machine();
+  const codex = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
+  expect(await modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
   expect(configOf(codex.argv())).toMatchObject(hedgeRoute);
 });
 
@@ -77,16 +83,22 @@ test("a failed Dream Codex run still writes its session, and names the error Cod
   expect(await sessions(home)).toEqual([{ at: expect.any(Number), provider: "codex", session, thread: lane }]);
 });
 
-test("a Dream Codex run writes no session where the session map is off, and keeps its own route where the machine's Codex config is not Hedge's whole proxy route", async () => {
+test("a Dream Codex run writes no session where the session map is off", async () => {
   const unmapped = machine({ mapped: false });
-  const answered = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
-  expect(await modelAsk(lookup, unmapped, answered.env, boundedSpawn(), "prompt", {})("input", unmapped)).toEqual({ done: true });
+  const codex = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
+  expect(await modelAsk(lookup, unmapped, codex.env, boundedSpawn(), "prompt", {})("input", unmapped)).toEqual({ done: true });
   expect(await sessions(unmapped)).toEqual([]);
-  const routes = [{ model_provider: "openai" }, { model_provider: "hedge-proxy", model_providers: { "hedge-proxy": { ...codexProviderTable, base_url: "https://gateway.example.com/v1" } } }];
-  for (const codex of routes) {
+});
+
+test("a Dream Codex run keeps its own route where the Codex config is not Hedge's unedited route, or where CODEX_HOME names another Codex home", async () => {
+  const edited = { model_provider: "hedge-proxy", model_providers: { "hedge-proxy": { ...codexProviderTable, base_url: "https://gateway.example.com/v1" } } };
+  const cases = [{ codex: { model_provider: "openai" } }, { codex: edited }, { codex: hedgeRoute, codexHome: temp.make("hedge-dream-cost-codex-home-") }];
+  for (const { codex, codexHome } of cases) {
     const home = machine({ codex });
-    expect(await modelAsk(lookup, home, answered.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
-    expect([codex, configOf(answered.argv())]).toEqual([codex, expect.not.objectContaining({ model_provider: expect.anything() })]);
-    expect(configOf(answered.argv())).not.toHaveProperty("model_providers");
+    const answered = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
+    const env = codexHome ? { ...answered.env, CODEX_HOME: codexHome } : answered.env;
+    expect(await modelAsk(lookup, home, env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
+    const config = configOf(answered.argv());
+    expect([codex, "model_provider" in config || "model_providers" in config]).toEqual([codex, false]);
   }
 });
