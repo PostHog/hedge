@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanFixtures, checkout, clean, fakeModel, lockHolder, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
+import { cleanFixtures, checkout, clean, fakeModel, lockHolder, reviewHeadFixed, verdict, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -45,7 +45,7 @@ test("a final read that never got an answer gives way to a final read of the new
   const read = await finalRead(pr, reviewed);
 
   expect(read.code).toBe(0);
-  expect(JSON.parse(read.output.split("\n")[0]!)).toMatchObject({ round: "final", id: "final-2" });
+  expect(reviewJson(read.output)).toMatchObject({ round: "final", id: "final-2" });
   expect(reviewer.prompts().at(-1)).toContain("+greet the new member");
   expect(dropped(pr)).toEqual(["final-1"]);
 });
@@ -56,7 +56,7 @@ test("an author's final read through review-start drops a final read that never 
 
   const read = await pr.hedge("review-start", "--scope", "final", "--base", reviewed);
 
-  expect(JSON.parse(read.output.split("\n")[0]!)).toMatchObject({ round: "final", id: "final-2" });
+  expect(reviewJson(read.output)).toMatchObject({ round: "final", id: "final-2" });
   expect(dropped(pr)).toEqual(["final-1"]);
 });
 
@@ -90,7 +90,7 @@ test("a drop that no new read follows, as after a crash, leaves a store where th
 
   const read = await finalRead(pr, reviewed);
 
-  expect(JSON.parse(read.output.split("\n")[0]!)).toMatchObject({ id: "final-2" });
+  expect(reviewJson(read.output)).toMatchObject({ id: "final-2" });
   expect(dropped(pr)).toEqual(["final-1"]);
   expect((await pr.hedge("gate")).output).toContain("review: HEAD reviewed in final read 2");
 });
@@ -137,7 +137,7 @@ test("show and the next read number count only the drops that hedge archived, no
 
   const read = await finalRead(pr, newer);
 
-  expect(JSON.parse(read.output.split("\n")[0]!)).toMatchObject({ id: "final-3" });
+  expect(reviewJson(read.output)).toMatchObject({ id: "final-3" });
   expect((await pr.hedge("show")).output.match(/dropped at/g)).toHaveLength(1);
 });
 
@@ -185,7 +185,7 @@ test("a second final read that never got an answer gives way too, and both drops
 
   const read = await finalRead(pr, reviewed);
 
-  expect(JSON.parse(read.output.split("\n")[0]!)).toMatchObject({ id: "final-3" });
+  expect(reviewJson(read.output)).toMatchObject({ id: "final-3" });
   expect(dropped(pr).sort()).toEqual(["final-1", "final-2"]);
 });
 
@@ -195,7 +195,7 @@ test("a final read at HEAD that never got an answer runs again, and is not dropp
 
   const read = await finalRead(pr, reviewed);
 
-  expect(JSON.parse(read.output.split("\n")[0]!)).toMatchObject({ id: "final-1" });
+  expect(reviewJson(read.output)).toMatchObject({ id: "final-1" });
   expect(anyDropped(pr)).toBe(false);
 });
 

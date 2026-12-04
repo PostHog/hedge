@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { renderSection } from "./proof-receipt.ts";
 import { renderPage } from "./proof-receipt-page.ts";
 import type { ProofSummary } from "./proof.ts";
-import { acceptGap, cleanFixtures, checkout, fakeModel, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, cleanFixtures, checkout, fakeModel, reviewHead, verdict, type Checkout, graded } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -37,7 +37,7 @@ async function reviewed(description: string) {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await pr.hedge("require", "--none", "--reason", "Docs only");
-  pr.pullRequestState({ body: `Greets new members. Merge risk: medium.\n\n${description}\n` });
+  pr.pullRequestState({ body: `Greets new members.\n\n${description}\n\n${graded("non-critical", "medium")}` });
   return { pr, reviewer: fakeModel(pr, "REVIEWER", "No findings.\n") };
 }
 

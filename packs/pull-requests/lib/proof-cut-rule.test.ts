@@ -22,7 +22,7 @@ async function threeFailingReads() {
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("non-critical") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
   for (const read of [1, 2, 3]) base = await readWithBlocker(pr, read, base);
@@ -68,7 +68,7 @@ test("a read whose finding the author rejects breaks the run of reads", async ()
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("non-critical") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await reviewHeadFixed(pr, "feature.ts:1", "greet");
   base = await readWithBlocker(pr, 1, base);
@@ -77,4 +77,32 @@ test("a read whose finding the author rejects breaks the run of reads", async ()
   await pr.commit("feature.ts", "greet 4\n");
 
   expect((await fourthRead(pr, base)).code).toBe(0);
+});
+
+test("in mode supervised the cut is the user's card answer, and a No cut answer keeps the next read held", async () => {
+  const { pr, base } = await threeFailingReads();
+  inMode(pr, "supervised");
+  const read = () => pr.hedge("review-start", "--scope", "final", "--base", base);
+  const refused = await read().then(() => "", (error: Error) => error.message);
+  expect(refused).toContain(`${cutRule}. Cut the mechanism that keeps drawing them, never a rebuild of it, and record the cut first: ask the user with your question tool, in a question that names example/product#42 and ends with 'after final-3 (findings `);
+  expect(refused).toContain("with each cut as an option that starts with Cut and No cut as another");
+  const question = `Cut the greeting parser of example/product#42 ${refused.match(/after final-3 \(findings [0-9a-f]{12}\)\?/)![0]}`;
+
+  for (const refusal of ["No cut", "No cut (Recommended)", "Keep the scope as it is.", "No cut to the parser. Remove the fallback branch."]) {
+    pr.choose(refusal, question);
+    expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
+    await expect(read()).rejects.toThrow(cutRule);
+  }
+
+  pr.choose("Cut the fallback branch (Recommended)", question);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42")).code).toBe(0);
+  expect((await read()).code).toBe(0);
+});
+
+test("in mode supervised an agent's cut recorded in mode auto keeps the next read held", async () => {
+  const { pr, base } = await threeFailingReads();
+  const suffix = suffixIn(await refusal(pr, base));
+  expect((await cut(pr, `Cut the greeting parser${suffix}`)).code).toBe(0);
+  inMode(pr, "supervised");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", base)).rejects.toThrow(cutRule);
 });

@@ -100,7 +100,7 @@
     },
     {
       "key": "pull-requests.reviewCeiling",
-      "question": "After how many reviews, the panel, the fixes read, and the last read, does each further read need the agent's own reason in mode auto or full, or your word in mode supervised?",
+      "question": "After how many reads, the panel, the fixes read, and the last read, does a pull request at review level medium need the agent's own reason in mode auto or full, or your word in mode supervised, for each further read?",
       "type": "number",
       "default": 3,
       "ask": "never"
@@ -125,27 +125,6 @@
       "type": "string",
       "optional": true,
       "ask": "never"
-    },
-    {
-      "key": "pull-requests.triage",
-      "question": "Should Hedge run the opt-in triage of review findings? It records each pull request's arm and the review path of each review. A treated pull request gets a hard budget of two reads, or three on the strict path.",
-      "type": "choice",
-      "default": "off",
-      "ask": "never",
-      "choices": [
-        {
-          "value": "off",
-          "label": "No"
-        },
-        {
-          "value": "split",
-          "label": "On half of the pull requests, to compare"
-        },
-        {
-          "value": "on",
-          "label": "On every pull request"
-        }
-      ]
     },
     {
       "key": "pull-requests.reviewTimeoutMinutes",
@@ -236,8 +215,7 @@
       "settings": [
         "pull-requests.reviewCeiling",
         "pull-requests.reviewTimeoutMinutes",
-        "pull-requests.panelSlots",
-        "pull-requests.triage"
+        "pull-requests.panelSlots"
       ],
       "sentence": "Every fix or feature ends as a proven, reviewed pull request, taken as far as the thread's mode allows: supervised asks you before each decision, auto brings it to your merge card, and full merges it."
     },

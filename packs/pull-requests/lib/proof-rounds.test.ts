@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
-import { cleanFixtures, settings, lookup, checkout, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout } from "./proof-testing.ts";
+import { cleanFixtures, settings, lookup, checkout, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -36,7 +36,7 @@ test("a refused newer answer with the same words shows its reason next to the us
 test("an override counts only when the user chose Run one more round in the question tool hedge named; a refusal or a typed message never does", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  const question = "Run one more review round? example/product#42: The review budget of 2 reviews is spent.";
+  const question = "Run one more review round? example/product#42: The review budget of 2 reads at review level medium is spent.";
   const stop = await pr.hedge(...third).catch((error: Error) => error.message);
   expect(stop).toContain(`Question: "${question}" Options: "Run one more round", "Stop here".`);
   expect(stop).toContain(`--override '<date> "Run one more round"'. When they choose "Stop here":`);
@@ -154,7 +154,7 @@ test("hedge proof review stops a reviewer stuck on spent quota, exits 4, and kee
   fakeModel(pr, "REVIEWER", "1. [low] feature.txt:1 is fine.\n");
   const retried = await pr.hedge("review", "--single");
   expect(retried.code).toBe(0);
-  expect(JSON.parse(retried.output.split("\n")[0]!)).toMatchObject({ round: 1 });
+  expect(reviewJson(retried.output)).toMatchObject({ round: 1 });
 });
 
 test("a reviewer that drops its stream with a lone reconnect and exits 1 is no quota: hedge retries it once, and a second failure keeps its own cause", async () => {
@@ -391,16 +391,16 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
 test("an answer typed by the user never counts, whatever its message id looks like", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.say("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.", "message:123");
+  pr.say("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reads at review level medium is spent.", "message:123");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("is a message the user typed");
 });
 
 test("an approval counts only for the PR its question names", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reviews is spent.");
+  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reads at review level medium is spent.");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
-  pr.choose("Run one more round", "Run one more review round? example/product#420: The review budget of 2 reviews is spent.");
+  pr.choose("Run one more round", "Run one more review round? example/product#420: The review budget of 2 reads at review level medium is spent.");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
 });
 
@@ -471,8 +471,8 @@ test("a finding that quotes the anchor heading hides no later finding from the r
 test("a later identical choice for another PR does not hide the user's unused answer for this PR", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.");
-  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reviews is spent.");
+  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reads at review level medium is spent.");
+  pr.choose("Run one more round", "Run one more review round? example/product#43: The review budget of 2 reads at review level medium is spent.");
   expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);
   expect(ledgerDecisions(pr)).toMatchObject([{ class: "review", mark: "👤", where: { message: "request-1:0" } }]);
 });
@@ -480,7 +480,7 @@ test("a later identical choice for another PR does not hide the user's unused an
 test("a claim that another start is still writing counts as used", async () => {
   const pr = await checkout();
   const third = await twoRounds(pr);
-  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reviews is spent.");
+  pr.choose("Run one more round", "Run one more review round? example/product#42: The review budget of 2 reads at review level medium is spent.");
   const claims = join(pr.home, ".local/state/hedge/proof/claims");
   mkdirSync(claims, { recursive: true });
   writeFileSync(join(claims, `${createHash("sha256").update("mcp:thread-1/request-1:0").digest("hex")}.json`), "");

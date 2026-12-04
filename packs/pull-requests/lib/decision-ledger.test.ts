@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, ungradedBody, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -194,14 +194,21 @@ test("an unreachable hub fails the gate closed with exit 3, and a record says it
 
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(3);
+  expect(gate.output.split("\n")[0]).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
   expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: hub unreachable (hub hedge-hub unreachable over SSH (ssh: connect to host hedge-hub port 22: Connection refused)): No sandbox");
   await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: hub hedge-hub unreachable over SSH");
+  const fresh = await checkout();
+  await fresh.commit("feature.txt", "new\n");
+  await fresh.hedge("require", "--none", "--reason", "docs only");
+  hubAt(fresh, false);
+  expect((await fresh.hedge("gate")).output.split("\n")[0]).toBe("Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set");
 });
 
 test("in mode auto the gate counts an agent's acceptance on a graded PR, a critical one included, and lapses it on an ungraded PR", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   await owing(pr, "prod-shape");
+  pr.pullRequestState({ body: ungradedBody });
   await expect(agent(pr, "prod-shape")).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR");
   pr.pullRequestState({ body: graded("critical") });
   const id = idIn((await agent(pr, "prod-shape")).output);
@@ -580,7 +587,7 @@ test("review-finish and --wait on a round that is not reserved say so", async ()
   await expect(pr.hedge("review", "--wait", "--round", "3")).rejects.toThrow("Review round 3 is not reserved. Reserve it with review-start first");
 });
 
-test("while the hub is down, a round at an older commit whose decision is not recorded keeps its reservation, and a review that records no decision still runs", async () => {
+test("while the hub is down, a round at an older commit whose decision is not recorded keeps its reservation, and a review at the pinned level that records no decision still runs", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
@@ -596,7 +603,7 @@ test("while the hub is down, a round at an older commit whose decision is not re
 
   const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
   expect(review.code).toBe(0);
-  expect(JSON.parse(review.output.split("\n")[0]!)).toMatchObject({ round: 2, id: "2" });
+  expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
   expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/2/round.json"), "utf8"))).toMatchObject({ commit: head });
   expect(readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8")).toBe(stranded);
 });
@@ -699,7 +706,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const json = await pr.hedge("gate", "--json");
   expect(json.code).toBe(1);
   const summary = JSON.parse(json.output);
-  expect(summary).toMatchObject({ repository: "example/product", pr: 42, commit: head, tier: "critical", code: 1, lapsed: [lapsed], voided: [voided] });
+  expect(summary).toMatchObject({ repository: "example/product", pr: 42, commit: head, tier: "critical", reviewLevel: "medium", code: 1, lapsed: [lapsed], voided: [voided] });
   expect(summary.kinds.map(({ line: _, ...kind }: { line: string }) => kind)).toEqual([
     { kind: "live-run", state: "ran", commit: head, directory: expect.stringContaining("live-run") },
     { kind: "ui-walk", state: "missing" },
@@ -715,7 +722,7 @@ test("gate --json prints the proof summary: each owed kind's state with its acce
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(1);
   const lines = [summary.owed.line, ...summary.kinds.map((kind: { line: string }) => kind.line), summary.review.line, summary.head.line, summary.ci.line, summary.lapsedLine].filter(Boolean);
-  expect(gate.output.split("\n")).toEqual([...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
+  expect(gate.output.split("\n")).toEqual(["Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)", ...lines, `gate: fail (exit 1): ${lineOf(gate.output, "ui-walk:")}`]);
   expect(lineOf(gate.output, "cross-version:")).toBe(`cross-version: gap from ${head.slice(0, 7)}, not accepted (🤖 decision ${lapsed} lapsed: the user keeps it owed, decision ${kept}): No older client to run`);
 });
 

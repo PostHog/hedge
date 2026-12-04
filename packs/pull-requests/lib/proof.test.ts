@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
 
-import { cleanFixtures, fixture, settings, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, inMode, ledgerDecisions } from "./proof-testing.ts";
+import { cleanFixtures, fixture, settings, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, inMode, ledgerDecisions, ungradedBody } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -42,7 +42,7 @@ test("hedge proof explains each command and fails closed with one line when it c
 test("hedge proof lists only the commands this version ships", async () => {
   const pr = await checkout();
   const listed = (await pr.hedge("--help")).output.split("\n").flatMap((line) => /^  hedge proof (\S+)/.exec(line)?.[1] ?? []);
-  expect(listed).toEqual(["path", "save", "run", "publish", "receipt", "require", "review", "show", "respond", "standing", "gap", "gate", "candidate", "miss", "eval", "review-start", "review-finish"]);
+  expect(listed).toEqual(["path", "save", "run", "publish", "receipt", "require", "review", "level", "show", "respond", "standing", "gap", "gate", "candidate", "miss", "eval", "review-start", "review-finish"]);
   await expect(pr.hedge("lessons")).rejects.toThrow("Unknown command lessons. Run hedge proof --help");
   expect((await pr.hedge("require", "--help")).output).toContain("the review row of the model table for a PR that Claude wrote, and the\nreview-codex row for one that Codex wrote");
 });
@@ -334,14 +334,15 @@ test("in mode auto at the review ceiling an agent runs one more round on its own
   }
   const third = ["review-start", "--scope", "fixes", "--base", head];
   const reason = "Round 1 asked for the rename as a nit; keep the reverted name and review the fix.";
+  pr.pullRequestState({ body: ungradedBody });
 
   await expect(pr.hedge(...third, "--agent", reason)).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD");
   await expect(pr.hedge("standing", "--kind", "review", "--until", "2026-11-26", "--rule", "Decide review rounds yourself until the date.")).rejects.toThrow("A standing rule no longer takes review");
-  await expect(pr.hedge(...third)).rejects.toThrow("The review budget of 2 reviews is spent. hedge reads no Tier line in the merge-risk callout of the PR body");
+  await expect(pr.hedge(...third)).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
   expect(ledgerDecisions(pr)).toEqual([]);
 
-  pr.pullRequestState({ body: graded("critical", "medium") });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
   expect((await pr.hedge(...third, "--agent", reason)).code).toBe(0);
   const round = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/3/round.json"), "utf8"));
   expect(round).toMatchObject({ pastBudget: true, decision: { mark: "🤖" } });
@@ -367,7 +368,7 @@ test("at the review budget a supervised thread asks the user for a fixes round, 
   const fourth = ["review-start", "--scope", "fixes", "--base", fixes];
 
   const refusal = pr.hedge(...fourth);
-  await expect(refusal).rejects.toThrow("The review budget of 3 reviews is spent. Ask the user with your question tool. Question: \"Run one more review round? example/product#42: The review budget of 3 reviews is spent.\" Options: \"Run one more round\", \"Stop here\". When they choose \"Run one more round\", run this command again with --override '<date> \"Run one more round\"'. When they choose \"Stop here\": For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body");
+  await expect(refusal).rejects.toThrow("The review budget of 3 reads at review level medium is spent. Ask the user with your question tool. Question: \"Run one more review round? example/product#42: The review budget of 3 reads at review level medium is spent.\" Options: \"Run one more round\", \"Stop here\". When they choose \"Run one more round\", run this command again with --override '<date> \"Run one more round\"'. When they choose \"Stop here\": For each open blocker or major, revert the fix that brought it in, or list it in a \"## Known issues\" section of the PR body");
   await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
   expect(ledgerDecisions(pr)).toEqual([]);
   pr.choose("Run one more round");
@@ -383,9 +384,9 @@ test("the review ceiling sets where the loop stops", async () => {
   await finishRound(pr, "1");
   await pr.hedge("review-start", "--scope", "fixes", "--base", head);
   await finishRound(pr, "2");
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 2 reads at review level medium is spent");
   await pr.commit("feature.txt", "fixed\n");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 2 reviews is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 2 reads at review level medium is spent");
 });
 
 test("an answer recorded on one round or PR cannot be reused on another", async () => {

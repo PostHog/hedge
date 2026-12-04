@@ -72,7 +72,7 @@ else
 fi
 base=main; [ -f "${github}/base" ] && read -r base < "${github}/base"
 if [ -f "${github}/base-sha" ]; then read -r basesha < "${github}/base-sha"; else basesha=\\"$(git -C "${repository}" rev-parse refs/remotes/origin/main 2>/dev/null)\\"; fi
-body='"Adds the greeting. Merge risk: medium.\\n\\nNo load-bearing decisions."'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
+body='${JSON.stringify(`Adds the greeting.\n\n${graded("non-critical", "medium")}`)}'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
 case "$*" in
   "api graphql "*)
     case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
@@ -471,7 +471,7 @@ const refused = { code: 255, stdout: "", stderr: "ssh: connect to host hedge-hub
 export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const remote = join(pr.home, "hub-home");
   const hosts: string[] = [];
-  const state: { hub: Hub; afterAppend?: () => void } = { hub: hub === true ? "up" : hub === false ? "down" : hub };
+  const state: { hub: Hub; afterAppend?: () => void; afterRead?: () => void } = { hub: hub === true ? "up" : hub === false ? "down" : hub };
   let stalled = () => {};
   const appendStalled = new Promise<void>((resolve) => { stalled = resolve; });
   const stalls: ((result: SshResult) => void)[] = [];
@@ -486,6 +486,7 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
     const child = Bun.spawn(["bash", "-c", command], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     if (stdin !== undefined) state.afterAppend?.();
+    if (stdin === undefined) state.afterRead?.();
     if (state.hub === "stalls after it lands an append" && stdin !== undefined) return stall();
     if (state.hub === "loses the acknowledgement of appends" && stdin !== undefined) return refused;
     return { code, stdout, stderr };
@@ -511,6 +512,8 @@ export const inRepoMode = (home: string, mode: Mode) => appendGrant(home, mode, 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 
 export const noDecisions = "\nNo load-bearing decisions.\n";
+export const reviewJson = (output: string) => JSON.parse(output.split("\n").find((line) => line.startsWith("{"))!);
+export const ungradedBody = `Adds the greeting. Merge risk: medium.\n${noDecisions}`;
 export const graded = (tier: string, grade = "low") => `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: ${grade}**\n\n**Rollback cost:** low ✅\n\n**Tier:** ${tier}\n<!-- /merge-risk -->\n${noDecisions}`;
 
 export type Target = { repository: string; pr: number };

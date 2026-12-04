@@ -1,7 +1,6 @@
 import { readPullRequest, type Run } from "./pr-ci.ts";
 import { reviewedDiff } from "./proof-review.ts";
 import { isTestFile } from "./proof-delta.ts";
-import { riskCalloutOf } from "./decision-ledger.ts";
 import type { CleanBaseMerge, DevPr, DevPull, ProofIdentity } from "./proof.ts";
 
 const short = (commit: string) => commit.slice(0, 7);
@@ -60,30 +59,12 @@ export function diffOf(from: string, to: string, run: Run) {
 const docsFile = /\.(md|mdx|markdown|rst)$/i;
 const lockFile = /(^|\/)([^/]+\.lockb?|package-lock\.json|pnpm-lock\.yaml|go\.sum)$/;
 const generatedFile = /(^|\/)(__generated__|generated)\/|\.(generated|gen|min)\.[a-z]+$|\.pb\.go$|_pb2\.pyi?$/;
-const readLines = 50;
 const authored = (path: string) => !isTestFile(path) && ![docsFile, lockFile, generatedFile].some((pattern) => pattern.test(path));
 export const isProductionFile = authored;
 
-export type TierName = "read" | "pair" | "panel";
-export type ReviewTier = { name: TierName; why: string };
-
-export const tierLenses: Record<TierName, string[]> = {
-  read: ["correctness:other", "risk:other"],
-  pair: ["correctness:other", "risk:other", "fresh-eyes:same"],
-  panel: ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering"],
-};
-
-export const tierCeiling = (tier: ReviewTier, ceiling: number) => tier.name === "read" ? Math.min(2, ceiling) : ceiling;
-
-export function mergeRiskGrade(body: string | undefined) {
-  if (body === undefined) return "unreadable";
-  const grade = /Merge risk:\**\s*(low|medium|high)(?![\w/-])(?!\s+[/-]\s*(?:low|medium|high)\b)/i.exec(riskCalloutOf(body) ?? body)?.[1]?.toLowerCase();
-  return grade ?? (/merge[- ]risk/i.test(body) ? "unreadable" : "none");
-}
-
-function changedLines(identity: ProofIdentity, run: Run, start: string, measuring: boolean) {
-  const stat = run(["git", "diff", "--numstat", "-z", measuring ? "--find-renames" : "--no-renames", "--no-relative", start, identity.commit]);
-  if (stat.code !== 0 || measuring && stat.stderr.trim()) return undefined;
+function changedLines(identity: ProofIdentity, run: Run, start: string) {
+  const stat = run(["git", "diff", "--numstat", "-z", "--find-renames", "--no-relative", start, identity.commit]);
+  if (stat.code !== 0 || stat.stderr.trim()) return undefined;
   const fields = stat.stdout.split("\0");
   const changed: { lines: number; path: string }[] = [];
   for (let index = 0; index < fields.length; index++) {
@@ -103,15 +84,6 @@ function changedLines(identity: ProofIdentity, run: Run, start: string, measurin
 const linesOf = (changed: { lines: number; path: string }[], kept: (path: string) => boolean) =>
   changed.filter(({ path }) => kept(path)).reduce((sum, { lines }) => sum + lines, 0);
 
-const productionLines = (identity: ProofIdentity, run: Run) => {
-  const changed = changedLines(identity, run, mergeBase(identity, run), false);
-  return changed && linesOf(changed, authored);
-};
-
-export function changedFiles(identity: ProofIdentity, run: Run) {
-  try { return changedLines(identity, run, mergeBase(identity, run), false)?.map(({ path }) => path); } catch { return undefined; }
-}
-
 export type DiffSize = { production: number; tests: number; docs: number };
 
 const offline = (run: Run): Run => (command) => run(["env", "GIT_NO_LAZY_FETCH=1", ...command]);
@@ -124,19 +96,9 @@ export function forkPoint(identity: ProofIdentity, run: Run, baseSha: string) {
 export function diffSize(identity: ProofIdentity, run: Run, start: string): DiffSize | undefined {
   try {
     if (start === identity.commit) return undefined;
-    const changed = changedLines(identity, offline(run), start, true)?.filter(({ lines }) => Number.isFinite(lines));
+    const changed = changedLines(identity, offline(run), start)?.filter(({ lines }) => Number.isFinite(lines));
     return changed && { production: linesOf(changed, authored), tests: linesOf(changed, isTestFile), docs: linesOf(changed, (path) => docsFile.test(path)) };
   } catch { return undefined; }
-}
-
-export function reviewTier(identity: ProofIdentity, run: Run, body: string | undefined): ReviewTier {
-  const grade = mergeRiskGrade(body);
-  if (grade === "high") return { name: "panel", why: "merge-risk grade high" };
-  let lines: number | undefined;
-  try { lines = productionLines(identity, run); } catch { lines = undefined; }
-  const size = lines === undefined || Number.isNaN(lines) ? "size unknown" : `${lines} authored production lines`;
-  const read = ["low", "none"].includes(grade) && lines !== undefined && lines < readLines;
-  return { name: read ? "read" : "pair", why: `merge-risk grade ${grade}, ${size}` };
 }
 
 export function pullRequestDetails(identity: ProofIdentity, run: Run) {
@@ -165,7 +127,7 @@ export function remotesOf(repository: string, run: Run) {
   return remotes.filter((remote) => onGithub.test(run(["git", "remote", "get-url", remote]).stdout.trim()));
 }
 
-export function cleanBaseMerge(identity: ProofIdentity, run: Run): CleanBaseMerge {
+export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = false): CleanBaseMerge {
   let bases: string[] | undefined;
   return (commit) => {
     const parents = run(["git", "rev-list", "--parents", "-n", "1", commit]);
@@ -173,7 +135,8 @@ export function cleanBaseMerge(identity: ProofIdentity, run: Run): CleanBaseMerg
     if (!reviewedSide || !baseSide || more.length) return undefined;
     bases ??= baseRefs(identity, run);
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
-    const remerge = run(["git", "show", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
-    return remerge.code === 0 && !remerge.stdout.trim() ? reviewedSide : undefined;
+    const remerge = run(["env", "LC_ALL=C", "git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
+    if (remerge.code !== 0) return undefined;
+    return !remerge.stdout.trim() || (conflicted && /^remerge CONFLICT /m.test(remerge.stdout)) ? reviewedSide : undefined;
   };
 }

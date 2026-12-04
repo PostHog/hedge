@@ -46,7 +46,7 @@ async function grownPr() {
   const pr = await checkout();
   inMode(pr, "auto");
   const first = await pr.commit("feature.ts", lines(10, "greet"));
-  pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical")}` });
+  pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical", "medium")}` });
   await reviewFixed(pr);
   writeFileSync(join(pr.repository, "feature.test.ts"), lines(4, "check"));
   writeFileSync(join(pr.repository, "README.md"), lines(2, "explain"));
