@@ -11,8 +11,8 @@
   coverage; drain gaps; and each subscription's rise, split by tokens weighted
   at list prices (a heuristic). `--last <days>` rebuilds the days before
   today. A rebuild that misses a machine, or a machine's T3, that the saved
-  report reached keeps the saved report, and so does a rebuild of the oldest
-  kept day, whose day before is gone.
+  report reached keeps the saved report. A saved report keeps the day
+  before's highest values, so a later rebuild still starts from them.
 - `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
   pull request, with the newest thread-to-pull-request links.
 - With Own-account balancing on, the hub rebuilds the 2 days before today

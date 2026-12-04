@@ -195,21 +195,22 @@ the person's own subscriptions, never for someone else's.
   for a week that starts that day; without either, from the day's first value,
   and the report says so. The report splits the rise between requests by
   tokens weighted at list prices (`packs/hub/lib/cost/prices.json`, a
-  heuristic). A step across a drain gap stays unallocated, and so does a
-  request without quota headers outside the week it would join. Use of a
-  subscription outside the proxy raises its weekly use too, and the report
-  cannot tell it apart. Run it again to rebuild a day while its request rows
-  exist; after that it prints the saved day. `--last <days>` rebuilds the days
-  before today. One report runs at a time; a second one ends at once with exit
-  1. A rebuild that cannot reach a machine, or a machine's T3, that the saved
-  report reached keeps the saved report and says so; so does a rebuild of the
-  oldest kept day, whose day before is gone. Each night at 01:17 the hub
-  rebuilds the 2 days before today. `hedge cost prs [--since <UTC day>]
-  [--json]` sums the daily thread rows per pull request with the links of the
-  day built last: a thread with one linked pull request gives it its cost, a
-  thread with none takes its nearest ancestor's, and a thread with several
-  stays on a "several pull requests" row. It names the days whose report
-  missed a machine or its T3.
+  heuristic). A step across a drain gap stays unallocated. A request without
+  quota headers joins the week its time falls in, among the weeks the day's
+  requests name; outside them it gets no pp. Use of a subscription outside the
+  proxy raises its weekly use too, and the report cannot tell it apart. Run it
+  again to rebuild a day while its request rows exist; after that it prints
+  the saved day. `--last <days>` rebuilds the days before today. One report
+  runs at a time; a second one ends at once with exit 1. A rebuild that cannot
+  reach a machine, or a machine's T3, that the saved report reached keeps the
+  saved report and says so. The report keeps the day before's highest values,
+  so a rebuild after the day before's request rows are gone still starts from
+  them. Each night at 01:17 the hub rebuilds the 2 days before today. `hedge
+  cost prs [--since <UTC day>] [--json]` sums the daily thread rows per pull
+  request with the links of the day built last: a thread with one linked pull
+  request gives it its cost, a thread with none takes its nearest ancestor's,
+  and a thread with several stays on a "several pull requests" row. It names
+  the days whose report missed a machine or its T3.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the

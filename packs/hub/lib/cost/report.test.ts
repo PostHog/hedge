@@ -228,21 +228,23 @@ test("hedge cost report starts a week that resets during the day at 0", async ()
   expect(ppByThread(daily)).toEqual({ "thread-new": 3 });
 });
 
-test("hedge cost report gives no pp to a request without quota headers after the week of the day before reset", async () => {
-  const home = await quotaHub([["claude", "claude-after", "thread-after"], ["claude", "claude-new", "thread-new"]], {
+test("hedge cost report puts a request without quota headers in the week its time falls in", async () => {
+  const home = await quotaHub([["claude", "claude-before", "thread-before"], ["claude", "claude-after", "thread-after"], ["claude", "claude-new", "thread-new"]], {
     "2026-12-03T20:05:00Z": [{ time: "2026-12-03T20:00:00Z", session: "claude-old", model: opus, used: 50, resetsAt: oldWeekEnds }],
+    "2026-12-04T00:10:00Z": [{ time: "00:10:00", session: "claude-before", model: opus }],
     "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "claude-after", model: opus }],
     "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 2, resetsAt: newWeekEnds }],
   }, ["2026-12-03T20:05:00Z", ...everyFiveMinutes("00:00:00", 9)]);
-  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 2, "thread-after": 0 });
+  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 1, "thread-before": 0, "thread-after": 1 });
 });
 
-test("hedge cost report gives no pp to a request without quota headers before the first week it sees had started", async () => {
-  const home = await quotaHub([["claude", "claude-early", "thread-early"], ["claude", "claude-new", "thread-new"]], {
+test("hedge cost report gives no pp to a request without quota headers before the first week it sees had started, whatever comes before it", async () => {
+  const home = await quotaHub([["claude", "claude-early", "thread-early"], ["claude", "claude-late", "thread-late"], ["claude", "claude-new", "thread-new"]], {
     "2026-12-04T00:10:00Z": [{ time: "00:10:00", session: "claude-early", model: opus }],
+    "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "claude-late", model: opus }],
     "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 2, resetsAt: newWeekEnds }],
   }, everyFiveMinutes("00:00:00", 9));
-  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 2, "thread-early": 0 });
+  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 1, "thread-late": 1, "thread-early": 0 });
 });
 
 test("hedge cost report leaves a step across the night's drain gap unallocated", async () => {
@@ -310,29 +312,26 @@ test("hedge cost report --last rebuilds the days before today from the request r
   const stub = await withT3([home, peer], fixtureShell());
   try {
     const nextDay = Date.parse("2026-12-06T00:30:00Z");
-    expect((await cost(home, ["report", "--last", "2"], nextDay, { "devbox-1": peer })).out).toBe("2026-12-04: 3 threads, join coverage 88%.\n2026-12-05: no request rows, so its report stays as it was.\n");
-    const rebuilt = readFileSync(dailyPath(home), "utf8");
     const pruneWhileAsking = async (command: string) => {
       rmSync(requestsPath(home));
       return peerAnswer(peer, command, nextDay);
     };
-    expect((await cost(home, ["report", "--day", "2026-12-04", "--json"], nextDay, { "devbox-1": pruneWhileAsking })).out).toBe(`${JSON.stringify(JSON.parse(rebuilt))}\n`);
+    expect((await cost(home, ["report", "--last", "2"], nextDay, { "devbox-1": pruneWhileAsking })).out).toBe("2026-12-04: 3 threads, join coverage 88%.\n2026-12-05: no request rows, so its report stays as it was.\n");
+    expect(JSON.parse(readFileSync(dailyPath(home), "utf8")).coverage).toMatchObject({ requests: 8, joined: 7 });
   } finally {
     await finish();
     await stub.stop();
   }
 });
 
-test("hedge cost report keeps the oldest kept day once the day before it has no request rows left", async () => {
+test("hedge cost report rebuilds a day whose day before has no request rows left from the starting values its saved report kept", async () => {
   const { home, peer, finish } = await dayOfWork();
   try {
-    await cost(home, ["report"], at("00:50:00"), { "devbox-1": peer });
-    const oldestKept = Date.parse("2026-12-17T01:00:00Z");
-    expect((await cost(home, ["report", "--day", "2026-12-04"], oldestKept, { "devbox-1": peer })).out).toStartWith("Cost on 2026-12-04 (UTC)");
-    const saved = readFileSync(dailyPath(home), "utf8");
+    const before = JSON.parse((await cost(home, ["report", "--json"], at("00:50:00"), { "devbox-1": peer })).out);
     rmSync(requestsPath(home, "2026-12-03"));
-    expect((await cost(home, ["report", "--day", "2026-12-04"], oldestKept, { "devbox-1": peer })).out).toStartWith("Kept the saved report: the day before has no request rows left, so a rebuild would lose each subscription's starting value.\n\n");
-    expect(readFileSync(dailyPath(home), "utf8")).toBe(saved);
+    const rebuilt = JSON.parse((await cost(home, ["report", "--day", "2026-12-04", "--json"], Date.parse("2026-12-17T01:00:00Z"), { "devbox-1": peer })).out);
+    expect(rebuilt.subscriptions).toEqual(before.subscriptions);
+    expect(rebuilt.baseline).toEqual(before.baseline);
   } finally {
     await finish();
   }
