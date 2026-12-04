@@ -1017,11 +1017,15 @@ SSH. When the engine there has no such file, such as an older engine on a
 change to an earlier setup, skip the overview. Then say that this engine
 has no `/hedge` yet, and a newer engine brings it. Give the lines below
 with two more:
-open a thread in the `hedge-profile` project to customize Hedge, and the
-lesson library at `https://posthog.github.io/hedge/learn/`. The overview tells the person that `/hedge` shows it again any time,
-and that `/hedge <what you want>` goes straight to any Hedge task. It holds
-the live setup, how to customize Hedge in the `hedge-profile` project,
-`/learn-hedge`, and the three video lessons. After it, give these lines:
+open a thread in the project of the profile folder to customize Hedge, and
+the lesson library at `https://posthog.github.io/hedge/learn/`. The
+project of the profile folder is `hedge-profile`, or the title T3 Code
+already lists for that folder. The overview tells the person that `/hedge`
+shows it again any time, and that `/hedge <what you want>` goes straight to
+any Hedge task. Say that `/hedge` works on the machine where the overview
+ran, and on each other machine once its engine has the `hedge` skill. It holds the live setup, how
+to customize Hedge in the project of the profile folder, `/learn-hedge`,
+and the three video lessons. After it, give these lines:
 
 - **The first prompt.** Give it exactly as setup printed it under "Start a
   new thread in T3 Code in a project of yours, and paste this:", when setup
