@@ -1,28 +1,31 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
-import { costDir, jsonRows, keptSince, utcDay, type SessionRow } from "../../../base/lib/cost-log.ts";
+import { costDir, jsonRows, keptSince, stateHome, utcDay, type SessionRow } from "../../../base/lib/cost-log.ts";
 import type { Env, Result } from "../coder.ts";
-import { requireHubRole } from "../hub-job.ts";
+import { requireHubRole, underLock } from "../hub-job.ts";
 import { quote, remoteHedge } from "../machine.ts";
 import type { RequestRow } from "./collect.ts";
 import prices from "./prices.json";
 import { sessionsAnswer, type PullRequestLink, type SessionsAnswer, type ThreadInfo } from "./sessions.ts";
 
 export type Peers = { aliases: string[]; ask(alias: string, command: string): Promise<Result> };
-export type ReportDeps = { home: string; env: Env; now(): number; print(text: string): void; peers(): Peers };
+export type ReportDeps = { home: string; env: Env; now(): number; print(text: string): void; warn(line: string): void; log(line: string): void; peers(): Peers };
 export type Tokens = { input: number; cacheRead: number; cacheWrite: number; output: number; unclassified: number };
 export type Spend = { tokens: Tokens; pp: number };
 type ThreadRow = Spend & { thread: string; repo?: string; parent?: string; prs: PullRequestLink[]; skills: Record<string, Spend> };
-type SubscriptionRow = { subscription: string; provider: string; rise: number; allocated: number; unallocated: number };
+type SubscriptionRow = { subscription: string; provider: string; rise: number; allocated: number; unallocated: number; noBaseline?: true };
 type Span = { from: number; to: number };
 type Unreached = { machine: string; reason: string };
 export type Daily = {
   day: string; builtAt: number; threads: ThreadRow[]; unattributed: Spend & { requests: number; sessions: number };
   coverage: { requests: number; joined: number; weight: number; joinedWeight: number };
-  subscriptions: SubscriptionRow[]; drainGaps: Span[]; unfinishedDrains: number[]; unreached: Unreached[]; unpriced: string[];
+  subscriptions: SubscriptionRow[]; drainGaps: Span[]; unfinishedDrains: number[]; reached: string[]; unreached: Unreached[]; unpriced: string[];
   lineage: Record<string, ThreadInfo>;
 };
-type Gathered = { sessions: SessionRow[]; lineage: Record<string, ThreadInfo>; unreached: Unreached[] };
+type Gathered = { sessions: SessionRow[]; lineage: Record<string, ThreadInfo>; reached: string[]; unreached: Unreached[] };
+type DrainRow = { at: number; state: string };
+type Mark = { used: number; at: number };
 type Place = { at: number; thread?: string; repo?: string; skill?: string };
 type Price = { input: number; cacheRead: number; cacheWrite: number; output: number };
 
@@ -30,6 +33,7 @@ export const reportUsage = "Usage: hedge cost report [--day <YYYY-MM-DD> | --las
 export const noSkill = "(none)";
 const dayMs = 86_400_000;
 const gapMs = 10 * 60_000;
+const weekMs = 7 * dayMs;
 export const isDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(Date.parse(day) || 0).toISOString().startsWith(day);
 const priceTable = prices.providers as Record<string, { fallback: string; models: Record<string, Price> }>;
 const sessionKey = (provider: string, session: string) => `${provider}\0${session}`;
@@ -78,11 +82,13 @@ async function gather(deps: ReportDeps, since: number): Promise<Gathered> {
     const parsed = answer.code === 0 ? answerOf(answer.stdout) : undefined;
     return [alias, parsed ?? { machine: alias, reason: answer.code === 0 ? "an answer it could not read" : `exit ${answer.code}` }];
   })));
-  const gathered: Gathered = { sessions: [], lineage: {}, unreached: [] };
+  const gathered: Gathered = { sessions: [], lineage: Object.create(null), reached: [], unreached: [] };
   for (const [machine, answer] of answers) {
     if ("reason" in answer) { gathered.unreached.push(answer); continue; }
     gathered.sessions.push(...answer.sessions);
-    if (!answer.threads) gathered.unreached.push({ machine, reason: "T3 did not answer, so its threads have no parent or pull requests" });
+    gathered.reached.push(machine);
+    if (answer.threads) gathered.reached.push(`T3 on ${machine}`);
+    else gathered.unreached.push({ machine, reason: "T3 did not answer, so its threads have no parent or pull requests" });
     Object.assign(gathered.lineage, answer.threads);
   }
   return gathered;
@@ -116,31 +122,33 @@ function weigher(unpriced: Set<string>) {
   };
 }
 
-function cycles(rows: RequestRow[]): RequestRow[][] {
-  let current = rows.find((row) => row.week)?.week?.resetsAt;
-  return [...Map.groupBy(rows, (row) => (current = row.week?.resetsAt ?? (current !== undefined && row.at < current ? current : undefined))).values()];
+function cycles(rows: RequestRow[], seed: number | undefined) {
+  let current = seed ?? rows.find((row) => row.week)?.week?.resetsAt;
+  return Map.groupBy(rows, (row) => (current = row.week?.resetsAt ?? (current !== undefined && row.at < current ? current : undefined)));
 }
 
-function highWaterMarks(previous: RequestRow[]): Map<string, { used: number; at: number }> {
-  const marks = new Map<string, { used: number; at: number }>();
+function observed(previous: RequestRow[]) {
+  const marks = new Map<string, Mark>();
+  const resets = new Map<string, number>();
   for (const row of previous.toSorted((a, b) => a.at - b.at)) {
     if (!row.week) continue;
     const key = sessionKey(row.subscription, String(row.week.resetsAt));
     marks.set(key, { used: Math.max(marks.get(key)?.used ?? row.week.used, row.week.used), at: row.at });
+    resets.set(row.subscription, row.week.resetsAt);
   }
-  return marks;
+  return { marks, resets };
 }
 
-function quota(rows: RequestRow[], previous: RequestRow[], gaps: Span[], weightOf: (row: RequestRow) => number) {
-  const marks = highWaterMarks(previous);
+function quota(rows: RequestRow[], previous: RequestRow[], from: number, gaps: Span[], weightOf: (row: RequestRow) => number) {
+  const { marks, resets } = observed(previous);
   const crossesGap = (from: number, to: number) => gaps.some((gap) => gap.from < to && gap.to > from);
   const pp = new Map<RequestRow, number>();
   const subscriptions: SubscriptionRow[] = [];
   for (const [subscription, list] of Map.groupBy(rows.toSorted((a, b) => a.at - b.at), (row) => row.subscription)) {
     const total: SubscriptionRow = { subscription, provider: list[0]!.provider, rise: 0, allocated: 0, unallocated: 0 };
-    for (const cycle of cycles(list)) {
-      const resetsAt = cycle.find((row) => row.week)?.week?.resetsAt;
-      let mark = resetsAt === undefined ? undefined : marks.get(sessionKey(subscription, String(resetsAt)));
+    for (const [resetsAt, cycle] of cycles(list, resets.get(subscription))) {
+      let mark: Mark | undefined = resetsAt === undefined ? undefined : marks.get(sessionKey(subscription, String(resetsAt))) ?? (resetsAt - weekMs >= from ? { used: 0, at: resetsAt - weekMs } : undefined);
+      if (resetsAt !== undefined && !mark && cycle.some((row) => row.week)) total.noBaseline = true;
       let rise = 0;
       let lost = 0;
       for (const row of cycle) {
@@ -164,14 +172,15 @@ function quota(rows: RequestRow[], previous: RequestRow[], gaps: Span[], weightO
   return { pp, subscriptions };
 }
 
-function drains(path: string, from: number, to: number) {
-  const rows = jsonRows<{ at: number; state: string }>(path);
+function unfinished(rows: DrainRow[], from: number, to: number): number[] {
   const ended = new Set(rows.filter((row) => row.state !== "started").map((row) => row.at));
-  const unfinishedDrains = rows.filter((row) => row.state === "started" && !ended.has(row.at) && row.at >= from && row.at < to).map((row) => row.at);
+  return rows.filter((row) => row.state === "started" && !ended.has(row.at) && row.at >= from && row.at < to).map((row) => row.at);
+}
+
+function gapsBetween(rows: DrainRow[], from: number, to: number): Span[] {
   const marks = rows.filter((row) => row.state === "done").map((row) => row.at).sort((a, b) => a - b);
   if (marks.length && marks.at(-1)! < to) marks.push(to);
-  const drainGaps = marks.slice(1).flatMap((at, index) => (at - marks[index]! >= gapMs && marks[index]! < to && at > from ? [{ from: marks[index]!, to: at }] : []));
-  return { drainGaps, unfinishedDrains };
+  return marks.slice(1).flatMap((at, index) => (at - marks[index]! >= gapMs && marks[index]! < to && at > from ? [{ from: marks[index]!, to: at }] : []));
 }
 
 const requestsOf = (home: string, env: Env, day: string) => jsonRows<RequestRow>(join(costDir(home, env), "requests", `${day}.jsonl`));
@@ -179,13 +188,13 @@ type Loaded = { day: string; requests: RequestRow[]; previous: RequestRow[] };
 const tokensOf = (row: RequestRow): Tokens => ({ input: row.input, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, output: row.output, unclassified: row.unclassified });
 const roundedSpend = <T extends Spend>(spend: T): T => ({ ...spend, pp: rounded(spend.pp) });
 
-function build(deps: ReportDeps, { day, requests, previous }: Loaded, gathered: Gathered): Daily {
+function build(deps: ReportDeps, { day, requests, previous }: Loaded, gathered: Gathered, drainRows: DrainRow[]): Daily {
   const from = Date.parse(day);
   const to = Math.min(from + dayMs, deps.now());
-  const { drainGaps, unfinishedDrains } = drains(join(costDir(deps.home, deps.env), "drains.jsonl"), from, to);
+  const gaps = gapsBetween(drainRows, from - dayMs, to);
   const unpriced = new Set<string>();
   const weightOf = weigher(unpriced);
-  const { pp, subscriptions } = quota(requests, previous, drainGaps, weightOf);
+  const { pp, subscriptions } = quota(requests, previous, from, gaps, weightOf);
   const places = timelines(gathered.sessions);
   const threads = new Map<string, ThreadRow>();
   const unattributed = { tokens: noTokens(), pp: 0, requests: 0, sessions: 0 };
@@ -207,8 +216,8 @@ function build(deps: ReportDeps, { day, requests, previous }: Loaded, gathered: 
     }
     coverage.joined += 1;
     coverage.joinedWeight += weight;
-    const info = gathered.lineage[place.thread] ?? { prs: [] };
-    const thread = threads.get(place.thread) ?? { thread: place.thread, ...info, tokens: noTokens(), pp: 0, skills: {} };
+    const info = Object.hasOwn(gathered.lineage, place.thread) ? gathered.lineage[place.thread]! : { prs: [] };
+    const thread = threads.get(place.thread) ?? { thread: place.thread, ...info, tokens: noTokens(), pp: 0, skills: Object.create(null) as Record<string, Spend> };
     if (place.repo) thread.repo = place.repo;
     addSpend(thread, tokens, share);
     addSpend((thread.skills[place.skill ?? noSkill] ??= { tokens: noTokens(), pp: 0 }), tokens, share);
@@ -220,47 +229,50 @@ function build(deps: ReportDeps, { day, requests, previous }: Loaded, gathered: 
     threads: [...threads.values()].map((thread) => ({ ...roundedSpend(thread), skills: Object.fromEntries(Object.entries(thread.skills).map(([skill, spend]) => [skill, roundedSpend(spend)])) })).sort((a, b) => b.pp - a.pp || tokenTotal(b.tokens) - tokenTotal(a.tokens)),
     unattributed: roundedSpend({ ...unattributed, sessions: unattributedSessions.size }),
     coverage: { ...coverage, weight: rounded(coverage.weight), joinedWeight: rounded(coverage.joinedWeight) },
-    subscriptions, drainGaps, unfinishedDrains, unreached: gathered.unreached, unpriced: [...unpriced].sort(), lineage: gathered.lineage,
+    subscriptions, drainGaps: gaps.filter((gap) => gap.to > from), unfinishedDrains: unfinished(drainRows, from, to), reached: gathered.reached, unreached: gathered.unreached, unpriced: [...unpriced].sort(), lineage: gathered.lineage,
   };
 }
 
 const savedPath = (home: string, env: Env, day: string) => join(dailyDir(home, env), `${day}.json`);
 const savedDaily = (path: string) => (existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Daily) : undefined);
 
-function lostMachines(saved: Daily | undefined, daily: Daily): string[] {
-  if (!saved || !(saved.builtAt >= Date.parse(saved.day) + dayMs)) return [];
-  return daily.unreached.filter((item) => !saved.unreached.some((old) => old.machine === item.machine)).map((item) => item.machine);
-}
-
-function save(home: string, env: Env, daily: Daily): { daily: Daily; kept: string[] } {
+function write(home: string, env: Env, daily: Daily) {
   const path = savedPath(home, env, daily.day);
-  const saved = savedDaily(path);
-  const kept = lostMachines(saved, daily);
-  if (kept.length) return { daily: saved!, kept };
   mkdirSync(dailyDir(home, env), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(daily, null, 1)}\n`, { mode: 0o600 });
   renameSync(temporary, path);
-  return { daily, kept };
 }
 
-const keptNote = (kept: string[]) => `Kept the saved report: this run did not reach ${kept.join(", ")}, and the saved one did.`;
+type Rebuilt = { daily: Daily; kept?: string };
+
+function rebuild(deps: ReportDeps, item: Loaded, gathered: Gathered, drainRows: DrainRow[]): Rebuilt {
+  const saved = savedDaily(savedPath(deps.home, deps.env, item.day));
+  if (saved && utcDay(Date.parse(item.day) - dayMs) < utcDay(keptSince(deps.now()))) return { daily: saved, kept: "the day before has no request rows left, so a rebuild would lose each subscription's starting value" };
+  const daily = build(deps, item, gathered, drainRows);
+  const lost = (saved?.reached ?? []).filter((source) => !daily.reached.includes(source));
+  if (lost.length) return { daily: saved!, kept: `this run did not reach ${lost.join(", ")}, and the saved one did` };
+  write(deps.home, deps.env, daily);
+  return { daily };
+}
+
+const keptNote = (kept: string) => `Kept the saved report: ${kept}.`;
 
 const percent = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : "none");
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
-const prLabel = (thread: ThreadRow) => (thread.prs.length === 1 ? thread.prs[0]!.url : thread.prs.length ? `${thread.prs.length} PRs` : thread.parent ? `lane of ${thread.parent}` : "no PR");
+const links = (thread: ThreadRow) => [...thread.prs.map((pr) => pr.url), ...(thread.parent ? [`parent ${thread.parent}`] : [])].join("  ") || "no PR";
 
 function render(daily: Daily, path: string): string {
   const lines = [`Cost on ${daily.day} (UTC), saved to ${path}.`, "", "Threads:"];
   for (const thread of daily.threads) {
-    lines.push(`  ${thread.pp.toFixed(2)} pp  ${tokenTotal(thread.tokens)} tokens  ${thread.repo ?? "no repo"}  ${thread.thread}  ${prLabel(thread)}`);
+    lines.push(`  ${thread.pp.toFixed(2)} pp  ${tokenTotal(thread.tokens)} tokens  ${thread.repo ?? "no repo"}  ${thread.thread}  ${links(thread)}`);
     lines.push(`    skills: ${Object.entries(thread.skills).map(([skill, spend]) => `${skill} ${spend.pp.toFixed(2)} pp`).join(", ")}`);
   }
   if (!daily.threads.length) lines.push("  none");
   const { unattributed, coverage } = daily;
   lines.push("", `Unattributed: ${unattributed.pp.toFixed(2)} pp, ${tokenTotal(unattributed.tokens)} tokens in ${unattributed.requests} requests of ${unattributed.sessions} sessions.`);
   lines.push(`Join coverage: ${percent(coverage.joined, coverage.requests)} of ${coverage.requests} requests, ${percent(coverage.joinedWeight, coverage.weight)} of weighted tokens.`, "", "Subscriptions:");
-  for (const sub of daily.subscriptions) lines.push(`  ${sub.subscription} (${sub.provider}): rose ${sub.rise} pp, ${sub.allocated.toFixed(2)} pp allocated, ${sub.unallocated.toFixed(2)} pp not.`);
+  for (const sub of daily.subscriptions) lines.push(`  ${sub.subscription} (${sub.provider}): rose ${sub.rise} pp, ${sub.allocated.toFixed(2)} pp allocated, ${sub.unallocated.toFixed(2)} pp not.${sub.noBaseline ? " The day before gave no value, so the rise starts at the day's first value." : ""}`);
   if (!daily.subscriptions.length) lines.push("  none");
   lines.push("", `Drain gaps of 10 minutes or more: ${daily.drainGaps.map((gap) => `${clock(gap.from)} to ${clock(gap.to)}`).join(", ") || "none"}.`);
   lines.push(`Drains that started and never ended: ${daily.unfinishedDrains.map(clock).join(", ") || "none"}.`);
@@ -289,21 +301,27 @@ function parse(args: string[], now: number): { days: string[]; json: boolean; la
 
 export async function report(args: string[], deps: ReportDeps): Promise<number> {
   requireHubRole(deps.home, "cost report");
-  const { days, json, last } = parse(args, deps.now());
+  const parsed = parse(args, deps.now());
+  return underLock({ ...deps, env: { ...deps.env, XDG_STATE_HOME: stateHome(deps.home, deps.env) }, self: hostname() }, "cost-report", "hedge cost report", () => run(parsed, deps));
+}
+
+async function run({ days, json, last }: ReturnType<typeof parse>, deps: ReportDeps): Promise<number> {
   const loaded = days.map((day): Loaded => ({ day, requests: requestsOf(deps.home, deps.env, day), previous: requestsOf(deps.home, deps.env, utcDay(Date.parse(day) - dayMs)) }));
   const ready = loaded.filter((item) => item.requests.length);
   const gathered = ready.length ? await gather(deps, keptSince(deps.now())) : undefined;
+  const drainRows = jsonRows<DrainRow>(join(costDir(deps.home, deps.env), "drains.jsonl"));
   if (last) {
     for (const item of loaded) {
       if (!item.requests.length) { deps.print(`${item.day}: no request rows, so its report stays as it was.\n`); continue; }
-      const { daily, kept } = save(deps.home, deps.env, build(deps, item, gathered!));
-      deps.print(`${item.day}: ${kept.length ? keptNote(kept) : `${daily.threads.length} threads, join coverage ${percent(daily.coverage.joined, daily.coverage.requests)}.`}\n`);
+      const { daily, kept } = rebuild(deps, item, gathered!, drainRows);
+      deps.print(`${item.day}: ${kept ? keptNote(kept) : `${daily.threads.length} threads, join coverage ${percent(daily.coverage.joined, daily.coverage.requests)}.`}\n`);
     }
     return 0;
   }
   const path = savedPath(deps.home, deps.env, days[0]!);
-  const built = gathered ? save(deps.home, deps.env, build(deps, ready[0]!, gathered)) : { daily: savedDaily(path), kept: [] };
+  const built: Partial<Rebuilt> = gathered ? rebuild(deps, ready[0]!, gathered, drainRows) : { daily: savedDaily(path) };
   if (!built.daily) throw new Error(`No request rows for ${days[0]}. hedge cost collect writes them on the hub, and keeps 14 days.`);
-  deps.print(json ? `${JSON.stringify(built.daily)}\n` : `${built.kept.length ? `${keptNote(built.kept)}\n\n` : ""}${render(built.daily, path)}`);
+  if (built.kept && json) deps.warn(keptNote(built.kept));
+  deps.print(json ? `${JSON.stringify(built.daily)}\n` : `${built.kept ? `${keptNote(built.kept)}\n\n` : ""}${render(built.daily, path)}`);
   return 0;
 }

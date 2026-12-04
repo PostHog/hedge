@@ -10,8 +10,9 @@
   skills, parent and pull requests; the requests it could not join; join
   coverage; drain gaps; and each subscription's rise, split by tokens weighted
   at list prices (a heuristic). `--last <days>` rebuilds the days before
-  today. A rebuild after the day ended that misses a machine the saved report
-  reached keeps the saved report.
+  today. A rebuild that misses a machine, or a machine's T3, that the saved
+  report reached keeps the saved report, and so does a rebuild of the oldest
+  kept day, whose day before is gone.
 
 ### Each machine maps its agent sessions to threads
 

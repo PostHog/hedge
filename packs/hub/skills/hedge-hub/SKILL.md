@@ -191,15 +191,18 @@ the person's own subscriptions, never for someone else's.
   coverage, gaps of 10 minutes or more between drains, drains that started
   and never ended, and machines it could not reach. Per subscription, the
   rise is the sum of the upward steps of the highest weekly used percent seen,
-  in request order, from the previous day's highest in the same week. The
-  report splits the rise between requests by tokens weighted at list prices
-  (`packs/hub/lib/cost/prices.json`, a heuristic). A step across a drain gap
-  stays unallocated. Use of a subscription outside the proxy raises its weekly
-  use too, and the report cannot tell it apart. Run it again to rebuild a day
-  while its request rows exist; after that it prints the saved day.
-  `--last <days>` rebuilds the days before today. A rebuild after the day
-  ended that cannot reach a machine the saved report reached keeps the saved
-  report and says so.
+  in request order, from the previous day's highest in the same week, or from
+  0 for a week that starts that day; without either, from the day's first
+  value, and the report says so. The report splits the rise between requests
+  by tokens weighted at list prices (`packs/hub/lib/cost/prices.json`, a
+  heuristic). A step across a drain gap stays unallocated, and so does a
+  request without quota headers after its week reset. Use of a subscription
+  outside the proxy raises its weekly use too, and the report cannot tell it
+  apart. Run it again to rebuild a day while its request rows exist; after
+  that it prints the saved day. `--last <days>` rebuilds the days before
+  today. One report runs at a time. A rebuild that cannot reach a machine, or
+  a machine's T3, that the saved report reached keeps the saved report and
+  says so; so does a rebuild of the oldest kept day, whose day before is gone.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the
