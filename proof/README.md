@@ -164,7 +164,10 @@ manages that home as the account's own.
 7. It runs the one-liner a third time. It must exit 2 with only sign-ins
    open and leave the managed files, the loaded LaunchAgents, and the
    launchd switches of Hedge's labels as they were. Then it checks the
-   LaunchAgents and the marker again.
+   LaunchAgents and the marker again. Last, it makes `~/.config/fleet`, a
+   folder of an earlier Fleet, and runs the one-liner once more. It must exit
+   1 with the Fleet stop and change no file, LaunchAgent, or launchd switch
+   of Hedge.
 8. It calls `check_update_track` in the same home. It adds a stand-in for
    the app's launcher at `~/.t3/bin/t3`, which also writes each call to
    `~/.proof/t3-calls`, and runs `hedge agent-update`, the nightly job's

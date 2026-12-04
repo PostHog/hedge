@@ -110,10 +110,9 @@ On any of your machines:
 
 Hedge was named Fleet before. Run the Linux `get.sh` line below once on each
 Linux box that ran Fleet: it stops Fleet, copies your setup, and starts
-Hedge. On a Mac, the same line first stops and turns off Fleet's launchd
-jobs, then installs Hedge on the Mac. Nobody has tested the move from Fleet
-on a Mac yet, so the Mac path of the setup guide stops on a Mac that ran
-Fleet.
+Hedge. On a Mac, the same line only stops and turns off Fleet's launchd
+jobs and installs nothing: Hedge does not move an earlier Fleet on a Mac
+yet.
 `fleet` still runs the same command. To undo the move, see
 [Go back to Fleet](SETUP.md#go-back-to-fleet).
 
@@ -131,8 +130,9 @@ lists every change since v0.1.0, released under the name Fleet.
 Run `get.sh` as your login user, not with `sudo`. Run it again to pick up
 where it stopped: every step skips what is done.
 
-**On your Mac**, but not on a Mac that ran Fleet. Open the T3 Code app
-once first, so it writes its `t3` command to `~/.t3/bin`.
+**On your Mac.** Open the T3 Code app once first, so it writes its `t3`
+command to `~/.t3/bin`. On a Mac that ran Fleet, `get.sh` only stops Fleet's
+jobs and installs nothing.
 
 ```sh
 export PATH="$HOME/.t3/bin:$PATH"

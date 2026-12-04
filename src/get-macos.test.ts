@@ -7,11 +7,12 @@ import { earlierJobs, expectJobs, launchd, macBox } from "./testing/get-sh-mac.t
 const { sandbox, getSh } = getShHarness();
 
 describe("get.sh on macOS", () => {
-  onLinuxHost("installs the engine and hedge on every Mac, and installs no T3 Code and no Linux gh", () => {
+  const fleetStop = "Hedge: Hedge does not move an earlier Fleet on a Mac yet, so get.sh installed nothing here. To set up Hedge on a Linux machine instead, follow https://posthog.github.io/hedge/#start";
+
+  onLinuxHost("on a Mac without an earlier Fleet, installs the engine and hedge, and installs no T3 Code and no Linux gh", () => {
     const box = macBox(sandbox);
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
     expect(result.code).toBe(0);
-    expect(result.output).not.toMatch(/preview|cloud boxes/);
     expect(result.calls).not.toContain("t3 installer");
     expect(result.calls).not.toMatch(/releases[.]atom|t3[.]codes|cli\/cli\/releases|linux/);
     expect(result.calls).toContain("bun install ran in");
@@ -19,48 +20,57 @@ describe("get.sh on macOS", () => {
     expect(existsSync(join(box.home, ".local/bin/t3"))).toBe(false);
   });
 
-  onLinuxHost("takes flags for hedge after -- besides --dry-run", () => {
-    const box = macBox(sandbox);
-    const result = getSh(box, ["--ref", "v0.1.0", "--", "--non-interactive", "--dry-run"]);
-    expect(result.output).toContain("A preview without --profile runs no setup.");
-    expect(result.code).toBe(0);
-  });
-
-  onLinuxHost("with an earlier Fleet on the Mac, stops and turns off each of its launchd jobs, leaves the current Hedge's jobs running, keeps every file, and installs", () => {
+  onLinuxHost("with an earlier Fleet on the Mac, stops and turns off each of its launchd jobs, leaves the current Hedge's jobs running, keeps every file, installs nothing, and says so", () => {
     const box = macBox(sandbox);
     const jobs = earlierJobs(box);
     const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
     expect(result.code).toBe(0);
-    expect(result.output).toStartWith(
+    expect(result.output).toBe(
       [
         "Hedge: stopped and turned off the launchd job com.fleet.mcphub of an earlier Fleet, and kept its files.",
         "Hedge: stopped and turned off the launchd job dev.fleet.nightly of an earlier Fleet, and kept its files.",
+        fleetStop,
         "",
       ].join("\n"),
     );
-    expect(result.output).not.toContain("dev.hedge.update");
+    expect(result.calls).not.toMatch(/^(curl|xcode-select|brew|open|bun|git) /m);
     expect(readdirSync(jobs.agents).sort()).toEqual(["com.apple.other.plist", "com.fleet.mcphub.plist", "dev.fleet.nightly.plist", "dev.hedge.update.plist"]);
+    expect(readdirSync(box.home).sort()).toEqual(["Library"]);
     expectJobs(jobs, { loaded: ["com.apple.other", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] }, ["com.apple.other", "dev.hedge.update"]);
-    expect(readFileSync(join(box.home, ".local/bin/hedge"), "utf8")).toContain(join(box.home, ".local/share/hedge/engine/hedge"));
   });
 
-  onLinuxHost("with --dry-run, names each launchd job of an earlier Fleet it would stop and turn off, and leaves every job as it was", () => {
+  for (const folder of [".config/fleet", ".local/share/fleet"]) {
+    onLinuxHost(`with only the folder ~/${folder} of an earlier Fleet and none of its jobs, installs nothing, says so, and exits 1`, () => {
+      const box = macBox(sandbox);
+      mkdirSync(join(box.home, folder), { recursive: true });
+      const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
+      expect(result.code).toBe(1);
+      expect(result.output).toBe(`${fleetStop}\n`);
+      expect(result.calls).not.toMatch(/^(curl|xcode-select|bun|git|launchctl (bootout|disable)) /m);
+      expect(existsSync(join(box.home, ".local/share/hedge"))).toBe(false);
+    });
+  }
+
+  onLinuxHost("with --dry-run, names each launchd job of an earlier Fleet it would stop and turn off, leaves every job as it was, and installs nothing", () => {
     const box = macBox(sandbox);
     const jobs = earlierJobs(box);
     const result = getSh(box, ["--ref", "v0.1.0", "--", "--dry-run"]);
     expect(result.code).toBe(0);
-    expect(result.output).toStartWith(
+    expect(result.output).toBe(
       [
         ...["com.fleet.mcphub", "dev.fleet.nightly"].map((label) => `Hedge: This is a preview, so Hedge did not stop or turn off the launchd job ${label} of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off.`),
+        fleetStop,
         "",
       ].join("\n"),
     );
-    expect(result.calls).not.toMatch(/^launchctl (bootout|disable) /m);
+    expect(result.calls).not.toMatch(/^(curl|bun|git|launchctl (bootout|disable)) /m);
     expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
   });
 
   for (const [why, args, stub] of [
     ["an unknown flag", ["--dry-run"], undefined],
+    ["a flag for hedge after --", ["--", "--force"], undefined],
+    ["a flag for hedge after -- next to --dry-run", ["--", "--dry-run", "--force"], undefined],
     ["--dry-run as the value of --ref", ["--ref", "--dry-run"], undefined],
     ["--force as the value of --ref", ["--ref", "--force"], undefined],
     ["--dry-run as the value of --profile", ["--profile", "--dry-run"], undefined],
@@ -76,6 +86,7 @@ describe("get.sh on macOS", () => {
       const result = getSh(box, [...args]);
       expect(result.code).toBe(1);
       expect(result.output).not.toContain("launchd job");
+      if (why.includes("after --")) expect(result.output).toContain("Hedge: on a Mac that ran Fleet, get.sh takes only --dry-run after --, not --force.");
       expectJobs(jobs, { loaded: ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] }, ["com.apple.other", "com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"]);
     });
   }
@@ -107,33 +118,14 @@ describe("get.sh on macOS", () => {
     expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: com.fleet.mcphub, dev.fleet.nightly. Run the commands above, then run the same command again.\n");
   });
 
-  onLinuxHost("says so and exits 1 when a job of an earlier Fleet does not stop", () => {
-    const box = sandbox("Darwin");
+  onLinuxHost("says so, exits 1, and installs nothing when a job of an earlier Fleet does not stop", () => {
+    const box = macBox(sandbox);
     earlierJobs(box, { keepRunning: ["dev.fleet.nightly"] });
-    const result = getSh(box, []);
+    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
     expect(result.code).toBe(1);
     expect(result.output).toContain("Hedge: the launchd job dev.fleet.nightly of an earlier Fleet still runs. Stop it with: launchctl bootout gui/");
     expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: dev.fleet.nightly. Run the commands above, then run the same command again.\n");
-  });
-
-  onLinuxHost("when a job of an earlier Fleet does not stop, says to run the same command again, and installs nothing", () => {
-    const box = macBox(sandbox);
-    earlierJobs(box, { keepRunning: ["dev.fleet.nightly"] });
-    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
-    expect(result.code).toBe(1);
-    expect(result.output).toEndWith("Hedge: these launchd jobs of an earlier Fleet are not off yet: dev.fleet.nightly. Run the commands above, then run the same command again.\n");
-    expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
-  });
-
-  onLinuxHost("when a Hedge folder leads into a Fleet path, says to run the same command again", () => {
-    const box = macBox(sandbox);
-    mkdirSync(join(box.home, ".local/share/fleet"), { recursive: true });
-    mkdirSync(join(box.home, ".local/share/hedge"), { recursive: true });
-    symlinkSync(join(box.home, ".local/share/fleet"), join(box.home, ".local/share/hedge/engine"));
-    const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
-    expect(result.code).toBe(1);
-    expect(result.output).toContain(`Hedge: ${join(box.home, ".local/share/hedge/engine")} leads into a Fleet path from before the rename. Move that link away, then run the same command again.`);
-    expect(result.output).not.toContain("get.sh again");
+    expect(existsSync(join(box.home, ".local/share/hedge"))).toBe(false);
   });
 
   onLinuxHost("hands no Hedge label to launchctl when the file name of a Fleet plist holds a space", () => {

@@ -578,6 +578,19 @@ describe("the agent setup guide", () => {
   test("on the cloud path, installs nothing from Hedge on the Mac: every hedge command runs over SSH on a cloud box", () => {
     const local = blocksIn(cloudPath()).flatMap((code) => code.split("\n")).filter((line) => /(^|[;&|] *)(hedge|sh [^ ]*get\.sh) /.test(line) && !line.includes("ssh "));
     expect(local).toEqual([]);
+    expect(codeIn(cloudPath()).filter((code) => /(^|[\s;&|])sh [^ ]*get\.sh|get\.sh[^\n]*\|\s*sh\b/.test(code) && !code.includes("ssh "))).toEqual([]);
+  });
+
+  test("on the cloud path, stops and turns off each launchd job of an earlier Fleet on the Mac, and leaves Hedge's and other jobs alone", async () => {
+    const stop = blocksIn(cloudPath()).find((code) => code.includes("launchctl bootout"))!;
+    const home = temp.make("home-");
+    mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+    for (const label of ["dev.fleet.nightly", "dev.hedge.update", "com.apple.other"]) writeFileSync(join(home, `Library/LaunchAgents/${label}.plist`), "");
+    const calls = join(home, "calls");
+    const launchctl = fakeTools({ launchctl: `[ "$1" = list ] && printf 'PID\tStatus\tLabel\n-\t0\tcom.fleet.mcphub\n-\t0\tdev.hedge.update\n' && exit 0; echo "$*" >> "${calls}"` });
+    const result = await runShell(stop, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
+    const uid = Bun.spawnSync(["id", "-u"]).stdout.toString().trim();
+    expect({ code: result.code, calls: readFileSync(calls, "utf8") }).toEqual({ code: 0, calls: ["com.fleet.mcphub", "dev.fleet.nightly"].flatMap((label) => [`bootout gui/${uid}/${label}`, `disable gui/${uid}/${label}`]).join("\n") + "\n" });
   });
 
   test("says how to use each line the page's prompt can carry", async () => {
@@ -909,21 +922,20 @@ describe("the Mac path of the agent setup guide", () => {
     expect([top.includes(`\`${macLine}\``), prompt.split("\n").filter((line) => line === macLine).length]).toEqual([true, 1]);
   });
 
-  test("its install command runs get.sh on a Mac with the PATH line and no switch, and runs everything here, without SSH or Coder", async () => {
+  test("its install command runs get.sh here with the PATH line, which goes on to install on a new Mac and installs nothing on a Mac that ran Fleet", async () => {
     const install = blockWith(macPath(), `export PATH="${guidePath}"; `, "get.sh --install-only");
     expect(install).toBe(`export PATH="${guidePath}"; sh ~/.cache/hedge-setup/get.sh --install-only`);
-    const onMac = fakeTools({ uname: 'echo Darwin', launchctl: "true" });
-    const home = temp.make("home-");
-    cpSync(join(root, "get.sh"), join(home, ".cache/hedge-setup/get.sh"));
-    mkdirSync(join(home, ".local/share/fleet"), { recursive: true });
-    symlinkSync(join(home, "elsewhere"), join(home, ".local/share/fleet/engine"));
-    const { stdout, stderr } = await runShell(install, { HOME: home, PATH: `${onMac}:/usr/bin:/bin` });
-    expect(`${stdout}${stderr}`).toContain("is a link, and Hedge finds and stops only a Fleet engine");
+    const onMac = fakeTools({ uname: "echo Darwin", launchctl: "true", shasum: "true", ditto: "true", "xcode-select": 'case "$1" in -p) exit 2 ;; --install) echo requested ;; esac' });
+    const run = async (fleet: boolean) => {
+      const home = temp.make("home-");
+      cpSync(join(root, "get.sh"), join(home, ".cache/hedge-setup/get.sh"));
+      if (fleet) mkdirSync(join(home, ".config/fleet"), { recursive: true });
+      const { code, stdout, stderr } = await runShell(install, { HOME: home, PATH: `${onMac}:/usr/bin:/bin` });
+      return { code, output: `${stdout}${stderr}`, installed: existsSync(join(home, ".local/share/hedge")) };
+    };
+    expect(await run(false)).toMatchObject({ code: 1, output: expect.stringContaining("Hedge needs Apple's Command Line Tools"), installed: false });
+    expect(await run(true)).toEqual({ code: 1, output: "Hedge: Hedge does not move an earlier Fleet on a Mac yet, so get.sh installed nothing here. To set up Hedge on a Linux machine instead, follow https://posthog.github.io/hedge/#start\n", installed: false });
     expect(codeIn(macPath()).filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
-  });
-
-  test("stops on an earlier Fleet or an existing profile, and offers a Linux machine instead", () => {
-    expect(words(macStep("Mac 1. Check this Mac"))).toContain("When the Fleet check prints anything, or they answer Yes, tell the person that Hedge on a Mac does not cover it yet, and stop here. Offer [Hedge on a Linux machine](#hedge-on-a-linux-machine) instead");
   });
 
   test("its hedge setup command sets up each preset on a Mac without a question, a devbox or a hub", async () => {

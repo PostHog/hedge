@@ -31,7 +31,7 @@ import { become, canBecome, type Become } from "./runner/become.ts";
 import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
-import { adoptLegacyEnv, customFleetEngine, fleetIsHedge, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
@@ -111,7 +111,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
 const colorTerminal = (options: CliOptions) => Boolean(options.tty) && !options.env?.NO_COLOR && options.env?.TERM !== "dumb";
 
 function inert(argv: string[], options: CliOptions) {
-  (options.fail ?? options.print)(fleetIsHedge);
+  (options.fail ?? options.print)(fleetNotice(options.platform));
   return isOldJob(argv) ? 0 : 1;
 }
 
@@ -270,10 +270,6 @@ const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" 
 
 async function runUpdate(args: string[], options: CliOptions) {
   if (args.length) return options.print("Usage: hedge update"), asksHelp(args) ? 0 : 2;
-  return updateEngine(options);
-}
-
-async function updateEngine(options: CliOptions) {
   const machine = await loadMachine(options.home);
   if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);

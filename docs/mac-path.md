@@ -20,13 +20,17 @@ A test name is written as `file › describe › test`.
 
 First `get.sh` reads its flags and checks that it does not run as root.
 
-On a Mac with an earlier Fleet, it then changes launchd settings. It stops
-each Fleet launchd job (`dev.fleet.*`, `com.fleet.*`) with
-`launchctl bootout`, and turns it off with `launchctl disable`, so that it
-stays off at the next login. It keeps their files. When a job does not stop
-or turn off, it prints the command for that job, installs nothing, and
-exits 1. To turn a job on again, run `launchctl enable gui/<uid>/<label>`,
-then `launchctl bootstrap gui/<uid> ~/Library/LaunchAgents/<label>.plist`.
+Hedge does not move an earlier Fleet on a Mac yet. A Mac ran Fleet when it
+has a Fleet launchd job (`dev.fleet.*`, `com.fleet.*`) or one of Fleet's
+folders, such as `~/.config/fleet` or `~/.local/share/fleet`. On such a Mac,
+`get.sh` takes only `--dry-run` after `--`. It stops each Fleet launchd job
+with `launchctl bootout`, and turns it off with `launchctl disable`, so that
+it stays off at the next login. It keeps their files. Then it says that it
+installed nothing, points at the setup page, and exits: 0 when it stopped a
+job, 1 when there was none. When a job does not stop or turn off, it prints
+the command for that job and exits 1. To turn a job on again, run
+`launchctl enable gui/<uid>/<label>`, then
+`launchctl bootstrap gui/<uid> ~/Library/LaunchAgents/<label>.plist`.
 
 It leaves Hedge's own jobs (`dev.hedge.*`) alone. Hedge on a Mac loads them
 under the same labels, and its apply never turns a job on again, so a rerun
@@ -37,10 +41,10 @@ does not start at the next login. Do not turn it off with
 `launchctl disable`: Hedge on a Mac could not load a job under that label
 again.
 
-With `-- --dry-run`, it changes no launchd job. It only names each Fleet job
-that it would stop and turn off.
+With `-- --dry-run` on such a Mac, it changes no launchd job. It only names
+each Fleet job that it would stop and turn off.
 
-Then it does the tools step:
+On every other Mac, it does the tools step:
 
 1. It checks Apple's Command Line Tools: `xcode-select -p` must name a
    folder, and the `git` in that folder must run. It never runs
@@ -72,7 +76,7 @@ installs the engine and its packages, and the `PATH` line in the login
 file. Then it runs no setup. With `--profile <dir>` as well, it previews
 the apply.
 
-**Code.** `get.sh`: `retire_mac_jobs`, `chip`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
+**Code.** `get.sh`: `fleet_on_mac`, `retire_mac_jobs`, `chip`, `developer_tools`, `mac_gh`, `direct_bun`, and `login_path`.
 
 **Tests.** `src/get-macos.test.ts`, in `get.sh on macOS`, and
 `src/get-macos-tools.test.ts`, in `get.sh tools step on macOS`.

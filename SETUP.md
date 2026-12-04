@@ -217,11 +217,15 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
   recommended option, or to remove it with `--remove`.
 
 An earlier Hedge or Fleet that runs on this Mac stays as it is until the hub
-works. Then offer to stop it. On a Mac, `get.sh` installs nothing: it only
-stops and turns off the launchd jobs of an earlier Fleet, and keeps their
-files. Download it to `~/.cache/hedge-setup/get.sh`, read it, and run
-`sh ~/.cache/hedge-setup/get.sh` here. `get.sh` leaves the `dev.hedge.*`
-jobs of an earlier Hedge alone: stop each one with
+works. Then offer to stop it. Do not run `get.sh` here: on a Mac without an
+earlier Fleet, it installs Hedge. Stop and turn off each launchd job of an
+earlier Fleet with this command, which keeps their files:
+
+```sh
+for label in $({ ls ~/Library/LaunchAgents; launchctl list | cut -f 3-; } 2>/dev/null | sed 's/[.]plist$//' | grep -E '^(dev|com)[.]fleet[.][A-Za-z0-9._-]+$' | sort -u); do launchctl bootout "gui/$(id -u)/$label"; launchctl disable "gui/$(id -u)/$label"; done
+```
+
+Leave the `dev.hedge.*` jobs of an earlier Hedge out of it: stop each one with
 `launchctl bootout gui/$(id -u)/<label>`, and move its
 `~/Library/LaunchAgents/<label>.plist` out of that folder so that it does
 not start at the next login. Do not run `launchctl disable` on it: a later

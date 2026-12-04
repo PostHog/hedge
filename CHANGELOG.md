@@ -6,16 +6,16 @@
 
 - The macOS stop and its preview switch are gone. On a Mac,
   `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh`
-  installs Hedge and runs `hedge setup`, as on Linux.
-- `get.sh` on a Mac still stops and turns off the launchd jobs of an earlier
-  Fleet before it installs, and still leaves Hedge's own `dev.hedge.*` jobs
-  alone. On a Mac, `-- --dry-run` now installs the engine and previews the
-  apply, as on Linux, and `get.sh` takes every flag for `hedge` after `--`.
+  installs Hedge and runs `hedge setup`, as on Linux. `-- --dry-run` and
+  every other flag for `hedge` after `--` work as on Linux.
+- On a Mac that ran Fleet, `get.sh` keeps its stop: it stops and turns off
+  Fleet's launchd jobs, installs nothing, and says that Hedge does not move
+  an earlier Fleet on a Mac yet. It still leaves Hedge's own `dev.hedge.*`
+  jobs alone. `fleet` on a Mac says the same.
 - On a Mac, `hedge update`, `hedge apply`, and `hedge refresh` name plain
   `get.sh` in their messages and no longer call Hedge on a Mac a preview.
-  `fleet` on a Mac prints the same `get.sh` line as on Linux.
-- The setup guide's Mac path is no longer marked as a preview. It still
-  stops on a Mac that ran Fleet or a person who has a Hedge profile already.
+- The setup guide's Mac path is no longer marked as a preview. Its Coder path
+  stops an earlier Fleet's jobs with `launchctl`, not with `get.sh`.
 
 ### The hub records what each request costs
 

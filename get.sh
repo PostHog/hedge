@@ -36,12 +36,20 @@ for arg in "$@"; do [ "$arg" != --dry-run ] || preview=1; done
 
 [ "$(id -u)" -ne 0 ] || fail "run this as your login user, without sudo."
 
-retire_mac_jobs() {
-  uid=$(id -u)
+fleet_on_mac() {
   old_jobs=$({
     for plist in "$HOME"/Library/LaunchAgents/*.plist; do [ -e "$plist" ] && basename "$plist" .plist; done
     launchctl list 2>/dev/null | cut -f 3-
   } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
+  [ -z "$old_jobs" ] || return 0
+  for old in .config/fleet .local/state/fleet .local/share/fleet .local/share/fleet-cli-proxy .local/share/fleet-hub-https .local/share/fleet-mcphub; do
+    if [ -e "$HOME/$old" ] || [ -L "$HOME/$old" ]; then return 0; fi
+  done
+  return 1
+}
+
+retire_mac_jobs() {
+  uid=$(id -u)
   if [ -n "$preview" ]; then
     while IFS= read -r label; do
       [ -z "$label" ] || say "This is a preview, so Hedge did not stop or turn off the launchd job $label of an earlier Fleet. Without --dry-run, get.sh stops it and turns it off."
@@ -85,7 +93,13 @@ EOF_JOBS
 os=$(uname -s)
 rerun=get.sh
 [ "$os" != Darwin ] || rerun="the same command"
-[ "$os" != Darwin ] || retire_mac_jobs
+if [ "$os" = Darwin ] && fleet_on_mac; then
+  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac that ran Fleet, get.sh takes only --dry-run after --, not $arg."; done
+  retire_mac_jobs
+  say "Hedge does not move an earlier Fleet on a Mac yet, so get.sh installed nothing here. To set up Hedge on a Linux machine instead, follow https://posthog.github.io/hedge/#start"
+  [ -n "$old_jobs" ] || exit 1
+  exit 0
+fi
 
 engine_slug=PostHog/hedge
 default_engine_dir=$HOME/.local/share/hedge/engine

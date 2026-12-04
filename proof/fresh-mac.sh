@@ -506,6 +506,27 @@ fi
 check_launch_agents "$home"
 check_marker "$home" "after the rerun"
 
+say "The one-liner on a Mac that ran Fleet, over Hedge's loaded jobs"
+mkdir "$home/.config/fleet"
+plain="curl -fsSL file://$work/get.sh | sh"
+note "made ~/.config/fleet, a folder of an earlier Fleet"
+note "\$ $plain"
+snapshot "$home" >"$work/before-fleet"
+hedge_switches >"$work/switches-before-fleet" || die "launchctl print-disabled $domain failed before the run on a Mac that ran Fleet."
+code=$(logged "$work/run4" in_home "$home" sh -c "$plain")
+note "exit $code"
+snapshot "$home" >"$work/after-fleet"
+hedge_switches >"$work/switches-after-fleet" || die "launchctl print-disabled $domain failed after the run on a Mac that ran Fleet."
+rmdir "$home/.config/fleet"
+if [ "$code" = 1 ] && grep -q 'Hedge does not move an earlier Fleet on a Mac yet' "$work/run4" && cmp -s "$work/before-fleet" "$work/after-fleet" && cmp -s "$work/switches-before-fleet" "$work/switches-after-fleet"; then
+  pass "Fleet stop" "exit 1 with the Fleet stop, and Hedge's files, loaded LaunchAgents and launchd switches stayed as they were"
+else
+  diff "$work/before-fleet" "$work/after-fleet" | sed 's/^/   diff: /' || true
+  diff "$work/switches-before-fleet" "$work/switches-after-fleet" | sed 's/^/   switch: /' || true
+  fail "Fleet stop" "expected exit 1 with the Fleet stop and nothing changed, got exit $code"
+fi
+check_launch_agents "$home"
+
 say "The T3 Code app keeps its own update track"
 check_update_track
 

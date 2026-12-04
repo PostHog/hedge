@@ -25,8 +25,9 @@ workspace. When you hit one, run `hedge triage`.
 
 ## 1. Start on your Mac
 
-Skip to step 2 to start on a Linux VM instead. Do not use this step on a
-Mac that ran Fleet: nobody has tested the move from Fleet on a Mac yet.
+Skip to step 2 to start on a Linux VM instead. Hedge does not move an
+earlier Fleet on a Mac yet: on a Mac that ran Fleet, `get.sh` stops and turns
+off Fleet's launchd jobs and installs nothing.
 
 Open the T3 Code app once, so it writes its `t3` command to `~/.t3/bin`.
 Setup needs that command. Then, on your Mac, run this as yourself, not with
