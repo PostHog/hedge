@@ -55,16 +55,16 @@
 - No read runs past the cap: `hedge proof review` refuses it with
   `--agent` and with the user's `--override`, in every mode, and also when
   the user set the level. The refusal names the two ways out: revert the
-  production commits since the last read, or list each open blocker or
-  major under `## Known issues`.
+  production fixes no read checked, or list each open blocker or major
+  under `## Known issues`.
 - Every spelling of the repository, such as `--repo Owner/Name` and
   `--repo owner/name`, reads and writes the same review records of a PR,
   so reads under each spelling count in one budget. Reads that an older
   engine kept under another spelling count in that budget too.
-- Past the cap, only three reads run: the PR's first full panel, a final
-  read of a merge of the base that resolved a conflict, and a final read of
-  a HEAD whose commits since the last read are only clean base merges and
-  quiet commits.
+- Past the cap, only these reads run: at review level low the PR's first
+  panel, a final read of a merge of the base that resolved a conflict, and
+  a final read of a HEAD whose commits since the last read are only clean
+  base merges and quiet commits.
 
 ### Hedge tells you what changed after an update
 

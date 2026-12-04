@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -71,24 +70,14 @@ test.each([["medium", "auto", "non-critical", 3], ["high", "full", "critical (b)
   expect(refused).toMatch(/Revert each commit of the PR since [0-9a-f]{7} that changes production code/);
 });
 
-test("past the cap a round of the fixes is refused with the revert of the commits no read checked", async () => {
+test("past the cap a round of the fixes is refused with the revert of the unread fixes or Known issues, naming no commit", async () => {
   const { pr, reviewer } = await pullRequestAt("medium");
   const next = await spendTo(pr, reviewer, 3);
   const base = next.at(-1)!;
   const refused = await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", base).then(() => "ran", (error: Error) => error.message);
-  expect(refused).toContain(`${spent(3, "medium")}, and no read checks the production changes since ${base.slice(0, 7)}`);
-  expect(refused).toContain(`Revert each commit of the PR since ${base.slice(0, 7)} that changes production code`);
+  expect(refused).toStartWith(`${spent(3, "medium")}. At review level medium ${noFurther}. Revert each production fix no read checked yet, or list it under "## Known issues".`);
   expect(refused).toContain(knownIssues);
-});
-
-test("past the cap a round of the fixes on a new branch from an earlier read names the revert from that read, not from a read off HEAD's history", async () => {
-  const { pr, reviewer } = await pullRequestAt("medium");
-  await spendTo(pr, reviewer, 3);
-  const earlier = await pr.git("rev-parse", "HEAD~2");
-  await pr.git("reset", "--hard", earlier);
-  await pr.commit("feature.ts", "greet on another branch\n");
-  const refused = await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", earlier).then(() => "ran", (error: Error) => error.message);
-  expect(refused).toContain(`Revert each commit of the PR since ${earlier.slice(0, 7)} that changes production code`);
+  expect(refused).not.toContain(base.slice(0, 7));
 });
 
 test("a PR whose records an older engine kept under two spellings of the repository counts the reads of both in one budget", async () => {
@@ -104,17 +93,6 @@ test("a PR whose records an older engine kept under two spellings of the reposit
   const read = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.ts", "greet 2\n");
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", read)).rejects.toThrow(spent(2, "low"));
-});
-
-test("past the budget a full panel an older engine reserved without the panel flag still uses the first-panel pass", async () => {
-  const { pr, reviewer } = await pullRequestAt("low");
-  const base = await panel(pr);
-  const reservation = join(pr.pullRequest, "reviews", "1", "round.json");
-  const { panel: _, ...unflagged } = JSON.parse(readFileSync(reservation, "utf8"));
-  writeFileSync(reservation, JSON.stringify(unflagged));
-  await finalRead(pr, reviewer, base, 1, clean);
-  await pr.commit("feature.ts", "greet past the cap\n");
-  await expect(pr.hedge("review")).rejects.toThrow(spent(2, "low"));
 });
 
 test("a level the user set on the level card allows no read past its cap either", async () => {
@@ -134,48 +112,16 @@ async function savedRead(pr: Checkout, round: string, ...scope: string[]) {
   await answer(pr, round);
 }
 
-test("past the budget the PR's first full panel still runs once, under any spelling of the repository, and a panel of the fixes does not", async () => {
+test("past the budget at level low the PR's first panel still runs once, under any spelling of the repository", async () => {
   const { pr } = await pullRequestAt("low");
   const first = await pr.git("rev-parse", "HEAD");
   await savedRead(pr, "1", "--scope", "full");
   await pr.commit("feature.ts", "greet 1\n");
   await savedRead(pr, "2", "--scope", "fixes", "--base", first);
   fakeModel(pr, "REVIEWER", clean);
-
-  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", first)).rejects.toThrow(spent(2, "low"));
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
   await expect(pr.hedge("review", ...respelled)).rejects.toThrow(spent(2, "low"));
-});
-
-test("past the budget a full panel that still runs under one spelling leaves no pass for a full panel under another", async () => {
-  const { pr } = await pullRequestAt("low");
-  const first = await pr.git("rev-parse", "HEAD");
-  await savedRead(pr, "1", "--scope", "full");
-  await pr.commit("feature.ts", "greet 1\n");
-  await savedRead(pr, "2", "--scope", "fixes", "--base", first);
-  const [started, held] = [join(pr.home, "lens-started"), join(pr.home, "lens-held")];
-  execFileSync("mkfifo", [started, held]);
-  pr.env.HEDGE_PROOF_REVIEWER = `cat > /dev/null; if mkdir "${pr.home}/lens-holds"; then echo started > "${started}"; cat "${held}"; else printf "%s" '${clean}'; fi`;
-  const panel = pr.hedge("review");
-  await Bun.spawn(["cat", started], { stdout: "ignore" }).exited;
-  const respelled = ["--repo", "Example/Product", "--pr", "42"];
-  await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
-  const second = await pr.hedge("review", ...respelled).then(() => "ran", (error: Error) => error.message);
-  await Bun.spawn(["sh", "-c", 'printf "%s" "$1" > "$2"', "release", clean, held]).exited;
-  expect((await panel).code).toBe(0);
-  expect(second).toContain("Wait for it to end, or run hedge proof review --wait");
-});
-
-test("past the budget a finished panel of the fixes leaves the PR's first full panel its pass", async () => {
-  const { pr } = await pullRequestAt("low");
-  const first = await pr.git("rev-parse", "HEAD");
-  await savedRead(pr, "1", "--scope", "full");
-  await pr.commit("feature.ts", "greet 1\n");
-  fakeModel(pr, "REVIEWER", clean);
-  expect((await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", first)).code).toBe(0);
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  expect((await pr.hedge("review")).code).toBe(0);
 });

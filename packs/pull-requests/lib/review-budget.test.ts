@@ -402,7 +402,7 @@ test("at review level low the panel is one combined Correctness and Risk lens on
   reviewer.answer("FINDINGS:\n- helper.ts:1 | major | Correctness | the name drops the member | name the member | anchor: member\nCOVERED: helper.ts\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
   await pr.commit("helper.ts", "export const name = \"new member\";\n");
-  await expect(pr.hedge("review", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("The review budget of 2 reads at review level low is spent, and no read checks the production changes since");
+  await expect(pr.hedge("review", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("The review budget of 2 reads at review level low is spent.");
 });
 
 test("at review level high --lens adds to the level's lenses and never repeats one", async () => {

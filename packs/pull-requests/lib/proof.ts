@@ -175,15 +175,6 @@ export const readsOf = async (home: string, identity: ProofIdentity) => {
   return names.length + elsewhere;
 };
 
-export async function fullPanelReserved(home: string, identity: ProofIdentity) {
-  const stores = [join(pullRequestDirectory(home, identity), "reviews"), ...await otherStores(home, identity)];
-  for (const reviews of stores) for (const name of await reviewNames(reviews)) {
-    const round = await readJson<{ panel?: boolean; scope?: string } | undefined>(join(reviews, name, "round.json"), undefined);
-    if (round?.scope === "full" && (round.panel === true || await panelOutcome(join(reviews, name)) !== "none")) return true;
-  }
-  return false;
-}
-
 async function spellingsOf(home: string, identity: ProofIdentity) {
   const [owner, name] = identity.repository.toLowerCase().split("/");
   const matching = async (directory: string, part: string) => (await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; })).filter((entry) => entry.toLowerCase() === part).map((entry) => join(directory, entry));
@@ -232,6 +223,8 @@ const budgetLead = (limits: ReadLimits) => `The review budget of ${capOf(limits)
 const budgetSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: knownIssuesStep });
 const revertSince = (latest: string) => `Revert each commit of the PR since ${short(latest)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit.`;
 const fixesUnread = (limits: ReadLimits, latest: string): Stop => ({ lead: `${budgetLead(limits)}, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
+
+const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: `Revert each production fix no read checked yet, or list it under "## Known issues". ${knownIssuesStep}` });
 
 const capReached = (stop: Stop, limits: ReadLimits) => `${stop.lead} At review level ${limits.level} no further read runs, --agent and --override alike. ${stop.next}`;
 
@@ -332,22 +325,20 @@ export async function startReview(home: string, identity: ProofIdentity, request
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
   if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge });
-  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, onHistory: request.onHistory, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow } });
+  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow } });
 }
 
-const latestReadOf = (finished: FinishedReview[], onHistory: OnHistory | undefined) => ((onHistory && finished.findLast((review) => onHistory(review.commit))) || finished.at(-1))?.commit;
+type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
 
-type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; onHistory?: OnHistory; opening: () => Promise<boolean>; reserving: Reserving };
-
-async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, onHistory, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
-  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews), latest: latestReadOf(await finishedReviews(home, identity), onHistory) });
-  const permitRound = async ({ round, spent, latest }: Awaited<ReturnType<typeof snapshot>>) => {
+async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
+  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews) });
+  const permitRound = async ({ round, spent }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);
     const first = await opening();
     const opened = round > 1 && scope === "full" && first;
-    const unread = latest !== undefined && latest !== identity.commit ? fixesUnread(permit.limits, latest) : budgetSpent(permit.limits);
-    const permitted = permitReview(spent >= capOf(permit.limits) && !(first && scope === "full") ? unread : undefined, permit.limits);
+    const lowPanel = first && permit.limits.level === "low";
+    const permitted = permitReview(spent >= capOf(permit.limits) && !lowPanel ? roundSpent(permit.limits) : undefined, permit.limits);
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
     return permitted;

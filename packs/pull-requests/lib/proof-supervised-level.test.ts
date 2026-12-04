@@ -7,7 +7,7 @@ afterEach(cleanFixtures);
 const major = "FINDINGS:\n- feature.ts:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet\nCOVERED: feature.ts\n";
 const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
 const levelCard = "Which review level does example/product#42 get?";
-const capReached = "The review budget of 3 reads at review level medium is spent, and no read checks the production changes since";
+const capReached = "The review budget of 3 reads at review level medium is spent";
 const roundCard = "Ask the user with your question tool. Question: \"Run one more review round? example/product#42:";
 
 async function supervisedAt(grade: string) {

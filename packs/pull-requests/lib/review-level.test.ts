@@ -386,25 +386,6 @@ test("a merge of the base without a conflict, with an edit made before its commi
   await expect(pr.hedge("review", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"))).rejects.toThrow("The review budget of 2 reads at review level low is spent");
 });
 
-test("at review level medium the first panel runs after author reads spent the budget, and no read runs after it", async () => {
-  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "medium"));
-  reviewer.answer(clean);
-  let base = await pr.git("rev-parse", "HEAD");
-  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), clean);
-  expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  for (const read of [1, 2]) {
-    await pr.commit("feature.ts", `greet ${read}\n`);
-    expect((await pr.hedge("review-start", "--scope", "final", "--base", base)).code).toBe(0);
-    expect((await pr.hedge("review-finish", "--round", `final-${read}`, "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-  expect(jsonLine((await pr.hedge("review")).output)).toMatchObject({ round: 2 });
-  expect((await pr.hedge("review", "--wait", "--round", "2")).code).toBe(0);
-  await pr.commit("feature.ts", "greet 3\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"), "--agent", "one more")).rejects.toThrow("At review level medium no further read runs");
-});
-
 test("the merge card and the receipt carry the review level, the reads and the minutes since the PR opened", async () => {
   const { pr } = await pullRequestAt(graded("non-critical", "low"));
   fakeModel(pr, "REVIEWER", clean);
