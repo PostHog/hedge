@@ -5,7 +5,8 @@
 ### `hedge proof` drops `dev-observed` and the judge's shape question
 
 - The proof kind `dev-observed` and `hedge proof require --after-dev` are
-  gone.
+  gone. A PR whose owed proofs still name `dev-observed` records them again
+  with `hedge proof require --kinds <kind>`.
 - The judge no longer asks the shape question about the PR description. The
   `pr-description` skill keeps the body's shape. A gate pass saved by the
   last engine counts as no gate until the gate runs again.
