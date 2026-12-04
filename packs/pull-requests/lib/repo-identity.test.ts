@@ -121,3 +121,12 @@ test("a clean gate marks a gap under a confirmed old name as seen while GitHub f
   expect(oldName).toHaveLength(1);
   expect(seen).toContain(oldName[0]);
 });
+
+test("a clean gate asks GitHub for the PR's own repository once, however many other names it checks", async () => {
+  const { pr } = await gapUnderOldName();
+  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/other#42", "--question", "Accept the live-run gap? example/other#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "Docs only");
+  renamedTo(pr);
+  repository(pr, "example/other", JSON.stringify({ ...JSON.parse(renamed), id: 102, full_name: "example/other" }));
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(readFileSync(join(github(pr), "calls"), "utf8").split("\n").filter((call) => call === "api -i repos/example/product")).toHaveLength(1);
+});
