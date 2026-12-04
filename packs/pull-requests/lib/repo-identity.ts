@@ -2,6 +2,7 @@ import { fold, isUsers, keptOpenSince, live, prRef, refText, type DecisionState,
 import { newestRepoGrants, stricter, threadMode } from "./mode.ts";
 
 export type RepoId = (repository: string) => Promise<number | undefined>;
+export type Head = { pr: number; head: string };
 type Run = (command: string[]) => { code: number; stdout: string };
 
 const lower = (name: string) => name.toLowerCase();
@@ -62,16 +63,20 @@ const renamedScope = (event: Extract<LedgerEvent, { type: "decide" }>, same: Set
   decision: { ...event.decision, scope: { ...event.decision.scope, prs: event.decision.scope.prs.map((text) => { const ref = refOf(text); return ref && same.has(lower(ref.repository)) ? refText({ repository, pr: ref.pr }) : text; }) } },
 });
 
-export async function followHolds(events: LedgerEvent[], repository: string, prs: number[], repoId: RepoId): Promise<LedgerEvent[]> {
+export async function followHolds(events: LedgerEvent[], repository: string, heads: Head[], repoId: RepoId): Promise<LedgerEvent[]> {
   const holding = fold(events).filter(holdsMerge);
   const holdIds = new Set(holding.map((decision) => decision.id));
   const mode = threadMode(undefined, { events }).of(repository).mode;
-  const restricting = new Set(newestRepoGrants(events).filter((grant) => lower(grant.repo) !== lower(repository) && repoName.test(grant.repo) && grant.mode !== mode && stricter(grant.mode, mode) === grant.mode).map((grant) => lower(grant.repo)));
-  const same = await namesOfRepository(repository, new Set([...otherNames(holding, repository, prs), ...restricting]), repoId);
+  const otherName = (name: string) => lower(name) !== lower(repository) && repoName.test(name);
+  const restricting = new Set(newestRepoGrants(events).filter((grant) => otherName(grant.repo) && grant.mode !== mode && stricter(grant.mode, mode) === grant.mode).map((grant) => lower(grant.repo)));
+  const failedAtHead = (event: LedgerEvent) => event.type === "gate" && !event.passed && otherName(event.repository) && heads.some(({ pr, head }) => event.pr === pr && event.commit === head);
+  const failing = events.flatMap((event) => event.type === "gate" && failedAtHead(event) ? [lower(event.repository)] : []);
+  const same = await namesOfRepository(repository, new Set([...otherNames(holding, repository, heads.map(({ pr }) => pr)), ...restricting, ...failing]), repoId);
   if (!same.size) return events;
   return events.map((event) => {
     if (event.type === "decide" && holdIds.has(event.decision.id)) return renamedScope(event, same, repository);
     if (event.type === "mode" && "repo" in event && restricting.has(lower(event.repo)) && same.has(lower(event.repo))) return { ...event, repo: repository };
+    if (event.type === "gate" && failedAtHead(event) && same.has(lower(event.repository))) return { ...event, repository };
     return event;
   });
 }
@@ -82,6 +87,12 @@ export async function followKeptOwed(events: LedgerEvent[], ref: PrRef, repoId: 
   const same = await namesOfRepository(ref.repository, otherNames(kept, ref.repository, [ref.pr]), repoId);
   if (!same.size) return events;
   return events.map((event) => event.type === "decide" && keptIds.has(event.decision.id) ? renamedScope(event, same, ref.repository) : event);
+}
+
+export async function seenUnderOtherNames(decisions: DecisionState[], ref: PrRef, repoId: RepoId): Promise<string[]> {
+  const agents = decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap");
+  const same = await namesOfRepository(ref.repository, otherNames(agents, ref.repository, [ref.pr]), repoId).catch(() => new Set<string>());
+  return agents.filter((decision) => decision.scope.prs.some((text) => { const other = refOf(text); return other !== undefined && other.pr === ref.pr && same.has(lower(other.repository)); })).map((decision) => decision.id);
 }
 
 export const keptOwedLedger = (ledger: Ledger, ref: PrRef, repoId: RepoId): Ledger => ({ read: async () => followKeptOwed(await ledger.read(), ref, repoId), append: (...events) => ledger.append(...events) });

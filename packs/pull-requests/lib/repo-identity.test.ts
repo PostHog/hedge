@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, graded, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 
@@ -65,4 +66,23 @@ test("an agent's acceptance recorded under the old name accepts no gap of the ne
   const gate = await pr.hedge("gate");
   expect(gate.code).not.toBe(0);
   expect(gate.output).not.toMatch(/accepted by 🤖 decision/);
+});
+
+test("a clean gate under the new name sees an agent's gap recorded under the old name, so the merge hook stops holding it", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  const head = await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/old-name#42", "--question", "Accept the prod-shape gap? example/old-name#42: No production read access", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  const ids: Record<string, number> = { "example/product": 101, "example/old-name": 101 };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async (name: string) => ids[name] };
+  const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, T3CODE_THREAD_ID: pr.env.T3CODE_THREAD_ID ?? "thread-1" }, github }))?.hookSpecificOutput.permissionDecisionReason;
+  renamedTo(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(await merge()).toBeUndefined();
+  repository(pr, "example/old-name", "{}", "502 Bad Gateway");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(await merge()).toContain("an agent accepted proof gaps of example/product#42");
 });

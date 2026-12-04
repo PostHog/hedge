@@ -21,7 +21,7 @@ import { effectiveLevel, levelLine, levelValue } from "./review-level.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
-import { keptOwedLedger, repoIdThrough } from "./repo-identity.ts";
+import { keptOwedLedger, repoIdThrough, seenUnderOtherNames } from "./repo-identity.ts";
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
@@ -87,7 +87,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const read = pull as PullRequest;
   await writeJson(savedPath(home, head, head.commit), { key: keyOf(read, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions } satisfies SavedGate);
   if (gate.code !== 0) return gate;
-  const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
+  const seenGaps = Array.isArray(checked.decisions) ? [...checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id), ...await seenUnderOtherNames(checked.decisions, head, repoIdThrough(run))] : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }

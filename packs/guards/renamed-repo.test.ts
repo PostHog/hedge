@@ -94,6 +94,17 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
     expect(await machine(stack, [gap("example/other#6")], settings)(enqueue("example/product"))).toBeUndefined();
   });
 
+  test("an exempt repository's stack is checked while its only live gap names another PR under the old name, so the card check asks for the lower layer too", async () => {
+    const stack = github({
+      "repos/example/product/pulls/9": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lowerHead),
+      "repos/example/product/pulls?state=open&per_page=2&head=example:layer-1": [{ number: 6 }],
+    });
+    const ledger = [{ ...pass("example/product", 6, lowerHead), agentGaps: ["d-voided"], seenGaps: ["d-voided"] } as LedgerEvent, gap("example/old-name#3")];
+    const run = machine(stack, ledger, { "guards.merge-gate-exempt": "example/product" });
+    expect(await run(enqueue("example/product"))).toContain("an agent accepted proof gaps of example/product#6");
+    expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toContain("example/product#6");
+  });
+
   test("an exempt repository's enqueue asks GitHub nothing while no agent gap is live, so it goes through while GitHub fails", async () => {
     const down = github({ "repos/example/product/pulls/9": { status: 502 }, "repos/example/product": { status: 502 } });
     expect(await machine(down, [pass("example/product")], { "guards.merge-gate-exempt": "example/product" })(enqueue("example/product"))).toBeUndefined();
@@ -104,6 +115,14 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
       const refusal = await machine(github({ "repos/example/old-name": { status } }), [pass("example/product"), gap("example/old-name#9")])(enqueue("example/product"));
       expect(refusal).toContain(`could not check it (GitHub answered ${status} for repos/example/old-name)`);
     }
+  });
+
+  test("a newer failed gate run at the head under the other name revokes a pass under either name", async () => {
+    const failed = (repository: string, commit = head): LedgerEvent => ({ type: "gate", repository, pr: 9, commit, passed: false, machine: "box-2", at: "2026-11-16T09:00:00Z" });
+    expect(await machine(github(), [pass("example/old-name"), failed("example/product")])(enqueue("example/old-name"))).toContain("has not passed at the head of example/old-name#9");
+    expect(await machine(github(), [pass("example/product"), failed("example/old-name")])(enqueue("example/product"))).toContain("has not passed at the head of example/product#9");
+    expect(await machine(github(), [pass("example/product"), failed("example/other")])(enqueue("example/product"))).toBeUndefined();
+    expect(await machine(github(), [pass("example/product"), failed("example/old-name", lowerHead)])(enqueue("example/product"))).toBeUndefined();
   });
 
   test("a gate pass recorded under the other name does not count, so the gate runs again under this name", async () => {
