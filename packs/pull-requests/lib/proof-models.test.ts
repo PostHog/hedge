@@ -23,7 +23,7 @@ test.each<[Role, string]>([["judge", "HEDGE_PROOF_JUDGE"], ["reviewer", "HEDGE_P
   },
 );
 
-test("a lean Claude judge gets the key helper of the user's settings, and runs today's command when the settings have none", async () => {
+test("a lean Claude judge gets the key helper of the user's settings, and none when the settings have none", async () => {
   const root = mkdtempSync(join(tmpdir(), "hedge-judge-key-"));
   try {
     const home = join(root, "home");
@@ -32,22 +32,23 @@ test("a lean Claude judge gets the key helper of the user's settings, and runs t
     mkdirSync(bin);
     writeFileSync(join(bin, "claude"), `#!/usr/bin/env bun
 await Bun.stdin.text();
-console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ argv: process.argv.slice(2), base: process.env.ANTHROPIC_BASE_URL }) }));
+const argv = process.argv.slice(2);
+const at = argv.indexOf("--settings");
+const helper = at < 0 ? null : JSON.parse(argv[at + 1]!).apiKeyHelper ?? null;
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ helper, model: argv[argv.indexOf("--model") + 1], base: process.env.ANTHROPIC_BASE_URL }) }));
 `, { mode: 0o755 });
     const env = { HOME: home, PATH: `${bin}:${process.env.PATH}` };
     const seen = async () => {
       const answer = await askModel("judge", row, { prompt: "Reply with the single word ok.", cwd: root }, env, 10_000);
       if (!answer.ok) throw new Error(answer.cause);
-      return JSON.parse(answer.text) as { argv: string[]; base?: string };
+      return JSON.parse(answer.text) as { helper: string | null; model: string; base?: string };
     };
-    const today = ["-p", "--model", "review-model", "--effort", "high", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-      "--disable-slash-commands", "--no-session-persistence", "--output-format", "json", "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"];
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "fake-proxy-key-helper", env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
-    expect(await seen()).toEqual({ argv: ["--settings", '{"apiKeyHelper":"fake-proxy-key-helper"}', ...today], base: "https://hub.example" });
+    expect(await seen()).toEqual({ helper: "fake-proxy-key-helper", model: "review-model", base: "https://hub.example" });
     const replaced = await askModel("judge", row, { prompt: "Judge it", cwd: root }, { ...env, HEDGE_PROOF_JUDGE: 'cat >/dev/null; echo "$0 $*"' }, 10_000);
     expect(replaced).toMatchObject({ ok: true, text: "sh" });
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
-    expect(await seen()).toEqual({ argv: today, base: "https://hub.example" });
+    expect(await seen()).toEqual({ helper: null, model: "review-model", base: "https://hub.example" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

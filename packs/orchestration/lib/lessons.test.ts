@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLessons, type LessonsIo } from "./lessons.ts";
@@ -71,15 +71,17 @@ function io(home: string, lines: string[], rolloutLog = "", warnings: string[] =
   return { ...fixtureFetchers(fixture), home, host: "this-box", tracker: () => "", rolloutLog: () => rolloutLog, print: (line) => lines.push(line), warn: (line) => warnings.push(line) };
 }
 
-test("hedge lessons tables the map's ❌ lines and its stack PRs' review and rollout trouble", async () => {
+test("hedge lessons tables the map's ❌ lines and its stack PRs' review and rollout trouble, and leaves an old misses ledger unread and in place", async () => {
   const home = await temporaryHome();
   const log = await writeLedger(home);
+  const misses = join(ledgerRoot(home), "misses.jsonl");
+  const legacy = JSON.stringify({ id: "case-1", at: "2026-11-03T00:00:00Z", repo: "acme/app", pr: 11, commit: "abc123", source: "human", finding: "Null check", base: "base123", head: "head123", scope: "diff", round: "1", title: "Add the cache", body: "Adds a cache." });
+  await writeFile(misses, legacy);
   const lines: string[] = [];
 
   const code = await runLessons(["acme/maps#1"], io(home, lines, "~/rollouts.jsonl"));
 
-  expect(lines.join("\n")).toBe([...failures, "", ...signals("this-box", log)].join("\n"));
-  expect(code).toBe(0);
+  expect([lines.join("\n"), code, await readFile(misses, "utf8")]).toEqual([[...failures, "", ...signals("this-box", log)].join("\n"), 0, legacy]);
 });
 
 test("hedge lessons takes the rollout log from --rollouts, and says when the log is missing or unset", async () => {
