@@ -581,30 +581,46 @@ describe("the agent setup guide", () => {
     expect(codeIn(cloudPath()).filter((code) => /(^|[\s;&|])sh [^ ]*get\.sh|get\.sh[^\n]*\|\s*sh\b/.test(code) && !code.includes("ssh "))).toEqual([]);
   });
 
-  test("on the cloud path, stops and turns off each launchd job of an earlier Fleet on the Mac, leaves Hedge's and other jobs alone, and fails and names a job that does not stop", async () => {
+  test("on the cloud path, stops and turns off each launchd job of an earlier Fleet on the Mac, leaves Hedge's and other jobs alone, and fails and names a job it cannot check off", async () => {
     const stop = blocksIn(cloudPath()).find((code) => code.includes("launchctl bootout"))!;
-    const run = async (keepRunning: string) => {
+    const run = async ({ keepRunning = "", disabledFails = false, agents = "readable" }: { keepRunning?: string; disabledFails?: boolean; agents?: "readable" | "unreadable" | "missing" }) => {
       const home = temp.make("home-");
-      mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
-      for (const file of ["dev.fleet.nightly.plist", "dev.fleet.old.plist.bak", "dev.hedge.update.plist", "com.apple.other.plist"]) writeFileSync(join(home, "Library/LaunchAgents", file), "");
+      const agentDir = join(home, "Library/LaunchAgents");
+      if (agents !== "missing") {
+        mkdirSync(agentDir, { recursive: true });
+        for (const file of ["dev.fleet.nightly.plist", "dev.fleet.old.plist.bak", "dev.fleet.idle.plist", "dev.hedge.update.plist", "com.apple.other.plist"]) writeFileSync(join(agentDir, file), "");
+        if (agents === "unreadable") chmodSync(agentDir, 0o000);
+      }
       const loaded = join(home, "loaded");
       const off = join(home, "off");
       writeFileSync(loaded, "com.fleet.mcphub\ndev.fleet.nightly\ndev.hedge.update\n");
       writeFileSync(off, "");
-      const launchctl = fakeTools({ launchctl: `label=\${2##*/}
+      const launchctl = fakeTools({ launchctl: `uid=$(id -u)
+case "$1" in
+  list) ;;
+  print-disabled) [ "$2" = "gui/$uid" ] || exit 64 ;;
+  *) case "$2" in "gui/$uid/"?*) ;; *) exit 64 ;; esac ;;
+esac
+label=\${2#gui/$uid/}
 case "$1" in
   list) printf 'PID\\tStatus\\tLabel\\n'; while IFS= read -r job; do printf -- '-\\t0\\t%s\\n' "$job"; done < "${loaded}" ;;
   bootout) [ "$label" = "${keepRunning}" ] && exit 5; grep -vx "$label" "${loaded}" > "${loaded}.new"; mv "${loaded}.new" "${loaded}" ;;
   disable) echo "$label" >> "${off}" ;;
-  print) grep -qx "$label" "${loaded}" || exit 113 ;;
-  print-disabled) echo 'disabled services = {'; while read -r job; do printf '\\t"%s" => disabled\\n' "$job"; done < "${off}"; echo '}' ;;
+  print) grep -qx "$label" "${loaded}" && exit 0; exit 113 ;;
+  print-disabled) echo 'disabled services = {'; while read -r job; do printf '\\t"%s" => disabled\\n' "$job"; done < "${off}"; echo '}'; ${disabledFails ? "exit 1" : ":"} ;;
 esac` });
       const result = await runShell(stop, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
+      if (agents === "unreadable") chmodSync(agentDir, 0o755);
       const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean).sort();
       return { code: result.code, output: result.stdout.trim(), loaded: lines(loaded), off: lines(off) };
     };
-    expect(await run("none")).toEqual({ code: 0, output: "", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] });
-    expect(await run("dev.fleet.nightly")).toEqual({ code: 1, output: "These Fleet jobs are not off: dev.fleet.nightly", loaded: ["dev.fleet.nightly", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] });
+    expect(await run({})).toEqual({ code: 0, output: "", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.idle", "dev.fleet.nightly"] });
+    expect(await run({ agents: "missing" })).toEqual({ code: 0, output: "", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] });
+    expect(await run({ keepRunning: "dev.fleet.nightly" })).toEqual({ code: 1, output: "These Fleet jobs are not off: dev.fleet.nightly", loaded: ["dev.fleet.nightly", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.idle", "dev.fleet.nightly"] });
+    expect(await run({ disabledFails: true })).toEqual({ code: 1, output: "These Fleet jobs are not off: com.fleet.mcphub dev.fleet.idle dev.fleet.nightly", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.idle", "dev.fleet.nightly"] });
+    const unreadable = await run({ agents: "unreadable" });
+    expect(unreadable.code).not.toBe(0);
+    expect(unreadable).toMatchObject({ output: "", loaded: ["com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] });
   });
 
   test("says how to use each line the page's prompt can carry", async () => {
