@@ -650,13 +650,20 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
 }
 
 function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
-  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(isOwnSkillFile(skillFile) ? readFileSync(skillFile, "utf8") : "")?.[1];
+  if (!isOwnSkillFile(skillFile)) return { names: [] };
+  let text: string;
+  try {
+    text = readFileSync(skillFile, "utf8");
+  } catch {
+    return { problem: "its SKILL.md cannot be read" };
+  }
+  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1];
   if (!front) return { names: [] };
   let header: { metadata?: { requires?: unknown } } | undefined;
   try {
     header = Bun.YAML.parse(front) as typeof header;
   } catch {
-    return /\brequires\s*:/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
+    return /\brequires["']?\s*:/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
   }
   const requires = header?.metadata?.requires;
   if (requires === undefined) return { names: [] };
@@ -733,7 +740,8 @@ function within(root: string, path: string, pack: string) {
 function isOwnSkillFile(path: string) {
   try {
     const real = realpathSync(path);
-    return dirname(real) === realpathSync(dirname(path)) && statSync(real).isFile();
+    const inFolder = relative(realpathSync(dirname(path)), real);
+    return inFolder !== ".." && !inFolder.startsWith(`..${sep}`) && !isAbsolute(inFolder) && statSync(real).isFile();
   } catch {
     return false;
   }
