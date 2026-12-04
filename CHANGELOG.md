@@ -9,9 +9,9 @@
   point at `hedge proof review --help`, `hedge proof level` and
   `hedge proof gate --help`, which own those rules.
 - The steps for machines without the `hedge` CLI are gone.
-- A Live run or a UI walk follows the repository's verify skill when it has
-  one.
-- The default `agent-skills` pin moves to `46e8cd2`.
+- A Live run or a UI walk drives the product with the repository's verify
+  skill when it has one. Each proof's Done line still holds.
+- The default `agent-skills` pin moves to `9ed6803`.
 
 ### Each machine maps its agent sessions to threads
 
