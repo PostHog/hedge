@@ -67,9 +67,10 @@ cat "${replies}/$reply.json"
     }
   };
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
-  const reviewBot = (exitCode: number) => {
+  const reviewBot = (exitCode: number, reviewed?: string) => {
     const path = join(root, "review-bot.ts");
-    writeFileSync(path, `await Bun.write(${JSON.stringify(join(root, "bot-args.json"))}, JSON.stringify(Bun.argv.slice(2)));\nconsole.log("bot says hi");\nprocess.exit(${exitCode});\n`);
+    const result = reviewed ? `if (Bun.env.HEDGE_REVIEW_RESULT) await Bun.write(Bun.env.HEDGE_REVIEW_RESULT, ${JSON.stringify(JSON.stringify({ outcome: "reviewed", head: reviewed }))});\n` : "";
+    writeFileSync(path, `await Bun.write(${JSON.stringify(join(root, "bot-args.json"))}, JSON.stringify(Bun.argv.slice(2)));\n${result}console.log("bot says hi");\nprocess.exit(${exitCode});\n`);
     env.HEDGE_HANDLERS = JSON.stringify({ "review-bot": path });
   };
   const botArgs = () => JSON.parse(readFileSync(join(root, "bot-args.json"), "utf8"));
@@ -341,7 +342,8 @@ test("blockers --record exits 3 when a new head still has the same blockers", ()
 
 test("review hands its parsed arguments to the review-bot handler and exits with the handler's code", () => {
   const box = sandbox();
-  box.reviewBot(1);
+  box.reviewBot(1, head1);
+  box.reply("pull", { body: "", head: { sha: head1 } });
   const result = box.run("review", "--pr", "12", "--deep", "--repo", "acme/widgets");
   expect(box.botArgs()).toEqual(["review", "--repo", "acme/widgets", "--pr", "12", "--minutes", "15", "--deep"]);
   expect(result.out).toBe("bot says hi");
@@ -352,8 +354,8 @@ const riskCallout = (tier: string) => `## Problem\n\n<!-- merge-risk -->\n> [!CA
 
 test("review asks for Deep when the merge-risk Tier says critical, and says so", () => {
   const box = sandbox();
-  box.reviewBot(0);
-  box.reply("pull", { body: riskCallout("critical (b: changes a public API)") });
+  box.reviewBot(0, head1);
+  box.reply("pull", { body: riskCallout("critical (b: changes a public API)"), head: { sha: head1 } });
   const result = box.run("review", "--repo", "acme/widgets", "--pr", "12");
   expect(box.calls()).toEqual(["api --hostname github.com repos/acme/widgets/pulls/12"]);
   expect(box.botArgs()).toEqual(["review", "--repo", "acme/widgets", "--pr", "12", "--minutes", "15", "--deep"]);
@@ -366,24 +368,33 @@ test.each([
   ["an empty body", null],
 ])("review keeps Standard for %s", (_, body) => {
   const box = sandbox();
-  box.reviewBot(0);
-  box.reply("pull", { body });
+  box.reviewBot(0, head1);
+  box.reply("pull", { body, head: { sha: head1 } });
   expect(box.run("review", "--repo", "acme/widgets", "--pr", "12").out).toBe("bot says hi");
   expect(box.botArgs()).toEqual(["review", "--repo", "acme/widgets", "--pr", "12", "--minutes", "15"]);
 });
 
-test("review keeps Standard and says why when GitHub does not give the body", () => {
+test("review asks the bot nothing and exits 1 when GitHub does not name the PR's head", () => {
   const box = sandbox();
-  box.reviewBot(0);
-  const result = box.run("review", "--repo", "acme/widgets", "--pr", "12");
-  expect(box.botArgs()).toEqual(["review", "--repo", "acme/widgets", "--pr", "12", "--minutes", "15"]);
-  expect(result.out).toBe("Could not read the merge-risk Tier, so this asks for a Standard review: gh api failed: no pull reply\nbot says hi");
+  box.reviewBot(0, head1);
+  const result = box.run("review", "--repo", "acme/widgets", "--pr", "12", "--deep");
+  expect(existsSync(join(box.home, "..", "bot-args.json"))).toBe(false);
+  expect(result.out).toBe("GitHub did not name the head commit of acme/widgets#12, so this asks the review bot nothing: gh api failed: no pull reply");
+  expect(result.code).toBe(1);
 });
 
-test("an explicit --deep and a stamp read no PR body", () => {
+test("review exits 1 when the bot reviewed another commit than the PR's head, and with the handler's code when it wrote no result", () => {
+  const box = sandbox();
+  box.reply("pull", { body: "", head: { sha: head2 } });
+  box.reviewBot(0, head1);
+  expect(box.run("review", "--repo", "acme/widgets", "--pr", "12")).toEqual({ code: 1, out: `bot says hi\nThe review bot reviewed ${head1}, not the head ${head2} it was asked about.`, err: "" });
+  box.reviewBot(0);
+  expect(box.run("review", "--repo", "acme/widgets", "--pr", "12")).toEqual({ code: 0, out: `bot says hi\nThe review bot handler exited 0 without a result, so no review of ${head2} is known.`, err: "" });
+});
+
+test("a stamp reads no PR", () => {
   const box = sandbox();
   box.reviewBot(0);
-  box.run("review", "--repo", "acme/widgets", "--pr", "12", "--deep");
   box.run("stamp", "--repo", "acme/widgets", "--pr", "12");
   expect(box.calls()).toEqual([]);
 });
@@ -521,7 +532,7 @@ test("stopping review stops the review-bot handler before review exits", async (
   const stopped = join(box.home, "stopped");
   const handler = join(box.home, "slow-bot.ts");
   writeFileSync(handler, `process.on("SIGTERM", async () => { await Bun.write(${JSON.stringify(stopped)}, "stopped"); process.exit(5); });\nconsole.log("ready");\nsetInterval(() => {}, 1000);\n`);
-  box.reply("pull", { body: "" });
+  box.reply("pull", { body: "", head: { sha: head1 } });
   const child = Bun.spawn([process.execPath, command, "review", "--repo", "acme/widgets", "--pr", "12"], { env: { ...process.env, HOME: box.home, PATH: box.path, HEDGE_SETTINGS: "{}", HEDGE_HANDLERS: JSON.stringify({ "review-bot": handler }) }, stdout: "pipe" });
   try {
     const reader = child.stdout.getReader();

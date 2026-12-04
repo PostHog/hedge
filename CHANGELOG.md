@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The review bot says which commit it reviewed
+
+- `hedge pr review` reads the PR's head commit before it asks the review
+  bot, and asks nothing when GitHub names none. The review-bot handler
+  writes a result to the file `HEDGE_REVIEW_RESULT` names: the commit it
+  reviewed, a failed request, or no answer. Hedge reads it as a typed round,
+  so a later change can count a review of the head and nothing else.
+- When the bot reviewed another commit than the head, such as after a
+  push, `hedge pr review` says so and exits 1. A handler that writes no
+  result keeps its exit code, and Hedge says no review of the head is known.
+
 ### Ship it, draft PR and stamp it: one delivery path
 
 - "ship it" is the one merge word, and "draft PR" the stop word. "full
