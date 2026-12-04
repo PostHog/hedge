@@ -313,16 +313,6 @@ describe("resolve", () => {
       expect(await doctor(plan(empty, mac, [engine, agentSkills]))).toEqual([]);
     });
 
-    test("names in doctor a caller whose SKILL.md link lost its target, and keeps the caller", async () => {
-      const caller = callerProfile();
-      rmSync(join(caller.dir, "skills/caller/SKILL.md"));
-      writeFileSync(join(caller.dir, "skills/caller/definition.md"), "---\nname: caller\ndescription: A skill.\n---\n");
-      symlinkSync("gone.md", join(caller.dir, "skills/caller/SKILL.md"));
-      const result = plan(caller, mac, [engine, agentSkills]);
-      expect(linked(result).caller).toBe(join(caller.dir, "skills/caller"));
-      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md cannot be read."]);
-    });
-
     test.skipIf(process.getuid?.() === 0)("skips a source checkout it cannot search and finds the skill in another", () => {
       const matt = skillSource("matt", { "engineering/code-review": undefined });
       const locked = skillSource("locked", { "x/retro": undefined });
@@ -369,16 +359,20 @@ describe("resolve", () => {
       expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
     });
 
-    test("reads a linked caller's SKILL.md through its link", () => {
-      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined });
-      const caller = callerProfile("code-review");
-      const callerDir = join(caller.dir, "skills/caller");
-      mkdirSync(join(callerDir, "parts"));
-      writeFileSync(join(callerDir, "parts/definition.md"), readFileSync(join(callerDir, "SKILL.md")));
-      rmSync(join(callerDir, "SKILL.md"));
-      symlinkSync("parts/definition.md", join(callerDir, "SKILL.md"));
-      const result = plan(caller, mac, [engine, agentSkills, matt]);
-      expect(linked(result)).toMatchObject({ "code-review": join(matt.dir, "skills/engineering/code-review"), handoff: join(matt.dir, "skills/productivity/handoff") });
+    test("names in doctor a caller whose SKILL.md is a link, follows no link, and keeps the caller", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      for (const target of ["parts/definition.md", "gone.md"]) {
+        const caller = callerProfile("code-review");
+        const callerDir = join(caller.dir, "skills/caller");
+        mkdirSync(join(callerDir, "parts"));
+        writeFileSync(join(callerDir, "parts/definition.md"), readFileSync(join(callerDir, "SKILL.md")));
+        rmSync(join(callerDir, "SKILL.md"));
+        symlinkSync(target, join(callerDir, "SKILL.md"));
+        const result = plan(caller, mac, [engine, agentSkills, matt]);
+        expect(linked(result).caller).toBe(callerDir);
+        expect(linked(result)["code-review"]).toBeUndefined();
+        expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md is a link, and Hedge reads requires only from a plain file."]);
+      }
     });
   });
 

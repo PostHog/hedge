@@ -650,11 +650,11 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
 }
 
 function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
+  const stat = lstatOrNothing(skillFile);
+  if (stat?.isSymbolicLink()) return { problem: "its SKILL.md is a link, and Hedge reads requires only from a plain file" };
+  if (!stat?.isFile()) return { names: [] };
   let text: string;
   try {
-    const stat = statSync(skillFile, { throwIfNoEntry: false });
-    if (!stat && isLink(skillFile)) return { problem: "its SKILL.md cannot be read" };
-    if (!stat?.isFile()) return { names: [] };
     text = readFileSync(skillFile, "utf8");
   } catch {
     return { problem: "its SKILL.md cannot be read" };

@@ -218,7 +218,8 @@ Run these on the hub, or on a node:
 A skill can need other skills. It lists them in `metadata.requires` in its
 `SKILL.md`, such as `requires: code-review handoff`. Hedge links each one
 from your skill sources, even when no pack names it, and `hedge doctor` names
-one that it cannot find.
+one that it cannot find. Hedge reads `metadata.requires` only from a
+`SKILL.md` that is a plain file, not a link.
 
 ## When setup goes wrong
 
