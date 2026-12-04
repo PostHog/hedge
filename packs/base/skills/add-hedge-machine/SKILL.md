@@ -9,7 +9,7 @@ You add a machine to the person's Hedge for them. The person answers your
 questions and signs in. You run every `hedge` command. When `hedge` is not
 found, run `~/.local/bin/hedge`. The engine holds this skill at
 `packs/base/skills/add-hedge-machine`: resolve this skill folder's link and
-go three folders up to find the engine and its `SETUP.md`.
+go four folders up to find the engine and its `SETUP.md`.
 
 ## What works today
 
@@ -40,8 +40,9 @@ yet, and offer the nearest step that works:
    - **The machine.** Its SSH host, as `~/.ssh/config` names it on the
      machine that runs the add. A Coder workspace is `coder.<workspace>`.
      Take only a host of lowercase letters, digits, dots, and dashes that
-     starts with a letter or a digit. Ask again for any other answer, and
-     never put it in a command.
+     starts with a letter or a digit and not with `box-`, the names
+     `hedge machine add` takes. Ask again for any other answer, and never
+     put it in a command.
    - **The hub**, only when none is named and the person wants one. Say
      that the hub cannot move later. Recommend this machine when
      `uname -s` prints `Linux` and it stays on. Otherwise recommend a Linux
@@ -49,7 +50,9 @@ yet, and offer the nearest step that works:
      the SSH name that the other machines reach it by, such as
      `coder.<workspace>`, with the same rule as the host.
 3. **Place the hub**, when the person picked this machine. Check that
-   `uname -s` prints `Linux`; on any other system, stop and say why. Run
+   `uname -s` prints `Linux`. On any other system, stop: tell the person
+   that a Mac hub is not supported yet, and that `hedge hub here` does not
+   refuse it yet. Run
    `hedge hub here <ssh name>`, then `hedge hub status`: it prints this
    machine as the hub.
 4. **Check the route.** The add runs on the hub: here when this machine is
@@ -70,16 +73,23 @@ yet, and offer the nearest step that works:
    - **`▶ <sign-in>`.** Say what it is for. Give the person the link and any
      one-time code it prints. The add goes on by itself when they finish.
    - **`$ ssh -t <ssh host> claude auth login`.** Claude's sign-in needs
-     the person's keyboard. Stop the add. Ask the person to run that line in
-     a terminal of their own on the machine that runs the add, and to tell
-     you when it is done. Then run the same add again.
-   - **`✗ <reason>`, or a stop.** Do what the message says, then run the
-     same add again. It skips the steps that are done.
+     the person's keyboard. Stop the add. Ask the person to run this in a
+     terminal of their own on the machine that runs the add, and to tell
+     you when it is done:
 
-   The add is done when it prints `<ssh host> is your devbox now.` Before
-   that line, a line that starts with `·` says what did not link, such as
-   T3 Connect that is off on the hub. Give the person each one and its
-   command.
+     ```sh
+     ssh -t <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; claude auth login'
+     ```
+
+   - **`✗ <reason>`, or a stop.** Do what the message says.
+
+   After a stop, run the same add again. It starts again from the start, and
+   passes each sign-in that is done.
+
+   The add is done when it prints `<ssh host> is your devbox now.` and no
+   line before it starts with `·`. A `·` line says what did not link, such
+   as T3 Connect that is off on the hub: the machine is added, but not
+   linked both ways. Do what the line says, then run the same add again.
 6. **Finish the steps left for the person.** When the add prints
    `Left for you on <ssh host>:`, give the person each line and its
    command. When they are done, run `hedge apply` on that machine.
