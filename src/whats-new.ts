@@ -1,48 +1,55 @@
-import { join } from "node:path";
-import { rm } from "node:fs/promises";
-
-export const whatsNewFile = ".local/state/hedge/whats-new.json";
-
-type WhatsNew = { changelog: string; entries: string[] };
-
-export const whatsNewPath = (home: string) => join(home, whatsNewFile);
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { withoutRepoEnv } from "./repo-env.ts";
 
 export function addedEntries(before: string, after: string) {
-  const known = new Set(entries(before).map((entry) => entry.text));
-  return entries(after).flatMap((entry) => (known.has(entry.text) ? [] : [entry.title]));
-}
-
-function entries(changelog: string) {
-  return changelog.split(/^(?=#{2,3} )/m).flatMap((block) => {
-    const title = /^### (.+)/.exec(block)?.[1]?.trim();
-    return title ? [{ title, text: block.trim() }] : [];
+  const left = new Map<string, number>();
+  for (const title of headings(before)) left.set(title, (left.get(title) ?? 0) + 1);
+  return headings(after).filter((title) => {
+    const count = left.get(title) ?? 0;
+    left.set(title, count - 1);
+    return count <= 0;
   });
 }
 
-export async function pendingEntries(home: string) {
-  return (await readWhatsNew(home))?.entries ?? [];
+const headings = (changelog: string) => [...changelog.matchAll(/^### (.+)$/gm)].map(([, title]) => title!.trim());
+
+export function whatChanged(entries: string[]) {
+  return ["What changed in Hedge:", ...entries.map((title) => `- ${title}`)].join("\n");
 }
 
-export function whatsNew(changelog: string, entries: string[]): string {
-  return `${JSON.stringify({ changelog, entries } satisfies WhatsNew)}\n`;
-}
+const announcedFile = (home: string) => join(home, ".local/state/hedge/announced-changelog.md");
 
-export async function takeWhatsNew(home: string): Promise<string | undefined> {
-  const pending = await readWhatsNew(home);
-  if (!pending?.entries.length) return undefined;
-  await rm(whatsNewPath(home), { force: true }).catch(() => undefined);
+export async function takeWhatsNew(home: string, engineDir: string): Promise<string | undefined> {
+  const changelogPath = join(engineDir, "CHANGELOG.md");
+  const current = await readText(changelogPath);
+  if (current === undefined) return undefined;
+  const saved = await readText(announcedFile(home));
+  const entries = addedEntries(saved ?? (await changelogBeforeLastMove(engineDir)) ?? current, current);
+  if (saved !== current) await saveAnnounced(home, current);
+  if (!entries.length) return undefined;
   return [
-    "Hedge updated on this machine since the person last heard what changed. In your first reply to the person, add a short note that names what changed in Hedge:",
-    ...pending.entries.map((title) => `- ${title}`),
-    `Each change is a heading in ${pending.changelog}, which has the details.`,
+    "Hedge updated on this machine since the person last heard what changed. At the end of your next reply that the person reads, add a short note that names what changed in Hedge:",
+    ...entries.map((title) => `- ${title}`),
+    `Each change is a heading in ${changelogPath}, which has the details.`,
   ].join("\n");
 }
 
-async function readWhatsNew(home: string): Promise<WhatsNew | undefined> {
-  try {
-    const saved = (await Bun.file(whatsNewPath(home)).json()) as Partial<WhatsNew>;
-    return typeof saved.changelog === "string" && Array.isArray(saved.entries) ? { changelog: saved.changelog, entries: saved.entries.filter((entry) => typeof entry === "string") } : undefined;
-  } catch {
-    return undefined;
-  }
+async function readText(path: string) {
+  const file = Bun.file(path);
+  return (await file.exists()) ? await file.text() : undefined;
+}
+
+async function changelogBeforeLastMove(engineDir: string) {
+  const child = Bun.spawn(["git", "-C", engineDir, "show", "HEAD@{1}:CHANGELOG.md"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: withoutRepoEnv() });
+  const [code, text] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+  return code === 0 ? text : undefined;
+}
+
+async function saveAnnounced(home: string, changelog: string) {
+  const path = announcedFile(home);
+  const partial = `${path}.${process.pid}.partial`;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(partial, changelog);
+  await rename(partial, path);
 }
