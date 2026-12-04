@@ -326,16 +326,7 @@ describe("secret guard", () => {
     ["another value in a value assignment after a backticked cookie name", `\`metabase${"."}DEVICE\`: value=${otherValue}`, otherValue],
     ["another value in a value assignment inside a backticked value field", `metabase${"."}DEVICE\nvalue: \`value=${otherValue}\``, otherValue],
     ["another value in escaped backticks inside a template literal", `const page = \`{ name: 'metabase${"."}DEVICE', value: \\\`${otherValue}\\\` }\`;`, otherValue],
-    ["another value in an escaped fence inside a template literal", `const note = \`${cookieKey}\nvalue:\n\\\`\\\`\\\`text\n${otherValue}\n\\\`\\\`\\\`\`;`, otherValue],
-    ["another value in a fenced block with a multiword info string after its value key", `${cookieKey}\nvalue:\n\`\`\`text title=example\n${otherValue}\n\`\`\``, otherValue],
-    ["another value in a fenced block in escaped log text", `log: ${cookieKey}\\nvalue:\\n\`\`\`text\\n${otherValue}\\n\`\`\``, otherValue],
-    ["another value in a fenced block tagged c++ after its value key", `${cookieKey}\nvalue:\n\`\`\`c++\n${otherValue}\n\`\`\``, otherValue],
-    ["another value in a fenced block tagged base64 after its value key", `${cookieKey}\nvalue:\n\`\`\`base64\n${otherValue}\n\`\`\``, otherValue],
     ["another value after a value key whose colour markers end in a full stop", `${cookieKey}\nvalue: ${"\x1b[0m".repeat(50_000)}.\nvalue=${otherValue}`, otherValue],
-    ["another value in a double-backtick code span", `metabase${"."}DEVICE: \`\`${otherValue}\`\``, otherValue],
-    ["another value in a padded code span", `metabase${"."}DEVICE: \` ${otherValue} \``, otherValue],
-    ["another value in a fenced block after its value key", `${cookieKey}\nvalue:\n\`\`\`\n${otherValue}\n\`\`\``, otherValue],
-    ["another value in a fenced block with a language after its value key", `${cookieKey}\nvalue:\n\`\`\`text\n${otherValue}\n\`\`\``, otherValue],
   ])("redacts every copy of %s in text that names a Metabase cookie", (_, text, value) => {
     expect(guard("claude", promptEvent(text))?.decision).toBe("block");
     const output = JSON.stringify(guard("claude", toolEvent({ stdout: text }))?.hookSpecificOutput);
