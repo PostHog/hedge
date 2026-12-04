@@ -86,9 +86,10 @@ function pruneDays(dir: string, now: number) {
   for (const name of readdirSync(dir).filter((file) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(file) && file.slice(0, 10) <= oldest)) rmSync(join(dir, name));
 }
 
-async function drain(deps: CostDeps, key: string, requests: string, drains: string, at: number): Promise<number> {
+async function drain(deps: CostDeps, requests: string, drains: string, at: number): Promise<number> {
   let count = 0;
   try {
+    const key = await readManagementKey(deps.home);
     for (;;) {
       const records = (await management(deps.fetch, key, `usage-queue?count=${page}`)) as QueueRecord[];
       for (const [name, rows] of Map.groupBy(records.map(requestRow), (row) => utcDay(row.at))) {
@@ -114,10 +115,9 @@ async function collect(deps: CostDeps): Promise<number> {
     const at = deps.now();
     mkdirSync(requests, { recursive: true, mode: 0o700 });
     pruneDays(requests, at);
-    const key = await readManagementKey(deps.home);
     const drains = join(dir, "drains.jsonl");
     append(drains, [{ at, state: "started" }]);
-    return drain(deps, key, requests, drains, at);
+    return drain(deps, requests, drains, at);
   });
 }
 

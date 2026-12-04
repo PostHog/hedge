@@ -55,12 +55,12 @@ test("hedge cost collect drains the proxy's usage queue into one row per request
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toEqual([{
     at: Date.parse("2026-12-04T23:59:58.100Z"), provider: "claude", session: "11111111-1111-4111-8111-111111111111", parent: "22222222-2222-4222-8222-222222222222",
     subscription: "01234567", model: "claude-opus-5-5", failed: false, compaction: false,
-    input: 2, cacheRead: 187656, cacheWrite: 674, output: 359, unclassified: 0, week: { used: 67, resetsAt: 1796857200000 },
+    input: 10, cacheRead: 1000, cacheWrite: 200, output: 300, unclassified: 0, week: { used: 40, resetsAt: 1796857200000 },
   }]);
   expect(rowsOf(join(costDir(home), "requests/2026-12-05.jsonl"))).toEqual([{
     at: Date.parse("2026-12-05T00:00:01.200Z"), provider: "codex", session: "01a24246-5565-7200-912b-000000000003",
     subscription: "fedcba98", model: "gpt-6.2-sol", failed: false, compaction: false,
-    input: 5398, cacheRead: 86912, cacheWrite: 0, output: 365, unclassified: 0, week: { used: 21, resetsAt: 1796888260000 },
+    input: 400, cacheRead: 2000, cacheWrite: 0, output: 500, unclassified: 0, week: { used: 20, resetsAt: 1796888260000 },
   }]);
   expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "done", count: 2 }]);
 });
@@ -141,7 +141,7 @@ test("14 request days stay, today included; older days are removed, also when th
   await collect(home, fakeQueue([]).fetch, Date.parse("2026-12-05T00:03:00Z"));
   expect(readdirSync(requests).sort()).toEqual(["2026-11-22.jsonl"]);
   rmSync(join(home, ".local/share/hedge-cli-proxy/management.env"));
-  await expect(collect(home, fakeQueue([]).fetch, Date.parse("2026-12-06T00:03:00Z"))).rejects.toThrow("Run hedge cli-proxy install");
+  expect((await collect(home, fakeQueue([]).fetch, Date.parse("2026-12-06T00:03:00Z"))).code).toBe(1);
   expect(readdirSync(requests)).toEqual([]);
 });
 
@@ -155,9 +155,13 @@ test("a row cut short by a full disk stays on its own line, so the next run's ro
   expect(JSON.parse(row!).session).toBe("11111111-1111-4111-8111-111111111111");
 });
 
-test("hedge cost collect runs only on the hub, needs the management key, and names its usage", async () => {
+test("hedge cost collect runs only on the hub, records a failed drain without the management key, and names its usage", async () => {
   const queue = fakeQueue([]);
   await expect(collect(roleHome(temp.make("hedge-cost-"), "devbox"), queue.fetch)).rejects.toThrow("hedge cost collect runs only on the hub");
-  await expect(collect(roleHome(temp.make("hedge-cost-"), "hub"), queue.fetch)).rejects.toThrow("Run hedge cli-proxy install");
+  const keyless = roleHome(temp.make("hedge-cost-"), "hub");
+  const { code, lines } = await collect(keyless, queue.fetch);
+  expect(code).toBe(1);
+  expect(lines.join("\n")).toContain("Run hedge cli-proxy install");
+  expect(rowsOf(join(costDir(keyless), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
   await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {} })).rejects.toThrow("Usage: hedge cost collect");
 });

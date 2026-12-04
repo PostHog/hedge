@@ -1,8 +1,8 @@
 [
   {
     "timestamp": "2026-12-04T23:59:58.100000000Z",
-    "latency_ms": 3134,
-    "ttft_ms": 790,
+    "latency_ms": 1000,
+    "ttft_ms": 500,
     "source": "account-a",
     "access_token_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "client_ip": "127.0.0.1",
@@ -10,16 +10,16 @@
     "x_forwarded_for": "",
     "user_agent": "claude-cli/2.1.336 (external, sdk-ts)",
     "tokens": {
-      "input_tokens": 2,
-      "output_tokens": 359,
-      "reasoning_tokens": 30,
-      "cached_tokens": 187656,
-      "cache_read_tokens": 187656,
+      "input_tokens": 10,
+      "output_tokens": 300,
+      "reasoning_tokens": 100,
+      "cached_tokens": 1000,
+      "cache_read_tokens": 1000,
       "cache_read_tokens_present": true,
-      "cache_creation_tokens": 674,
+      "cache_creation_tokens": 200,
       "cache_creation_5m_tokens": 0,
-      "cache_creation_1h_tokens": 674,
-      "total_tokens": 188691
+      "cache_creation_1h_tokens": 200,
+      "total_tokens": 1510
     },
     "failed": false,
     "generate": true,
@@ -33,7 +33,7 @@
         "org-fake"
       ],
       "Anthropic-Ratelimit-Unified-5h-Utilization": [
-        "0.75"
+        "0.5"
       ],
       "Anthropic-Ratelimit-Unified-7d-Reset": [
         "1796857200"
@@ -42,7 +42,7 @@
         "allowed"
       ],
       "Anthropic-Ratelimit-Unified-7d-Utilization": [
-        "0.67"
+        "0.4"
       ],
       "Request-Id": [
         "req_fake"
@@ -52,17 +52,17 @@
     "token_breakdown": {
       "schema_version": 2,
       "quality": "complete",
-      "total_tokens": 188691,
+      "total_tokens": 1510,
       "input": {
-        "total_tokens": 188332,
-        "uncached_tokens": 2,
-        "cache_read_tokens": 187656,
-        "cache_write_tokens": 674
+        "total_tokens": 1210,
+        "uncached_tokens": 10,
+        "cache_read_tokens": 1000,
+        "cache_write_tokens": 200
       },
       "output": {
-        "total_tokens": 359,
-        "non_reasoning_tokens": 329,
-        "reasoning_tokens": 30
+        "total_tokens": 300,
+        "non_reasoning_tokens": 200,
+        "reasoning_tokens": 100
       },
       "unclassified_tokens": 0
     },
@@ -89,26 +89,26 @@
     "inference_geo": "global",
     "cache_details": {
       "ephemeral_5m_input_tokens": 0,
-      "ephemeral_1h_input_tokens": 674,
+      "ephemeral_1h_input_tokens": 200,
       "by_ttl": {
-        "1h": 674,
+        "1h": 200,
         "5m": 0
       }
     },
     "iterations": [
       {
         "type": "message",
-        "input_tokens": 2,
-        "output_tokens": 359,
-        "cache_read_input_tokens": 187656,
-        "cache_creation_input_tokens": 674,
+        "input_tokens": 10,
+        "output_tokens": 300,
+        "cache_read_input_tokens": 1000,
+        "cache_creation_input_tokens": 200,
         "cache_creation_5m_tokens": 0,
-        "cache_creation_1h_tokens": 674,
+        "cache_creation_1h_tokens": 200,
         "cache_creation": {
           "ephemeral_5m_input_tokens": 0,
-          "ephemeral_1h_input_tokens": 674,
+          "ephemeral_1h_input_tokens": 200,
           "by_ttl": {
-            "1h": 674,
+            "1h": 200,
             "5m": 0
           }
         }
@@ -118,8 +118,8 @@
   },
   {
     "timestamp": "2026-12-05T00:00:01.200000000Z",
-    "latency_ms": 8291,
-    "ttft_ms": 6630,
+    "latency_ms": 2000,
+    "ttft_ms": 800,
     "source": "account-b",
     "access_token_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "client_ip": "127.0.0.1",
@@ -127,16 +127,16 @@
     "x_forwarded_for": "",
     "user_agent": "codex_exec/0.174.0",
     "tokens": {
-      "input_tokens": 92310,
-      "output_tokens": 365,
-      "reasoning_tokens": 273,
-      "cached_tokens": 86912,
-      "cache_read_tokens": 86912,
+      "input_tokens": 2400,
+      "output_tokens": 500,
+      "reasoning_tokens": 300,
+      "cached_tokens": 2000,
+      "cache_read_tokens": 2000,
       "cache_read_tokens_present": true,
       "cache_creation_tokens": 0,
       "cache_creation_30m_tokens": 0,
       "cache_creation_12h_tokens": 0,
-      "total_tokens": 92675
+      "total_tokens": 2900
     },
     "failed": false,
     "generate": true,
@@ -153,7 +153,7 @@
         "1796426103"
       ],
       "X-Codex-Primary-Used-Percent": [
-        "40"
+        "30"
       ],
       "X-Codex-Primary-Window-Minutes": [
         "300"
@@ -162,7 +162,7 @@
         "1796888260"
       ],
       "X-Codex-Secondary-Used-Percent": [
-        "21"
+        "20"
       ],
       "X-Codex-Secondary-Window-Minutes": [
         "10080"
@@ -178,17 +178,17 @@
     "token_breakdown": {
       "schema_version": 2,
       "quality": "complete",
-      "total_tokens": 92675,
+      "total_tokens": 2900,
       "input": {
-        "total_tokens": 92310,
-        "uncached_tokens": 5398,
-        "cache_read_tokens": 86912,
+        "total_tokens": 2400,
+        "uncached_tokens": 400,
+        "cache_read_tokens": 2000,
         "cache_write_tokens": 0
       },
       "output": {
-        "total_tokens": 365,
-        "non_reasoning_tokens": 92,
-        "reasoning_tokens": 273
+        "total_tokens": 500,
+        "non_reasoning_tokens": 200,
+        "reasoning_tokens": 300
       },
       "unclassified_tokens": 0
     },
