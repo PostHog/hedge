@@ -978,6 +978,31 @@ describe("what changed in Hedge", () => {
     expect(result.output).not.toContain("A push waits");
   });
 
+  test("on the release channel, hedge update prints the headings that the newer release adds", async () => {
+    const { remote, home } = await engineOn(changelog(reviewLevel));
+    await spawnGit(remote, "tag", "v0.1.1");
+    const engineDir = await engineCheckout(remote, "v0.1.1");
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await spawnGit(remote, "tag", "v0.1.2");
+
+    const result = await run(engineDir, { repo: remote, ref: "v0.1.1", channel: "release" }, undefined, "linux", home);
+
+    expect(result.output).toContain("Engine is at v0.1.2.\nWhat changed in Hedge:\n- A merge card asks once");
+    expect(result.output).not.toContain("A review level");
+  });
+
+  test("a session never writes through a link that waits at its temporary file", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    await commitChangelog(remote, changelog(mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+    const outside = join(temp.make("outside-"), "kept.txt");
+    writeFileSync(outside, "kept\n");
+    symlinkSync(outside, join(home, `.local/state/hedge/announced-changelog.md.${process.pid}.partial`));
+
+    expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once");
+    expect(readFileSync(outside, "utf8")).toBe("kept\n");
+  });
+
   test("a resumed or compacted session leaves what changed for the next new session", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -66,8 +67,8 @@ async function changelogBeforeLastMove(engineDir: string) {
 }
 
 async function saveAnnounced(path: string, changelog: string) {
-  const partial = `${path}.${process.pid}.partial`;
+  const partial = `${path}.${randomUUID()}.partial`;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(partial, changelog);
+  await writeFile(partial, changelog, { flag: "wx" });
   await rename(partial, path);
 }
