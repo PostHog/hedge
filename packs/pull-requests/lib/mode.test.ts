@@ -674,6 +674,18 @@ describe("hedge mode", () => {
       expect(printed.at(-1)).toStartWith("Mode: Supervised");
     });
 
+    test("set --repo saves the read it records the answer in", async () => {
+      const printed: string[] = [];
+      const question = `Which mode should repository \`own/strict\` run in? ${disclosure}`;
+      const run = { ...context([card("mode auto", question, "r1")], threads, printed), now: () => new Date(cachedAt) };
+      await show(run);
+      expect(printed.at(-1)).toStartWith(noGrant);
+      await modeCommand(["set", "auto", "--thread", "conductor", "--message", "r1", "--words", '2026-11-27 "mode auto"', "--repo", "own/strict"], run);
+      breakLedger(run);
+      await show(run);
+      expect(printed.at(-1)).toStartWith(strictAuto);
+    });
+
     test("a last read of another ledger gives no mode, so a new hub that is down never shows the old ledger's grants", async () => {
       const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
       await show(run);

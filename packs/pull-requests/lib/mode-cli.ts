@@ -19,7 +19,7 @@ grant it inherits from the thread that started it, or the most specific grant fo
 the thread runs in mode supervised. Settings give no mode.
 --thread defaults to this thread, and --repo to the GitHub repository of this checkout's origin. A thread without a
 grant of its own needs its lineage from T3. While the decision ledger cannot be read, show goes by this machine's last
-read of it, up to ${lastReadLimitHours} hours old, and says so on a last line that starts with "ledger:"; the proof and decision commands
+read of it, from show or set, up to ${lastReadLimitHours} hours old, and says so on a last line that starts with "ledger:"; the proof and decision commands
 and the merge hook never do. While that lineage cannot be read, or the decision ledger cannot be read and the last
 read is older, the thread has no mode: show stops and names the source.
 
