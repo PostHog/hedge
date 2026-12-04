@@ -34,10 +34,9 @@ async function launch(engine: string, env: Record<string, string>) {
 }
 
 describe("hedge launcher finds Bun", () => {
-  test("runs the Bun in ~/.bun/bin when PATH omits it, and gives the CLI ~/.local/bin, then ~/.bun/bin, as get.sh does", async () => {
+  test("runs the Bun in ~/.bun/bin when PATH omits it, and gives the CLI ~/.local/bin, then ~/.bun/bin, as get.sh does, before ~/.local/bin exists", async () => {
     const { engine, tools, home } = launcherSetup();
     realBunIn(join(home, ".bun/bin"));
-    mkdirSync(join(home, ".local/bin"), { recursive: true });
     expect(await launch(engine, { HOME: home, PATH: tools })).toEqual({ code: 0, stderr: "", cli: { path: `${tools}:${home}/.local/bin:${home}/.bun/bin`, args: ["mode", "show"] } });
   });
 
@@ -46,16 +45,16 @@ describe("hedge launcher finds Bun", () => {
     wrongBunIn(join(home, ".bun/bin"), "1.3.5");
     const earlier = temp.make("earlier-");
     realBunIn(earlier);
-    expect(await launch(engine, { HOME: home, PATH: `${earlier}:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${earlier}:${tools}:${home}/.bun/bin`, args: ["mode", "show"] } });
+    expect(await launch(engine, { HOME: home, PATH: `${earlier}:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${earlier}:${tools}:${home}/.local/bin:${home}/.bun/bin`, args: ["mode", "show"] } });
   });
 
-  test("leaves PATH alone when it already holds ~/.bun/bin", async () => {
+  test("adds no folder twice when PATH already holds ~/.bun/bin", async () => {
     const { engine, tools, home } = launcherSetup();
     realBunIn(join(home, ".bun/bin"));
-    expect(await launch(engine, { HOME: home, PATH: `${home}/.bun/bin:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${home}/.bun/bin:${tools}`, args: ["mode", "show"] } });
+    expect(await launch(engine, { HOME: home, PATH: `${home}/.bun/bin:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${home}/.bun/bin:${tools}:${home}/.local/bin`, args: ["mode", "show"] } });
   });
 
-  test("runs the same Bun as a login shell with get.sh's PATH, so an old Bun in ~/.local/bin asks for an upgrade", async () => {
+  test("keeps get.sh's order, so an old Bun in ~/.local/bin asks for an upgrade", async () => {
     const { engine, tools, home } = launcherSetup();
     realBunIn(join(home, ".bun/bin"));
     wrongBunIn(join(home, ".local/bin"), "1.2.0");
