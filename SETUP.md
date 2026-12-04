@@ -217,22 +217,19 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
   recommended option, or to remove it with `--remove`.
 
 An earlier Hedge or Fleet that runs on this Mac stays as it is until the hub
-works. Then offer to stop it. Do not run `get.sh` here: on a Mac without an
-earlier Fleet, it installs Hedge. Stop and turn off each launchd job of an
-earlier Fleet with this command, which keeps their files. It exits non-zero
-when it cannot list or check the jobs. When a job is not off, it names each
-such job. Then tell the person which jobs are not off, and stop here:
-
-```sh
-uid=$(id -u) && listed=$(launchctl list) && agents= && { [ ! -e ~/Library ] || [ -x ~/Library ]; } && { [ ! -e ~/Library/LaunchAgents ] || agents=$(ls ~/Library/LaunchAgents); } && labels=$({ printf '%s\n' "$agents" | sed -n 's/[.]plist$//p'; printf '%s\n' "$listed" | cut -f 3-; } | grep -E '^(dev|com)[.]fleet[.][A-Za-z0-9._-]+$' | sort -u) && bad= && for label in $labels; do launchctl bootout "gui/$uid/$label" 2>/dev/null; launchctl disable "gui/$uid/$label"; launchctl print "gui/$uid/$label" >/dev/null 2>&1; loaded=$?; disabled=$(launchctl print-disabled "gui/$uid") && printf '%s\n' "$disabled" | grep -F "\"$label\" =>" | grep -Eq '=> (disabled|true)$' && [ "$loaded" -eq 113 ] || bad="$bad $label"; done && if [ -n "$bad" ]; then echo "These Fleet jobs are not off:$bad"; false; fi
-```
-
-Leave the `dev.hedge.*` jobs of an earlier Hedge out of it: stop each one with
-`launchctl bootout gui/$(id -u)/<label>`, and move its
+works. Then offer to stop an earlier Hedge: stop each of its `dev.hedge.*`
+jobs with `launchctl bootout gui/$(id -u)/<label>`, and move its
 `~/Library/LaunchAgents/<label>.plist` out of that folder so that it does
 not start at the next login. Do not run `launchctl disable` on it: a later
 Hedge on this Mac loads its jobs under the same labels. Tell them they can
-delete `~/.local/share/hedge` or `~/.local/share/fleet` by hand afterwards.
+delete `~/.local/share/hedge` by hand afterwards.
+
+Hedge does not move an earlier Fleet on a Mac yet, so leave it as it is.
+Do not run `get.sh` on this Mac: on a Mac without an earlier Fleet, it
+installs Hedge. Tell the person that Fleet still runs on this Mac, and that
+on a Mac that ran Fleet the install line only stops and turns off Fleet's
+launchd jobs and installs nothing, so they can run it themselves to turn
+Fleet off.
 
 ## 2. Ask everything in one call
 
