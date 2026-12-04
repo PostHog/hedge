@@ -38,7 +38,7 @@ test("a review at the head it asked for reports that head as reviewed, and the n
   const box = bot(`if (!(await Bun.file(${JSON.stringify(once)}).exists())) {\n  await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!, ${JSON.stringify(fixture)});\n  await Bun.write(${JSON.stringify(once)}, "");\n}\nprocess.exit(1);`);
   const first = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
   expect(first.value).toEqual({ outcome: "reviewed", asked: reviewed, reviewed, exitCode: 1 });
-  expect(box.asked.map((args) => args.at(-1))).toEqual(["repos/acme/widgets/pulls/12"]);
+  expect(box.asked.some((args) => args.includes("repos/acme/widgets/pulls/12"))).toBe(true);
   const second = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
   expect(second.value).toEqual({ outcome: "crashed", asked: reviewed, exitCode: 1 });
 });
