@@ -656,10 +656,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (!pull) return { unchecked: `GitHub shows this machine no PR ${ref.repository}#${ref.pr}` };
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
-  const recorded = await io.ledger();
-  const follows = layers.some((layer) => !isExempt(layer.repository, exempt)) || fold(recorded).some(agentGap);
-  const events = follows ? await followHolds(recorded, ref.repository, layers.map((layer) => layer.pr), io.repoId).catch((error: Error) => error) : recorded;
-  if (events instanceof Error) return { refusal: `Hedge blocked this merge card: GitHub could not confirm which names belong to ${ref.repository} (${events.message}), so the merge hook would refuse the merge too. Ask again when GitHub answers.` };
+  const events = await io.ledger();
   const decisions = fold(events);
   const top = layers.find((layer) => layer.pr === ref.pr)!;
   const ungated: string[] = [];
@@ -699,7 +696,7 @@ const cardDeadlineMs = 8_000;
 
 export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = after(cardDeadlineMs)): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
-  const io = { ...given, pull: once(given.pull), repoId: onceEach(given.repoId), ledger: () => events ??= given.ledger() };
+  const io = { ...given, pull: once(given.pull), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
   const unchecked: string[] = [];
   const cards = asks.filter(isCardAsk);

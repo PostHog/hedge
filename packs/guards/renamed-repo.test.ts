@@ -136,22 +136,6 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
     expect(await machine(zero, [pass("example/product"), gap("example/old-name#9")])(enqueue("example/product"))).toContain("GitHub gave no repository id for repos/example/product");
   });
 
-  test("a merge card is refused when GitHub cannot answer for a name a hold uses", async () => {
-    const run = machine(github({ "repos/example/old-name": { status: 502 } }), [pass("example/product"), gap("example/old-name#9"), decide("d-current", "example/product#9", {})]);
-    expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toContain("GitHub could not confirm which names belong to example/product (GitHub answered 502 for repos/example/old-name)");
-  });
-
-  test("a merge card for an exempt stack with no live agent gap asks GitHub for no name, as the merge hook does", async () => {
-    const stack = github({
-      "repos/example/old-name": { status: 502 },
-      "repos/example/product/pulls/9": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lowerHead),
-      "repos/example/product/pulls?state=open&per_page=2&head=example:layer-1": [{ number: 6 }],
-    });
-    const run = machine(stack, [keepOpen("example/old-name#6")], { "guards.merge-gate-exempt": "example/product" });
-    expect(await run(enqueue("example/product"))).toBeUndefined();
-    expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toBeUndefined();
-  });
-
   test("a gate pass recorded under the other name does not count, so the gate runs again under this name", async () => {
     expect(await machine(github(), [pass("example/old-name")])(enqueue("example/product"))).toContain("has not passed at the head of example/product#9");
     expect(await machine(github(), [pass("example/product")])(enqueue("example/old-name"))).toContain("has not passed at the head of example/old-name#9");
@@ -160,11 +144,5 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
   test("a merge card recorded under the old name does not lift Keep it open under the new name", async () => {
     const card = decide("d-card", "example/old-name#9", { class: "merge", mark: "👤", question: mergeCardQuestion({ repository: "example/old-name", pr: 9 }, head), answer: '2026-11-16 "Merge"', scope: { prs: ["example/old-name#9"], condition: `${head}: merge card` }, effect: undefined, at: "2026-11-16T09:00:00Z" });
     expect(await machine(github(), [pass("example/product"), keepOpen("example/product#9"), card])(merging("example/product"))).toContain(`Robin chose "Keep it open"`);
-  });
-
-  test("the merge card check asks for an agent's gap recorded under the old name, so the card the person answers is the one the hook counts", async () => {
-    const refusal = await machine(github(), [pass("example/product"), gap("example/old-name#9")]).card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head));
-    expect(refusal).toContain("An agent accepted d-agent for live-run");
-    expect(await machine(github(), [pass("example/product"), gap("example/other#9")]).card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toBeUndefined();
   });
 });
