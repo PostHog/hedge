@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { remoteLauncher } from "../../../../src/hub/ssh.ts";
 import { startT3Stub } from "../../../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import type { ShellSnapshot } from "../../../base/lib/t3/index.ts";
@@ -21,19 +20,22 @@ const [conductor, lane, loner] = shellFixture.threads.map((thread) => thread.id)
 const lanePr = "https://github.com/example/product/pull/110";
 const at = (time: string) => Date.parse(`2026-12-04T${time}Z`);
 const claudeReset = at("00:30:00") / 1000;
-type Usage = { time: string; session: string; parent?: string; model: string; used?: number; input?: number; cacheRead?: number; cacheWrite?: number; output?: number };
+type Usage = { time: string; session: string; parent?: string; model: string; used?: number; resetsAt?: string; input?: number; cacheRead?: number; cacheWrite?: number; output?: number };
+const fullTime = (time: string) => (time.includes("T") ? time : `2026-12-04T${time}Z`);
 
 function record(usage: Usage) {
   const claude = usage.model.startsWith("claude");
   const base = structuredClone(queueFixture[claude ? 0 : 1]!) as Record<string, any>;
-  base.timestamp = usage.time.includes("T") ? usage.time : `2026-12-04T${usage.time}Z`;
+  base.timestamp = fullTime(usage.time);
   base.session_id = usage.session;
   base.model = usage.model;
   base.auth_index = claude ? claudeIndex : codexIndex;
   if (usage.parent) base.parent_session_id = usage.parent; else delete base.parent_session_id;
   base.token_breakdown = { ...base.token_breakdown, unclassified_tokens: 0, input: { uncached_tokens: usage.input ?? 100, cache_read_tokens: usage.cacheRead ?? 0, cache_write_tokens: usage.cacheWrite ?? 0 }, output: { total_tokens: usage.output ?? 100 } };
   const headers = base.response_headers as Record<string, string[]>;
-  if (claude) Object.assign(headers, { "Anthropic-Ratelimit-Unified-7d-Utilization": [String((usage.used ?? 0) / 100)], "Anthropic-Ratelimit-Unified-7d-Reset": [String(claudeReset)] });
+  const reset = usage.resetsAt ? [String(Date.parse(usage.resetsAt) / 1000)] : undefined;
+  if (claude) Object.assign(headers, { "Anthropic-Ratelimit-Unified-7d-Utilization": [String((usage.used ?? 0) / 100)], "Anthropic-Ratelimit-Unified-7d-Reset": reset ?? [String(claudeReset)] });
+  else if (reset) headers["X-Codex-Secondary-Reset-At"] = reset;
   else headers["X-Codex-Secondary-Used-Percent"] = [String(usage.used ?? 0)];
   if (usage.used === undefined) for (const name of Object.keys(headers)) delete headers[name];
   return base;
@@ -45,6 +47,7 @@ function proxy() {
   let release = () => {};
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${managementKey}`) return new Response("no", { status: 401 });
+    if ((init?.method ?? "GET") !== "GET" || new URL(String(input)).pathname !== "/v0/management/usage-queue") return new Response("no", { status: 404 });
     if (hangNext) return new Promise<Response>((resolve) => { release = () => resolve(Response.json([])); });
     return Response.json(queue.splice(0, Number(new URL(String(input)).searchParams.get("count"))));
   };
@@ -70,21 +73,27 @@ const sessionRow = (home: string, provider: string, time: string, payload: objec
 
 type Peer = string | number | ((command: string) => Promise<Result>);
 
+function peerHome() {
+  const home = temp.make("hedge-cost-peer-");
+  mkdirSync(join(home, ".local/share/hedge/engine"), { recursive: true });
+  writeFileSync(join(home, ".local/share/hedge/engine/hedge"), `exec bun '${join(import.meta.dir, "peer-testing.ts")}' "$@"\n`);
+  return home;
+}
+
 async function peerAnswer(home: string, command: string, now: number): Promise<Result> {
-  const prefix = `sh ${remoteLauncher} cost sessions --since '`;
-  const since = command.startsWith(prefix) && command.endsWith("'") ? command.slice(prefix.length, -1) : "";
-  if (!since) return { code: 127, stdout: "", stderr: "" };
-  const { code, out } = await cost(home, ["sessions", "--since", since], now);
-  return { code, stdout: out, stderr: "" };
+  const child = Bun.spawn(["sh", "-c", command], { env: { PATH: process.env.PATH, HOME: home, HEDGE_TEST_NOW: String(now) }, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { code, stdout, stderr };
 }
 
 async function cost(home: string, args: string[], now: number, peers: Record<string, Peer> = {}) {
   const out: string[] = [];
   const log: string[] = [];
+  const warnings: string[] = [];
   const ask = async (peer: Peer | undefined, command: string) => (typeof peer === "function" ? peer(command) : typeof peer === "string" ? peerAnswer(peer, command, now) : { code: peer ?? 255, stdout: "", stderr: "" });
   const reach = () => ({ aliases: Object.keys(peers), ask: (alias: string, command: string) => ask(peers[alias], command) });
-  const code = await costCommand(args, { home, env: { PATH: process.env.PATH }, fetch: activeProxy.fetch, now: () => now, peers: reach, print: (text) => out.push(text), warn: () => {}, log: (line) => log.push(line) });
-  return { code, out: out.join(""), log };
+  const code = await costCommand(args, { home, env: { PATH: process.env.PATH }, fetch: activeProxy.fetch, now: () => now, peers: reach, print: (text) => out.push(text), warn: (line) => warnings.push(line), log: (line) => log.push(line) });
+  return { code, out: out.join(""), log, warnings };
 }
 
 let activeProxy = proxy();
@@ -113,7 +122,7 @@ const tokens = (...usages: Usage[]) => ({
 async function dayOfWork() {
   activeProxy = proxy();
   const home = hub();
-  const peer = temp.make("hedge-cost-peer-");
+  const peer = peerHome();
   const product = checkout("https://github.com/example/product.git");
   const onLane = { T3CODE_THREAD_ID: lane };
   await sessionRow(home, "claude", "00:00:30", { hook_event_name: "SessionStart", session_id: "claude-a", cwd: product, source: "startup" }, onLane);
@@ -143,25 +152,29 @@ async function dayOfWork() {
   return { home, peer, usages, finish };
 }
 
+const dailyPath = (home: string, day = "2026-12-04") => join(home, `.local/state/hedge/cost/daily/${day}.json`);
+const requestsPath = (home: string, day = "2026-12-04") => join(home, `.local/state/hedge/cost/requests/${day}.jsonl`);
+const fixtureShell = () => structuredClone(shellFixture) as unknown as ShellSnapshot;
+
 test("hedge cost report joins the proxy's requests with the session rows of the hub and its peers, splits each subscription's rise by weighted tokens, and saves the day", async () => {
   const { home, peer, usages, finish } = await dayOfWork();
-  const shell = structuredClone(shellFixture) as unknown as ShellSnapshot;
+  const shell = fixtureShell();
   shell.threads[2]!.lineage = { parentThreadId: 42 as never, relationshipToParent: "subagent" };
   const stub = await withT3([home, peer], shell);
   try {
-    const now = at("00:50:00");
-    const { code, out } = await cost(home, ["report", "--day", "2026-12-04", "--json"], now, { "devbox-1": peer, "devbox-off": 255 });
+    const { code, out } = await cost(home, ["report", "--day", "2026-12-04", "--json"], at("00:50:00"), { "devbox-1": peer, "devbox-off": 255 });
     expect(code).toBe(0);
     const daily = JSON.parse(out);
-    expect(JSON.parse(readFileSync(join(home, ".local/state/hedge/cost/daily/2026-12-04.json"), "utf8"))).toEqual(daily);
+    expect(JSON.parse(readFileSync(dailyPath(home), "utf8"))).toEqual(daily);
     const claudeWeights = [weight.opus(usages.lead), weight.sonnet(), weight.opus(usages.stray), weight.haiku(), weight.opus(usages.loner)];
     const share = (part: number) => round((3 * part) / claudeWeights.reduce((sum, value) => sum + value, 0));
     expect(daily.subscriptions).toEqual([
       { subscription: claudeIndex.slice(0, 8), provider: "claude", rise: 3, allocated: 3, unallocated: 0 },
-      { subscription: codexIndex.slice(0, 8), provider: "codex", rise: 5, allocated: 0, unallocated: 5 },
+      { subscription: codexIndex.slice(0, 8), provider: "codex", rise: 5, allocated: 0, unallocated: 5, noBaseline: true },
     ]);
     expect(daily.drainGaps).toEqual([{ from: at("00:15:00"), to: at("00:30:00") }]);
     expect(daily.unfinishedDrains).toEqual([at("00:47:00")]);
+    expect(daily.reached).toEqual(["this hub", "T3 on this hub", "devbox-1", "T3 on devbox-1"]);
     expect(daily.unreached).toEqual([{ machine: "devbox-off", reason: "exit 255" }]);
     expect(daily.threads).toEqual([
       {
@@ -178,14 +191,63 @@ test("hedge cost report joins the proxy's requests with the session rows of the 
     expect(daily.threads[1]).not.toHaveProperty("parent");
     expect(daily.unattributed).toEqual({ tokens: tokens(usages.stray), pp: share(weight.opus(usages.stray)), requests: 1, sessions: 1 });
     expect(daily.coverage).toMatchObject({ requests: 8, joined: 7 });
-    const saved = join(home, ".local/state/hedge/cost/daily/2026-12-04.json");
-    const nextDay = Date.parse("2026-12-05T01:00:00Z");
-    expect((await cost(home, ["report", "--day", "2026-12-04"], at("00:55:00"), { "devbox-1": 255 })).out).toContain("Not reached: devbox-1 (exit 255).");
-    expect((await cost(home, ["report", "--last", "1"], nextDay, { "devbox-1": peer })).out).toBe("2026-12-04: 3 threads, join coverage 88%.\n");
-    const complete = readFileSync(saved, "utf8");
-    expect((await cost(home, ["report", "--last", "1"], nextDay + 60_000, { "devbox-1": 255 })).out).toBe("2026-12-04: Kept the saved report: this run did not reach devbox-1, and the saved one did.\n");
-    expect((await cost(home, ["report", "--day", "2026-12-04"], nextDay + 60_000, { "devbox-1": 255 })).out).toStartWith("Kept the saved report: this run did not reach devbox-1, and the saved one did.\n\nCost on 2026-12-04 (UTC)");
-    expect(readFileSync(saved, "utf8")).toBe(complete);
+  } finally {
+    await finish();
+    await stub.stop();
+  }
+});
+
+test("hedge cost report starts a cycle that resets during the day at 0, keeps headerless requests out of a cycle that already reset, and leaves a step across the night's drain gap unallocated", async () => {
+  activeProxy = proxy();
+  const home = hub();
+  const onThread = (provider: string, session: string, thread: string) => sessionRow(home, provider, "00:00:30", { hook_event_name: "SessionStart", session_id: session }, { T3CODE_THREAD_ID: thread });
+  await onThread("claude", "claude-before", "thread-before");
+  await onThread("claude", "claude-after", "thread-after");
+  await onThread("claude", "claude-new", "thread-new");
+  await onThread("codex", "codex-today", "thread-codex");
+  await sessionRow(home, "claude", "00:00:40", { hook_event_name: "PostToolUse", session_id: "claude-new", tool_name: "Skill", tool_input: { skill: "constructor" } }, { T3CODE_THREAD_ID: "thread-new" });
+  const opus = "claude-opus-5-5";
+  const newWeek = "2026-12-11T00:20:00Z";
+  const rows: Record<string, Usage[]> = {
+    "2026-12-03T20:05:00Z": [{ time: "2026-12-03T20:00:00Z", session: "claude-old", model: opus, used: 50, resetsAt: "2026-12-04T00:20:00Z" }],
+    "2026-12-03T23:05:00Z": [{ time: "2026-12-03T23:00:00Z", session: "codex-old", model: "gpt-6.2-sol", used: 10 }],
+    "00:10:00": [{ time: "00:05:00", session: "codex-today", model: "gpt-6.2-sol", used: 15 }, { time: "00:10:00", session: "claude-before", model: opus }],
+    "00:25:00": [{ time: "00:25:00", session: "claude-after", model: opus }],
+    "00:30:00": [{ time: "00:30:00", session: "claude-new", model: opus, used: 2, resetsAt: newWeek }],
+    "00:35:00": [{ time: "00:35:00", session: "claude-new", model: opus, used: 3, resetsAt: newWeek }],
+  };
+  const times = ["2026-12-03T20:05:00Z", "2026-12-03T23:05:00Z", "2026-12-03T23:40:00Z", "2026-12-03T23:45:00Z", "2026-12-03T23:50:00Z", "2026-12-03T23:55:00Z", ...Array.from({ length: 9 }, (_, index) => `00:${String(index * 5).padStart(2, "0")}:00`)];
+  for (const time of times) {
+    activeProxy.queue.push(...(rows[time] ?? []).map(record));
+    await cost(home, ["collect"], Date.parse(fullTime(time)));
+  }
+  const daily = JSON.parse((await cost(home, ["report", "--json"], at("00:45:00"))).out);
+  expect(daily.subscriptions).toEqual([
+    { subscription: codexIndex.slice(0, 8), provider: "codex", rise: 5, allocated: 0, unallocated: 5 },
+    { subscription: claudeIndex.slice(0, 8), provider: "claude", rise: 3, allocated: 3, unallocated: 0 },
+  ]);
+  expect(Object.fromEntries(daily.threads.map((row: { thread: string; pp: number }) => [row.thread, row.pp]))).toEqual({ "thread-new": 3, "thread-before": 0, "thread-after": 0, "thread-codex": 0 });
+  expect(daily.threads.find((row: { thread: string }) => row.thread === "thread-new").skills).toEqual({ constructor: expect.objectContaining({ pp: 3 }) });
+  expect(daily.drainGaps).toEqual([]);
+});
+
+test("hedge cost report keeps the saved report when a rebuild misses a machine or a T3 that the saved one reached", async () => {
+  const { home, peer, finish } = await dayOfWork();
+  const stub = await withT3([home, peer], fixtureShell());
+  try {
+    const now = at("00:50:00");
+    await cost(home, ["report"], now, { "devbox-1": peer });
+    const complete = readFileSync(dailyPath(home), "utf8");
+    expect((await cost(home, ["report"], now)).out).toStartWith("Kept the saved report: this run did not reach devbox-1, T3 on devbox-1, and the saved one did.\n\nCost on 2026-12-04 (UTC)");
+    const json = await cost(home, ["report", "--json"], now, { "devbox-1": 255 });
+    expect(json.out).toBe(`${JSON.stringify(JSON.parse(complete))}\n`);
+    expect(json.warnings).toEqual(["Kept the saved report: this run did not reach devbox-1, T3 on devbox-1, and the saved one did."]);
+    rmSync(join(peer, ".t3/userdata/server-runtime.json"));
+    expect((await cost(home, ["report", "--last", "1"], Date.parse("2026-12-05T01:00:00Z"), { "devbox-1": peer })).out).toBe("2026-12-04: Kept the saved report: this run did not reach T3 on devbox-1, and the saved one did.\n");
+    expect(readFileSync(dailyPath(home), "utf8")).toBe(complete);
+    copyFileSync(join(home, ".t3/userdata/server-runtime.json"), join(peer, ".t3/userdata/server-runtime.json"));
+    expect((await cost(home, ["report"], now, { "devbox-1": peer, "devbox-new": 255 })).out).toContain("Not reached: devbox-new (exit 255).");
+    expect(JSON.parse(readFileSync(dailyPath(home), "utf8")).unreached).toEqual([{ machine: "devbox-new", reason: "exit 255" }]);
     expect(readdirSync(join(home, ".local/state/hedge/cost/daily"))).toEqual(["2026-12-04.json"]);
   } finally {
     await finish();
@@ -193,79 +255,153 @@ test("hedge cost report joins the proxy's requests with the session rows of the 
   }
 });
 
-test("hedge cost report prints the day as text, rebuilds the days before today with --last, and keeps a saved day once its request rows are gone", async () => {
+test("hedge cost report prints the day as text", async () => {
   const { home, peer, finish } = await dayOfWork();
-  const stub = await withT3([home], structuredClone(shellFixture) as unknown as ShellSnapshot);
+  const stub = await withT3([home], fixtureShell());
   try {
     const { out } = await cost(home, ["report"], at("00:50:00"), { "devbox-1": peer });
-    const saved = join(home, ".local/state/hedge/cost/daily/2026-12-04.json");
-    expect(out).toContain(`Cost on 2026-12-04 (UTC), saved to ${saved}.`);
-    expect(out).toContain(`example/product  ${lane}  ${lanePr}\n    skills: tdd `);
+    expect(out).toContain(`Cost on 2026-12-04 (UTC), saved to ${dailyPath(home)}.`);
+    expect(out).toContain(`example/product  ${lane}  ${lanePr}  parent ${conductor}\n    skills: tdd `);
     expect(out).toContain("Join coverage: 88% of 8 requests");
-    expect(out).toContain(`${codexIndex.slice(0, 8)} (codex): rose 5 pp, 0.00 pp allocated, 5.00 pp not.`);
+    expect(out).toContain(`${codexIndex.slice(0, 8)} (codex): rose 5 pp, 0.00 pp allocated, 5.00 pp not. The day before gave no value, so the rise starts at the day's first value.`);
     expect(out).toContain("Drain gaps of 10 minutes or more: 00:15 to 00:30.\nDrains that started and never ended: 00:47.");
     expect(out).toContain("Not reached: devbox-1 (T3 did not answer, so its threads have no parent or pull requests).");
     expect(out).toContain("A heuristic");
-    const nextDay = Date.parse("2026-12-06T00:30:00Z");
-    expect((await cost(home, ["report", "--last", "2"], nextDay, { "devbox-1": peer })).out).toBe("2026-12-04: 3 threads, join coverage 88%.\n2026-12-05: no request rows, so its report stays as it was.\n");
-    const rebuilt = readFileSync(saved, "utf8");
-    const pruneWhileAsking = async (command: string) => {
-      rmSync(join(home, ".local/state/hedge/cost/requests/2026-12-04.jsonl"));
-      return peerAnswer(peer, command, nextDay);
-    };
-    expect((await cost(home, ["report", "--day", "2026-12-04", "--json"], nextDay, { "devbox-1": pruneWhileAsking })).out).toBe(`${JSON.stringify(JSON.parse(rebuilt))}\n`);
-    expect((await cost(home, ["report", "--day", "2026-12-04", "--json"], nextDay, { "devbox-1": 255 })).out).toBe(`${JSON.stringify(JSON.parse(rebuilt))}\n`);
-    expect(readFileSync(saved, "utf8")).toBe(rebuilt);
-    await expect(cost(home, ["report", "--day", "2026-12-01"], nextDay)).rejects.toThrow("No request rows for 2026-12-01.");
-    for (const args of [["--day", "2026-13-01"], ["--day"], ["--last", "0"], ["--last", "2", "--json"], ["--day", "2026-12-04", "--last", "1"], ["--since", "2026-12-04"]]) {
-      await expect(cost(home, ["report", ...args], nextDay)).rejects.toThrow("Usage: hedge cost report");
-    }
-    await expect(cost(roleHome(temp.make("hedge-cost-node-"), "node"), ["report"], nextDay)).rejects.toThrow("runs only on the hub");
   } finally {
     await finish();
     await stub.stop();
   }
 });
 
-test("hedge cost prs sums the daily thread rows per pull request with the newest thread to pull request map", async () => {
-  const { home, peer, usages, finish } = await dayOfWork();
-  const shell = structuredClone(shellFixture) as unknown as ShellSnapshot;
-  const stub = await withT3([home, peer], shell);
+test("hedge cost report --last rebuilds the days before today from the request rows it read before it asked the devboxes", async () => {
+  const { home, peer, finish } = await dayOfWork();
+  const stub = await withT3([home, peer], fixtureShell());
   try {
-    await cost(home, ["report", "--day", "2026-12-04"], at("00:50:00"), { "devbox-1": peer });
+    const nextDay = Date.parse("2026-12-06T00:30:00Z");
+    expect((await cost(home, ["report", "--last", "2"], nextDay, { "devbox-1": peer })).out).toBe("2026-12-04: 3 threads, join coverage 88%.\n2026-12-05: no request rows, so its report stays as it was.\n");
+    const rebuilt = readFileSync(dailyPath(home), "utf8");
+    const pruneWhileAsking = async (command: string) => {
+      rmSync(requestsPath(home));
+      return peerAnswer(peer, command, nextDay);
+    };
+    expect((await cost(home, ["report", "--day", "2026-12-04", "--json"], nextDay, { "devbox-1": pruneWhileAsking })).out).toBe(`${JSON.stringify(JSON.parse(rebuilt))}\n`);
+  } finally {
     await finish();
-    const lonerPr = "https://github.com/example/product/pull/120";
-    shell.threads[2]!.pullRequests = [{ ...structuredClone(shell.threads[1]!.pullRequests![0]!), url: lonerPr, number: 120 }];
-    const helper = "mcp:00000000-0000-4000-8000-000000000009";
-    shell.threads.push({ ...structuredClone(shell.threads[1]!), id: helper, pullRequests: [], lineage: { parentThreadId: lane, rootThreadId: conductor, relationshipToParent: "subagent" } });
-    await sessionRow(home, "claude", "00:00:00", { hook_event_name: "SessionStart", session_id: "claude-z" }, { T3CODE_THREAD_ID: "thread-t3-does-not-know" });
-    await sessionRow(home, "claude", "00:00:00", { hook_event_name: "SessionStart", session_id: "claude-h" }, { T3CODE_THREAD_ID: helper });
-    activeProxy = proxy();
-    activeProxy.queue.push(...[{ ...usages.loner, time: "2026-12-05T00:01:00Z", used: 15 }, { ...usages.loner, session: "claude-z", time: "2026-12-05T00:02:00Z", used: 16 }, { ...usages.loner, session: "claude-h", time: "2026-12-05T00:03:00Z", used: 17 }].map(record));
-    await cost(home, ["collect"], Date.parse("2026-12-05T00:05:00Z"));
-    await cost(home, ["report", "--day", "2026-12-05"], Date.parse("2026-12-05T00:10:00Z"), { "devbox-1": peer });
-    const days = ["2026-12-04", "2026-12-05"].map((day) => JSON.parse(readFileSync(join(home, `.local/state/hedge/cost/daily/${day}.json`), "utf8")));
-    const spendOf = (thread: string) => days.flatMap((daily) => daily.threads.filter((row: { thread: string }) => row.thread === thread));
-    const sum = (rows: Array<{ pp: number; tokens: Record<string, number> }>) => ({
-      pp: round(rows.reduce((total, row) => total + row.pp, 0)),
-      tokens: Object.fromEntries(Object.keys(rows[0]!.tokens).map((name) => [name, rows.reduce((total, row) => total + row.tokens[name]!, 0)])),
-      threads: 1,
-    });
+    await stub.stop();
+  }
+});
+
+test("hedge cost report prints a saved day once its request rows are gone, and keeps the oldest day once the day before it aged out", async () => {
+  const { home, peer, finish } = await dayOfWork();
+  try {
+    await cost(home, ["report"], at("00:50:00"), { "devbox-1": peer });
+    const saved = readFileSync(dailyPath(home), "utf8");
+    const oldestKept = Date.parse("2026-12-17T01:00:00Z");
+    expect((await cost(home, ["report", "--day", "2026-12-04"], oldestKept, { "devbox-1": peer })).out).toStartWith("Kept the saved report: the day before has no request rows left, so a rebuild would lose each subscription's starting value.\n\n");
+    rmSync(requestsPath(home));
+    expect((await cost(home, ["report", "--day", "2026-12-04", "--json"], oldestKept)).out).toBe(`${JSON.stringify(JSON.parse(saved))}\n`);
+    expect(readFileSync(dailyPath(home), "utf8")).toBe(saved);
+    await expect(cost(home, ["report", "--day", "2026-12-01"], oldestKept)).rejects.toThrow("No request rows for 2026-12-01.");
+  } finally {
+    await finish();
+  }
+});
+
+test("a second hedge cost report ends at once while one runs", async () => {
+  const { home, peer, finish } = await dayOfWork();
+  try {
+    const now = at("00:50:00");
+    let asked = () => {};
+    let release = () => {};
+    const askedOnce = new Promise<void>((resolve) => { asked = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const slowPeer = async (command: string) => { asked(); await held; return peerAnswer(peer, command, now); };
+    const first = cost(home, ["report"], now, { "devbox-1": slowPeer });
+    await askedOnce;
+    const second = await cost(home, ["report"], now, { "devbox-1": peer });
+    expect([second.code, second.out, second.log]).toEqual([0, "", ["hedge cost report is already running, so this run ends."]]);
+    release();
+    expect((await first).out).toContain("Cost on 2026-12-04 (UTC)");
+  } finally {
+    await finish();
+  }
+});
+
+test("hedge cost report refuses unknown arguments and runs only on the hub", async () => {
+  const home = hub();
+  for (const args of [["--day", "2026-13-01"], ["--day"], ["--last", "0"], ["--last", "14"], ["--last", "2", "--json"], ["--day", "2026-12-04", "--last", "1"], ["--since", "2026-12-04"]]) {
+    await expect(cost(home, ["report", ...args], at("00:50:00"))).rejects.toThrow("Usage: hedge cost report");
+  }
+  await expect(cost(roleHome(temp.make("hedge-cost-node-"), "node"), ["report"], at("00:50:00"))).rejects.toThrow("runs only on the hub");
+});
+
+const lonerPr = "https://github.com/example/product/pull/120";
+const helper = "mcp:00000000-0000-4000-8000-000000000009";
+const unknownThread = "thread-t3-does-not-know";
+
+async function twoDays() {
+  const { home, peer, usages, finish } = await dayOfWork();
+  const shell = fixtureShell();
+  const stub = await withT3([home, peer], shell);
+  await cost(home, ["report", "--day", "2026-12-04"], at("00:50:00"), { "devbox-1": peer });
+  await finish();
+  shell.threads[2]!.pullRequests = [{ ...structuredClone(shell.threads[1]!.pullRequests![0]!), url: lonerPr, number: 120 }];
+  shell.threads.push({ ...structuredClone(shell.threads[1]!), id: helper, pullRequests: [], lineage: { parentThreadId: lane, rootThreadId: conductor, relationshipToParent: "subagent" } });
+  await sessionRow(home, "claude", "00:00:00", { hook_event_name: "SessionStart", session_id: "claude-z" }, { T3CODE_THREAD_ID: unknownThread });
+  await sessionRow(home, "claude", "00:00:00", { hook_event_name: "SessionStart", session_id: "claude-h" }, { T3CODE_THREAD_ID: helper });
+  activeProxy = proxy();
+  activeProxy.queue.push(...[{ ...usages.loner, time: "2026-12-05T00:01:00Z", used: 15 }, { ...usages.loner, session: "claude-z", time: "2026-12-05T00:02:00Z", used: 16 }, { ...usages.loner, session: "claude-h", time: "2026-12-05T00:03:00Z", used: 17 }].map(record));
+  await cost(home, ["collect"], Date.parse("2026-12-05T00:05:00Z"));
+  await cost(home, ["report", "--day", "2026-12-05"], Date.parse("2026-12-05T00:10:00Z"), { "devbox-1": peer });
+  const days = ["2026-12-04", "2026-12-05"].map((day) => JSON.parse(readFileSync(dailyPath(home, day), "utf8")));
+  const spendOf = (thread: string, from = 0) => days.slice(from).flatMap((daily) => daily.threads.filter((row: { thread: string }) => row.thread === thread));
+  return { home, peer, shell, stub, spendOf };
+}
+
+const summed = (rows: Array<{ pp: number; tokens: Record<string, number> }>, threads = 1) => ({
+  pp: round(rows.reduce((total, row) => total + row.pp, 0)),
+  tokens: Object.fromEntries(Object.keys(rows[0]!.tokens).map((name) => [name, rows.reduce((total, row) => total + row.tokens[name]!, 0)])),
+  threads,
+});
+
+test("hedge cost prs gives a thread's cost to its one pull request, else to its nearest ancestor's, and keeps threads with several or none apart", async () => {
+  const { home, stub, spendOf } = await twoDays();
+  try {
     const { code, out } = await cost(home, ["prs", "--json"], 0);
     expect(code).toBe(0);
     expect(JSON.parse(out)).toEqual({
       since: "2026-12-04",
-      prs: [{ url: lonerPr, state: "open", ...sum(spendOf(loner)) }, { url: lanePr, state: "open", ...sum([...spendOf(lane), ...spendOf(helper)]), threads: 2 }].sort((a, b) => b.pp - a.pp),
-      several: sum(spendOf(conductor)),
-      none: sum(spendOf("thread-t3-does-not-know")),
+      prs: [{ url: lonerPr, state: "open", ...summed(spendOf(loner)) }, { url: lanePr, state: "open", ...summed([...spendOf(lane), ...spendOf(helper)], 2) }].sort((a, b) => b.pp - a.pp),
+      several: summed(spendOf(conductor)),
+      none: summed(spendOf(unknownThread)),
     });
-    expect(JSON.parse((await cost(home, ["prs", "--since", "2026-12-05", "--json"], 0)).out).prs).toEqual([{ url: lonerPr, state: "open", ...sum(spendOf(loner).slice(1)) }, { url: lanePr, state: "open", ...sum(spendOf(helper)) }]);
     expect((await cost(home, ["prs"], 0)).out).toContain(`threads  ${lanePr} (open)\n`);
-    shell.threads[2]!.pullRequests = [];
-    await cost(home, ["report", "--day", "2026-12-04"], Date.parse("2026-12-05T00:20:00Z"), { "devbox-1": peer });
-    expect(JSON.parse((await cost(home, ["prs", "--json"], 0)).out).prs.map((row: { url: string }) => row.url)).toEqual([lanePr]);
-    for (const args of [["--since"], ["--since", "yesterday"], ["--since", "2026-02-31"], ["--day", "2026-12-04"]]) await expect(cost(home, ["prs", ...args], 0)).rejects.toThrow("Usage: hedge cost prs");
   } finally {
     await stub.stop();
   }
+});
+
+test("hedge cost prs --since sums only the days from that day on", async () => {
+  const { home, stub, spendOf } = await twoDays();
+  try {
+    expect(JSON.parse((await cost(home, ["prs", "--since", "2026-12-05", "--json"], 0)).out).prs).toEqual([{ url: lonerPr, state: "open", ...summed(spendOf(loner, 1)) }, { url: lanePr, state: "open", ...summed(spendOf(helper, 1)) }]);
+  } finally {
+    await stub.stop();
+  }
+});
+
+test("hedge cost prs takes each thread's links from the day built last, not the latest day", async () => {
+  const { home, peer, shell, stub } = await twoDays();
+  try {
+    shell.threads[2]!.pullRequests = [];
+    await cost(home, ["report", "--day", "2026-12-04"], Date.parse("2026-12-05T00:20:00Z"), { "devbox-1": peer });
+    expect(JSON.parse((await cost(home, ["prs", "--json"], 0)).out).prs.map((row: { url: string }) => row.url)).toEqual([lanePr]);
+  } finally {
+    await stub.stop();
+  }
+});
+
+test("hedge cost prs refuses unknown arguments and dates that do not exist", async () => {
+  const home = hub();
+  for (const args of [["--since"], ["--since", "yesterday"], ["--since", "2026-02-31"], ["--day", "2026-12-04"]]) await expect(cost(home, ["prs", ...args], 0)).rejects.toThrow("Usage: hedge cost prs");
 });
