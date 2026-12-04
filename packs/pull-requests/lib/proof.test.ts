@@ -255,6 +255,19 @@ test("the gate fails until the owed proofs are recorded, and a recorded none pri
   expect(owed.output).toContain("live-run: missing");
 });
 
+test("an owed-proofs record from an older engine that owes a retired kind holds the gate until require records the owed proofs again", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--kinds", "live-run");
+  const required = join(pr.pullRequest, "required.json");
+  writeFileSync(required, JSON.stringify({ ...JSON.parse(readFileSync(required, "utf8")), kinds: ["dev-observed"] }));
+  const held = await pr.hedge("gate");
+  await pr.hedge("require", "--kinds", "live-run");
+  const replaced = await pr.hedge("gate");
+  expect([held.code, replaced.code, replaced.output.includes("live-run: missing"), replaced.output.includes("dev-observed")]).toEqual([1, 1, true, false]);
+});
+
 test("empty evidence and empty findings are refused, and finishing a round names its reviewer", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");

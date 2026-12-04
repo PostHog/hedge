@@ -1,7 +1,7 @@
 import { readPullRequest, type Run } from "./pr-ci.ts";
 import { reviewedDiff } from "./proof-review.ts";
 import { isTestFile } from "./proof-delta.ts";
-import type { CleanBaseMerge, DevPr, DevPull, ProofIdentity } from "./proof.ts";
+import type { CleanBaseMerge, ProofIdentity } from "./proof.ts";
 
 const short = (commit: string) => commit.slice(0, 7);
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
@@ -109,12 +109,6 @@ export function pullRequestDetails(identity: ProofIdentity, run: Run) {
     throw new Error(`Cannot read ${identity.repository}#${identity.pr} over GitHub's REST API (${(error as Error).message})`);
   }
 }
-
-/** The dev PR's merge time and merge commit on GitHub, over REST. */
-export const devPullOf = (run: Run) => (dev: DevPr): DevPull => {
-  const pull = readPullRequest({ ...dev, commit: "" }, run);
-  return pull.mergedAt ? { mergedAt: pull.mergedAt, ...pull.mergeCommit ? { mergeCommit: pull.mergeCommit } : {} } : {};
-};
 
 export function baseRefs(identity: ProofIdentity, run: Run) {
   const base = pullRequestDetails(identity, run).baseRefName;

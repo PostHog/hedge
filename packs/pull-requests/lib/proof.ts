@@ -628,7 +628,7 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
   return destination;
 }
 
-export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "dev-observed"] as const;
+export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch"] as const;
 export type ProofKind = (typeof proofKinds)[number];
 const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
 export type GapKind = (typeof gapKinds)[number];
@@ -655,17 +655,8 @@ export async function writeJson(path: string, value: unknown) {
   await rename(temporary, path);
 }
 
-/** The dev PR whose observed result a prod PR waits on, when infrastructure goes to dev first. */
-export type DevPr = { repository: string; pr: number };
-export type Owed = { kinds: ProofKind[]; none?: { reason: string; recordedAt: string }; author?: Family; afterDev?: DevPr };
+export type Owed = { kinds: ProofKind[]; none?: { reason: string; recordedAt: string }; author?: Family };
 
-export function devPr(value: string): DevPr {
-  const match = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(value.trim());
-  if (!match) throw new Error(`--after-dev takes the dev PR as <owner/name>#<number>, not ${value}`);
-  return { repository: match[1]!, pr: Number(match[2]) };
-}
-
-export const devText = (dev: DevPr) => `${dev.repository}#${dev.pr}`;
 const requiredPath = (home: string, identity: ProofIdentity) => join(pullRequestDirectory(home, identity), "required.json");
 
 export async function readOwed(home: string, identity: ProofIdentity): Promise<Owed | undefined> {
@@ -680,17 +671,12 @@ function settleAuthor(recorded: Owed | undefined, author: Family | undefined): F
   return settled;
 }
 
-/** afterDev names the dev PR whose observed result the PR waits on, and adds dev-observed. It is recorded once. */
-export async function requireProofs(home: string, identity: ProofIdentity, kinds: string[], author?: Family, afterDev?: DevPr) {
+export async function requireProofs(home: string, identity: ProofIdentity, kinds: string[], author?: Family) {
   const recorded = await readOwed(home, identity);
-  if (afterDev && recorded?.afterDev && devText(afterDev).toLowerCase() !== devText(recorded.afterDev).toLowerCase()) throw new Error(`The PR already waits on dev PR ${devText(recorded.afterDev)}. The dev PR does not change`);
-  const dev = recorded?.afterDev ?? afterDev;
   const owed = new Set(recorded?.kinds ?? []);
   for (const kind of kinds) owed.add(proofKind(kind));
-  if (dev) owed.add("dev-observed");
-  if (owed.has("dev-observed") && !dev) throw new Error("dev-observed needs --after-dev <owner/name>#<number>: the dev PR whose observed result this PR waits on");
   const sorted = proofKinds.filter((kind) => owed.has(kind));
-  await writeJson(requiredPath(home, identity), { kinds: sorted, author: settleAuthor(recorded, author), ...dev ? { afterDev: dev } : {} } satisfies Owed);
+  await writeJson(requiredPath(home, identity), { kinds: sorted, author: settleAuthor(recorded, author) } satisfies Owed);
   return sorted;
 }
 
@@ -934,7 +920,6 @@ type Status = { problem: "missing" | "gap" | undefined; line: string; covered?: 
 
 export type KindProof = { kind: ProofKind; line: string } & (
   | { state: "pending" }
-  | { state: "waiting"; dev: string; reason: string }
   | { state: "ran"; commit: string; directory: string; capture?: Capture }
   | { state: "reused"; from: string; reason: string; directory: string }
   | { state: "carried"; from: string; origin?: string; merges: number; quiet?: number; reason?: string; directory: string; capture?: Capture }
@@ -945,7 +930,6 @@ type KindState = KindProof extends infer P ? P extends KindProof ? Omit<P, "kind
 function kindLine(kind: ProofKind, proof: KindState) {
   switch (proof.state) {
     case "pending": return `${kind}: pending until the PR lands`;
-    case "waiting": return `${kind}: waiting on the dev result of ${proof.dev}: ${proof.reason}`;
     case "ran": return `${kind}: evidence at HEAD in ${proof.directory}${captured(proof.capture)}`;
     case "reused": return `${kind}: evidence reused from ${short(proof.from)}: ${proof.reason}`;
     case "carried": return `${kind}: evidence of ${short(proof.from)} carried across ${carriedAcross(proof)}${captured(proof.capture)}`;
@@ -973,13 +957,12 @@ async function carriedState(found: NonNullable<ReturnType<typeof reviewedThrough
   return { state: "carried", from: found.from, origin: proof.reuse?.from ?? found.from, merges: found.merges.length, ...quiet, directory, ...capture ? { capture } : {} };
 }
 
-type KindStatus = Pick<Status, "problem" | "condition" | "lapsed"> & { proof: KindProof; evidence?: string; dev?: DevResult };
+type KindStatus = Pick<Status, "problem" | "condition" | "lapsed"> & { proof: KindProof; evidence?: string };
 
 const kindStatusOf = (kind: ProofKind, problem: Status["problem"], state: KindState, evidence?: string): KindStatus =>
   ({ problem, proof: { kind, line: kindLine(kind, state), ...state } as KindProof, evidence });
 
-async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, dev?: DevState): Promise<KindStatus> {
-  if (kind === "dev-observed") return devObservedStatus(weigh, cleanBaseMerge, quietCommit, dev);
+async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit): Promise<KindStatus> {
   const { home, identity, decisions } = weigh;
   const status = (problem: Status["problem"], state: KindState, evidence?: string) => kindStatusOf(kind, problem, state, evidence);
   if (kind === "post-deploy-watch" && !landed) return status(undefined, { state: "pending" });
@@ -1000,60 +983,6 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
   if (gap) return { ...status(acceptance ? undefined : "gap", gapState()), ...countedGap(weighed) };
   const newest = [...proved].sort(([, a], [, b]) => (a.time < b.time ? 1 : -1))[0]?.[0];
   return { ...status("missing", newest ? { state: "missing", newest } : { state: "missing" }), ...lapseOf(weighed) };
-}
-
-/** The dev PR as GitHub shows it: mergedAt once it merged. */
-export type DevPull = { mergedAt?: string; mergeCommit?: string };
-type DevState = DevPull & { ref: DevPr; error?: string };
-/** The dev result in the proof summary, once dev-observed evidence saved after the dev merge counts. */
-export type DevResult = { pr: string; mergedAt: string; mergeCommit?: string; savedAt: string; line: string };
-
-const nanosOf = (iso: string) => BigInt(Date.parse(iso)) * 1_000_000n;
-const isoOf = (nanos: bigint) => new Date(Number(nanos / 1_000_000n)).toISOString();
-
-/**
- * dev-observed counts only evidence saved after the dev PR merged: an observation before the merge saw the old dev.
- * Until then the kind waits on the dev result, and a gap stands in as for any kind.
- */
-async function devObservedStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, dev: DevState | undefined): Promise<KindStatus> {
-  const { home, identity, decisions } = weigh;
-  const kind = "dev-observed";
-  const status = (problem: Status["problem"], state: KindState, evidence?: string) => kindStatusOf(kind, problem, state, evidence);
-  const gap = await readJson<Gap | undefined>(gapPath(home, identity, kind), undefined);
-  const weighed = await gapAcceptance(weigh, gap, kind);
-  const acceptance = weighed.acceptance;
-  const gapState = (): KindState => ({ state: "gap", accepted: acceptance !== undefined, gap: gapProof(gap, weighed, decisions) });
-  if (acceptance?.by === "the user") return { ...status(undefined, gapState()), ...countedGap(weighed) };
-  const proved = await provedCommits(home, identity, kind);
-  const savedAt = new Map(await Promise.all([...proved].map(async ([commit, proof]) => [commit, await newestFile(evidenceDirectory(home, identity, kind, proof))] as const)));
-  const mergedAt = dev?.mergedAt !== undefined && !Number.isNaN(Date.parse(dev.mergedAt)) ? nanosOf(dev.mergedAt) : undefined;
-  const afterMerge = new Set([...savedAt].filter(([, saved]) => mergedAt !== undefined && saved !== undefined && saved >= mergedAt).map(([commit]) => commit));
-  const locate = (commits: Set<string>) => {
-    if (commits.has(identity.commit)) return { from: identity.commit, carried: undefined };
-    const carried = reviewedThrough(identity.commit, commits, cleanBaseMerge, quietCommit);
-    return carried && { from: carried.from, carried };
-  };
-  const located = (afterMerge.size ? locate(afterMerge) : undefined) ?? locate(new Set(proved.keys()));
-  const found = located && proved.get(located.from);
-  const directory = found && evidenceDirectory(home, identity, kind, found);
-  const saved = located && savedAt.get(located.from);
-  if (dev?.mergedAt && mergedAt !== undefined && found && directory && saved !== undefined && saved >= mergedAt) {
-    const result: DevResult = {
-      pr: devText(dev.ref), mergedAt: dev.mergedAt, ...dev.mergeCommit ? { mergeCommit: dev.mergeCommit } : {}, savedAt: isoOf(saved),
-      line: `dev result: ${devText(dev.ref)} merged at ${dev.mergedAt}${dev.mergeCommit ? ` as ${short(dev.mergeCommit)}` : ""}; the dev-observed evidence was saved at ${isoOf(saved)}, after the merge`,
-    };
-    const state: KindState = located.carried ? await carriedState(located.carried, found, directory) : await evidenceState(identity, found, directory);
-    return { ...status(undefined, state, directory), dev: result };
-  }
-  if (gap) return { ...status(acceptance ? undefined : "gap", gapState()), ...countedGap(weighed) };
-  const merged = dev?.mergedAt && `the dev PR merged at ${dev.mergedAt}${dev.mergeCommit ? ` as ${short(dev.mergeCommit)}` : ""}`;
-  const reason = !dev ? "no dev PR is recorded; run hedge proof require --after-dev <owner/name>#<number>"
-    : dev.error ? `cannot read the dev PR (${dev.error})`
-    : dev.mergedAt !== undefined && mergedAt === undefined ? `cannot read the dev PR's merge time (${dev.mergedAt})`
-    : !merged ? "the dev PR is not merged yet"
-    : saved !== undefined ? `${merged}, after the newest dev-observed evidence, saved at ${isoOf(saved)}. Observe dev again and save the result with hedge proof run --kind dev-observed -- <command>`
-    : `${merged}. Observe dev and save the result with hedge proof run --kind dev-observed -- <command>`;
-  return { ...status("missing", { state: "waiting", dev: dev ? devText(dev.ref) : "an unrecorded dev PR", reason }), ...lapseOf(weighed) };
 }
 
 type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string };
@@ -1203,8 +1132,7 @@ function headStatus(identity: ProofIdentity, before: PushedHead, after: PushedHe
   return { problem: undefined, line: `head: ${short(identity.commit)} is the PR's head on GitHub` };
 }
 
-/** devPull reads the dev PR that a prod PR waits on (hedge proof require --after-dev). */
-export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; now?: Date; devPull?: (dev: DevPr) => DevPull | Promise<DevPull> };
+export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; now?: Date };
 
 // A fenced block is an example, never the section: drop it before looking for the heading.
 const unfenced = (body: string) => body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, "");
@@ -1263,8 +1191,6 @@ export type ProofSummary = {
   repository: string; pr: number; commit: string; tier: Tier; code: number; reviewLevel?: string; reads?: number; gatedAt?: string;
   owed: { state: "unrecorded" | "none" | "owed"; kinds: ProofKind[]; reason?: string; line?: string };
   kinds: KindProof[];
-  /** The dev PR's merge and when its observed result was saved, once dev-observed evidence counts. */
-  dev?: DevResult;
   review: { state: "covered" | "missing" | "gap"; covered?: string; panelGap?: GapProof; unanswered: string[]; line: string; dropped?: string[] };
   head: { state: "pushed" | "missing"; line: string };
   ci: { state: CiResult["state"]; detail: string; checks?: string[]; gap?: GapProof; line: string };
@@ -1283,7 +1209,7 @@ export const summaryGaps = (summary: ProofSummary): { kind: string; gap: GapProo
 ];
 
 export const summaryLines = (summary: CheckedSummary) => [
-  ...summary.owed.line ? [summary.owed.line] : [], ...summary.kinds.map((kind) => kind.line), ...summary.dev ? [summary.dev.line] : [], summary.review.line, ...summary.review.dropped ?? [], ...summary.review.unanswered,
+  ...summary.owed.line ? [summary.owed.line] : [], ...summary.kinds.map((kind) => kind.line), summary.review.line, ...summary.review.dropped ?? [], ...summary.review.unanswered,
   summary.head.line, summary.ci.line, ...summary.lapsedLine ? [summary.lapsedLine] : [], ...summary.held ? [summary.held] : [], ...summary.decisions ? [summary.decisions] : [], ...summary.botFindings ? [summary.botFindings] : [],
 ];
 
@@ -1294,23 +1220,14 @@ const owedPart = (owed: Owed | undefined): CheckedSummary["owed"] =>
 
 const lapsedLine = (ids: string[]) => ids.length ? `lapsed: ${ids.map((id) => `🤖 decision ${id}`).join(", ")} no longer count${ids.length === 1 ? "s" : ""}; ask the user, or decide again once the reason is gone` : undefined;
 
-async function readDev(dev: DevPr | undefined, devPull: GateOptions["devPull"]): Promise<DevState | undefined> {
-  if (!dev) return undefined;
-  if (!devPull) return { ref: dev, error: "no GitHub reader here" };
-  try { return { ref: dev, ...await devPull(dev) }; }
-  catch (error) { return { ref: dev, error: (error as Error).message.trim().split("\n")[0] || "unknown error" }; }
-}
-
-export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, openBotFindings, ledger, landed = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, now = new Date(), devPull }: GateOptions) {
+export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, openBotFindings, ledger, landed = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, now = new Date() }: GateOptions) {
   const before = pushedHead();
   const grade = gradeOf("error" in before ? undefined : before.body);
   const tier = grade.tier;
   const decisions = await readDecisions(ledger);
   const weigh: Weigh = { home, identity, now, decisions, tier, ...("error" in before ? { unread: before.error } : {}) };
   const owed = await readOwed(home, identity);
-  const dev = owed?.kinds.includes("dev-observed") ? await readDev(owed.afterDev, devPull) : undefined;
-  const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, cleanBaseMerge, quietCommit, dev)));
-  const devResult = kinds.find((kind) => kind.dev)?.dev;
+  const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, cleanBaseMerge, quietCommit)));
   const review = await reviewStatus(weigh, cleanBaseMerge, quietCommit);
   const responses = await responseStatuses(home, identity, landed || !("body" in before) ? undefined : before.body ?? "");
   const dropped = (await droppedFinalReads(home, identity)).map(({ line, cause }) => `review: ${line}${cause ? "; hedge proof show prints its cause" : ""}`);
@@ -1331,7 +1248,7 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const voided = (Array.isArray(decisions) ? decisions : []).filter((decision) => decision.voided && covers(decision, identity)).map((decision) => decision.id);
   const receipt = await receiptOf(home, identity);
   const proofSummary: CheckedSummary = {
-    repository: identity.repository, pr: identity.pr, commit: identity.commit, tier, code, owed: owedPart(owed), kinds: kinds.map((kind) => kind.proof), ...devResult ? { dev: devResult } : {},
+    repository: identity.repository, pr: identity.pr, commit: identity.commit, tier, code, owed: owedPart(owed), kinds: kinds.map((kind) => kind.proof),
     review: { state: review.problem ?? "covered", ...review.covered ? { covered: review.covered } : {}, ...review.panelGap ? { panelGap: review.panelGap } : {}, unanswered: responses.map((response) => response.line), line: review.line, ...dropped.length ? { dropped } : {} },
     head: { state: head.problem ? "missing" : "pushed", line: head.line },
     ci: { state: ciResult.state, detail: ciResult.detail, ...ciResult.checks ? { checks: ciResult.checks } : {}, ...checks.gap ? { gap: checks.gap } : {}, line: checks.line },
