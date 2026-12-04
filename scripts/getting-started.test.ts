@@ -48,7 +48,8 @@ describe("the getting-started guide", () => {
       return at.every((index, n) => index >= 0 && (n === 0 || index > at[n - 1]!));
     })?.at ?? -1;
     const getSh = "curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh |";
-    const order = [first('export PATH="$HOME/.t3/bin:$PATH"', `${getSh} HEDGE_MAC_PREVIEW=1 sh`), first(`${getSh} sh`), first("t3 up --connect"), first("ssh -o BatchMode=yes <hub name> true"), first("hedge hub here <hub name>")];
+    const linuxInstall = blocks.find((block) => block.code === `${getSh} sh\n`)?.at ?? -1;
+    const order = [first('export PATH="$HOME/.t3/bin:$PATH"', `${getSh} sh`), linuxInstall, first("t3 up --connect"), first("ssh -o BatchMode=yes <hub name> true"), first("hedge hub here <hub name>")];
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
     expect(guide.indexOf("`hedge machine add <ssh host>` on the hub")).toBeGreaterThan(order.at(-1)!);
     const coderSection = guide.indexOf("\n## On Coder\n");
@@ -59,7 +60,7 @@ describe("the getting-started guide", () => {
   test("puts the installed commands on the shell's PATH after the Linux install, adds the Hub pack with the MCP gateway off, and installs the Coder CLI on the hub before the hub signs in to Coder", () => {
     const guide = read(guidePath);
     const blocks = [...guide.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((match) => match[1]!);
-    const install = blocks.findIndex((block) => block.includes("get.sh | sh"));
+    const install = blocks.findIndex((block) => block.includes("get.sh | sh") && !block.includes(".t3/bin"));
     expect(blocks[install + 1]).toBe('export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"\n');
     expect(blocks.find((block) => block.includes("hedge hub here"))).toBe("hedge hub here <hub name>\nhedge packs --add hub --workflows mcp-gateway=off\n");
     const coder = blocks.find((block) => block.includes("command -v coder"))!.split("\n");

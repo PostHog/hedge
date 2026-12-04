@@ -25,9 +25,8 @@ workspace. When you hit one, run `hedge triage`.
 
 ## 1. Start on your Mac
 
-Hedge on a Mac is a preview. Skip to step 2 to start on a Linux VM instead.
-Do not use this step on a Mac that ran Fleet: nobody has tested the preview
-there yet.
+Skip to step 2 to start on a Linux VM instead. Do not use this step on a
+Mac that ran Fleet: nobody has tested the move from Fleet on a Mac yet.
 
 Open the T3 Code app once, so it writes its `t3` command to `~/.t3/bin`.
 Setup needs that command. Then, on your Mac, run this as yourself, not with
@@ -35,19 +34,17 @@ Setup needs that command. Then, on your Mac, run this as yourself, not with
 
 ```sh
 export PATH="$HOME/.t3/bin:$PATH"
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
 ```
 
-`HEDGE_MAC_PREVIEW=1` lets `get.sh` past the stop that keeps it off a Mac
-until the preview ends. Set it on the shell side of the pipe, never in a
-login file. When Apple's Command Line Tools are missing, `get.sh` asks macOS
+When Apple's Command Line Tools are missing, `get.sh` asks macOS
 to install them and stops: finish the window that opens, then run the same
 line again. `get.sh` installs the GitHub CLI and Bun when they are missing,
 then starts `hedge setup`. Setup asks the same
 questions and sign-ins as on Linux (step 2), makes your profile repo, and
 applies your packs to the Mac. Your agents run on the Mac, so they stop
-while it sleeps. [The Mac in Hedge](mac-path.md) says what the preview
-covers.
+while it sleeps. [The Mac in Hedge](mac-path.md) says what `get.sh` does on
+a Mac.
 
 ## 2. Install Hedge on a Linux VM
 

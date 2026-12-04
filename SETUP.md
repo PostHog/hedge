@@ -5,9 +5,9 @@ README or the Hedge page. Set up Hedge with them. Pick the path first. Only
 the Coder path installs or uses the Coder CLI: on every other path, never
 download, install, or run `coder`.
 
-- **This Mac**, a preview: when the prompt has the line
+- **This Mac**: when the prompt has the line
   `Where Hedge runs: this Mac`, follow
-  [Hedge on this Mac](#hedge-on-this-mac-preview) at the end of this guide.
+  [Hedge on this Mac](#hedge-on-this-mac) at the end of this guide.
   Ask no question about the path.
 - **Coder workspaces**: only when the prompt has the line
   `Where Hedge runs: cloud` or `Where Hedge runs: coder`, when the person
@@ -19,7 +19,7 @@ download, install, or run `coder`.
   (recommended) and **A Linux machine over SSH**. When it prints `Linux`,
   offer **This Linux machine** (recommended) and **Another Linux machine
   over SSH**. For This Mac, follow
-  [Hedge on this Mac](#hedge-on-this-mac-preview). For a Linux machine,
+  [Hedge on this Mac](#hedge-on-this-mac). For a Linux machine,
   follow [Hedge on a Linux machine](#hedge-on-a-linux-machine). Follow
   steps 1 to 11 only when the person asks in their answer to use Coder
   workspaces; an answer that only names Coder, such as "no Coder", does not.
@@ -1048,16 +1048,14 @@ thread`. Otherwise, list what is left and end with
 `❓ **Read the above** and reply`. Before it, check that no background task
 of setup still runs on the thread, as item 3 of step 7 says.
 
-## Hedge on this Mac (preview)
+## Hedge on this Mac
 
 Follow this part when the top of this guide routes you here: the prompt has
 the line `Where Hedge runs: this Mac`, or the person picked This Mac. Hedge
 installs on the Mac you run on, and its
 agents run here. This path sets up no hub, no node, no Coder, and no T3
-Connect. The
-Mac install is a preview: it has not run on a real Mac yet. Tell the person
-so in one line before you start, and say that `hedge triage` reports what
-breaks.
+Connect. Tell the person in one line before you start that `hedge triage`
+reports what breaks.
 
 "How you work" at the top holds here too. Run every command here, not over
 SSH, and begin each one with the `PATH` line of "One PATH".
@@ -1075,7 +1073,7 @@ here already. Then skip Mac 4, and in Mac 5 leave out `--preset` and
 the plan in this Mac's profile, and `--add` and `--remove` name only what
 changes.
 
-The preview does not cover an earlier Fleet on this Mac yet. Look for an
+This path does not cover an earlier Fleet on this Mac yet. Look for an
 earlier Fleet with
 `{ ls -d ~/.config/fleet ~/.local/state/fleet ~/.local/share/fleet ~/.local/share/fleet-cli-proxy ~/.local/share/fleet-hub-https ~/.local/share/fleet-mcphub ~/.ssh/fleet_ed25519 ~/.ssh/fleet_ed25519.pub ~/.ssh/fleet-allowed-signers ~/.ssh/fleet-coder-git.pub ~/.ssh/fleet-peers.conf ~/.local/bin/fleet; ls ~/Library/LaunchAgents; launchctl list; } 2>/dev/null | grep -E '/fleet|(dev|com)[.]fleet[.]'`.
 When Hedge is not set up here and `gh auth status` passes, look for their
@@ -1090,7 +1088,7 @@ profile already, from a Linux machine or another Mac?", with No (recommended)
 and Yes.
 
 When the Fleet check prints anything, or they answer Yes, tell the
-person that the Mac preview does not cover it yet, and stop here. Offer
+person that Hedge on a Mac does not cover it yet, and stop here. Offer
 [Hedge on a Linux machine](#hedge-on-a-linux-machine) instead, or steps 1 to
 11 when their earlier setup ran on Coder workspaces.
 
@@ -1117,12 +1115,10 @@ CLI `gh`, the engine in `~/.local/share/hedge/engine`, `hedge` in
 `~/.local/bin`, and one `PATH` line in their login file. When the script
 does more than this, tell them what, and ask before you start it.
 
-`HEDGE_MAC_PREVIEW=1` lets the script past the stop that keeps it off a Mac
-until the preview ends. Set it on the command, never in a login file. Start
-it in the background:
+Start it in the background:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; HEDGE_MAC_PREVIEW=1 sh ~/.cache/hedge-setup/get.sh --install-only
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; sh ~/.cache/hedge-setup/get.sh --install-only
 ```
 
 On a Mac without Apple's Command Line Tools, macOS asks to install them the

@@ -395,7 +395,7 @@ check_first_run() {
   mv "$accounts/hedge-proof" "$accounts/hedge-proof.main"
   mkdir "$accounts/hedge-proof"
   note "the sandbox account has no profile repo yet, and no codex is on the PATH"
-  first_run="curl -fsSL file://$work/get.sh | HEDGE_MAC_PREVIEW=1 sh -s -- -- --non-interactive --preset everyday"
+  first_run="curl -fsSL file://$work/get.sh | sh -s -- -- --non-interactive --preset everyday"
   note "\$ $first_run"
   code=$(logged "$work/first-run" in_home "$home" sh -c "$first_run")
   note "exit $code"
@@ -446,7 +446,7 @@ engine_git="$work/engine.git"
 git -c safe.directory='*' clone -q --bare --no-local "$source_engine" "$engine_git"
 git --git-dir="$engine_git" update-ref refs/heads/main "$expected"
 git --git-dir="$engine_git" show "main:get.sh" >"$work/get.sh"
-oneliner="curl -fsSL file://$work/get.sh | HEDGE_MAC_PREVIEW=1 sh -s -- -- $setup_flags"
+oneliner="curl -fsSL file://$work/get.sh | sh -s -- -- $setup_flags"
 
 say "A newcomer runs the one-liner, signed out of GitHub"
 fresh_home main
@@ -486,40 +486,25 @@ check_marker "$home" "before the rerun"
 
 say "The one-liner again"
 snapshot "$home" >"$work/before"
+hedge_switches >"$work/switches-before" || die "launchctl print-disabled $domain failed before the rerun."
 note "managed files, without the engine, the profile's Git objects, and the Codex release:"
 grep -v -E '^(launchd |[0-9a-f]{64} )' "$work/before" | grep -v -E '[.]/[.]local/share/hedge/(engine|codex/releases|profile/[.]git/objects)/' | sed 's/^/     /'
 code=$(logged "$work/run3" in_home "$home" sh -c "$oneliner")
 note "exit $code"
 snapshot "$home" >"$work/after"
+hedge_switches >"$work/switches-after" || die "launchctl print-disabled $domain failed after the rerun."
 if [ "$code" != 2 ] || ! only_signins "$work/run3"; then
   fail "rerun" "expected exit 2 with only sign-ins open, got exit $code: $(open_needs "$work/run3" | tr '\n' '|')"
-elif cmp -s "$work/before" "$work/after" && ! grep -q -E '^(create|replace|remove) ' "$work/run3"; then
-  pass "rerun" "exit 2 with only sign-ins open, and the managed files and LaunchAgents stayed as they were"
+elif cmp -s "$work/before" "$work/after" && cmp -s "$work/switches-before" "$work/switches-after" && ! grep -q -E '^(create|replace|remove) ' "$work/run3"; then
+  pass "rerun" "exit 2 with only sign-ins open, and the managed files, loaded LaunchAgents and launchd switches stayed as they were"
 else
   grep -E '^(create|replace|remove) ' "$work/run3" | sed 's/^/   change: /' || true
   diff "$work/before" "$work/after" | sed 's/^/   diff: /' || true
-  fail "rerun" "the rerun changed the managed files or the LaunchAgents"
+  diff "$work/switches-before" "$work/switches-after" | sed 's/^/   switch: /' || true
+  fail "rerun" "the rerun changed the managed files, the LaunchAgents or the launchd switches"
 fi
 check_launch_agents "$home"
 check_marker "$home" "after the rerun"
-
-say "The one-liner without the switch, over Hedge's loaded jobs"
-plain="curl -fsSL file://$work/get.sh | sh"
-note "\$ $plain"
-snapshot "$home" >"$work/before-plain"
-hedge_switches >"$work/switches-before-plain" || die "launchctl print-disabled $domain failed before the run without the switch."
-code=$(logged "$work/run4" in_home "$home" sh -c "$plain")
-note "exit $code"
-snapshot "$home" >"$work/after-plain"
-hedge_switches >"$work/switches-after-plain" || die "launchctl print-disabled $domain failed after the run without the switch."
-if [ "$code" = 1 ] && grep -q 'Hedge runs on cloud boxes, not on a Mac' "$work/run4" && cmp -s "$work/before-plain" "$work/after-plain" && cmp -s "$work/switches-before-plain" "$work/switches-after-plain"; then
-  pass "stop without the switch" "exit 1 with the cloud-boxes stop, and Hedge's files, loaded LaunchAgents and launchd switches stayed as they were"
-else
-  diff "$work/before-plain" "$work/after-plain" | sed 's/^/   diff: /' || true
-  diff "$work/switches-before-plain" "$work/switches-after-plain" | sed 's/^/   switch: /' || true
-  fail "stop without the switch" "expected exit 1 with the cloud-boxes stop and nothing changed, got exit $code"
-fi
-check_launch_agents "$home"
 
 say "The T3 Code app keeps its own update track"
 check_update_track

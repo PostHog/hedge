@@ -85,13 +85,6 @@ EOF_JOBS
 os=$(uname -s)
 rerun=get.sh
 [ "$os" != Darwin ] || rerun="the same command"
-if [ "$os" = Darwin ] && [ "${HEDGE_MAC_PREVIEW:-}" != 1 ]; then
-  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac, get.sh takes only --dry-run after --, not $arg."; done
-  retire_mac_jobs
-  say "Hedge runs on cloud boxes, not on a Mac. Your Mac only runs the T3 Code app. To set up your hub, follow https://posthog.github.io/hedge/#start"
-  [ -n "$old_jobs" ] || exit 1
-  exit 0
-fi
 [ "$os" != Darwin ] || retire_mac_jobs
 
 engine_slug=PostHog/hedge
@@ -392,7 +385,7 @@ if [ "$os" = Darwin ]; then
   has bun || direct_bun
   ended tools
 else
-  [ "$os" = Linux ] || fail "Hedge runs on Linux, and on macOS as a preview, not on $os."
+  [ "$os" = Linux ] || fail "Hedge runs on Linux and macOS, not on $os."
   for tool in curl git tar sha256sum python3; do has "$tool" || fail "install $tool first."; done
   has gh || linux_gh
   has bun || direct_bun

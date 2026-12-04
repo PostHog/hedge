@@ -39,8 +39,8 @@ Lessons: [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/) Â
    [`SETUP.md`](SETUP.md): it installs Hedge on your Mac, makes your private
    profile repo on GitHub, and applies your packs. You answer its questions
    and do your own sign-ins. With the Orchestration pack, type `/build` in a
-   new thread and say what you want. Hedge on a Mac is a preview: the agent says so before it
-   starts, and `hedge triage` reports what breaks.
+   new thread and say what you want. When something breaks,
+   `hedge triage` reports it.
 3. **Grow to any Linux VM** when you want agents that keep working while
    your Mac sleeps. Any Linux VM that you reach over SSH works: AWS EC2,
    Hetzner, a Coder workspace, or a box at home. It needs x86_64 or arm64, a
@@ -110,10 +110,10 @@ On any of your machines:
 
 Hedge was named Fleet before. Run the Linux `get.sh` line below once on each
 Linux box that ran Fleet: it stops Fleet, copies your setup, and starts
-Hedge. On a Mac where `HEDGE_MAC_PREVIEW` is not set, the same line only
-stops and turns off Fleet's jobs. Its message still says Hedge runs on
-cloud boxes only. Do not run the Mac
-preview line on a Mac that ran Fleet: nobody has tested it there yet.
+Hedge. On a Mac, the same line first stops and turns off Fleet's launchd
+jobs, then installs Hedge on the Mac. Nobody has tested the move from Fleet
+on a Mac yet, so the Mac path of the setup guide stops on a Mac that ran
+Fleet.
 `fleet` still runs the same command. To undo the move, see
 [Go back to Fleet](SETUP.md#go-back-to-fleet).
 
@@ -121,9 +121,9 @@ preview line on a Mac that ran Fleet: nobody has tested it there yet.
 
 Hedge is early. No release is tagged yet, so `get.sh` installs `main`. On
 every pull request, CI runs the install, `hedge setup`, and `hedge doctor` as
-a new Linux user. The Mac install is a preview. The real sign-ins, T3
-Connect, a Mac, and a live Linux VM need a person, so CI does not prove them
-yet. The [changelog](CHANGELOG.md)
+a new Linux user, and the install and `hedge setup` on a fresh macOS runner.
+The real sign-ins, T3 Connect, a real Mac, and a live Linux VM need a
+person, so CI does not prove them yet. The [changelog](CHANGELOG.md)
 lists every change since v0.1.0, released under the name Fleet.
 
 ## Set it up by hand
@@ -131,14 +131,12 @@ lists every change since v0.1.0, released under the name Fleet.
 Run `get.sh` as your login user, not with `sudo`. Run it again to pick up
 where it stopped: every step skips what is done.
 
-**On your Mac**, a preview, and not on a Mac that ran Fleet. Open the T3
-Code app once first, so it writes its `t3` command to `~/.t3/bin`. Set
-`HEDGE_MAC_PREVIEW=1` on the shell side of the pipe: without it, `get.sh`
-stops on a Mac and installs nothing.
+**On your Mac**, but not on a Mac that ran Fleet. Open the T3 Code app
+once first, so it writes its `t3` command to `~/.t3/bin`.
 
 ```sh
 export PATH="$HOME/.t3/bin:$PATH"
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
 ```
 
 **On any Linux VM**, x64 or arm64, with `curl`, `git`, `tar`, `sha256sum`,

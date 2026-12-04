@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### get.sh installs Hedge on every Mac
+
+- The macOS stop and its preview switch are gone. On a Mac,
+  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh`
+  installs Hedge and runs `hedge setup`, as on Linux.
+- `get.sh` on a Mac still stops and turns off the launchd jobs of an earlier
+  Fleet before it installs, and still leaves Hedge's own `dev.hedge.*` jobs
+  alone. On a Mac, `-- --dry-run` now installs the engine and previews the
+  apply, as on Linux, and `get.sh` takes every flag for `hedge` after `--`.
+- On a Mac, `hedge update`, `hedge apply`, and `hedge refresh` name plain
+  `get.sh` in their messages and no longer call Hedge on a Mac a preview.
+  `fleet` on a Mac prints the same `get.sh` line as on Linux.
+- The setup guide's Mac path is no longer marked as a preview. It still
+  stops on a Mac that ran Fleet or a person who has a Hedge profile already.
+
 ### The hub records what each request costs
 
 - With Own-account balancing on, the hub runs `hedge cost collect` every 5
@@ -524,10 +539,8 @@
 
 ### get.sh installs Hedge on a Mac, as a preview
 
-- On a Mac, `get.sh` goes past its stop only with `HEDGE_MAC_PREVIEW=1`, set
-  on the shell side of the pipe:
-  `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh`.
-  It then installs Bun and the engine, puts `hedge` on the login shell's
+- On a Mac, `get.sh` goes past its stop only with a preview switch, an
+  environment variable set on the shell side of the pipe. It then installs Bun and the engine, puts `hedge` on the login shell's
   `PATH`, and runs `hedge setup`. It needs the T3 Code app's `t3` on the
   Mac already.
 - Behind the switch, `get.sh` checks Apple's Command Line Tools through

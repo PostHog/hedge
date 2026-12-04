@@ -87,8 +87,8 @@ describe("the site build", () => {
     expect(page("index.html").match(/ id="start"/g)).toHaveLength(1);
   });
 
-  test("no page says that Hedge runs only in the cloud or not on the Mac, in its text, its title, or its description", () => {
-    for (const [path, html] of pagesOf(files)) expect([path, `${html.match(/<head>[\s\S]*?<\/head>/)![0]} ${visibleText(html)}`.match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node/gi)]).toEqual([path, null]);
+  test("no page says that Hedge runs only in the cloud, not on the Mac, or on the Mac as a preview, in its text, its title, or its description", () => {
+    for (const [path, html] of pagesOf(files)) expect([path, `${html.match(/<head>[\s\S]*?<\/head>/)![0]} ${visibleText(html)}`.match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node|Mac is a preview/gi)]).toEqual([path, null]);
     expect(page("index.html")).toContain("<title>PostHog Hedge: start on your Mac, grow to any Linux VM</title>");
     expect(visibleText(page("index.html").match(/<footer[\s\S]*?<\/footer>/)![0])).toContain("Start on your Mac. Grow to any Linux VM.");
   });
