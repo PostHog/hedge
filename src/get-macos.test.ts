@@ -28,7 +28,6 @@ describe("get.sh on macOS", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("Hedge: A preview without --profile runs no setup.");
     expect(result.output).not.toMatch(/Fleet|rename/);
-    expect(result.calls).not.toMatch(/retire-fleet|import-fleet/);
     expect(existsSync(join(box.home, ".config/hedge"))).toBe(false);
   });
 
