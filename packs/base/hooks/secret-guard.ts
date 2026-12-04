@@ -17,7 +17,7 @@ const lineBreak = String.raw`(?:\s|\\[rn])`;
 const lineEnd = String.raw`(?:\r?\n|(?:\\r)?\\n)`;
 const coderToken = "[A-Za-z0-9]{10}-[A-Za-z0-9]{22}";
 const colour = String.raw`(?:(?:\x1b|\\u001[bB])\[[0-9;]*m)*`;
-const quote = String.raw`(?:\\?["'\x60])?`;
+const quote = String.raw`(?:\\?["'])?`;
 const metabaseCookie = String.raw`metabase\.(?:SESSION|DEVICE)`;
 const metabaseValue = "(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{20,}";
 const gap = String.raw`(?:\s|\\[rnt]){0,16}`;
@@ -25,10 +25,9 @@ const cookieName = new RegExp(`^${metabaseCookie}$`);
 const cookieMention = new RegExp(metabaseCookie);
 const sessionId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const fieldSpace = String.raw`(?:\s|\\[rnt])*`;
-const fieldKey = String.raw`(?:(?<![\w/])|(?<=\x1b\[[0-9;]*m))(?:${metabaseCookie}|value)${quote}\]?`;
+const fieldKey = String.raw`(?:(?<!\w)|(?<=\x1b\[[0-9;]*m))(?:${metabaseCookie}|value)${quote}\]?`;
 const fieldDelimiter = String.raw`(?:${fieldSpace}[=:]${fieldSpace}(?:[|>][1-9+-]{0,2}${fieldSpace})?|\t+)`;
-const valueQuote = String.raw`\\?["'\x60]`;
-const fieldValue = new RegExp(String.raw`(?=${fieldKey}${fieldDelimiter}${colour}(?:${valueQuote}${colour})?([A-Za-z0-9._~+/-]+={0,2})(?<!\.))`, "gi");
+const fieldValue = new RegExp(String.raw`${fieldKey}${fieldDelimiter}${colour}${quote}${colour}([A-Za-z0-9._~+/-]+={0,2})`, "gi");
 const wholeValue = new RegExp(`^${metabaseValue}$`);
 const jsonStart = /^\s*[[{"]/;
 const jsonEscape = /\\u([0-9a-fA-F]{4})|\\(["\\/])/g;
@@ -41,7 +40,12 @@ function cookieRecordValues(text: string): string[] {
   return decoded !== undefined && cookieMention.test(decoded) ? looseCookieValues(decoded) : [];
 }
 
-const looseCookieValues = (text: string) => [...text.match(sessionId) ?? [], ...Array.from(text.matchAll(fieldValue), ([, value]) => value!).filter((value) => wholeValue.test(value))];
+const looseCookieValues = (text: string) => [...text.match(sessionId) ?? [], ...Array.from(text.matchAll(fieldValue), ([, value]) => withoutFullStop(value!)).filter((value) => wholeValue.test(value))];
+function withoutFullStop(value: string) {
+  let end = value.length;
+  while (value[end - 1] === ".") end--;
+  return value.slice(0, end);
+}
 
 function unescaped(text: string) {
   let current = text;

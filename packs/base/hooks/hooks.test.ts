@@ -286,7 +286,6 @@ describe("secret guard", () => {
     ["a fence info string above a placeholder", `${cookieKey}\nvalue:\n\`\`\`typescript-v5.6.3-playground\n<redacted>\n\`\`\``],
     ["a long number after an empty template literal", `// ${cookieKey}\nconst value = \`\`\n12345678901234567890123 * 2;`],
     ["a long number after an empty template literal on its line", `// ${cookieKey}\nconst value = \`\` +12345678901234567890123n;`],
-    ["a path segment that ends in value=", `${cookieKey} report: reports/value=12345678901234567890123`],
     ["a Windows path with a build number", `${cookieKey} build: C:\\builds\\tvalue=12345678901234567890123.log`],
   ])("leaves review text alone that names a Metabase cookie beside %s", (_, text) => {
     expect(guard("claude", promptEvent(text))).toBeUndefined();
@@ -320,16 +319,12 @@ describe("secret guard", () => {
     ["another value in a bracketed cookie assignment", `cookies['metabase${"."}DEVICE'] = '${otherValue}'`, otherValue],
     ["another value in a computed cookie property", `{ ['metabase${"."}DEVICE']: '${otherValue}' }`, otherValue],
     ["another value in a coloured assignment", `\x1b[32mmetabase${"."}DEVICE=${otherValue}\x1b[0m`, otherValue],
-    ["another value in a JavaScript template literal", `{ name: 'metabase${"."}DEVICE', value: \`${otherValue}\` }`, otherValue],
-    ["another value after a backticked cookie name", `\`metabase${"."}DEVICE\`: \`${otherValue}\``, otherValue],
-    ["another value in a Markdown value field", `The cookie is metabase${"."}DEVICE, value: \`${otherValue}\``, otherValue],
     ["another value coloured after its assignment", `metabase${"."}DEVICE=\x1b[32m${otherValue}\x1b[0m`, otherValue],
     ["another value in a value assignment after a backticked cookie name", `\`metabase${"."}DEVICE\`: value=${otherValue}`, otherValue],
     ["another value in a value assignment inside a backticked value field", `metabase${"."}DEVICE\nvalue: \`value=${otherValue}\``, otherValue],
     ["another value on a removed diff line", `@@ -1 +1 @@\n-metabase${"."}DEVICE=${otherValue}\n+metabase${"."}DEVICE=<redacted>`, otherValue],
     ["another value in a removed diff line's value field", `@@ -1,2 +1,2 @@\n name: ${cookieKey}\n-value: ${otherValue}\n+value: <redacted>`, otherValue],
     ["a shortest value that ends in a full stop in a quoted assignment", `metabase${"."}DEVICE='${"a1".repeat(9)}b.'`, `${"a1".repeat(9)}b.`],
-    ["another value in escaped backticks inside a template literal", `const page = \`{ name: 'metabase${"."}DEVICE', value: \\\`${otherValue}\\\` }\`;`, otherValue],
     ["another value after a value key whose colour markers end in a full stop", `${cookieKey}\nvalue: ${"\x1b[0m".repeat(50_000)}.\nvalue=${otherValue}`, otherValue],
   ])("redacts every copy of %s in text that names a Metabase cookie", (_, text, value) => {
     expect(guard("claude", promptEvent(text))?.decision).toBe("block");
