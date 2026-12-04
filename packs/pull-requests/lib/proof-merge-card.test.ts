@@ -194,14 +194,23 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
       `Only if CI passes: merge example/product#42 at ${head}? ${held}`,
       `Merge window for example/product#42 at ${head} still open? ${held}`,
       `Merge [example/product#42](https://github.com/example/product/pull/42/../43) at ${head}? ${held}`,
+      `Merge example/product#42 at <sha>? ${held}`,
+      `Merge example/product#42 at ${head}, subject to release-manager sign-off? ${held}`,
     ];
     for (const question of wrong) {
       expect(await precheck(question)).toStartWith("Hedge blocked this merge card");
       await expect(record(question)).rejects.toThrow(/is not the merge card|No answer of the user.s to a question tool in thread thread-1 names example\/product#42/);
     }
     const many = Array.from({ length: 74 }, (_, index) => `d-${index.toString(16).padStart(8, "0")}`).join(", ");
-    await expect(record(`Merge example/product#42 at ${head}? An agent accepted ${many}.`)).rejects.toThrow("passes the 999 characters T3 keeps");
-    expect(await precheck(`Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}?  An  agent accepted ${id} for prod-shape.`)).toBeUndefined();
+    const overCap = `Merge example/product#42 at ${head}? An agent accepted ${many}.`;
+    expect(overCap.length).toBeLessThan(1000);
+    expect(await precheck(overCap)).toStartWith("Hedge blocked this merge card");
+    await expect(record(overCap)).rejects.toThrow("is not the merge card");
+    for (const fits of [
+      `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}?  An  agent accepted ${id} for prod-shape.`,
+      `Merge [Fix: greet new members](https://github.com/example/product/pull/42) at ${head}? ${held}`,
+      `Merge https://github.com/example/product/pull/42/files?diff=split at ${head}? ${held}`,
+    ]) expect(await precheck(fits)).toBeUndefined();
     const unnamed = `CI is green. Merge example/product#42 at ${head}?`;
     expect(await precheck(unnamed)).toContain(id!);
     expect((await record(unnamed)).code).toBe(0);

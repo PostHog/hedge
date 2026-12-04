@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
-import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
+import { agentsAcceptance, covers, fold, gapKinds, keptOwed, proofKinds, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep } from "./proof-delta.ts";
 import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts";
@@ -651,9 +651,8 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
   return destination;
 }
 
-export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "dev-observed"] as const;
+export { proofKinds };
 export type ProofKind = (typeof proofKinds)[number];
-const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
 export type GapKind = (typeof gapKinds)[number];
 
 export function proofKind(value: string): ProofKind {

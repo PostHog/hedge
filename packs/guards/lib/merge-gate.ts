@@ -671,6 +671,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     return kept ? `${ref} is held by ${person}'s "${keepOpenChoice}" (${kept}): ask ${person} what should change before you ask its card again` : `ask "${exactFor(held)}" and record it with ${recordFor(held.layer)}`;
   };
   const stack = lower.length ? ` Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lower.toReversed().map(lowerCard).join("; ")}.` : "";
+  if (!fits(exact)) return { refusal: `Hedge blocked this merge card: the plain card that names every held decision of ${name}, which Hedge records, is ${exact.length} characters, and T3 keeps ${answeredCap - 1}. Settle some of those decisions with their own proof first, then ask the card the merge hook names.` };
   if (!cardLifts(decisions, top, gaps, ask)) {
     return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count. End the card with one plain question that asks to merge ${name} at its full head sha, with no condition such as after, once or not, and name no other PR, no other head, and each held decision the hook names, such as "${exact}", with ${choicesText}, and put any context in your message before the card. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
   }

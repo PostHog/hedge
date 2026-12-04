@@ -127,17 +127,19 @@ test("a level card counts by its structure: a reworded one that asks the level o
   expect((await pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 2}:0`)).output).toMatch(setLine("medium"));
 });
 
-test("decision record files a reworded level card at the PR's GitHub head as level set does, and refuses one at another head, or with words after its question, without using up the answer", async () => {
+test("decision record files a reworded level card at the PR's GitHub head as level set does, and refuses one at another head, or with words after its question, or for two PRs, without using up the answer", async () => {
   const { pr } = await supervisedAt("low");
   const head = await pr.git("rev-parse", "HEAD");
   pr.choose("High", "Which review level does example/product#42 get? CI is still running.");
   await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-1:0")).rejects.toThrow("not the level card");
+  pr.choose("High", "Which review level do example/product#42 and example/product#7 get?");
+  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--pr", "example/product#7", "--message", "request-2:0")).rejects.toThrow("A level card sets the review level of one PR");
   const card = `What review level should example/product#42 at ${head} get?`;
   pr.githubHead("d".repeat(40));
   pr.choose("High", card);
-  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-2:0")).rejects.toThrow(`no head but ${"d".repeat(40)}`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-3:0")).rejects.toThrow(`no head but ${"d".repeat(40)}`);
   pr.githubHead(undefined);
-  expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-2:0")).code).toBe(0);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42", "--message", "request-3:0")).code).toBe(0);
   expect((await pr.hedge("level")).output).toMatch(setLine("high"));
 });
 

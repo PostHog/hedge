@@ -179,7 +179,7 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
   return (heard) => {
     const [ref] = scope.prs;
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
-    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card ends with one plain question that asks to merge ${refText(ref)} at its full head ${head}, with no condition such as after, once or not, and names no other PR and no other head, such as "${mergeCardQuestion(ref, head)}". To lift an agent's proof gaps it also names each held decision as the merge hook names it, such as d-1a2b3c4d. Ask them again. The question: ${heard.answered}`);
+    if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card ends with one plain question that asks to merge ${refText(ref)} at its full head ${head}, with no condition such as after, once or not, and names no other PR and no other head, such as "${mergeCardQuestion(ref, head)}", in a card whose plain form fits the ${answeredCap - 1} characters T3 keeps. To lift an agent's proof gaps it also names each held decision as the merge hook names it, such as d-1a2b3c4d. Ask them again. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   };
 }
@@ -381,19 +381,15 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
 export const levelCardAt = (question: string, choice: string, { repository, pr }: PrRef, run: Run) =>
   levelCardChoice(question, choice, { repository, pr, ...namesFullSha(question) ? { commit: readPullRequest({ repository, pr, commit: "" }, run).head } : {} });
 
-function plainMergeCard(ref: PrRef, head: string, question: string) {
-  const plain = mergeCardQuestion(ref, head, heldNames(question));
-  if (plain.length >= answeredCap) throw new Error(`The merge card names so many held decisions that its plain form, "${plain}", passes the ${answeredCap - 1} characters T3 keeps, so no Hedge could read it back. Settle some of those decisions with their own proof first, then ask the card again`);
-  return plain;
-}
-
 function asCard(decision: Decision, scope: Scope, run: Run): Decision {
   const [ref] = scope.prs;
   const answered = /^(\d{4}-\d{2}-\d{2}) "(.*)"$/s.exec(decision.answer);
-  if (decision.mark === "🤖" || scope.prs.length !== 1 || !ref || !answered) return decision;
+  if (decision.mark === "🤖" || !ref || !answered) return decision;
   const head = mergeCardHead(scope);
-  if (head) return { ...decision, question: plainMergeCard(ref, head, decision.question) };
-  if (scope.class !== "review" || !/^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) || !/\breview\s+level\b/i.test(decision.question)) return decision;
+  if (head) return { ...decision, question: mergeCardQuestion(ref, head, heldNames(decision.question)) };
+  const levelCard = scope.class === "review" && /^(?:low|medium|high)(?: \(recommended\))?$/i.test(answered[2]!.trim()) && /\breview\s+level\b/i.test(decision.question);
+  if (!levelCard) return decision;
+  if (scope.prs.length !== 1) throw new Error("A level card sets the review level of one PR: ask it for each PR on its own and record each answer with its own --pr");
   return { ...decision, question: levelQuestion(ref), answer: `${answered[1]} "${levelCardAt(decision.question, answered[2]!, ref, run)}"` };
 }
 
