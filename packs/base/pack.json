@@ -8,6 +8,7 @@
   "instructions": "AGENTS.md",
   "skills": [
     "skills/add-hedge-machine",
+    "skills/hedge",
     "skills/learn-hedge"
   ],
   "guides": [
