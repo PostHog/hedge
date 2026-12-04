@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The hub records what each request costs
+
+- With Own-account balancing on, the hub runs `hedge cost collect` every 5
+  minutes. It keeps one row per usage record of a Claude or Codex request
+  that went through the proxy: session, model, subscription, tokens, and
+  the subscription's weekly used percent. A later release ties these rows to threads, repos,
+  skills and pull requests.
+- The proxy now keeps its usage records for one hour instead of one minute.
+
 ### Review budgets raise to 3, 4, and 5 reads with post-stage delta reads, the cut brake, and Known-issues judge rules
 
 - Each review level's base read budget rises by one read: 3 at `low`, 4 at

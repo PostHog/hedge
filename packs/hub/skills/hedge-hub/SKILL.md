@@ -154,6 +154,20 @@ the person's own subscriptions, never for someone else's.
   so, and `hedge cli-proxy doctor` warns with the same short id and its sign-in
   command. Only working subscriptions count toward `hub.proxyAccounts`. Usage that is
   unreadable for another reason has no such warning: it clears on a later run.
+- **The cost collector.** Every 5 minutes, `hedge cost collect` takes the
+  proxy's usage records and writes one row per record to
+  `~/.local/state/hedge/cost/requests/<UTC day>.jsonl` on the hub. It keeps
+  14 days. A row holds the time, provider, model, Claude or Codex session
+  id, the subscription's short id, the token counts (with the tokens the
+  proxy could not sort into input, cache or output), and the subscription's
+  weekly used percent with its reset, read from the response. It keeps no
+  account, key, address, header or error text. The proxy holds its records
+  in memory for one hour, so a missed run loses nothing; a proxy restart
+  loses the records it held and leaves no trace. Each run writes a
+  `started` row and then a `done` or `failed` row to `cost/drains.jsonl`.
+  A `started` row without its end marks records that may be lost. Turning
+  Own-account balancing off stops the collector and its 14-day cleanup:
+  delete `~/.local/state/hedge/cost` to drop the rows it kept.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the
