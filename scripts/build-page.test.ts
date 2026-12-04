@@ -441,17 +441,6 @@ describe("the site build", () => {
     expect(installPrompt(teamData, ["posthog"])).toContain("leave recovery and PostHog out of every command of this prompt");
   });
 
-  test("a team pack that needs a hub waits for the hub on the start prompt and stays out of the Mac box, and a team pack that needs none stays in both", async () => {
-    for (const requires of [["hub"], ["recovery"]]) {
-      const team = [teamPack({ title: "PostHog", requires }), teamPack({ name: "acme", audience: undefined, workflows: [], settings: [] })];
-      const start = page("start/index.html", await buildSite({ ...withLessons(), audience: "posthog", team }));
-      const macBox = visibleText(boxOf(start));
-      expect(promptOn(start, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, acme\n- Packs once the hub runs: hub, posthog");
-      expect(macBox).toContain("Acme A team pack. Your team's pack");
-      expect(macBox).not.toContain("PostHog A team pack.");
-    }
-  });
-
   test("a team pack that requires a hidden, an old or an unknown pack builds, and a hidden team pack stays off the site", async () => {
     const team = [teamPack({ title: "PostHog", requires: ["integrations", "context-library", "gone"] }), teamPack({ name: "quiet", onSite: false, workflows: [], settings: [] })];
     const teamData = await pageData({ audience: "posthog", team });

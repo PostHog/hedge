@@ -76,11 +76,8 @@ export function toggleStart(data: PromptData, start: Start, name: string): Start
   return { ...start, off: data.startPacks.filter((pack) => !on.includes(pack)) };
 }
 
-export const macTeamPacks = (data: PromptData) => data.teamPacks.filter((name) => !data.needsHubPacks.includes(name));
-
 export function setupSplit(data: PromptData, start: Start) {
-  const hubTeamPacks = data.teamPacks.filter((name) => data.needsHubPacks.includes(name));
-  return { first: inPageOrder(data, [...startPacksOn(data, start), ...macTeamPacks(data)]), later: inPageOrder(data, [...data.hubStartPacks, ...hubTeamPacks]) };
+  return { first: inPageOrder(data, [...startPacksOn(data, start), ...data.teamPacks]), later: inPageOrder(data, data.hubStartPacks) };
 }
 
 export function startPrompt(data: PromptData, start: Start) {
