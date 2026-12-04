@@ -26,7 +26,8 @@ shows now is the truth.
   - `~/.config/hedge/machine.json`: the role, the system, and `profileDir`,
     the folder of the profile.
   - `git -C <profileDir> log -1 --format="%h %cs"`: the profile version.
-  - `hedge machine`, only on the hub: the machines the person added.
+  - `hedge machine`, on the hub or when no hub is named: the machines the
+    person added.
 
 Never print a token, a key, a password, or another secret, also when a
 command prints one. Name only commands, packs, skills, and workflows that
@@ -45,16 +46,16 @@ Show one short screen, in this order:
    "all good", or each problem in one line with what fixes it. Then one
    line on what runs by itself, from the workflows that are on in
    `hedge packs`, such as "Hedge updates itself every night".
-3. **Packs.** One line per pack, with the mark `hedge packs` gives it and
-   its summary: `✓` is on, `~` still needs setup, `?` was not checked in
-   time, `!` is in the profile but not here, and `·` is off. Give the names
-   of the packs that are off on one line. For `~`, `?`, and `!`, say what
-   `hedge packs` says to do. Copy each line that `hedge packs` prints under
-   a pack about an old name as it is. Say that Hub, Slack, Paging (incident.io), MCP
-   gateway, and Security need an always-on Linux hub.
+3. **Packs.** Show each pack as `hedge packs` prints it: its mark, its
+   name, a short form of its summary, and its `Workflows:` line and each
+   other line under it. Do not read a pack as on or off from its mark
+   alone: the `Workflows:` line says which workflows run. Give the closing
+   lines of `hedge packs` that say what to do. Say that Hub, Slack, Paging
+   (incident.io), MCP gateway, and Security need an always-on Linux hub.
 4. **Machines and hub.** This machine's name and role, and the hub or "no
-   hub yet". On the hub, also the machines `hedge machine` lists. On any
-   other machine, say that `/hedge` on the hub lists them.
+   hub yet". On the hub, or when no hub is named, also the machines that
+   `hedge machine` lists here. On any other machine, say that `/hedge` on
+   the hub lists them.
 5. **Customize Hedge.** Say where the person changes Hedge: open a thread
    in the `hedge-profile` project in T3 Code and say what to change. The
    agent there edits the rules that agents follow on every machine, in the
@@ -85,8 +86,8 @@ Pick the first row that fits, and follow it:
 | --- | --- |
 | To learn: a lesson, what a Hedge word means, or how a pack works | Follow the `learn-hedge` skill, at `packs/base/skills/learn-hedge/SKILL.md` in the engine. |
 | To add a machine or a node, move to a Linux machine, or place the hub | Follow the `add-hedge-machine` skill, at `packs/base/skills/add-hedge-machine/SKILL.md` in the engine. |
-| To list their packs, or turn a pack or a workflow on or off | To list, run `hedge packs`. To change, say the command first, ask, then run it: `hedge packs --add <pack>`, `hedge packs --remove <pack>`, or `hedge packs --workflows <id>=<on\|off>`. Then run `hedge packs` again, and show what it prints now for that pack, as it is. A workflow of a pack that is off shows no state: say that it takes effect once its pack is on. |
-| To change their rules, a skill, or a setting | The change goes to their profile: rules in its `about-me.md`. Offer a new thread in the `hedge-profile` project with `t3_thread_launch` when you have it, and link the thread. Without it, tell the person to open a thread in that project and say what to change. |
+| To list their packs | Run `hedge packs`, and show it as the overview does. |
+| To change their rules, a skill, a setting, or a pack or a workflow | The change goes to their profile: rules in its `about-me.md`. Offer a new thread in the `hedge-profile` project with `t3_thread_launch` when you have it, and link the thread. Without it, tell the person to open a thread in that project and say what to change. The agent there checks what a change does before it makes it. |
 | A health check, the status, an update, or a bug report | Run `hedge doctor`, `hedge update`, or `hedge triage --print`, and explain the result in plain words. Ask before a command that changes the machine, such as `hedge update`, and before `hedge triage --send`, which opens a public issue. |
 | Any other question about Hedge | Answer from the engine: `packs/*/pack.json`, `GLOSSARY.md`, `SETUP.md`, `docs/`, and `hedge help`. |
 
