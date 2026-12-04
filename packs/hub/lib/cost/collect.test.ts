@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { roleHome } from "../run-testing.ts";
@@ -166,23 +166,30 @@ test("hedge cost collect runs only on the hub, records a failed drain without th
   await expect(costCommand(["spend"], { home: hub(), env: {}, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).rejects.toThrow("Usage: hedge cost collect");
 });
 
-test("hedge cost collect takes its lock in the same state folder it writes to, also with a relative XDG_STATE_HOME", async () => {
+test("a second hedge cost collect with a relative XDG_STATE_HOME ends while the first still drains the queue", async () => {
   const home = hub();
   const relative = `relative-state-${crypto.randomUUID()}`;
   const queue = fakeQueue(fixture);
-  const run = async (state: string) => {
+  let reached = () => {};
+  const atQueue = new Promise<void>((done) => { reached = done; });
+  let release = () => {};
+  const released = new Promise<void>((done) => { release = done; });
+  const held: typeof queue.fetch = async (input, init) => { reached(); await released; return queue.fetch(input, init); };
+  const run = async (env: Record<string, string | undefined>, fetch: typeof queue.fetch) => {
     const lines: string[] = [];
-    const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH, XDG_STATE_HOME: state }, fetch: queue.fetch, now: () => now, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
+    const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH, ...env }, fetch, now: () => now, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
     return { code, lines };
   };
-  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-  const held = openSync(join(home, ".local/state/hedge/cost-collect.lock"), "a");
   try {
-    expect(Bun.spawnSync(["flock", "-n", "3"], { stdio: ["ignore", "ignore", "ignore", held] }).exitCode).toBe(0);
-    expect(await run(relative)).toEqual({ code: 0, lines: ["hedge cost collect is already running, so this run ends."] });
-    closeSync(held);
-    expect((await run(relative)).code).toBe(0);
+    const first = run({}, held);
+    await atQueue;
+    expect(await run({ XDG_STATE_HOME: relative }, queue.fetch)).toEqual({ code: 0, lines: ["hedge cost collect is already running, so this run ends."] });
+    release();
+    expect((await first).code).toBe(0);
     expect(existsSync(join(costDir(home), "requests/2026-12-04.jsonl"))).toBe(true);
     expect(existsSync(relative)).toBe(false);
-  } finally { rmSync(relative, { recursive: true, force: true }); }
+  } finally {
+    release();
+    rmSync(relative, { recursive: true, force: true });
+  }
 });
