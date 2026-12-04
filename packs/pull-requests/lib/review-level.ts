@@ -1,4 +1,4 @@
-import { covers, isLevelCard, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
+import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
@@ -47,35 +47,36 @@ export function derivedLevel(body: string | undefined): ReviewLevel {
   return { level, source: `derived: merge-risk grade ${grade}, Tier ${tier}` };
 }
 
-export const levelQuestion = (ref: PrRef, head?: string) => `Which review level does ${refText(ref)}${head ? ` at ${head}` : ""} get?`;
+export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(ref)} get?`;
 
-type HeadRef = PrRef & { commit?: string };
-const asksLevel = (decision: DecisionState, ref: HeadRef) => [levelQuestion(ref), ...ref.commit ? [levelQuestion(ref, ref.commit)] : []].some((question) => decision.question.toLowerCase() === question.toLowerCase());
+const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
 
 export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
 
-export function levelCardChoice(question: string, choice: string, head: PrRef & { commit?: string }) {
-  if (!isLevelCard(question, head, head.commit)) throw new Error(`The user answered "${question}", not the level card. A level card asks only which review level ${refText(head)} gets, with no other words: put context in your message before it. It names no other PR and ${head.commit ? `no head but ${head.commit}` : "no head"}, such as "${levelQuestion(head)}", with the options low, medium and high`);
+const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+export function levelCardChoice(question: string, choice: string, ref: PrRef) {
+  if (plain(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR as plain owner/repo#n, not a Markdown link, and the options low, medium and high`);
   const level = /^(low|medium|high)(?: \(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
   if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
   return level;
 }
 
-export const levelDecisionOf = (decisions: DecisionState[], ref: HeadRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
+export const levelDecisionOf = (decisions: DecisionState[], ref: PrRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
 
-const setLevelOf = (decisions: DecisionState[], ref: HeadRef): ReviewLevel | undefined => {
+const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
   const set = levelDecisionOf(decisions, ref);
   return set && { level: answeredLevel(set.answer)!, source: `set by ${set.mark} on ${set.at.slice(0, 10)}: ${set.reason ?? set.question}`, ...set.mark === "🤖" ? {} : { user: true as const } };
 };
 
-export function reviewLevel(body: string | undefined, decisions: DecisionState[], ref: HeadRef): ReviewLevel {
+export function reviewLevel(body: string | undefined, decisions: DecisionState[], ref: PrRef): ReviewLevel {
   const derived = derivedLevel(body);
   return "ungraded" in derived ? derived : setLevelOf(decisions, ref) ?? derived;
 }
 
 const setByUser = (pin: Pin) => pin.user === true || /^set by (?:👤|👍) /u.test(pin.source);
 
-export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: HeadRef, pin: Pin | undefined): ReviewLevel | undefined {
+export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: PrRef, pin: Pin | undefined): ReviewLevel | undefined {
   const derived = derivedLevel(body);
   if ("ungraded" in derived) return derived;
   if (pin) return { level: pin.level, source: pin.source, ...setByUser(pin) ? { user: true as const } : {}, pinned: true };

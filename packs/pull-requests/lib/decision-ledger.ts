@@ -50,7 +50,6 @@ export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held:
   `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
 export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "dev-observed"] as const;
 export const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
-export const namesFullSha = (text: string) => /(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/i.test(text);
 const heldId = String.raw`d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?`;
 const plain = (question: string) => question.replace(/\s+/g, " ").trim();
 
@@ -60,7 +59,6 @@ const prSlot = String.raw`(?<pr>${refForm}(?: \(${refForm}\))?)`;
 const headSlot = String.raw`at (?:(?:its |the )?head )?(?<head>[0-9a-f]{40})`;
 const heldTail = String.raw`(?<tail> an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
 const mergeShape = new RegExp(String.raw`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prSlot} ${headSlot}\?${heldTail}$`, "i");
-const levelShape = new RegExp(String.raw`^(?:which|what) review level (?:does|should|will) ${prSlot}(?: ${headSlot})? get\?$`, "i");
 const slotRef = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)|\[(?:(?:([\w.-]+)\/)?([\w.-]+))?#(\d+)\]|([\w.-]+)\/([\w.-]+)#(\d+)/gi;
 const realName = (name: string | undefined) => name !== "." && name !== "..";
 
@@ -80,11 +78,6 @@ function card(question: string, shape: RegExp, ref: PrRef) {
   const asked = shape.exec(plain(question))?.groups;
   const named = asked && slotPr(asked.pr!);
   return question.length < answeredCap && named && sameRef(named, ref) ? asked : undefined;
-}
-
-export function isLevelCard(question: string, ref: PrRef, head?: string) {
-  const asked = card(question, levelShape, ref);
-  return asked !== undefined && (asked.head === undefined || asked.head.toLowerCase() === head?.toLowerCase());
 }
 
 const heldReference = /(?<![\w-])d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?![\w-])/gi;

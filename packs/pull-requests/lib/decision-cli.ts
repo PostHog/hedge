@@ -235,12 +235,13 @@ export async function hearUser(input: Hearing, context: DecisionContext, ledger:
     try {
       fits(heard, input);
       const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
+      const at = answeredAt(word);
       const earlier = answerUse(await reachHub(() => ledger.read()), messageKey(where));
       if (earlier) { used ??= withNewer(alreadyUsed(earlier), refusals); continue; }
       const usedOn = await usedAnswer(context.home, heard);
       if (usedOn) { used ??= withNewer(new Error(usedOn), refusals); continue; }
       return {
-        id: newId(), at: answeredAt(word), class: input.class, mark: input.mark, question: word.answered, answer: `${word.at.slice(0, 10)} "${word.text}"`, scope: scopeOf(input),
+        id: newId(), at, class: input.class, mark: input.mark, question: word.answered, answer: `${at.slice(0, 10)} "${word.text}"`, scope: scopeOf(input),
         ...input.class === "proof-gap" ? { effect: input.keepOwed ? "keep-owed" as const : "accept" as const } : {}, where,
       };
     } catch (error) { refusals.push(error as Error); }

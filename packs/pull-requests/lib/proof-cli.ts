@@ -6,7 +6,7 @@ import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFin
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, keptOwed, live, namesFullSha, refText, usersAcceptance, thisMachine, type Decision, type PrRef, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, reviewAutonomy, type Grade, type ReviewAutonomy } from "./proof-autonomy.ts";
 import { NoMode, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts";
@@ -343,10 +343,9 @@ the PR body: high when the grade is high or the Tier is critical, low when the g
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
-ask the review level of the PR with your question tool once the draft PR exists, such as "Which review level does
-<owner/repo>#<n> get?", then pass the id of their answer with --message, and --thread when they answered in another
-thread. The card names that one PR, plain or as a link, and no head but the current one; hedge records the level as a
-👤 decision under that plain question. ${coveredReadsHelp} It never grades an ungraded PR.
+ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
+of their answer with --message, and --thread when they answered in another thread. The card names the PR as
+plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. ${coveredReadsHelp} It never grades an ungraded PR.
 Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
@@ -908,23 +907,16 @@ async function setByThisAnswer(error: unknown, head: ProofIdentity, level: Level
   return current?.id === id && answeredLevel(current.answer) === level;
 }
 
-function levelCardAt(question: string, choice: string, { repository, pr }: PrRef, run: Run) {
-  const commit = namesFullSha(question) ? readPullRequest({ repository, pr, commit: "" }, run).head : undefined;
-  return { level: levelCardChoice(question, choice, { repository, pr, ...commit ? { commit } : {} }), commit };
-}
-
 async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {
   const message = options.get("--message");
   if (message !== undefined) {
-    let named: string | undefined;
     const heard = await hearUser({ class: "review", prs: [head], mark: "👤", message, thread: options.get("--thread"), fits: (answer) => {
       if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to the level card counts: ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high`);
-      const chosen = levelCardAt(answer.answered, answer.words, head, context.run);
-      if (chosen.level !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
-      named = chosen.commit;
+      const chosen = levelCardChoice(answer.answered, answer.words, head);
+      if (chosen !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
     } }, context, ledger).catch(async (error: unknown) => { if (await setByThisAnswer(error, head, level, ledger)) return undefined; throw error; });
     if (!heard) return undefined;
-    return { ...heard, question: levelQuestion(head, named), answer: `${heard.at.slice(0, 10)} "${level}"` };
+    return { ...heard, question: levelQuestion(head), answer: `${heard.at.slice(0, 10)} "${level}"` };
   }
   if ((await context.modes(head.repository)).mode === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high, then run hedge proof level set <their level> --message <id> with the id of their answer`);
   return decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before}`, reason: required(options, "--reason", "level") }, context, ledger);

@@ -35,7 +35,7 @@ test("a passing gate prints the merge card line: grade and door, reads, each gap
   expect(gate.output.split("\n").at(-1)).toStartWith("gate: pass");
 });
 
-test("the merge card line names each held decision once, with every kind it accepts, a card may list those kinds in any order, and an answer whose card with the ledger's kinds would not fit is refused, not stored in another form", async () => {
+test("the merge card line names each held decision once, with every kind it accepts, a card may list those kinds in any order, and an answer whose card with the ledger's kinds would not fit is refused, not stored in another form, whatever form T3 gives its time in", async () => {
   const { pr, head, id } = await agentAcceptedGap();
   await pr.hedge("require", "--kinds", "prod-shape,live-run,cross-version");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
@@ -71,10 +71,23 @@ test("the merge card line names each held decision once, with every kind it acce
     expect(nearCap.length).toBe(996);
     expect(mergeCardQuestion({ repository: "example/product", pr: 42 }, head, [`${twice} for ui-walk/ui-walk`, ...named.slice(1)]).length).toBeGreaterThan(1000);
     pr.choose("Merge", nearCap);
+    const words = pr.reader.words!;
+    pr.reader.words = async (thread) => (await words(thread)).map((word) => ({ ...word, at: "2026-12-3 08:00:00 GMT" }));
     const before = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8");
     await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow(/The merge card answer is not recorded: the card that names each held decision with the kinds the ledger gives it, which Hedge records and an older Hedge engine reads back, is 10\d\d characters/);
     expect(readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8")).toBe(before);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("a merge card answer whose time T3 gives in another form is stored as the plain card, dated by its normalized time", async () => {
+  const { pr, head, id } = await agentAcceptedGap();
+  pr.choose("Merge", `Shall we merge https://github.com/example/product/pull/42 at its head ${head}? An agent accepted ${id} for prod-shape.`);
+  const words = pr.reader.words!;
+  pr.reader.words = async (thread) => (await words(thread)).map((word) => ({ ...word, at: "2026-12-3 08:00:00 GMT" }));
+  expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+  const recorded = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1);
+  expect(recorded.decision.question).toBe(cardQuestion(head, [`${id} for prod-shape`]));
+  expect(recorded.decision.answer).toBe('2026-12-03 "Merge"');
 });
 
 test("the merge card takes the door from the grade line, and a draft has no ready time yet", async () => {
