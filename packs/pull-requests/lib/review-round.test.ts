@@ -33,14 +33,14 @@ async function quietly<T>(run: () => Promise<T>): Promise<{ value: T; printed: s
   finally { print.mockRestore(); }
 }
 
-test("a review at the head it asked for reports that head as reviewed, from the handler's own result", async () => {
-  const box = bot(writes(fixture, 1));
-  const { value } = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
-  expect(value).toEqual({ outcome: "reviewed", asked: reviewed, reviewed, exitCode: 1 });
-  expect(box.asked).toEqual([["api", "--hostname", "github.com", "repos/acme/widgets/pulls/12"]]);
-  const seen = box.seenBy()!;
-  expect(seen.existed).toBe(false);
-  expect(existsSync(seen.path)).toBe(false);
+test("a review at the head it asked for reports that head as reviewed, and the next round cannot reuse its result", async () => {
+  const once = join(temp.make("hedge-review-once-"), "answered");
+  const box = bot(`if (!(await Bun.file(${JSON.stringify(once)}).exists())) {\n  await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!, ${JSON.stringify(fixture)});\n  await Bun.write(${JSON.stringify(once)}, "");\n}\nprocess.exit(1);`);
+  const first = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
+  expect(first.value).toEqual({ outcome: "reviewed", asked: reviewed, reviewed, exitCode: 1 });
+  expect(box.asked.map((args) => args.at(-1))).toEqual(["repos/acme/widgets/pulls/12"]);
+  const second = await quietly(() => reviewRound(request, box.env, box.pull(reviewed)));
+  expect(second.value).toEqual({ outcome: "crashed", asked: reviewed, exitCode: 1 });
 });
 
 test("a review of another commit than the head it asked for is not a review of that head", async () => {
