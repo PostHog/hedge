@@ -108,3 +108,16 @@ test("a clean gate asks GitHub nothing for a voided agent decision under another
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(readFileSync(join(github(pr), "calls"), "utf8")).not.toContain("repos/example/other");
 });
+
+test("a clean gate marks a gap under a confirmed old name as seen while GitHub fails for another name", async () => {
+  const { pr } = await gapUnderOldName();
+  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/other#42", "--question", "Accept the live-run gap? example/other#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "Docs only");
+  renamedTo(pr);
+  repository(pr, "example/other", "{}", "502 Bad Gateway");
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const events = readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent);
+  const oldName = events.flatMap((event) => event.type === "decide" && event.decision.scope.prs.includes("example/old-name#42") ? [event.decision.id] : []);
+  const seen = events.flatMap((event) => event.type === "gate" && event.passed ? event.seenGaps ?? [] : []);
+  expect(oldName).toHaveLength(1);
+  expect(seen).toContain(oldName[0]);
+});
