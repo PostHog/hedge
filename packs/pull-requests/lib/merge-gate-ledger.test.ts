@@ -103,7 +103,7 @@ test("a gate run that throws after a pass at the same head is shared, so another
   const other = join(tmpdir(), `merge-gate-other-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
     return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
@@ -125,7 +125,7 @@ test("a gate pass from while the mode was auto lets a merge through only while i
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
   const mergeOn = (home: string, mode: Mode) => { inRepoMode(home, mode); return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: "{}" }, github }); };
   const other = join(tmpdir(), `merge-gate-end-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
@@ -149,7 +149,7 @@ test("a gate run that finds no mode records no failure, so the merge hook still 
   const other = join(tmpdir(), `merge-gate-nomode-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
   const lane = pr.t3.threads;
   try {
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -195,7 +195,7 @@ test("a --wait run without a mode shares its pending failure and keeps it after 
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
   const lane = pr.t3.threads;
   try {
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -221,7 +221,7 @@ test("a gate run leaves the last pass standing while it reads T3", async () => {
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
   const lane = pr.t3.threads;
   const whileT3Reads: unknown[] = [];
   pr.t3.threads = async () => {
@@ -264,7 +264,7 @@ test("a pass another machine shares after --wait starts but before it reads CI a
   const other = join(tmpdir(), `merge-gate-race-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
     return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
@@ -295,7 +295,7 @@ test("while --wait waits for CI at a head that passed before, another machine's 
   const other = join(tmpdir(), `merge-gate-other-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   writeFileSync(join(other, ".local/state/hedge/settings.json"), "{}");
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
     return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
@@ -342,7 +342,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify(settings));
     writeFileSync(ledgerFile(home), readFileSync(ledgerFile(pr.home), "utf8"));
     inRepoMode(home, mode);
-    const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+    const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
     const denied = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: JSON.stringify(settings) }, github, deadline: new Promise(() => {}) });
     return denied?.hookSpecificOutput.permissionDecisionReason ?? "merges";
   }

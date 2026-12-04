@@ -37,6 +37,7 @@ function where(setup: Setup = {}) {
     pullFor: async (_repository, branch) => Number(Object.entries(pulls).find(([, pull]) => pull.branch === branch)?.[0]) || undefined,
     isIssue: async () => false,
     ledger: async () => { if (setup.hubDown) throw new Error("the hub did not answer"); const read = await localLedger(home).read(); expect(read).toEqual(written); return read; },
+    repoId: async () => undefined,
     mode: async () => setup.mode ?? "auto",
     thread,
   };

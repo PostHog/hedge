@@ -475,6 +475,7 @@ function gate({ ledger = [] as LedgerEvent[], hubDown = false, github = true } =
     pullFor: async (_repository, branch) => branch === "layer-1" ? 6 : undefined,
     isIssue: async (_repository, number) => number === 404,
     ledger: () => localLedger(home).read(),
+    repoId: async () => undefined,
     thread: "t",
     grants: async () => ({ own: "full", granted: "full", repository: { mode: "full", from: "a repository grant" } }),
   };
@@ -609,7 +610,7 @@ describe("an old standing-order row in the ledger", () => {
     },
   };
   const pass = gatePass(9, head);
-  const github: Pick<GateIO, "pull" | "pullFor"> = { pull: async () => pulls[9], pullFor: async () => undefined };
+  const github: Pick<GateIO, "pull" | "pullFor" | "repoId"> = { pull: async () => pulls[9], pullFor: async () => undefined, repoId: async () => undefined };
   const mergeIn = async (mode: Mode, ledger: LedgerEvent[]) => {
     const home = homeIn({ "guards.person": "Robin" });
     const granted: ModeGrant = { type: "mode", mode, for: conductor, words: `2026-11-27 "mode ${mode}"`, thread: conductor, message: "m-mode", machine: "hub", at: "2026-11-27T06:00:00Z" };
@@ -646,7 +647,7 @@ describe("the PreToolUse hook", () => {
 
   test("a gate pass counts only through the ledger, so a local record of an older engine with a pass and no ledger row merges nothing", async () => {
     const home = homeWith({ "guards.person": "Robin" });
-    const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
+    const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined, repoId: async () => undefined };
     const where = { home, env: { HEDGE_SETTINGS: undefined }, github, intent: io };
     const merge = async () => (await mergeGate(call("gh pr comment 9 --repo example/product --body '/trunk merge'"), where))?.hookSpecificOutput.permissionDecisionReason;
     await olderEngineRecord(home, 9, head, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z" });
@@ -658,7 +659,7 @@ describe("the PreToolUse hook", () => {
   test("outside the hedge CLI, the hook reads the decision ledger through its settings file, so a pass from another machine counts", async () => {
     const home = homeWith({ "guards.person": "Robin" });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, head)) + "\n");
-    const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined };
+    const github = { pull: async (_repository: string, pr: number) => pulls[pr], pullFor: async () => undefined, repoId: async () => undefined };
     const where = { home, env: { HEDGE_SETTINGS: undefined }, github, intent: io };
     expect(await mergeGate(call("gh pr comment 9 --repo example/product --body '/trunk merge'"), where)).toBeUndefined();
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify(gatePass(9, older)) + "\n");
@@ -1198,7 +1199,7 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     const pass = (repository: string, pr: number) => ({ type: "gate", repository, pr, commit: heads[repository], passed: true, machine: "box", at: t2 });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [row("full", "m1", t1), pass("own/tools", 9), pass("own/other", 7)].map((event) => JSON.stringify(event)).join("\n") + "\n");
     let restarting = false;
-    const github = { pull: async (repository: string) => { if (repository === "own/other") restarting = true; return { head: heads[repository]!, base: "main", defaultBranch: "main", open: true }; }, pullFor: async () => undefined };
+    const github = { pull: async (repository: string) => { if (repository === "own/other") restarting = true; return { head: heads[repository]!, base: "main", defaultBranch: "main", open: true }; }, pullFor: async () => undefined, repoId: async () => undefined };
     const merge = (listed: ReadThreads) => mergeGate({ tool_name: "Bash", tool_input: { command: `${merging(9, "own/tools", heads["own/tools"])} && ${merging(7, "own/other", heads["own/other"])}` }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: "lane" }, github, threads: listed });
     expect(await merge(async () => { if (restarting) throw new Error("T3 is restarting"); return threads; })).toBeUndefined();
     expect((await merge(async () => { throw new Error("T3 is restarting"); }))?.hookSpecificOutput.permissionDecisionReason).toContain(`${lineageGone} (T3 is restarting)`);
@@ -1374,7 +1375,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     const home = homeIn({ "guards.person": "Robin" });
     const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
     const ledger = (...events: LedgerEvent[]) => writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
-    const github = { pull: async () => pr9({ author: "robin-gh" }), pullFor: async () => undefined };
+    const github = { pull: async () => pr9({ author: "robin-gh" }), pullFor: async () => undefined, repoId: async () => undefined };
     const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle" }];
     const hook = async (command: string, env: Record<string, string> = {}) => (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home, env, github, intent: io, threads }))?.hookSpecificOutput.permissionDecisionReason;
     ledger();

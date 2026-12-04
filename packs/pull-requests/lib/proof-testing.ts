@@ -79,6 +79,10 @@ case "$*" in
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}
     [ -f "${github}/threads-error" ] && { cat "${github}/threads-error" >&2; exit 1; }
     cat "${github}/threads-$n" 2>/dev/null || printf '{"data":{"viewer":{"login":"%s"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\\n' "$(cat "${github}/user" 2>/dev/null || echo the-user)"; exit 0;;
+  "api -i repos/"*)
+    all="$*"; name=\${all#api -i repos/}; file="${github}/repo-\$(echo "$name" | tr / _)"
+    [ -f "$file" ] || { printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{}'; exit 1; }
+    cat "$file"; case "$(head -n 1 "$file")" in *" 200 "*) exit 0;; *) exit 1;; esac;;
   "api "*"/pulls/"[0-9]*" --method PATCH --input "*)
     [ -f "${github}/patch-error" ] && { cat "${github}/patch-error" >&2; exit 1; }
     all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}; target="${github}/body"; [ -f "${github}/body-$n" ] && target="${github}/body-$n"

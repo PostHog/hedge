@@ -21,6 +21,7 @@ import { effectiveLevel, levelLine, levelValue } from "./review-level.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
+import { followedLedger, repoIdThrough } from "./repo-identity.ts";
 
 export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
@@ -55,6 +56,8 @@ async function fingerprintOf(home: string, ref: PrRef, files: string, decisions:
 const keyOf = (pull: PullRequest, landed: boolean, fingerprint: string): GateKey =>
   ({ head: pull.head, base: pull.base, baseSha: pull.baseSha, tier: tierOf(pull.body), callout: createHash("sha256").update(riskCalloutOf(pull.body) ?? "").digest("hex"), landed, fingerprint, endTable: true, shape: true });
 
+const gateLedger = (ledger: Ledger, ref: PrRef, commit: string, run: Run) => followedLedger(ledger, { ...ref, head: commit }, repoIdThrough(run));
+
 export async function finalGate(head: ProofIdentity, context: JudgingContext, { landed = false }: { landed?: boolean } = {}): Promise<FinalGate> {
   const { home, env, run, now, ssh } = context;
   let pull: PullRequest | undefined;
@@ -62,7 +65,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const files = await proofFiles(home, head);
   const checked = await proofGate(home, head, {
     landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
-    pushedHead, openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(), devPull: devPullOf(run),
+    pushedHead, openBotFindings: botFindingsOf(head, run), ledger: gateLedger(hubLedger(home, env, ssh), head, head.commit, run), now: now?.(), devPull: devPullOf(run),
   });
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, pull as PullRequest | undefined) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   const reread = verdict.code === 0 ? pushedHead() : undefined;
@@ -110,7 +113,8 @@ const pushedHeadOf = (head: ProofIdentity, run: Run, seen: (pull: PullRequest) =
   } catch (error) { return { error: (error as Error).message }; }
 };
 
-export async function currentSummary(ref: PrRef, pull: PullRequest, ledger: Ledger, context: GateContext): Promise<ProofSummary | undefined> {
+export async function currentSummary(ref: PrRef, pull: PullRequest, read: Ledger, context: GateContext): Promise<ProofSummary | undefined> {
+  const ledger = gateLedger(read, ref, pull.head, context.run);
   const saved = await savedGate(context.home, ref, pull, ledger);
   if (!saved) return undefined;
   const { home, env, run, now } = context;
@@ -127,8 +131,9 @@ export async function currentSummary(ref: PrRef, pull: PullRequest, ledger: Ledg
   return { ...saved.gate.summary, ...receipt ? { receipt } : {}, ...live.proofSummary, code: live.code !== 0 ? live.code : judged ? saved.gate.code : 1 };
 }
 
-export async function receiptSummary(head: ProofIdentity, pull: PullRequest, ledger: Ledger, context: GateContext): Promise<{ summary: ProofSummary; gated: boolean }> {
-  const current = await currentSummary(head, pull, ledger, context);
+export async function receiptSummary(head: ProofIdentity, pull: PullRequest, read: Ledger, context: GateContext): Promise<{ summary: ProofSummary; gated: boolean }> {
+  const current = await currentSummary(head, pull, read, context);
+  const ledger = gateLedger(read, head, pull.head, context.run);
   if (current) return { summary: current, gated: true };
   const { home, env, run, now } = context;
   const live = await proofGate(home, head, {
