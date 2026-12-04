@@ -34,7 +34,7 @@ export function captureAgent(row: ModelRow, home: string, command = "claude"): A
     mkdirSync(parent, { recursive: true, mode: 0o700 });
     const cwd = mkdtempSync(join(parent, "run-"));
     try {
-      const lean = leanClaude(captureCommand(row, command), home, modelSessionEnv(process.env));
+      const lean = leanClaude(captureCommand(row, command), home, modelSessionEnv(process.env), cwd);
       const child = Bun.spawn(lean.argv, { cwd, env: lean.env, stdin: Buffer.from(prompt), stdout: "pipe", stderr: "pipe", timeout: 900_000 });
       const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
       if (code) throw new Error(`the capture agent failed: ${lastLines(stderr || stdout)}`);

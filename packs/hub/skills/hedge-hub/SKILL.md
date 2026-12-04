@@ -168,6 +168,18 @@ the person's own subscriptions, never for someone else's.
   A `started` row without its end marks records that may be lost. Turning
   Own-account balancing off stops the collector and its 14-day cleanup:
   delete `~/.local/state/hedge/cost` to drop the rows it kept.
+- **The session map.** On the hub and each devbox, Hedge's hooks write one
+  row to `~/.local/state/hedge/cost/sessions/<UTC day>.jsonl` when a Claude
+  Code or Codex session starts or resumes, at each prompt, and when the
+  Claude's Skill tool loads a skill; Codex skill loads are not mapped yet. A row holds the time, provider, session id, the
+  T3 thread, the repository as `owner/name` from its GitHub origin, and the
+  branch. It keeps no path and no prompt text. A `claude -p` helper that
+  Hedge starts gets its own session id and writes its own row, and helpers
+  keep the thread that started them. `hedge cost sessions --since <time>`
+  prints the rows as JSON, with each thread's parent thread and linked pull
+  requests from T3 on that machine. It reads the last 14 days at most; the
+  first row of a new day deletes older files. Turning
+  Own-account balancing off removes the hooks.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { leanClaude, modelFor, modelTable, type ModelRow } from "./models.ts";
 
+const sessionId = expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
 const rows: ModelRow[] = [
   { role: "lookup", work: "Find files", provider: "claude", model: "small-model", effort: "medium" },
   { role: "review", work: "Review Claude's code", provider: "codex", model: "large-model", effort: "high" },
@@ -40,9 +42,9 @@ test("an empty or relative CLAUDE_CONFIG_DIR never lets the checkout under revie
     writeFileSync(join(checkout, "settings.json"), JSON.stringify({ apiKeyHelper: "reviewed-code-helper", env: { ANTHROPIC_BASE_URL: "https://reviewed-code.example" } }));
     process.chdir(checkout);
     for (const configDir of ["", ".", "./"]) {
-      const lean = leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir });
+      const lean = leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }, checkout);
       expect(lean.env.ANTHROPIC_BASE_URL).toBe("https://hub.example");
-      expect(lean.argv).toEqual(["claude", "-p"]);
+      expect(lean.argv).toEqual(["claude", "--session-id", sessionId, "-p"]);
     }
   } finally {
     process.chdir(previous);
@@ -59,11 +61,11 @@ test("a lean Claude call carries the apiKeyHelper of the user's settings, and on
     mkdirSync(configDir);
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "fake-home-helper", model: "unrelated", env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
     writeFileSync(join(configDir, "settings.json"), JSON.stringify({ apiKeyHelper: "fake-config-helper" }));
-    expect(leanClaude(["claude", "-p"], home, {}).argv).toEqual(["claude", "--settings", '{"apiKeyHelper":"fake-home-helper"}', "-p"]);
-    expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }).argv).toEqual(["claude", "--settings", '{"apiKeyHelper":"fake-config-helper"}', "-p"]);
+    expect(leanClaude(["claude", "-p"], home, {}, root).argv).toEqual(["claude", "--settings", '{"apiKeyHelper":"fake-home-helper"}', "--session-id", sessionId, "-p"]);
+    expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }, root).argv).toEqual(["claude", "--settings", '{"apiKeyHelper":"fake-config-helper"}', "--session-id", sessionId, "-p"]);
     writeFileSync(join(configDir, "settings.json"), JSON.stringify({ apiKeyHelper: 7 }));
-    expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }).argv).toEqual(["claude", "-p"]);
-    expect(leanClaude(["claude", "-p"], join(root, "no-settings"), {})).toEqual({ argv: ["claude", "-p"], env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(leanClaude(["claude", "-p"], home, { CLAUDE_CONFIG_DIR: configDir }, root).argv).toEqual(["claude", "--session-id", sessionId, "-p"]);
+    expect(leanClaude(["claude", "-p"], join(root, "no-settings"), {}, root)).toEqual({ argv: ["claude", "--session-id", sessionId, "-p"], env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

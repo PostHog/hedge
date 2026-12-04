@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
+import { costThread, mapsSessions, recordSession, sessionPlace } from "./cost-log.ts";
 import { isRowProvider } from "../../../src/pack/t3-slug.ts";
 
 type Env = Record<string, string | undefined>;
@@ -35,15 +37,20 @@ export function cliRow(row: ModelRow, command: string) {
 
 export function modelSessionEnv(env: Record<string, string | undefined>) {
   const { T3CODE_THREAD_ID: _lane, ...rest } = env;
-  return rest;
+  const thread = costThread(env);
+  return thread ? { ...rest, HEDGE_COST_THREAD_ID: thread } : rest;
 }
 
-export function leanClaude(argv: string[], home: string, env: Env): { argv: string[]; env: Env } {
+export function leanClaude(argv: string[], home: string, env: Env, cwd: string): { argv: string[]; env: Env } {
   // Only an absolute config dir counts: an empty or relative one would read settings from the checkout under review.
   const configured = env.CLAUDE_CONFIG_DIR;
   const path = join(configured && isAbsolute(configured) ? configured : join(home, ".claude"), "settings.json");
   const settings = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as { env?: Env; apiKeyHelper?: unknown } : {};
   const [binary = "claude", ...rest] = argv;
   const keyHelper = typeof settings.apiKeyHelper === "string" ? ["--settings", JSON.stringify({ apiKeyHelper: settings.apiKeyHelper })] : [];
-  return { argv: [binary, ...keyHelper, ...rest], env: { ...env, ...settings.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
+  const session = randomUUID();
+  try {
+    if (mapsSessions(home)) recordSession(home, env, { at: Date.now(), provider: "claude", session, ...sessionPlace(cwd, env) });
+  } catch {}
+  return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...env, ...settings.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
 }

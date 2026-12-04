@@ -190,7 +190,7 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
   if (refused) throw new Error(refused);
   return async (input, cwd) => {
     if (row.provider === "claude") {
-      const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env);
+      const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env, cwd);
       const answer = await spawn(lean.argv, { cwd, env: lean.env, stdin: input, timeoutMs: analystTimeoutMs });
       checked(answer, true);
       if (errorOf(answer.stdout)) throw failure("bad answer", answer, true);
