@@ -233,14 +233,14 @@ test("hedge cost report starts a week that resets during the day at 0", async ()
 });
 
 test("hedge cost report gives a request without quota headers a share only between two samples of one week", async () => {
-  const home = await quotaHub([["claude", "claude-outside", "thread-outside"], ["claude", "claude-between", "thread-between"], ["claude", "claude-new", "thread-new"]], {
+  const home = await quotaHub([["claude", "claude-outside", "thread-outside"], ["claude", "claude-tie", "thread-tie"], ["claude", "claude-between", "thread-between"], ["claude", "claude-new", "thread-new"]], {
     "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "claude-outside", model: opus }],
-    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 1, resetsAt: newWeekEnds }],
+    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-tie", model: opus }, { time: "00:30:00", session: "claude-new", model: opus, used: 1, resetsAt: newWeekEnds }],
     "2026-12-04T00:35:00Z": [{ time: "00:35:00", session: "claude-between", model: opus }],
     "2026-12-04T00:40:00Z": [{ time: "00:40:00", session: "claude-new", model: opus, used: 3, resetsAt: newWeekEnds }],
   }, everyFiveMinutes("00:00:00", 9));
   const daily = await reportOf(home);
-  expect(ppByThread(daily)).toEqual({ "thread-new": 2, "thread-between": 1, "thread-outside": 0 });
+  expect(ppByThread(daily)).toEqual({ "thread-new": 2, "thread-between": 1, "thread-outside": 0, "thread-tie": 0 });
   expect(daily.subscriptions).toEqual([{ subscription: claudeIndex.slice(0, 8), provider: "claude", rise: 3, allocated: 3, unallocated: 0 }]);
 });
 
@@ -357,17 +357,19 @@ test("hedge cost report --last rebuilds the days before today from the request r
   }
 });
 
-test("hedge cost report rebuilds a day whose day before has no request rows left from the starting values its saved report kept", async () => {
+test("hedge cost report rebuilds a saved day for 2 days after it ends, and keeps it after that", async () => {
   const { home, peer, finish } = await dayOfWork();
   try {
-    const before = JSON.parse((await cost(home, ["report", "--json"], at("00:50:00"), { "devbox-1": peer })).out);
+    await cost(home, ["report"], at("00:50:00"), { "devbox-1": peer });
     await finish();
     await collect(home, "00:49:00", [{ time: "00:48:00", session: "claude-a", model: opus, used: 12 }]);
-    rmSync(requestsPath(home, "2026-12-03"));
-    const rebuilt = JSON.parse((await cost(home, ["report", "--day", "2026-12-04", "--json"], Date.parse("2026-12-17T01:00:00Z"), { "devbox-1": peer })).out);
-    expect(rebuilt.coverage).toMatchObject({ requests: before.coverage.requests + 1, joined: before.coverage.joined + 1 });
-    expect(rebuilt.subscriptions).toEqual(before.subscriptions);
-    expect(rebuilt.baseline).toEqual(before.baseline);
+    const late = await cost(home, ["report", "--day", "2026-12-04", "--json"], Date.parse("2026-12-06T23:00:00Z"), { "devbox-1": peer });
+    expect(JSON.parse(late.out).coverage).toMatchObject({ requests: 9, joined: 8 });
+    const saved = readFileSync(dailyPath(home), "utf8");
+    await collect(home, "00:49:30", [{ time: "00:49:10", session: "claude-a", model: opus, used: 12 }]);
+    const old = await cost(home, ["report", "--day", "2026-12-04", "--json"], Date.parse("2026-12-07T01:00:00Z"), { "devbox-1": peer });
+    expect(old.warnings).toEqual(["Kept the saved report: the day ended more than 2 days ago."]);
+    expect(readFileSync(dailyPath(home), "utf8")).toBe(saved);
   } finally {
     await finish();
   }
