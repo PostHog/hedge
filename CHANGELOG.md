@@ -5,7 +5,8 @@
 ### Each machine maps its agent sessions to threads
 
 - With Own-account balancing on, the hub and each devbox write one row for
-  each Claude Code or Codex session start, prompt and skill: the session
+  each Claude Code or Codex session start and prompt, and each skill
+  Claude's Skill tool loads: the session
   id, its T3 thread, its repository as `owner/name`, and its branch. No path
   or prompt text is kept.
 - `claude -p` helpers that Hedge starts get their own session id and row,

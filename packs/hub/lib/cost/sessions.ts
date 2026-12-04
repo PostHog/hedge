@@ -24,6 +24,7 @@ async function threadsNamed(home: string, named: Set<string>): Promise<Record<st
   if (!named.size) return {};
   try {
     const known = await readT3Threads(home);
+    if (known?.some((thread) => typeof thread?.id !== "string")) return undefined;
     return known && Object.fromEntries(known.filter((thread) => named.has(thread.id)).map((thread) => [thread.id, infoOf(thread)]));
   } catch {
     return undefined;

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { roleHome } from "../run-testing.ts";
@@ -170,9 +170,18 @@ test("hedge cost collect takes its lock in the same state folder it writes to, a
   const home = hub();
   const relative = `relative-state-${crypto.randomUUID()}`;
   const queue = fakeQueue(fixture);
+  const run = async (state: string) => {
+    const lines: string[] = [];
+    const code = await costCommand(["collect"], { home, env: { PATH: process.env.PATH, XDG_STATE_HOME: state }, fetch: queue.fetch, now: () => now, log: (line) => lines.push(line), print: () => {}, warn: () => {} });
+    return { code, lines };
+  };
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  const held = openSync(join(home, ".local/state/hedge/cost-collect.lock"), "a");
   try {
-    expect(await costCommand(["collect"], { home, env: { PATH: process.env.PATH, XDG_STATE_HOME: relative }, fetch: queue.fetch, now: () => now, log: () => {}, print: () => {}, warn: () => {} })).toBe(0);
-    expect(existsSync(join(home, ".local/state/hedge/cost-collect.lock"))).toBe(true);
+    expect(Bun.spawnSync(["flock", "-n", "3"], { stdio: ["ignore", "ignore", "ignore", held] }).exitCode).toBe(0);
+    expect(await run(relative)).toEqual({ code: 0, lines: ["hedge cost collect is already running, so this run ends."] });
+    closeSync(held);
+    expect((await run(relative)).code).toBe(0);
     expect(existsSync(join(costDir(home), "requests/2026-12-04.jsonl"))).toBe(true);
     expect(existsSync(relative)).toBe(false);
   } finally { rmSync(relative, { recursive: true, force: true }); }

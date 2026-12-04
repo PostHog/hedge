@@ -171,8 +171,7 @@ the person's own subscriptions, never for someone else's.
 - **The session map.** On the hub and each devbox, Hedge's hooks write one
   row to `~/.local/state/hedge/cost/sessions/<UTC day>.jsonl` when a Claude
   Code or Codex session starts or resumes, at each prompt, and when the
-  session loads a skill: Claude's Skill tool, or a Codex shell command that
-  reads a `SKILL.md` under `~/.agents/skills` or `~/.codex/skills`. A row holds the time, provider, session id, the
+  Claude's Skill tool loads a skill; Codex skill loads are not mapped yet. A row holds the time, provider, session id, the
   T3 thread, the repository as `owner/name` from its GitHub origin, and the
   branch. It keeps no path and no prompt text. A `claude -p` helper that
   Hedge starts gets its own session id and writes its own row, and helpers

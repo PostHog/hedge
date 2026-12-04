@@ -56,7 +56,7 @@ async function sessions(home: string, since: string, at = Date.now()) {
   return { code, answer: JSON.parse(out.join("")), warnings };
 }
 
-test("Claude's and Codex's hooks map each session to its thread, repo, branch, prompts and skills, and hedge cost sessions prints them", async () => {
+test("Claude's and Codex's hooks map each session to its thread, repo, branch and prompts, Claude's also to its skills, and hedge cost sessions prints them", async () => {
   const home = machine();
   const cwd = checkout("https://github.com/example/product.git");
   const since = new Date(Date.now() - 1000).toISOString();
@@ -69,11 +69,8 @@ test("Claude's and Codex's hooks map each session to its thread, repo, branch, p
     await hook(home, "claude", { ...claude, hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: `${home}/.agents/skills/other/SKILL.md` } }, { T3CODE_THREAD_ID: conductor }),
     await hook(home, "claude", { ...claude, hook_event_name: "UserPromptSubmit", prompt: "a private prompt" }, { T3CODE_THREAD_ID: conductor }),
     await hook(home, "codex", { ...codex, hook_event_name: "SessionStart", source: "startup" }, { T3CODE_THREAD_ID: loner, HEDGE_COST_THREAD_ID: lane }),
-    await hook(home, "codex", read(`sed -n '1,200p' ${home}/.agents/skills/tdd/SKILL.md && cat ~/.codex/skills/.system/imagegen/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
-    await hook(home, "codex", read("git diff -- packs/hub/skills/hedge-hub/SKILL.md; rg x /srv/other/.agents/skills/foo/SKILL.md"), { HEDGE_COST_THREAD_ID: lane }),
-    await hook(home, "codex", read(`echo ~/.agents/skills/printed/SKILL.md; ls ${home}/.agents/skills/listed/SKILL.md; cat ~/.agents/skills/backup/SKILL.md.bak; sed -i s/a/b/ ~/.agents/skills/edited/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
-    await hook(home, "codex", read(`cat "$HOME/.agents/skills/suffixed/SKILL.md".bak; cat /dev/null # ~/.agents/skills/commented/SKILL.md; sed --in-place=.b s/a/b/ ~/.agents/skills/edited/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
-    await hook(home, "codex", { ...codex, hook_event_name: "PostToolUse", tool_name: "shell", tool_input: { command: ["bash", "-lc", "cat \"$HOME/.agents/skills/quoted/SKILL.md\" && tail -n +1 '~/.codex/skills/tailed/SKILL.md'"] } }, { HEDGE_COST_THREAD_ID: lane }),
+    await hook(home, "codex", read(`sed -n '1,200p' ${home}/.agents/skills/tdd/SKILL.md`), { HEDGE_COST_THREAD_ID: lane }),
+    await hook(home, "codex", { ...codex, hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "build" } }, { HEDGE_COST_THREAD_ID: lane }),
   ];
   expect(runs).toEqual(runs.map(() => quiet));
   const { code, answer } = await sessions(home, since);
@@ -84,10 +81,6 @@ test("Claude's and Codex's hooks map each session to its thread, repo, branch, p
     { at: expect.any(Number), provider: "claude", session: "claude-session", thread: conductor, ...place, skill: "build" },
     { at: expect.any(Number), provider: "claude", session: "claude-session", thread: conductor, ...place, prompt: true },
     { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place },
-    { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "tdd" },
-    { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "imagegen" },
-    { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "quoted" },
-    { at: expect.any(Number), provider: "codex", session: "codex-session", thread: lane, ...place, skill: "tailed" },
   ]);
   expect(JSON.stringify(answer)).not.toContain("private prompt");
   expect(JSON.stringify(answer)).not.toContain(cwd);
@@ -204,10 +197,12 @@ test("hedge cost sessions still prints the rows when T3 does not answer or lists
   await hookAt(home, now, { session_id: "a", hook_event_name: "SessionStart" }, { T3CODE_THREAD_ID: lane });
   const row = { at: now, provider: "claude", session: "a", thread: lane };
   expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row] }, warnings: ["hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests"] });
-  const stub = await withT3(home, { projects: [], threads: [null] } as unknown as ShellSnapshot);
-  try {
-    expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row] }, warnings: ["hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests"] });
-  } finally { await stub.stop(); }
+  for (const threads of [[null], {}]) {
+    const stub = await withT3(home, { projects: [], threads } as unknown as ShellSnapshot);
+    try {
+      expect(await sessions(home, "2026-12-04", now)).toEqual({ code: 0, answer: { sessions: [row] }, warnings: ["hedge cost sessions: T3 did not answer, so the threads carry no parent or pull requests"] });
+    } finally { await stub.stop(); }
+  }
 });
 
 function fakeClis() {

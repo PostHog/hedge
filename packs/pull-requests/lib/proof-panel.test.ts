@@ -971,7 +971,7 @@ test("a Security lane lens runs on the security row of the model table at its ef
   await pr.hedge("review", "--lens", "security:same", "--lens", "correctness");
   expect(claude.calls()).toEqual([expect.stringMatching(/(?:^| )-p --model candidate-model --effort high /), expect.stringMatching(/(?:^| )-p --model candidate-model --effort high /)]);
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-  const sessionIds = claude.calls().map((call) => call.match(/--session-id (\S+) /)?.[1]);
+  const sessionIds = claude.calls().map((call) => call.match(/--session-id (\S+)(?: |$)/)?.[1]);
   expect(sessionIds).toEqual([expect.stringMatching(uuid), expect.stringMatching(uuid)]);
   expect(sessionIds[0]).not.toBe(sessionIds[1]);
   const security = (await readPlan(directory))!.lenses[0]!;
