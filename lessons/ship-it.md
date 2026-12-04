@@ -2,24 +2,40 @@
 title: Ship it
 shelf: build
 for: Your first proven pull request, before you ship it.
-after: You know the three stops, how the mode picks one, which phrase changes it for one pull request, who approves, and what still waits for you.
+after: You know what runs in every mode, what each mode decides and when it asks you, which phrase moves one pull request to draft, ready, or merge, who approves, and what still waits for you.
 ---
 
-## How far should it go?
+## Who decides, and when it ships
 
-Your first build is back. A draft pull request. Tested, reviewed, and proven. One question is left. How far should it go? Every pull request takes one path. The path has three stops. Draft. Ready. Merge. Your thread's mode picks the stop. And a phrase can change it.
+Your first build is back. A draft pull request. Tested, reviewed, and proven. Two questions are left. Who decides, and when it ships. One thread can open several pull requests. A stack of changes. Or parallel lanes in a map. Each pull request walks one path. Draft. Ready. Merge. Then the rollout. Your thread's mode decides how often you are asked. And a phrase moves one pull request.
 
-## The mode sets the stop
+## Some work runs in every mode
 
-Each thread runs in a mode. Mode supervised is the default. It stops at the draft. It asks you before each decision. You read the pull request first. Then you mark it ready yourself. Mode auto goes one stop further. It marks the pull request ready. Then it brings you one merge card. Mode full goes all the way. It decides alone, and merges. Only you switch the mode. Say mode supervised, mode auto, or mode full.
+Some work never waits for you. In every mode, the agent writes the tests. It gets CI green. It fixes or answers every review bot comment. And it runs the proof gate. All of that happens before it comes to you. The merge gate holds in every mode too. The agent never merges past a failed gate. Only you can override one. And after any merge, in every mode, it watches the deploy and the rollout.
 
-## A phrase changes one pull request
+## Your mode is a dial
 
-Is one pull request different? Then say so. Say draft PR, and it holds at the draft. Even in mode full. Say ship it, and it merges once approved. Even in mode supervised. The phrase covers that pull request only. The mode stays as it was. Who approves is a second question. By default, a teammate does.
+Your mode is a dial. It sets how often the agent stops to ask you. Mode supervised asks before every decision. Mode auto decides the routine calls. Mode full decides alone, with a council for hard calls. Supervised is the default. Only you turn the dial. Say mode supervised, mode auto, or mode full.
 
-## The merge waits for a gate
+## Mode supervised asks you often
 
-The merge stop is no blank check. The merge waits for a gate. Every check is green. Every bot finding is fixed, or answered. A teammate or your bot approved it. And no comment from a teammate waits for you. Does a teammate ask a question? Then the merge holds, until you answer. Is the change risky? Or a one-way door? Then it asks you first. In mode full, it asks a council of models.
+First, mode supervised. CI and the bots are green before it comes to you. So you never babysit a broken build. But it asks you before every decision. The plan. The review level, low, medium, or high. Each proof gap. Each design choice. Each hold or park. It stops at the draft. You read it, and you mark it ready yourself.
+
+## Mode auto brings one merge card
+
+Mode auto decides the routine calls itself. The plan. The review level. Small proof gaps. It lists every decision in a table on the merge card. It marks the pull request ready. It keeps CI green, and answers the bots. Is an approval bot set? Then its verdict goes on the card too. Once the merge gate holds, it brings you one merge card. You say merge, or keep it open. Some things still come to you at once. A big proof gap. A secret only you hold. A security finding, or a policy refusal. A destructive action you did not ask for. A new public contract, or a one-way door.
+
+## Mode full runs on its own
+
+Mode full makes every call alone. Hard calls go to a council of models. Such as a gap on a critical change, or a one-way door. Each model scores the call out of ten. It runs up to three rounds, to reach nine. Then it merges on a green gate. And it sends you one report at the end. But some stops hold even here. A failed merge gate. A guard or policy refusal. A destructive action you did not ask for. A secret or sign-in only you hold. A review that GitHub requires, or a danger area. It never bypasses branch protection. Each stop parks only that part. The rest goes on.
+
+## A phrase moves one pull request
+
+Side by side, each mode sets a default stop. Supervised stops at the draft. Auto stops at ready. Full merges. That default covers every pull request in the thread. Say this thread opened three. Say a phrase with one number, and only that one moves. There is one phrase for each stop. First, draft PR. It holds that pull request at the draft. Even in mode auto or full. Second, ready PR. It takes it to ready, with one merge card. Even in mode supervised or full. Third, ship it. It merges it once approved. Even in mode supervised or auto. Who approves is a second question. A teammate, by default. Or say stamp it, for your approval bot. You can combine them. Stamp it, ready PR. Or stamp it, ship it.
+
+## The merge gate holds in every mode
+
+Every merge waits for the same gate. Before auto brings a merge card. Before full, or ship it, merges. Every check is green. Every bot finding is fixed, or answered. The proof gate is green. A teammate or your bot approved it. And no question from a teammate waits for you. Does a teammate ask a question? Then the merge holds, until you answer. The agent never merges past a failed gate. Only you can override it.
 
 ## Then it watches the rollout
 
@@ -31,8 +47,8 @@ What if the errors climb? The agent checks again, half an hour later. Still bad?
 
 ## Stamp it uses your approval bot
 
-Some teams have an approval bot. It reads a pull request, and approves it. Name yours once, with one setting. Then say stamp it. Now the bot approves, not a teammate. That is all stamp it does. Your mode still decides the merge. Want the bot to approve, and merge? Say stamp it, ship it. But some code always goes to a person. Such as sign-in and permissions. Secrets. Billing. Database migrations. Code that another team owns? Then it asks you first. With no bot set, a teammate approves as usual.
+Some teams have an approval bot. It reads a pull request, and approves it. Name yours once, with one setting. Then say stamp it. Now the bot approves, not a teammate. That is all stamp it does. Your mode, or a phrase, still decides the stop. Want the bot to approve, and merge? Say stamp it, ship it. But some code always goes to a person. Such as sign-in and permissions. Secrets. Billing. Database migrations. Code that another team owns? Then it asks you first. With no bot set, a teammate approves as usual.
 
 ## Pick your pace
 
-So the mode sets your pace. Supervised stops at the draft. Auto stops at ready, with one merge card. Full merges on its own. A phrase changes one pull request. Draft PR holds it. Ship it merges it. Stamp it hands approval to your bot. In every mode, the rollout is watched. Start in mode supervised. Move up once you trust the proof.
+So pick how often you are asked. Supervised asks before each decision. Auto decides the routine, and brings one merge card. Full decides alone, with a council, and stops only where it must. For one pull request, say the phrase for its stop. Draft PR. Ready PR. Ship it. Say stamp it, and your bot approves. In every mode, the merge gate holds. And the rollout is watched. Start in mode supervised. Move up once you trust the proof.
