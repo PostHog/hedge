@@ -51,6 +51,13 @@ test("the judge gets no prompt that the secret guard matches, and the gate names
   expect(leaked(pr, gate.output, token)).toBe(false);
 });
 
+test("the judge gets a prompt whose review names a Metabase cookie beside the commit SHA of its round", async () => {
+  const { pr, judge } = await judged(`the log names metabase${"."}SESSION no more.`);
+
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(judge.prompts()).toHaveLength(1);
+});
+
 test("the judge still gets a prompt the secret guard does not match", async () => {
   const { pr, judge } = await judged("removed the token from the log.");
 

@@ -269,11 +269,67 @@ describe("secret guard", () => {
     expect(guard("claude", { hook_event_name: "UserPromptSubmit", prompt: structuredContent as string })?.decision).toBe("block");
   });
 
-  test("redacts every long value in a text that names a Metabase cookie and is not JSON", () => {
+  test("redacts every value in a value field of a text that names a Metabase cookie and is not JSON", () => {
     const build = "1234567890".repeat(4);
     const output = JSON.stringify(guard("claude", toolEvent({ stdout: `- name: build-id\n  value: ${build}\n- name: ${cookieKey}\n  value: ${metabaseSession}\n` }))?.hookSpecificOutput);
     expect(output).not.toContain(metabaseSession);
     expect(output).not.toContain(build);
+  });
+
+  const commit = "0123456789abcdef".repeat(3).slice(0, 40);
+  test.each([
+    ["a commit SHA in an answer", `- major | proof-cli.ts:776 | the literal name \`${cookieKey}\` makes the guard hold the history\n  answer: fixed in ${commit}`],
+    ["a commit SHA in a review header", `### final-8 by gpt-6.1-sol, of ${commit}\n\nThe reader names \`${cookieKey}\`.`],
+    ["a commit SHA after the word value in prose", `The check returns the value \`${commit}\` from the fixture that names ${cookieKey}.`],
+    ["a file path with digits", `The pinned TypeScript at \`node_modules/typescript/lib/lib.es2021.string.d.ts\` declares it; the fixture names ${cookieKey}.`],
+    ["a long test identifier", `const token = ["${body(10)}", "${body(22)}"].join("-"); // ${cookieKey}`],
+  ])("leaves review text alone that names a Metabase cookie beside %s", (_, text) => {
+    expect(guard("claude", promptEvent(text))).toBeUndefined();
+    expect(guard("claude", toolEvent({ stdout: text }))).toBeUndefined();
+  });
+
+  const upperSession = metabaseSession.toUpperCase();
+  const otherValue = body(32);
+  test.each([
+    ["a session id followed by a full stop", `The ${cookieKey} cookie is ${metabaseSession}.`, metabaseSession],
+    ["a session id in upper case", `${cookieKey} below\n${upperSession}`, upperSession],
+    ["a session id inside a longer token", `${cookieKey} came from session-${metabaseSession}-copy`, metabaseSession],
+    ["a session id in a padded table row", `| Name | Value |\n| ${cookieKey}${" ".repeat(300)}| ${metabaseSession} |`, metabaseSession],
+    ["a session id in a table with Unicode dividers", `│ 0 │ '${cookieKey}' │ '${metabaseSession}' │`, metabaseSession],
+    ["a session id before its name", `${metabaseSession} is the value of ${cookieKey}`, metabaseSession],
+    ["a session id beside a commit SHA", `fixed in ${commit}: ${cookieKey} holds ${metabaseSession}`, metabaseSession],
+    ["an assignment of another value", `${cookieKey}=${commit}`, commit],
+    ["a JSON cookie record of another value", JSON.stringify([{ name: cookieKey, value: commit }]), commit],
+    ["another value under a tab-separated Value header", `Name\tValue\n${cookieKey}\t${otherValue}`, otherValue],
+    ["another value in a JavaScript literal with its value key last", `{ name: '${cookieKey}', domain: 'metabase.example.com', Value: '${otherValue}' }`, otherValue],
+    ["another value in a YAML record with its value first", `- value: ${otherValue}\n  name: ${cookieKey}\n`, otherValue],
+    ["another value in a JSON record inside log text", `log: ${JSON.stringify({ name: cookieKey, value: otherValue })} done`, otherValue],
+    ["another value in an escaped JSON record inside log text", `log: ${JSON.stringify(JSON.stringify({ name: cookieKey, value: otherValue }))} done`, otherValue],
+    ["another value in a YAML literal block", `- name: ${cookieKey}\n  value: |\n    ${otherValue}\n`, otherValue],
+    ["another value in a stripped YAML literal block", `- name: ${cookieKey}\n  value: |-\n    ${otherValue}\n`, otherValue],
+    ["another value in a folded YAML block", `- name: ${cookieKey}\n  value: >\n    ${otherValue}\n`, otherValue],
+    ["another value in a widely padded value field", `${cookieKey}\nvalue:${" ".repeat(300)}${otherValue}`, otherValue],
+    ["another value after the cookie name and a value key, echoed later", `${cookieKey} value=${otherValue}\ncurl -b ${otherValue}`, otherValue],
+    ["another value at the end of a sentence, echoed later", `The ${cookieKey} value: ${otherValue}.\n${otherValue}`, otherValue],
+    ["another value in a stripped folded YAML block of the device cookie", `- name: metabase${"."}DEVICE\n  value: >-\n    ${otherValue}\n`, otherValue],
+    ["another value in a bracketed cookie assignment", `cookies['metabase${"."}DEVICE'] = '${otherValue}'`, otherValue],
+    ["another value in a computed cookie property", `{ ['metabase${"."}DEVICE']: '${otherValue}' }`, otherValue],
+    ["another value in a coloured assignment", `\x1b[32mmetabase${"."}DEVICE=${otherValue}\x1b[0m`, otherValue],
+    ["another value coloured after its assignment", `metabase${"."}DEVICE=\x1b[32m${otherValue}\x1b[0m`, otherValue],
+  ])("redacts every copy of %s in text that names a Metabase cookie", (_, text, value) => {
+    expect(guard("claude", promptEvent(text))?.decision).toBe("block");
+    const output = JSON.stringify(guard("claude", toolEvent({ stdout: text }))?.hookSpecificOutput);
+    expect(output).toContain("[redacted Metabase session cookie]");
+    expect(output).not.toContain(value);
+  });
+
+  test.each([
+    ["long whitespace and no value", `${cookieKey} ${"value:".repeat(2_000)}${" ".repeat(100_000)}x`],
+    ["repeated value keys without a digit", `${cookieKey}\n${"value=".repeat(32_000)}`],
+  ])("decides quickly on value keys followed by %s", (_, text) => {
+    const started = performance.now();
+    expect(guard("claude", toolEvent(text))).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   test.each([
@@ -352,7 +408,7 @@ describe("secret guard", () => {
 
   test.each([
     ["GitHub tokens", (values: string[]) => values.join(" "), (index: number) => `gh${"p"}_${serial(index)}${body(30)}`],
-    ["cookie values in text that names a Metabase cookie", (values: string[]) => `${cookieKey} values: ${values.join(" ")}`, (index: number) => `${serial(index)}${body(30)}`],
+    ["cookie values in text that names a Metabase cookie", (values: string[]) => `${cookieKey} values: ${values.join(" ")}`, (index: number) => `${serial(index)}${body(2)}-${body(4)}-${body(4)}-${body(4)}-${body(12)}`],
     ["cookie records", (values: string[]) => JSON.stringify(values.map((value) => ({ name: cookieKey, value }))), (index: number) => `${serial(index)}${body(30)}`],
   ])("redacts output with many distinct %s quickly", (_, text, value) => {
     const values = distinct(20_000, value);

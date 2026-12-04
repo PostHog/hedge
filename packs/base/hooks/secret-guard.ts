@@ -23,7 +23,11 @@ const metabaseValue = "(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{20,}";
 const gap = String.raw`(?:\s|\\[rnt]){0,16}`;
 const cookieName = new RegExp(`^${metabaseCookie}$`);
 const cookieMention = new RegExp(metabaseCookie);
-const valueToken = /(?<![A-Za-z0-9._~+/-])(?=[A-Za-z0-9._~+/-]*[0-9])[A-Za-z0-9._~+/-]{20,}={0,2}(?![A-Za-z0-9._~+/=-])/g;
+const sessionId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const fieldSpace = String.raw`(?:\s|\\[rnt])*`;
+const fieldKey = String.raw`(?:(?<!\w)|(?<=\x1b\[[0-9;]*m))(?:${metabaseCookie}|value)${quote}\]?`;
+const fieldDelimiter = String.raw`(?:${fieldSpace}[=:]${fieldSpace}(?:[|>][1-9+-]{0,2}${fieldSpace})?|\t+)`;
+const fieldValue = new RegExp(String.raw`${fieldKey}${fieldDelimiter}${colour}${quote}${colour}([A-Za-z0-9._~+/-]+={0,2})`, "gi");
 const wholeValue = new RegExp(`^${metabaseValue}$`);
 const jsonStart = /^\s*[[{"]/;
 const jsonEscape = /\\u([0-9a-fA-F]{4})|\\(["\\/])/g;
@@ -33,8 +37,11 @@ function cookieRecordValues(text: string): string[] {
   const json = jsonStart.test(text) ? parsedJson(text) : { parsed: false as const };
   if (json.parsed && keysIn(text) === parsedKeys(json.value)) return jsonCookieValues(json.value);
   const decoded = unescaped(text);
-  return decoded !== undefined && cookieMention.test(decoded) ? decoded.match(valueToken) ?? [] : [];
+  return decoded !== undefined && cookieMention.test(decoded) ? looseCookieValues(decoded) : [];
 }
+
+const looseCookieValues = (text: string) => [...text.match(sessionId) ?? [], ...Array.from(text.matchAll(fieldValue), ([, value]) => withoutFullStop(value!)).filter((value) => wholeValue.test(value))];
+const withoutFullStop = (value: string) => value.replace(/\.+$/, "");
 
 function unescaped(text: string) {
   let current = text;
