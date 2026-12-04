@@ -383,9 +383,8 @@ function asCard(decision: Decision, scope: Scope, known: Decision[]): Decision {
   const [ref] = scope.prs;
   const head = mergeCardHead(scope);
   if (decision.mark === "🤖" || !ref || !head || !/^\d{4}-\d{2}-\d{2} "/.test(decision.answer)) return decision;
-  const question = mergeCardQuestion(ref, head, inLedgerOrder(heldNames(decision.question), known));
-  if (question.length > answeredCap) throw new Error(`The merge card the user answered is recorded as "${question.slice(0, 80)}…", ${question.length} characters, past the ${answeredCap} T3 keeps. Settle some held decisions with their own proof first, then ask the card the merge hook names`);
-  return { ...decision, question };
+  const ordered = mergeCardQuestion(ref, head, inLedgerOrder(heldNames(decision.question), known));
+  return { ...decision, question: ordered.length <= answeredCap ? ordered : mergeCardQuestion(ref, head, heldNames(decision.question)) };
 }
 
 async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Ledger) {

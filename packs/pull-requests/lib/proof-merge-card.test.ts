@@ -61,6 +61,18 @@ test("the merge card line names each held decision once, with every kind it acce
     expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
     const recorded = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1);
     expect(recorded.decision.question).toBe(`Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}? An agent accepted ${id} for prod-shape, ${other} for live-run/cross-version.`);
+    await pr.hedge("require", "--kinds", "prod-shape,live-run,cross-version,ui-walk");
+    await pr.hedge("gap", "--kind", "ui-walk", "--reason", "No browser");
+    const twice = /\[(d-[0-9a-f]+)\]/.exec((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "ui-walk", "--kind", "ui-walk", "--pr", "example/product#42", "--question", "Accept the ui-walk gap? example/product#42: No browser", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "No browser here")).output)?.[1];
+    const named = [`${twice} for ui-walk`];
+    while (mergeCardQuestion({ repository: "example/product", pr: 42 }, head, [...named, "d-00000000"]).length <= 980) named.push(`d-${named.length.toString(16).padStart(8, "0")}`);
+    named.push(`d-${"a".repeat(996 - mergeCardQuestion({ repository: "example/product", pr: 42 }, head, named).length - ", d-".length)}`);
+    const nearCap = mergeCardQuestion({ repository: "example/product", pr: 42 }, head, named);
+    expect(nearCap.length).toBe(996);
+    expect(mergeCardQuestion({ repository: "example/product", pr: 42 }, head, [`${twice} for ui-walk/ui-walk`, ...named.slice(1)]).length).toBeGreaterThan(1000);
+    pr.choose("Merge", nearCap);
+    expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+    expect(readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1).decision.question).toBe(nearCap);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
