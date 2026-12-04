@@ -262,7 +262,7 @@ test("hedge cost report counts a skill of any name, constructor included", async
   expect((await reportOf(home)).threads[0].skills).toEqual({ constructor: expect.objectContaining({ pp: 2 }) });
 });
 
-test("hedge cost report keeps the saved report when a rebuild cannot reach a machine that spent, or a T3 whose links the saved one holds", async () => {
+test("hedge cost report keeps the saved report when a rebuild cannot reach a machine that spent", async () => {
   const { home, peer, finish } = await dayOfWork();
   const stub = await withT3([home, peer], fixtureShell());
   try {
@@ -272,10 +272,34 @@ test("hedge cost report keeps the saved report when a rebuild cannot reach a mac
     const json = await cost(home, ["report", "--json"], now, { "devbox-1": 255 });
     expect(json.out).toBe(`${JSON.stringify(JSON.parse(complete))}\n`);
     expect(json.warnings).toEqual(["Kept the saved report: this run gives fewer tokens to 2 of the saved report's threads."]);
+    expect(readFileSync(dailyPath(home), "utf8")).toBe(complete);
+  } finally {
+    await finish();
+    await stub.stop();
+  }
+});
+
+test("hedge cost report keeps the saved report when a T3 whose links the saved one holds does not answer", async () => {
+  const { home, peer, finish } = await dayOfWork();
+  const stub = await withT3([home, peer], fixtureShell());
+  try {
+    await cost(home, ["report"], at("00:50:00"), { "devbox-1": peer });
+    const complete = readFileSync(dailyPath(home), "utf8");
     rmSync(join(peer, ".t3/userdata/server-runtime.json"));
     expect((await cost(home, ["report", "--last", "1"], Date.parse("2026-12-05T01:00:00Z"), { "devbox-1": peer })).out).toBe("2026-12-04: Kept the saved report: T3 on devbox-1 did not answer, so this run lacks the parent and pull requests of 1 of the saved report's threads.\n");
     expect(readFileSync(dailyPath(home), "utf8")).toBe(complete);
-    copyFileSync(join(home, ".t3/userdata/server-runtime.json"), join(peer, ".t3/userdata/server-runtime.json"));
+  } finally {
+    await finish();
+    await stub.stop();
+  }
+});
+
+test("hedge cost report saves a rebuild when only a machine that spent nothing is unreached", async () => {
+  const { home, peer, finish } = await dayOfWork();
+  const stub = await withT3([home, peer], fixtureShell());
+  try {
+    const now = at("00:50:00");
+    await cost(home, ["report"], now, { "devbox-1": peer });
     expect((await cost(home, ["report"], now, { "devbox-1": peer, "devbox-new": 255 })).out).toContain("Not reached: devbox-new (exit 255).");
     expect(JSON.parse(readFileSync(dailyPath(home), "utf8")).unreached).toEqual([{ machine: "devbox-new", reason: "exit 255" }]);
     expect(readdirSync(join(home, ".local/state/hedge/cost/daily"))).toEqual(["2026-12-04.json"]);
