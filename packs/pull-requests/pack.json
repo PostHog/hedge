@@ -100,7 +100,7 @@
     },
     {
       "key": "pull-requests.reviewCeiling",
-      "question": "After how many reads, the panel, the fixes read, and the last read, does a pull request at review level medium need the agent's own reason in mode auto or full, or your word in mode supervised, for each further read? A level you set on the level card covers 3 further reads at medium.",
+      "question": "How many times may the judge fail on a pull request, a failure on the PR description's shape alone not counted, before hedge proof gate runs it no more? Review reads have a fixed cap for each review level: 2 at low, 3 at medium, and 4 at high.",
       "type": "number",
       "default": 3,
       "ask": "never"
