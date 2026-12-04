@@ -196,17 +196,16 @@ the person's own subscriptions, never for someone else's.
   and the report says so. The report splits the rise between requests by
   tokens weighted at list prices (`packs/hub/lib/cost/prices.json`, a
   heuristic). A step across a drain gap stays unallocated. A request without
-  quota headers joins the week its time falls in, among the weeks the day's
-  requests name, and in the newest one seen by then when a week reset early;
-  outside them it gets no pp. Use of a subscription outside the proxy raises
-  its weekly use too, and the report cannot tell it apart. Run it again to
-  rebuild a day while its request rows exist; after that it prints the saved
-  day. `--last <days>` rebuilds the days before today. One report runs at a
-  time; a second one ends at once with exit 1. A rebuild that cannot reach a
-  machine, or a machine's T3, that the saved report reached, or that joins
-  fewer requests to a thread, keeps the saved report and says so. The report
-  keeps the day before's highest values, so a rebuild after the day before's
-  request rows are gone still starts from them.
+  quota headers gets no pp; the rise goes to the requests that report it. Use
+  of a subscription outside the proxy raises its weekly use too, and the
+  report cannot tell it apart. Run it again to rebuild a day while its request
+  rows exist; after that it prints the saved day. `--last <days>` rebuilds the
+  days before today. One report runs at a time; a second one ends at once with
+  exit 1. A rebuild that cannot reach a machine, or a machine's T3, that the
+  saved report reached, or that joins fewer requests to a thread, keeps the
+  saved report and says so. The report keeps the day before's highest values,
+  so a rebuild after the day before's request rows are gone still starts from
+  them.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the

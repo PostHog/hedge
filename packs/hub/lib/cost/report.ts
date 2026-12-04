@@ -126,16 +126,6 @@ function weigher(unpriced: Set<string>) {
   };
 }
 
-function cycles(rows: RequestRow[]) {
-  const firstSeen = new Map<number, number>();
-  for (const row of rows) if (row.week) firstSeen.set(row.week.resetsAt, Math.min(firstSeen.get(row.week.resetsAt) ?? row.at, row.at));
-  const weeks = [...firstSeen.keys()].sort((a, b) => a - b);
-  const weekAt = (at: number) => {
-    const open = weeks.filter((end) => at < end && at >= end - weekMs);
-    return open.findLast((end) => firstSeen.get(end)! <= at) ?? open[0];
-  };
-  return Map.groupBy(rows, (row) => row.week?.resetsAt ?? weekAt(row.at));
-}
 
 const markKey = (subscription: string, resetsAt: number) => `${subscription} ${resetsAt}`;
 
@@ -155,7 +145,7 @@ function quota(rows: RequestRow[], marks: Baseline, from: number, gaps: Span[], 
   const subscriptions: SubscriptionRow[] = [];
   for (const [subscription, list] of Map.groupBy(rows.toSorted((a, b) => a.at - b.at), (row) => row.subscription)) {
     const total: SubscriptionRow = { subscription, provider: list[0]!.provider, rise: 0, allocated: 0, unallocated: 0 };
-    for (const [resetsAt, cycle] of cycles(list)) {
+    for (const [resetsAt, cycle] of Map.groupBy(list, (row) => row.week?.resetsAt)) {
       let mark: Mark | undefined = resetsAt === undefined ? undefined : marks[markKey(subscription, resetsAt)] ?? (resetsAt - weekMs >= from ? { used: 0, at: resetsAt - weekMs } : undefined);
       if (resetsAt !== undefined && !mark && cycle.some((row) => row.week)) total.noBaseline = true;
       let rise = 0;

@@ -170,7 +170,7 @@ test("hedge cost report joins the proxy's requests with the session rows of the 
     expect(code).toBe(0);
     const daily = JSON.parse(out);
     expect(JSON.parse(readFileSync(dailyPath(home), "utf8"))).toEqual(daily);
-    const claudeWeights = [weight.opus(usages.lead), weight.sonnet(), weight.opus(usages.stray), weight.haiku(), weight.opus(usages.loner)];
+    const claudeWeights = [weight.opus(usages.lead), weight.sonnet(), weight.opus(usages.stray), weight.opus(usages.loner)];
     const share = (part: number) => round((3 * part) / claudeWeights.reduce((sum, value) => sum + value, 0));
     expect(daily.subscriptions).toEqual([
       { subscription: claudeIndex.slice(0, 8), provider: "claude", rise: 3, allocated: 3, unallocated: 0 },
@@ -183,10 +183,10 @@ test("hedge cost report joins the proxy's requests with the session rows of the 
     expect(daily.threads).toEqual([
       {
         thread: lane, parent: conductor, prs: [{ url: lanePr, state: "open" }], repo: "example/product",
-        tokens: tokens(usages.lead, usages.helper, usages.quiet, usages.afterReset), pp: share(weight.opus(usages.lead) + weight.sonnet() + weight.haiku()),
+        tokens: tokens(usages.lead, usages.helper, usages.quiet, usages.afterReset), pp: share(weight.opus(usages.lead) + weight.sonnet()),
         skills: {
           tdd: { tokens: tokens(usages.lead, usages.helper), pp: share(weight.opus(usages.lead) + weight.sonnet()) },
-          "(none)": { tokens: tokens(usages.quiet, usages.afterReset), pp: share(weight.haiku()) },
+          "(none)": { tokens: tokens(usages.quiet, usages.afterReset), pp: 0 },
         },
       },
       expect.objectContaining({ thread: loner, prs: [], pp: share(weight.opus(usages.loner)), tokens: tokens(usages.loner) }),
@@ -230,35 +230,15 @@ test("hedge cost report starts a week that resets during the day at 0", async ()
   expect(ppByThread(daily)).toEqual({ "thread-new": 3 });
 });
 
-test("hedge cost report puts a request without quota headers in the week its time falls in", async () => {
-  const home = await quotaHub([["claude", "claude-before", "thread-before"], ["claude", "claude-after", "thread-after"], ["claude", "claude-new", "thread-new"]], {
-    "2026-12-03T20:05:00Z": [{ time: "2026-12-03T20:00:00Z", session: "claude-old", model: opus, used: 50, resetsAt: oldWeekEnds }],
-    "2026-12-04T00:10:00Z": [{ time: "00:10:00", session: "claude-before", model: opus }],
-    "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "claude-after", model: opus }],
+test("hedge cost report gives no pp to a request without quota headers", async () => {
+  const home = await quotaHub([["claude", "claude-plain", "thread-plain"], ["claude", "claude-new", "thread-new"]], {
+    "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "claude-plain", model: opus }],
     "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 2, resetsAt: newWeekEnds }],
-  }, ["2026-12-03T20:05:00Z", ...everyFiveMinutes("00:00:00", 9)]);
-  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 1, "thread-before": 0, "thread-after": 1 });
-});
-
-test("hedge cost report puts a request without quota headers in the week that reset early once that week is seen", async () => {
-  const lateWeekEnds = "2026-12-05T10:00:00Z";
-  const home = await quotaHub([["claude", "claude-early", "thread-old"], ["claude", "claude-new", "thread-new"], ["claude", "claude-plain", "thread-plain"]], {
-    "2026-12-03T20:05:00Z": [{ time: "2026-12-03T20:00:00Z", session: "claude-old", model: opus, used: 50, resetsAt: lateWeekEnds }],
-    "2026-12-04T00:05:00Z": [{ time: "00:05:00", session: "claude-early", model: opus, used: 50, resetsAt: lateWeekEnds }],
-    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 1, resetsAt: newWeekEnds }],
     "2026-12-04T00:35:00Z": [{ time: "00:35:00", session: "claude-plain", model: opus }],
-    "2026-12-04T00:40:00Z": [{ time: "00:40:00", session: "claude-new", model: opus, used: 3, resetsAt: newWeekEnds }],
-  }, ["2026-12-03T20:05:00Z", ...everyFiveMinutes("00:00:00", 9)]);
-  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 2, "thread-plain": 1, "thread-old": 0 });
-});
-
-test("hedge cost report gives no pp to a request without quota headers before the first week it sees had started, whatever comes before it", async () => {
-  const home = await quotaHub([["claude", "claude-early", "thread-early"], ["claude", "claude-late", "thread-late"], ["claude", "claude-new", "thread-new"]], {
-    "2026-12-04T00:10:00Z": [{ time: "00:10:00", session: "claude-early", model: opus }],
-    "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "claude-late", model: opus }],
-    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 2, resetsAt: newWeekEnds }],
   }, everyFiveMinutes("00:00:00", 9));
-  expect(ppByThread(await reportOf(home))).toEqual({ "thread-new": 1, "thread-late": 1, "thread-early": 0 });
+  const daily = await reportOf(home);
+  expect(ppByThread(daily)).toEqual({ "thread-new": 2, "thread-plain": 0 });
+  expect(daily.subscriptions).toEqual([{ subscription: claudeIndex.slice(0, 8), provider: "claude", rise: 2, allocated: 2, unallocated: 0 }]);
 });
 
 test("hedge cost report leaves a step across the night's drain gap unallocated", async () => {
