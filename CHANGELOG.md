@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### `hedge proof` drops `dev-observed` and the judge's shape question
+
+- The proof kind `dev-observed` and `hedge proof require --after-dev` are
+  gone.
+- The judge no longer asks the shape question about the PR description. The
+  `pr-description` skill keeps the body's shape. A gate pass saved by the
+  last engine counts as no gate until the gate runs again.
+
 ### `hedge proof` drops `miss` and `eval`
 
 - `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no

@@ -91,7 +91,7 @@ case "$*" in
     all="$*"; n=\${all##*/pulls/}; n=\${n%%[!0-9]*}
     [ -f "${github}/pull-error-$n" ] && { cat "${github}/pull-error-$n" >&2; exit 1; }
     [ -f "${github}/body-$n" ] && body=$(cat "${github}/body-$n")
-    state=open; merged=null; [ -f "${github}/merged-$n" ] && { state=closed; merged='"2026-10-25T09:00:00Z"'; [ -s "${github}/merged-$n" ] && merged=$(cat "${github}/merged-$n"); }; [ -f "${github}/closed-$n" ] && state=closed
+    state=open; merged=null; [ -f "${github}/merged-$n" ] && { state=closed; merged='"2026-10-25T09:00:00Z"'; }; [ -f "${github}/closed-$n" ] && state=closed
     created=null; [ -f "${github}/created" ] && created=$(cat "${github}/created")
     headref=feature; [ -f "${github}/head-ref" ] && headref=$(cat "${github}/head-ref"); headrepo='{"full_name":"example/product"}'; [ -f "${github}/head-repo" ] && headrepo=$(cat "${github}/head-repo")
     labels='[]'; [ -f "${github}/labels-$n" ] && labels=$(cat "${github}/labels-$n")
@@ -151,13 +151,13 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     if (ruleset) writeFileSync(join(github, `ruleset-${ruleset.id}`), JSON.stringify({ id: ruleset.id, updated_at: ruleset.updatedAt }));
     if (classic) writeFileSync(join(github, `branch-${branch}`), JSON.stringify({ protected: true, protection: { required_status_checks: { enforcement_level: "everyone", contexts: classic.map((check) => typeof check === "string" ? check : check.context), checks: classic.map((check) => typeof check === "string" ? { context: check, app_id: null } : { context: check.context, app_id: check.app }) } } }));
   };
-  const pullRequestState = ({ draft, base, baseSha, body, number, merged, mergedAt, closed, unreadable, headRef, headRepository, labels }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; mergedAt?: string; closed?: boolean; unreadable?: string; headRef?: string; headRepository?: string | null; labels?: string[] }) => {
+  const pullRequestState = ({ draft, base, baseSha, body, number, merged, closed, unreadable, headRef, headRepository, labels }: { draft?: boolean; base?: string; baseSha?: string | number; body?: string; number?: number; merged?: boolean; closed?: boolean; unreadable?: string; headRef?: string; headRepository?: string | null; labels?: string[] }) => {
     if (headRef !== undefined) writeFileSync(join(github, "head-ref"), headRef);
     if (headRepository !== undefined) writeFileSync(join(github, "head-repo"), JSON.stringify(headRepository === null ? null : { full_name: headRepository }));
     if (labels !== undefined) writeFileSync(join(github, `labels-${number ?? 42}`), JSON.stringify(labels.map((name, index) => ({ id: 1000 + index, name, color: "ededed", default: false }))));
     if (unreadable !== undefined) writeFileSync(join(github, `pull-error-${number ?? 42}`), unreadable);
     if (body !== undefined) writeFileSync(join(github, number === undefined ? "body" : `body-${number}`), JSON.stringify(body));
-    if (merged) writeFileSync(join(github, `merged-${number ?? 42}`), mergedAt === undefined ? "" : JSON.stringify(mergedAt));
+    if (merged) writeFileSync(join(github, `merged-${number ?? 42}`), "");
     if (closed) writeFileSync(join(github, `closed-${number ?? 42}`), "");
     if (draft !== undefined) { if (draft) writeFileSync(join(github, "draft"), ""); else rmSync(join(github, "draft"), { force: true }); }
     if (base !== undefined) writeFileSync(join(github, "base"), base);
@@ -409,11 +409,10 @@ export const clean = "FINDINGS:\n(none)\nCOVERED: feature.txt\n";
 export type Question = { verdict: "pass" | "fail"; reason: string; citations: string[] };
 export type Quality = { reason: string; citations: string[]; findings: { rating: "high" | "medium" | "low"; problem: string; citation: string }[] };
 
-export function verdict(changes: { proof?: Question; owed?: Question; review?: Question; risk?: Question; shape?: Question; quality?: Quality } = {}) {
+export function verdict(changes: { proof?: Question; owed?: Question; review?: Question; risk?: Question; quality?: Quality } = {}) {
   const pass = (reason: string): Question => ({ verdict: "pass", reason, citations: [] });
   return JSON.stringify({
     proof: pass("The evidence shows HEAD working"), owed: pass("The owed kinds fit the diff"), review: pass("Every finding is answered"),
-    shape: pass("The body keeps the shape of pr-description"),
     quality: { reason: "The code follows the rubric", citations: [], findings: [] }, ...changes,
   });
 }

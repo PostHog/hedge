@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
@@ -11,10 +11,10 @@ const allVerified = "Every owed kind's provenance is verified by code";
 const testOnlyFact = "Hedge checked in code that every file this diff changes is a test file that no production file names";
 const lastLine = (output: string) => output.split("\n").at(-1);
 
-async function ranLiveRun(pr: Checkout, source = "export const greet = (name: string) => `hi ${name}`;\n", kind = "live-run") {
+async function ranLiveRun(pr: Checkout, source = "export const greet = (name: string) => `hi ${name}`;\n") {
   const code = await pr.commit("feature.ts", source);
-  expect((await pr.hedge("run", "--kind", kind, "--", "echo", "hi ada")).code).toBe(0);
-  if (kind === "live-run") await pr.hedge("require", "--kinds", "live-run");
+  expect((await pr.hedge("run", "--kind", "live-run", "--", "echo", "hi ada")).code).toBe(0);
+  await pr.hedge("require", "--kinds", "live-run");
   await reviewHead(pr);
   rmSync(join(pr.repository, "findings.md"));
   return code;
@@ -107,68 +107,6 @@ test("evidence does not carry across a changed snapshot that production code nam
 
   expect(await carriedAcrossSnapshot("export const greet = (name: string) => `hi ${name}`;\n")).toContain("carried across 1 quiet commit(s) (test-only delta)");
   expect(await carriedAcrossSnapshot("export const greetings = () => Bun.file(\"__snapshots__/feature.test.ts.snap\").text();\n")).toContain("live-run: missing at HEAD");
-});
-
-test("dev-observed evidence saved after the dev merge carries to HEAD across a commit that changes only tests", async () => {
-  const pr = await checkout();
-  fakeModel(pr, "JUDGE", verdict());
-  pr.pullRequestState({ number: 11, merged: true });
-  await pr.hedge("require", "--after-dev", "example/product#11");
-  const proved = await ranLiveRun(pr, undefined, "dev-observed");
-  await pr.commit("feature.test.ts", "expect(greet(\"ada\")).toBe(\"hi ada\");\n");
-
-  const gate = await pr.hedge("gate");
-
-  expect(gate.output).toContain(`dev-observed: evidence of ${proved.slice(0, 7)} carried across 1 quiet commit(s) (test-only delta); captured by the Hedge runner at ${proved.slice(0, 7)}`);
-  expect(gate.output).toContain("dev result: example/product#11 merged at 2026-10-25T09:00:00Z");
-});
-
-test("dev-observed carries the nearest observation saved after the dev merge, past a nearer one saved before it", async () => {
-  const pr = await checkout();
-  fakeModel(pr, "JUDGE", verdict());
-  pr.pullRequestState({ number: 11, merged: true });
-  await pr.hedge("require", "--after-dev", "example/product#11");
-  const observed = await ranLiveRun(pr, undefined, "dev-observed");
-  const early = await pr.commit("feature.test.ts", "expect(greet(\"ada\")).toBe(\"hi ada\");\n");
-  expect((await pr.hedge("run", "--kind", "dev-observed", "--", "echo", "hi ada")).code).toBe(0);
-  const directory = join(pr.pullRequest, early, "dev-observed");
-  for (const name of readdirSync(directory)) utimesSync(join(directory, name), new Date("2026-10-25T08:00:00Z"), new Date("2026-10-25T08:00:00Z"));
-  await pr.commit("feature.spec.ts", "expect(greet(\"bo\")).toBe(\"hi bo\");\n");
-
-  const gate = await pr.hedge("gate");
-
-  expect(gate.output).toContain(`dev-observed: evidence of ${observed.slice(0, 7)} carried across 2 quiet commit(s) (test-only delta)`);
-});
-
-test("a dev merge time the gate cannot read leaves dev-observed waiting with its reason, not an error", async () => {
-  const pr = await checkout();
-  fakeModel(pr, "JUDGE", verdict());
-  pr.pullRequestState({ number: 11, merged: true, mergedAt: "not a time" });
-  await pr.hedge("require", "--after-dev", "example/product#11");
-  await ranLiveRun(pr, undefined, "dev-observed");
-
-  const gate = await pr.hedge("gate");
-
-  expect(gate.code).toBe(1);
-  expect(gate.output).not.toContain("RangeError");
-  expect(gate.output).toContain("dev-observed: waiting on the dev result of example/product#11: cannot read the dev PR's merge time (not a time)\n");
-});
-
-test("dev-observed at HEAD saved before the dev merge names its time, though another commit holds an observation saved after it", async () => {
-  const pr = await checkout();
-  fakeModel(pr, "JUDGE", verdict());
-  pr.pullRequestState({ number: 11, merged: true });
-  await pr.hedge("require", "--after-dev", "example/product#11");
-  await ranLiveRun(pr, undefined, "dev-observed");
-  await pr.git("reset", "-q", "--hard", "HEAD~1");
-  const head = await pr.commit("feature.ts", "export const greet = (name: string) => `hello ${name}`;\n");
-  expect((await pr.hedge("run", "--kind", "dev-observed", "--", "echo", "hello ada")).code).toBe(0);
-  const directory = join(pr.pullRequest, head, "dev-observed");
-  for (const name of readdirSync(directory)) utimesSync(join(directory, name), new Date("2026-10-25T08:00:00Z"), new Date("2026-10-25T08:00:00Z"));
-
-  const gate = await pr.hedge("gate");
-
-  expect(gate.output).toContain("after the newest dev-observed evidence, saved at 2026-10-25T08:00:00.000Z");
 });
 
 test("evidence at a commit carries to HEAD across commits that change only tests, verified by code, and stops at a production change", async () => {
