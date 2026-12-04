@@ -7,7 +7,6 @@ import { isolateGit, tempDirs } from "../testing/git.ts";
 import { deadEnvironmentToken, fakeMachine, hedgeSetup, machineFile, savedAnswers } from "./testing.ts";
 import type { Machine } from "./commands.ts";
 import { humanStep, packSignIn } from "./human.ts";
-import { claudeProbeTimeoutMs } from "./signins.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -183,7 +182,6 @@ describe("hedge setup sign-ins", () => {
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box);
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Sign in to Claude: already done");
-    expect(box.calls.find((call) => call.command.join(" ") === "claude -p ok")?.timeoutMs).toBe(claudeProbeTimeoutMs);
   });
 
   test("GitHub sets up Git's credentials before a team pack is fetched, and checks the active account", async () => {

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
 import { cleanFixtures, settings, lookup, checkout, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout, reviewJson } from "./proof-testing.ts";
@@ -281,6 +281,32 @@ test("on the both plan, review is cross-family: the review row reads Claude's co
   const claude = recordingModel(pr, "claude", "No findings.");
   expect((await pr.hedge("review", "--single", "--repo", "example/product", "--pr", "43")).code).toBe(0);
   expect(claude.calls()).toEqual([expect.stringMatching(/^-p --model review-codex-model --effort high --setting-sources  --strict-mcp-config .* --no-session-persistence --output-format json --tools Read,Grep,Glob --permission-mode dontAsk --add-dir \S+\/\.agents\/skills --add-dir \S+\/43\/reviews\/1$/)]);
+});
+
+test("a Codex reviewer's session start leaves what changed in Hedge for the next session a person starts", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(pr.home, ".local/state/hedge/announced-changelog.md"), "# Changelog\n");
+  const hooks = join(pr.home, ".config/hedge/hooks");
+  mkdirSync(join(hooks, "SessionStart"), { recursive: true });
+  mkdirSync(join(pr.home, ".bun/bin"), { recursive: true });
+  symlinkSync(process.execPath, join(pr.home, ".bun/bin/bun"));
+  for (const file of ["run.sh", "run.ts"]) symlinkSync(join(import.meta.dir, "../../base/hooks", file), join(hooks, file));
+  symlinkSync(join(import.meta.dir, "../../base/hooks/whats-new.ts"), join(hooks, "SessionStart/whats-new.ts"));
+  const dispatcher = join(hooks, "run.sh");
+  const answer = `for arg in "$@"; do [ "$previous" = "-o" ] && echo 'No findings.' > "$arg"; previous="$arg"; done`;
+  writeFileSync(join(pr.env.PATH!.split(":")[0]!, "codex"), `#!/bin/sh\ncat >/dev/null\necho '{"session_id":"lane","source":"startup"}' | HOME="${pr.home}" sh "${dispatcher}" codex SessionStart > "${pr.home}/lane-session-start"\n${answer}\n`, { mode: 0o755 });
+
+  expect((await pr.hedge("review", "--single")).code).toBe(0);
+
+  expect(readFileSync(join(pr.home, "lane-session-start"), "utf8")).toBe("");
+  expect(readFileSync(join(pr.home, ".local/state/hedge/announced-changelog.md"), "utf8")).toBe("# Changelog\n");
+  const { HEDGE_HEADLESS: _, ...unmarked } = process.env;
+  const person = Bun.spawn(["sh", dispatcher, "codex", "SessionStart"], { env: { ...unmarked, HOME: pr.home }, stdin: new Blob(['{"session_id":"person","source":"startup"}']), stdout: "pipe" });
+  const newest = /^### (.+)$/m.exec(readFileSync(join(import.meta.dir, "../../../CHANGELOG.md"), "utf8"))?.[1];
+  expect(await new Response(person.stdout).text()).toContain(`- ${newest}`);
 });
 
 test("on a single plan, the reviewer is a fresh session of that provider, whatever family wrote the PR", async () => {

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Hedge tells you what changed after an update
+
+- When `hedge update` moves the engine, it prints the heading of each
+  changelog entry that the new engine adds, under "What changed in Hedge".
+  An entry that a release only moves under its version, or that grows, is
+  not new.
+- The nightly update runs while nobody reads its output, so the next new
+  Claude or Codex session on the machine gets these headings too, and its
+  agent names them in a reply to you. Each new session keeps the changelog
+  it told you about in `~/.local/state/hedge/announced-changelog.md`, and
+  the next one names every heading added since, so updates between sessions
+  add up. The first new session on a machine starts that list and names
+  nothing. A resumed or compacted session, and a reviewer or judge that
+  `hedge proof` starts, leaves them for the next new one.
+
 ### A merge card asks once
 
 - The merge hook now checks a merge card before the user sees it. When a

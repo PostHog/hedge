@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { runHook } from "../../base/lib/hook.ts";
-import { clip, contextHook, type HookInput, logShown, memoryRoot, type Provider, repoIndexPath, repoOf } from "../lib/notes.ts";
+import { contextHook, runHook } from "../../base/lib/hook.ts";
+import { clip, type HookInput, logShown, memoryRoot, type Provider, repoIndexPath, repoOf } from "../lib/notes.ts";
 
 const indexLimit = 16_000;
 
@@ -31,7 +31,7 @@ export async function sessionIndexes(input: HookInput, provider: Provider, home:
   return shown.length ? shown.map(({ path, text }) => `${header(path)}\n\n${clip(text, indexLimit)}`).join("\n\n") : undefined;
 }
 
-export const hook = contextHook("SessionStart", sessionIndexes);
+export const hook = contextHook<HookInput>("SessionStart", sessionIndexes);
 
 export { hook as hedgeHook };
 

@@ -20,3 +20,15 @@ export async function runHook(hook: Hook, { exitOnAnswer = false } = {}) {
   await Bun.write(Bun.stderr, result.stderr);
   process.exit(result.code);
 }
+
+export function contextHook<Input>(event: string, answer: (input: Input, provider: "claude" | "codex", home: string) => Promise<string | undefined>): Hook {
+  return async (provider, readInput, home) => {
+    if (provider !== "claude" && provider !== "codex") return quiet;
+    try {
+      const context = await answer(JSON.parse(await readInput()) as Input, provider, home);
+      return printing(context ? { hookSpecificOutput: { hookEventName: event, additionalContext: context } } : undefined);
+    } catch {
+      return quiet;
+    }
+  };
+}

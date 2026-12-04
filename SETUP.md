@@ -120,8 +120,10 @@ repeat one. Skip a topic that does not fit their picks:
 - **Threads on nodes.** T3 Code starts each new thread on a node. The thread
   keeps working while the Mac sleeps or is closed.
 - **What runs each night.** The hub and each node run `hedge update` every
-  night, so they take the newest engine and their profile by themselves. The
-  last screen of setup lists the other jobs under "Runs by itself".
+  night, so they take the newest engine and their profile by themselves.
+  After the first, each new Claude or Codex session on the machine names
+  what changed in Hedge since the one before. The last screen of setup lists the other jobs under "Runs by
+  itself".
 
 Say whether the step runs once or again later. The install and each sign-in
 run again on every `hedge machine add` of a box, and a sign-in that still
