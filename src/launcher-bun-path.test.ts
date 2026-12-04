@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { repoRoot } from "./testing/cli.ts";
 import { tempDirs } from "./testing/git.ts";
 
@@ -27,8 +27,8 @@ function launcherSetup() {
   return { engine, tools, home: temp.make("home-") };
 }
 
-async function launch(engine: string, env: Record<string, string>) {
-  const child = Bun.spawn(["/bin/sh", join(engine, "hedge"), "mode", "show"], { env, stdout: "pipe", stderr: "pipe" });
+async function launch(engine: string, env: Record<string, string>, cwd?: string) {
+  const child = Bun.spawn(["/bin/sh", join(engine, "hedge"), "mode", "show"], { env, cwd, stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, stderr, cli: code === 0 ? JSON.parse(stdout) : stdout };
 }
@@ -61,6 +61,19 @@ describe("hedge launcher finds Bun", () => {
     const earlier = temp.make("earlier-");
     realBunIn(earlier);
     expect(await launch(engine, { HOME: home, PATH: `${earlier}:${tools}` })).toEqual({ code: 0, stderr: "", cli: { path: `${earlier}:${tools}`, args: ["mode", "show"] } });
+  });
+
+  test("leaves PATH alone when the home folder is relative", async () => {
+    const { engine, tools, home } = launcherSetup();
+    const earlier = temp.make("earlier-");
+    realBunIn(earlier);
+    expect(await launch(engine, { HOME: basename(home), PATH: `${earlier}:${tools}` }, dirname(home))).toEqual({ code: 0, stderr: "", cli: { path: `${earlier}:${tools}`, args: ["mode", "show"] } });
+  });
+
+  test("keeps the current folder that an empty PATH searches, and runs the Bun there", async () => {
+    const { engine, tools, home } = launcherSetup();
+    realBunIn(tools);
+    expect(await launch(engine, { HOME: home, PATH: "" }, tools)).toEqual({ code: 0, stderr: "", cli: { path: `:${home}/.local/bin:${home}/.bun/bin`, args: ["mode", "show"] } });
   });
 
   test("keeps get.sh's order, so an old Bun in ~/.local/bin asks for an upgrade", async () => {
