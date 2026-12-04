@@ -24,8 +24,9 @@ function fakeQueue(records: QueueItem[], { failWith }: { failWith?: number } = {
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${managementKey}`) return new Response("no", { status: 401 });
     if ((init?.method ?? "GET") !== "GET" || url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
     if (failWith) return new Response("broken", { status: failWith });
-    const count = Number(url.searchParams.get("count"));
-    if (!Number.isInteger(count) || count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
+    const asked = (url.searchParams.get("count") ?? "").trim();
+    const count = asked === "" ? 1 : /^[+-]?\d+$/.test(asked) ? Number(asked) : 0;
+    if (count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
     return Response.json(queue.splice(0, count));
   };
   return { fetch };
@@ -144,14 +145,22 @@ test("14 request days stay, today included; older days are removed, also when th
   expect(readdirSync(requests)).toEqual([]);
 });
 
-test("a row cut short by a full disk stays on its own line, so the next run's rows still parse", async () => {
+test("a row cut short by a full disk is dropped before the next append, so every line parses", async () => {
   const home = hub();
   mkdirSync(join(costDir(home), "requests"), { recursive: true });
-  writeFileSync(join(costDir(home), "requests/2026-12-04.jsonl"), '{"at":17964');
+  writeFileSync(join(costDir(home), "requests/2026-12-04.jsonl"), `{"at":1}\n{"at":17964`);
   await collect(home, fakeQueue([fixture[0]!]).fetch);
-  const [cut, row] = readFileSync(join(costDir(home), "requests/2026-12-04.jsonl"), "utf8").trim().split("\n");
-  expect(cut).toBe('{"at":17964');
-  expect(JSON.parse(row!).session).toBe("11111111-1111-4111-8111-111111111111");
+  const rows = rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"));
+  expect(rows.map((row) => row.session)).toEqual([undefined, "11111111-1111-4111-8111-111111111111"]);
+});
+
+test("a day file it may write but not read fails the run instead of gluing a row onto it", async () => {
+  const home = hub();
+  mkdirSync(join(costDir(home), "requests"), { recursive: true });
+  writeFileSync(join(costDir(home), "requests/2026-12-04.jsonl"), '{"at":17964', { mode: 0o200 });
+  const { code } = await collect(home, fakeQueue([fixture[0]!]).fetch);
+  expect(code).toBe(1);
+  expect(rowsOf(join(costDir(home), "drains.jsonl")).at(-1)).toEqual({ at: now, state: "failed", count: 0 });
 });
 
 test("hedge cost collect runs only on the hub, needs the management key, and names its usage", async () => {
