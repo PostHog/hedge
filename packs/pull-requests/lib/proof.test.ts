@@ -371,7 +371,7 @@ test("at the review budget a supervised thread runs no fixes round: --agent is n
   pr.choose("Run one more round");
   await expect(pr.hedge(...fourth, "--override", `2026-11-14 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow(stop);
   expect(ledgerDecisions(pr)).toEqual([]);
-  expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
+  await expect(pr.hedge("show", "--round", "3")).rejects.toThrow("reviews/3 has no reservation");
 });
 
 test("the review budget sets where the loop stops", async () => {
