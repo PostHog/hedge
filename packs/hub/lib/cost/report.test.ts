@@ -514,11 +514,10 @@ test("hedge cost prs names the days whose older report gave links it used and mi
 });
 
 test("hedge cost prs counts threads whose parent no report holds", async () => {
-  const { home, stub } = await twoDays();
+  const { home, peer, shell, stub } = await twoDays();
   try {
-    const daily = JSON.parse(readFileSync(dailyPath(home, "2026-12-05"), "utf8"));
-    daily.lineage[unknownThread] = { parent: "thread-gone", prs: [] };
-    writeFileSync(dailyPath(home, "2026-12-05"), JSON.stringify(daily));
+    shell.threads.push({ ...structuredClone(shell.threads[1]!), id: unknownThread, pullRequests: [], lineage: { parentThreadId: "thread-gone", rootThreadId: "thread-gone", relationshipToParent: "subagent" } });
+    await cost(home, ["report", "--day", "2026-12-05"], Date.parse("2026-12-05T00:20:00Z"), { "devbox-1": peer });
     expect(JSON.parse((await cost(home, ["prs", "--json"], 0)).out).lostParents).toBe(1);
     expect((await cost(home, ["prs"], 0)).out).toContain("Threads whose parent no report holds, so they may lack their pull request: 1.\n");
   } finally {
