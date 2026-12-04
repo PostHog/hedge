@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPacks } from "../../src/pack/manifest.ts";
@@ -156,6 +156,19 @@ describe("the Base pack", () => {
     for (const machine of [mac, devbox]) expect(plan("both", machine).jobs.map((job) => job.id)).toEqual(["hedge-update", "agent-update", "source-refresh", "worktree-prune"]);
     expect(plan("both").workflows.find((workflow) => workflow.id === "linked-machines")).toMatchObject({ active: false, reason: "needs devbox" });
     expect(plan("both", devbox).config.some((entry) => entry.key === "linkedEnvironmentsEnabled")).toBe(true);
+  });
+
+  test("links the add-hedge-machine and learn-hedge skills for every agent on every machine and plan, each named as its folder", () => {
+    const names = ["add-hedge-machine", "learn-hedge"];
+    const byTarget = (a: { target: string }, b: { target: string }) => a.target.localeCompare(b.target);
+    const skills = (result: Plan) => result.files.filter((item) => /^\.(agents|claude|gemini\/config)\/skills\/(add-hedge-machine|learn-hedge)$/.test(item.target)).sort(byTarget);
+    const linked = names.flatMap((name) => [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"].map((root) => ({ target: `${root}${name}`, source: join(engine.dir, "packs/base/skills", name) }))).sort(byTarget);
+    for (const machine of [mac, devbox]) for (const ai of plans) expect(skills(plan(ai, machine))).toEqual(linked);
+    for (const name of names) {
+      const front = readFileSync(join(engine.dir, "packs/base/skills", name, "SKILL.md"), "utf8").match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+      expect(front).toContain(`name: ${name}\n`);
+      expect(front).toMatch(/^description: \S/m);
+    }
   });
 
   test("names no person, host, or private path in anything it writes", () => {

@@ -70,6 +70,10 @@ describe("lessons", () => {
     ]);
   });
 
+  test("a lesson may send the person to /learn-hedge for the next lesson and to /add-hedge-machine for another machine, which the Base pack ships", () => {
+    expect(lessonProblems(withText("Say `/learn-hedge` for the next lesson. Say `/add-hedge-machine` to add a machine."), names, testVoice)).toEqual([]);
+  });
+
   test("the check fails a cut whose narration, voice, chapters, or captions no longer match the lesson", () => {
     const built = builtLesson();
     expect(lessonProblems(built, names, testVoice)).toEqual([]);
