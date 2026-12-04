@@ -34,21 +34,21 @@ test("a lean Claude judge gets the key helper of the user's settings, and none w
 await Bun.stdin.text();
 const argv = process.argv.slice(2);
 const at = argv.indexOf("--settings");
-const helper = at < 0 ? null : JSON.parse(argv[at + 1]!).apiKeyHelper ?? null;
-console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ helper, model: argv[argv.indexOf("--model") + 1], base: process.env.ANTHROPIC_BASE_URL }) }));
+const settings = at < 0 ? null : JSON.parse(argv[at + 1]!);
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ settings, model: argv[argv.indexOf("--model") + 1], base: process.env.ANTHROPIC_BASE_URL }) }));
 `, { mode: 0o755 });
     const env = { HOME: home, PATH: `${bin}:${process.env.PATH}` };
     const seen = async () => {
       const answer = await askModel("judge", row, { prompt: "Reply with the single word ok.", cwd: root }, env, 10_000);
       if (!answer.ok) throw new Error(answer.cause);
-      return JSON.parse(answer.text) as { helper: string | null; model: string; base?: string };
+      return JSON.parse(answer.text) as { settings: Record<string, unknown> | null; model: string; base?: string };
     };
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "fake-proxy-key-helper", env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
-    expect(await seen()).toEqual({ helper: "fake-proxy-key-helper", model: "review-model", base: "https://hub.example" });
+    expect(await seen()).toEqual({ settings: { apiKeyHelper: "fake-proxy-key-helper" }, model: "review-model", base: "https://hub.example" });
     const replaced = await askModel("judge", row, { prompt: "Judge it", cwd: root }, { ...env, HEDGE_PROOF_JUDGE: 'cat >/dev/null; echo "$0 $*"' }, 10_000);
     expect(replaced).toMatchObject({ ok: true, text: "sh" });
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
-    expect(await seen()).toEqual({ helper: null, model: "review-model", base: "https://hub.example" });
+    expect(await seen()).toEqual({ settings: null, model: "review-model", base: "https://hub.example" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

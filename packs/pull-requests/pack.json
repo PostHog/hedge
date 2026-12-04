@@ -24,8 +24,8 @@
     "skills/mode-supervised",
     "skills/mode-auto",
     "skills/mode-full",
-    "agent-skills:pull-requests/full-stop",
-    "agent-skills:pull-requests/full-send",
+    "agent-skills:pull-requests/draft-pr",
+    "agent-skills:pull-requests/ship-it",
     "agent-skills:pull-requests/stamp-pr",
     "agent-skills:pull-requests/pr-description",
     "agent-skills:pull-requests/qa-swarm",
@@ -100,7 +100,7 @@
     },
     {
       "key": "pull-requests.reviewCeiling",
-      "question": "After how many reads, the panel, the fixes read, and the last read, does a pull request at review level medium need the agent's own reason in mode auto or full, or your word in mode supervised, for each further read? A level you set on the level card covers 3 further reads at medium.",
+      "question": "How many times may the judge fail on a pull request, a failure on the PR description's shape alone not counted, before hedge proof gate runs it no more? Review reads have a fixed cap for each review level: 2 at low, 3 at medium, and 4 at high.",
       "type": "number",
       "default": 3,
       "ask": "never"
@@ -242,7 +242,7 @@
         "pull-requests.mergeCommand",
         "pull-requests.approvalBot"
       ],
-      "sentence": "Say \"full send\" or \"stamp it\", and the agent takes a pull request to merged and rolled out.",
+      "sentence": "Say \"ship it\", or \"stamp it, ship it\" for the approval bot, and the agent takes a pull request to merged and rolled out.",
       "risk": "The agent merges without asking again once you say the words."
     },
     {
@@ -351,7 +351,7 @@
       },
       "workflow": "quality-loop",
       "task": {
-        "prompt": "Run one coordinator round of the quality-loop skill. Read every value in ~/.agents/guides/skill-settings.md first. Your entry of orchestration.loops ends this prompt. The code repo is its project, which is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in its qualityArea, the critical paths are in its criticalPaths, and the ledger is the directory in its ledger, or in orchestration.loopLedger when it has none: pass that directory to every hedge loop command as --ledger. The ledger lives in the private repo in orchestration.ledgerRepo. Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
+        "prompt": "Run one coordinator round of the quality-loop skill. Read every value in ~/.agents/guides/skill-settings.md first. Your entry of orchestration.loops ends this prompt. The code repo is its project, which is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in its qualityArea, the critical paths are in its criticalPaths, and the ledger is the directory in its ledger, or in orchestration.loopLedger when it has none: pass that directory to every hedge loop command as --ledger. The ledger lives in the private repo in orchestration.ledgerRepo. Every lane stops at the Draft stop with Ready on green off, whatever its mode: no lane marks its pull request ready, asks the approval bot, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
         "projectSetting": "orchestration.loops",
         "modelRole": "implementation",
         "workspaceStrategy": "worktree",
@@ -373,7 +373,7 @@
       },
       "workflow": "signal-loop",
       "task": {
-        "prompt": "Run one coordinator round of the signal-loop skill. Read every value in ~/.agents/guides/skill-settings.md first. Your entry of orchestration.loops ends this prompt. The code repo is its project, which is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in its qualityArea, the critical paths are in its criticalPaths, and the ledger is the directory in its ledger, or in orchestration.loopLedger when it has none: pass that directory to every hedge loop command as --ledger. The ledger lives in the private repo in orchestration.ledgerRepo. Read signals from the source in your entry's signalSource, or, when it has none, from an analytics MCP, such as PostHog's, when one is connected. When there is no source, end with NEEDS_HUMAN: signalSource of your orchestration.loops entry. Every lane stops at a draft pull request: no lane runs stamp-pr or full-send, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
+        "prompt": "Run one coordinator round of the signal-loop skill. Read every value in ~/.agents/guides/skill-settings.md first. Your entry of orchestration.loops ends this prompt. The code repo is its project, which is this thread's project, the machine is this one, and the schedule is nightly. The scope is the paths in its qualityArea, the critical paths are in its criticalPaths, and the ledger is the directory in its ledger, or in orchestration.loopLedger when it has none: pass that directory to every hedge loop command as --ledger. The ledger lives in the private repo in orchestration.ledgerRepo. Read signals from the source in your entry's signalSource, or, when it has none, from an analytics MCP, such as PostHog's, when one is connected. When there is no source, end with NEEDS_HUMAN: signalSource of your orchestration.loops entry. Every lane stops at the Draft stop with Ready on green off, whatever its mode: no lane marks its pull request ready, asks the approval bot, merges, or deploys, whatever the lane contract says, and each lane's prompt says so. Never ask a question, because nobody is watching: when a value the skill needs is missing, end with NEEDS_HUMAN: <the missing setting keys>.",
         "projectSetting": "orchestration.loops",
         "modelRole": "implementation",
         "workspaceStrategy": "worktree",
