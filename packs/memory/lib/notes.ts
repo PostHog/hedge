@@ -59,4 +59,3 @@ export function forgetOldShown(home: string, now = Date.now()) {
 export function clip(text: string, limit: number) {
   return text.length <= limit ? text : `${text.slice(0, limit)}\n[… open the file for the rest]`;
 }
-
