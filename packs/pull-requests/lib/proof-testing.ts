@@ -190,8 +190,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   ci([{ name: "test", bucket: "pass" }]);
   mkdirSync(join(home, ".agents/guides"), { recursive: true });
   writeFileSync(join(home, ".agents/guides/coding-standards.md"), rubric);
-  mkdirSync(join(home, ".agents/skills/qa-swarm"), { recursive: true });
-  writeFileSync(join(home, ".agents/skills/qa-swarm/PANEL.md"), panelGuide);
+  mkdirSync(join(home, ".agents/skills"), { recursive: true });
   const clock = { now: new Date("2026-10-25T12:00:00Z") };
   const env: Record<string, string | undefined> = {
     ...gitEnv, GIT_ALLOW_PROTOCOL: "file", PATH: `${bin}:${process.env.PATH}`,
@@ -336,73 +335,6 @@ export async function stuckRoundLock(directory: string, takeovers: number) {
   renameSync(join(slots, readdirSync(slots)[0]!), join(directory, "round.lock"));
   for (let takeover = 0; takeover < takeovers; takeover++) await (await holding("takeover", takeoverScript, [directory])).crash();
 }
-
-export const panelGuide = `# QA swarm panel
-
-- **Review lane**: the other family. It runs Correctness, Risk, Design, and
-  Systems.
-- **Fresh-eyes lane**: the author's family. It runs Fresh eyes and UI, with UI
-  cast by the policy.
-- **Security lane**: the policy's Deep security review model. It runs Security,
-  and only on a diff in a security area.
-
-## Brief
-
-\`\`\`md
-You review a pull request. Goal: <goal>
-Base: origin/<base>. Head: <sha>.
-
-<output of git diff origin/<base>...<sha>>
-
-Settled: <ledger entries that are fixed, rejected, or decided>.
-
-Context (every lens except Design and Anti-Overengineering):
-PR description: <current body, without its merge-risk callout>
-Owed proofs: <the owed kinds>
-
-Lens: <lens name and hunting grounds>
-
-<the repo knowledge for this lens, or nothing>
-
-FINDINGS:
-- <file>:<line> | <severity>
-COVERED: <every changed file>
-\`\`\`
-
-## Lenses
-
-### Fresh eyes
-
-Read it as a senior engineer who sees it for the first time.
-
-### Correctness
-
-Trace one concrete input through each new branch.
-
-### Risk
-
-Weigh the blast radius of each changed path.
-
-### Design
-
-Find the code judo move.
-
-### Anti-Overengineering
-
-Name the code the change does not need.
-
-### Team
-
-One lens per perspective of the owners.
-
-### Security
-
-Hunt for exploit chains.
-
-### Sweep
-
-Find what the other lenses missed.
-`;
 
 export const clean = "FINDINGS:\n(none)\nCOVERED: feature.txt\n";
 
