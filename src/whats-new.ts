@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { checkParents } from "./files/install.ts";
+import { writePrivateFile } from "./files/private.ts";
 import { refuseLegacyPath } from "./legacy.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
 
@@ -68,12 +68,6 @@ async function changelogBeforeLastMove(engineDir: string) {
 }
 
 async function saveAnnounced(path: string, changelog: string) {
-  const partial = `${path}.${randomUUID()}.partial`;
   await mkdir(dirname(path), { recursive: true });
-  try {
-    await writeFile(partial, changelog, { flag: "wx" });
-    await rename(partial, path);
-  } finally {
-    await rm(partial, { force: true });
-  }
+  await writePrivateFile(path, changelog);
 }
