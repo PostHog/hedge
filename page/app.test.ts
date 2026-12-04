@@ -543,6 +543,15 @@ describe("the Packs page in a browser", () => {
     expect((await pushedAnswers(hub.home)).packs).toEqual(expect.arrayContaining(["helper", "hub", "acme"]));
   });
 
+  test("a pack that requires Hub by its old name recovery says it needs a hub, and the copied prompt leaves the old name out with it when no hub is set up", async () => {
+    const acme: LoadedPack = { dir: "/team/packs/acme", manifest: { schema: 1, name: "acme", summary: "A team pack.", requires: ["recovery"] } };
+    const own = visit("packs/acme/index.html", { files: await buildSite({ ...withLessons(), audience: "posthog", team: [acme] }) });
+    expect(own.document.querySelector("main .tag.where")!.textContent).toBe("Needs an always-on Linux hub");
+    const prompt = await copied(own);
+    expect(prompt).toContain("hedge packs --add recovery --add acme");
+    expect(prompt).toContain("When I turn both down, or no hub is named, leave recovery and Acme out of every command of this prompt");
+  });
+
   test("a hidden helper that requires context-library adds context-library by that name, so the command leaves shared memory off and makes no memory repo", async () => {
     const acme: LoadedPack = { dir: "/team/packs/acme", manifest: { schema: 1, name: "acme", summary: "A team pack.", requires: ["helper"] } };
     const helper: LoadedPack = { dir: "/team/packs/helper", manifest: { schema: 1, name: "helper", summary: "A hidden helper.", onSite: false, requires: ["context-library"] } };
