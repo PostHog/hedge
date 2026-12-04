@@ -42,7 +42,6 @@ const panelText = (name: string) => readFileSync(join(panelDirectory, `${name}.m
 
 const brief = panelText("brief");
 export const panelLenses = new Map(Object.entries(lensSpecs).map(([name, spec]) => [name, { ...spec, text: panelText(name) }]));
-export const panelTexts = [brief, ...[...panelLenses.values()].map(({ text }) => text)];
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ");
 

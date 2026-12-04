@@ -411,6 +411,25 @@ test("after an upgrade, the failing verdicts the previous engine saved on a PR c
   expect(judge.prompts()).toEqual([]);
 });
 
+test("after an upgrade, a verdict the previous engine saved that failed only the shape question spends no judge budget, so the gate asks the judge again", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
+  const head = await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  const saved = join(pr.pullRequest, "judge");
+  mkdirSync(saved, { recursive: true });
+  const shapeOnly = { ...JSON.parse(verdict()), shape: { verdict: "fail", reason: "no picture", citations: [] } };
+  writeFileSync(join(saved, "previous.json"), JSON.stringify({ commit: head, model: "judge-under-test", verdict: shapeOnly, passed: false, judgedAt: "2026-10-24T12:00:00.000Z" }) + "\n");
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.output).not.toContain("budget spent");
+  expect(judge.prompts()).toHaveLength(1);
+  expect(gate.code).toBe(0);
+});
+
 test("while one gate asks the judge of a PR, a second gate of that PR with other judge inputs asks no judge and says which command holds the judge lock", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });

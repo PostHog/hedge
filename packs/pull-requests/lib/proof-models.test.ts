@@ -45,8 +45,8 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
     };
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "fake-proxy-key-helper", env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
     expect(await seen()).toEqual({ settings: { apiKeyHelper: "fake-proxy-key-helper" }, model: "review-model", base: "https://hub.example" });
-    const replaced = await askModel("judge", row, { prompt: "Judge it", cwd: root }, { ...env, HEDGE_PROOF_JUDGE: 'cat >/dev/null; echo "$0 $*"' }, 10_000);
-    expect(replaced).toMatchObject({ ok: true, text: "sh" });
+    const replaced = await askModel("judge", row, { prompt: "Judge it", cwd: root }, { ...env, HEDGE_PROOF_JUDGE: 'cat >/dev/null; echo "judge-override:$*"' }, 10_000);
+    expect(replaced).toMatchObject({ ok: true, text: "judge-override:" });
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example" } }));
     expect(await seen()).toEqual({ settings: null, model: "review-model", base: "https://hub.example" });
   } finally {
