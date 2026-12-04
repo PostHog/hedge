@@ -969,13 +969,14 @@ test("a Security lane lens runs on the security row of the model table at its ef
   const claude = recordingModel(pr, "claude", clean);
   recordingModel(pr, "codex", clean);
   const bin = pr.env.PATH!.split(":")[0]!;
-  const argvFile = join(pr.home, "claude-argv");
+  const argvDir = join(pr.home, "claude-argv");
+  mkdirSync(argvDir);
   renameSync(join(bin, "claude"), join(bin, "claude-recorded"));
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\nprintf '%s\\0' "$@" >> "${argvFile}"\nprintf '\\1' >> "${argvFile}"\nexec "${bin}/claude-recorded" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nprintf '%s\\0' "$@" > "$(mktemp "${argvDir}/call-XXXXXX")"\nexec "${bin}/claude-recorded" "$@"\n`, { mode: 0o755 });
   await pr.hedge("review", "--lens", "security:same", "--lens", "correctness");
   expect(claude.calls()).toEqual([expect.stringMatching(/(?:^| )-p --model candidate-model --effort high /), expect.stringMatching(/(?:^| )-p --model candidate-model --effort high /)]);
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-  const sessionIds = readFileSync(argvFile, "utf8").split("\x01").filter(Boolean).map((call) => call.split("\0").slice(0, -1))
+  const sessionIds = readdirSync(argvDir).map((file) => readFileSync(join(argvDir, file), "utf8").split("\0").slice(0, -1))
     .map((argv) => (argv.filter((arg) => arg === "--session-id").length === 1 ? argv[argv.indexOf("--session-id") + 1] : undefined));
   expect(sessionIds).toEqual([expect.stringMatching(uuid), expect.stringMatching(uuid)]);
   expect(sessionIds[0]).not.toBe(sessionIds[1]);
