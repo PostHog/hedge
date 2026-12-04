@@ -14,8 +14,9 @@
   another team's code and puts the message for that team in its final
   report, leaves a pull request with a danger-area hunk open, and merges on
   a person's approval in a repository without an approval bot.
-- The quality-loop and signal-loop prompts keep each lane a draft without
-  naming `full-send`, which `full-stop` now runs to its Draft stop.
+- The quality-loop and signal-loop prompts keep each lane at the Draft stop
+  with Ready on green off, whatever its mode, without naming `full-send`,
+  which `full-stop` now runs.
 
 ### Hedge tells you what changed after an update
 
