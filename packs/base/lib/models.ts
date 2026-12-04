@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
-import { parse } from "smol-toml";
 import { costThread, mapsSessions, recordSession, sessionPlace } from "./cost-log.ts";
 import { isRowProvider } from "../../../src/pack/t3-slug.ts";
-import { codexProvider, codexProviderTable } from "../../../src/adapters/provider-config/proxy-route.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -55,33 +53,4 @@ export function leanClaude(argv: string[], home: string, env: Env, cwd: string):
     if (mapsSessions(home)) recordSession(home, env, { at: Date.now(), provider: "claude", session, ...sessionPlace(cwd, env) });
   } catch {}
   return { argv: [binary, ...keyHelper, "--session-id", session, ...rest], env: { ...env, ...settings.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
-}
-
-function codexConfig(home: string): { model_provider?: unknown } {
-  try { return parse(readFileSync(join(home, ".codex/config.toml"), "utf8")); } catch { return {}; }
-}
-
-const configFlags = (key: string, value: unknown): string[] => value !== null && typeof value === "object" && !Array.isArray(value)
-  ? Object.entries(value).flatMap(([field, inner]) => configFlags(`${key}.${field}`, inner))
-  : ["-c", `${key}=${JSON.stringify(value)}`];
-
-export const codexProxyRoute = (home: string) => codexConfig(home).model_provider === codexProvider
-  ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)]
-  : [];
-
-function codexSession(events: string): string | undefined {
-  for (const line of events.split("\n")) {
-    try {
-      const event = JSON.parse(line) as { type?: unknown; thread_id?: unknown };
-      if (event?.type === "thread.started" && typeof event.thread_id === "string" && event.thread_id) return event.thread_id;
-    } catch {}
-  }
-  return undefined;
-}
-
-export function recordCodexRun(home: string, env: Env, cwd: string, at: number, events: string) {
-  const session = codexSession(events);
-  try {
-    if (session && mapsSessions(home)) recordSession(home, env, { at, provider: "codex", session, ...sessionPlace(cwd, env) });
-  } catch {}
 }

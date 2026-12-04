@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { cliRow, codexProxyRoute, leanClaude, recordCodexRun, type ModelRow } from "../../../base/lib/models.ts";
+import { mapsSessions, recordSession, sessionPlace } from "../../../base/lib/cost-log.ts";
+import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
+import { codexProvider, codexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
+import { wholeRoute } from "../../../hub/lib/cli-proxy.ts";
 import type { Env } from "../../../hub/lib/coder.ts";
 import { memoryCheckout, stateDir, type Digest } from "./digest.ts";
 import { redactCredentials } from "./redact.ts";
@@ -88,6 +91,46 @@ export function render(item: Digest): string {
   return head + [...first, `[… ${shown.length - first.length - last.length} entries left out …]`, ...last].join("\n\n");
 }
 
+type CodexEvent = { type?: unknown; thread_id?: unknown; message?: unknown; error?: { message?: unknown } };
+
+const sessionId = /^[\w-]{1,128}$/;
+
+function codexEvents(stdout: string): CodexEvent[] {
+  return stdout.split("\n").flatMap((line) => {
+    try {
+      const event = JSON.parse(line) as unknown;
+      return event !== null && typeof event === "object" ? [event as CodexEvent] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function codexSession(events: CodexEvent[]) {
+  const started = events.find((event) => event.type === "thread.started")?.thread_id;
+  return typeof started === "string" && sessionId.test(started) ? started : undefined;
+}
+
+function codexError(events: CodexEvent[]) {
+  const messages = events.map((event) => (event.type === "turn.failed" ? event.error?.message : event.type === "error" ? event.message : undefined));
+  return messages.filter((message): message is string => typeof message === "string").at(-1) ?? "";
+}
+
+function recordCodexSession(home: string, env: Env, at: number, events: CodexEvent[]) {
+  const session = codexSession(events);
+  try {
+    if (session && mapsSessions(home)) recordSession(home, env, { at, provider: "codex", session, ...sessionPlace(undefined, env) });
+  } catch {}
+}
+
+const configFlags = (key: string, value: unknown): string[] => value !== null && typeof value === "object" && !Array.isArray(value)
+  ? Object.entries(value).flatMap(([field, inner]) => configFlags(`${key}.${field}`, inner))
+  : ["-c", `${key}=${JSON.stringify(value)}`];
+
+async function codexProxyRoute(home: string) {
+  return await wholeRoute.codex(home) ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)] : [];
+}
+
 const codexToolsOff = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
   "in_app_browser", "computer_use", "image_generation", "view_image", "code_mode_host", "hooks", "shell_snapshot", "skill_mcp_dependency_install", "tool_suggest",
   "sleep_tool", "goals", "workspace_dependencies"];
@@ -152,20 +195,8 @@ function errorOf(stdout: string) {
   return { result, subtype, status, type };
 }
 
-function codexError(events: string) {
-  let found = "";
-  for (const line of events.split("\n")) {
-    try {
-      const event = JSON.parse(line) as { type?: unknown; message?: unknown; error?: { message?: unknown } };
-      const message = event?.type === "turn.failed" ? event.error?.message : event?.type === "error" ? event.message : undefined;
-      if (typeof message === "string") found = message;
-    } catch {}
-  }
-  return found;
-}
-
 function errorText(answer: Answer, envelope: boolean) {
-  const reported = envelope ? errorOf(answer.stdout)?.result : codexError(answer.stdout);
+  const reported = envelope ? errorOf(answer.stdout)?.result : codexError(codexEvents(answer.stdout));
   return reported || answer.stderr || "";
 }
 
@@ -200,6 +231,7 @@ export type Ask<T> = (input: string, cwd: string) => Promise<T>;
 export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn, prompt: string, schema: object): Ask<T> {
   const refused = cliRow(row, "hedge dream runs its models");
   if (refused) throw new Error(refused);
+  const route = row.provider === "codex" ? codexProxyRoute(home) : Promise.resolve([]);
   return async (input, cwd) => {
     if (row.provider === "claude") {
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env, cwd);
@@ -215,8 +247,8 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     try {
       writeFileSync(join(scratch, "schema.json"), JSON.stringify(schema));
       const started = Date.now();
-      const answer = await spawn(analystCommand(row, scratch, prompt, schema, codexProxyRoute(home)), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
-      recordCodexRun(home, env, scratch, started, answer.stdout);
+      const answer = await spawn(analystCommand(row, scratch, prompt, schema, await route), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      recordCodexSession(home, env, started, codexEvents(answer.stdout));
       checked(answer, false);
       return answerIn(() => JSON.parse(readFileSync(join(scratch, "answer.json"), "utf8")) as T);
     } finally {

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "smol-toml";
+import { parse, stringify } from "smol-toml";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { codexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
 import { costCommand } from "../../../hub/lib/cost/collect.ts";
@@ -18,10 +18,12 @@ const fixture = (name: string) => readFileSync(join(import.meta.dir, `${name}.fi
 const fakeId = () => [8, 4, 4, 4, 12].map((size) => Array.from({ length: size }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("")).join("-");
 const lane = ["lane", "thread", "1"].join("-");
 
-function machine({ mapped = true, provider = "hedge-proxy" }: { mapped?: boolean; provider?: string } = {}) {
+const hedgeRoute = { model_provider: "hedge-proxy", model_providers: { "hedge-proxy": codexProviderTable } };
+
+function machine({ mapped = true, codex = hedgeRoute as object } = {}) {
   const home = temp.make("hedge-dream-cost-home-");
   mkdirSync(join(home, ".codex"), { recursive: true });
-  writeFileSync(join(home, ".codex/config.toml"), `model = "codex-small"\nmodel_provider = "${provider}"\n`);
+  writeFileSync(join(home, ".codex/config.toml"), stringify({ model: "codex-small", ...codex }));
   if (mapped) {
     mkdirSync(join(home, ".config/hedge/hooks/SessionStart"), { recursive: true });
     symlinkSync(join(engine, "hub/hooks/cost-session.ts"), join(home, ".config/hedge/hooks/SessionStart/cost-session.ts"));
@@ -61,7 +63,7 @@ test("a Dream Codex analyst, whose hooks are off, writes the session id Codex pr
   expect(await modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
   expect(await sessions(home)).toEqual([{ at: expect.any(Number), provider: "codex", session, thread: lane }]);
   expect(((await sessions(home))[0] as { at: number }).at).toBeGreaterThanOrEqual(before);
-  expect(configOf(codex.argv())).toMatchObject({ model_provider: "hedge-proxy", model_providers: { "hedge-proxy": codexProviderTable } });
+  expect(configOf(codex.argv())).toMatchObject(hedgeRoute);
 });
 
 test("a failed Dream Codex run still writes its session, and names the error Codex reported in its events", async () => {
@@ -75,13 +77,16 @@ test("a failed Dream Codex run still writes its session, and names the error Cod
   expect(await sessions(home)).toEqual([{ at: expect.any(Number), provider: "codex", session, thread: lane }]);
 });
 
-test("a Dream Codex run writes no session where the session map is off, and keeps Codex's own route where the machine does not send Codex to the proxy", async () => {
+test("a Dream Codex run writes no session where the session map is off, and keeps its own route where the machine's Codex config is not Hedge's whole proxy route", async () => {
   const unmapped = machine({ mapped: false });
   const answered = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
   expect(await modelAsk(lookup, unmapped, answered.env, boundedSpawn(), "prompt", {})("input", unmapped)).toEqual({ done: true });
-  expect(existsSync(join(unmapped, ".local/state/hedge/cost"))).toBe(false);
-  const ownRoute = machine({ provider: "openai" });
-  expect(await modelAsk(lookup, ownRoute, answered.env, boundedSpawn(), "prompt", {})("input", ownRoute)).toEqual({ done: true });
-  expect(configOf(answered.argv())).not.toHaveProperty("model_provider");
-  expect(configOf(answered.argv())).not.toHaveProperty("model_providers");
+  expect(await sessions(unmapped)).toEqual([]);
+  const routes = [{ model_provider: "openai" }, { model_provider: "hedge-proxy", model_providers: { "hedge-proxy": { ...codexProviderTable, base_url: "https://gateway.example.com/v1" } } }];
+  for (const codex of routes) {
+    const home = machine({ codex });
+    expect(await modelAsk(lookup, home, answered.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
+    expect([codex, configOf(answered.argv())]).toEqual([codex, expect.not.objectContaining({ model_provider: expect.anything() })]);
+    expect(configOf(answered.argv())).not.toHaveProperty("model_providers");
+  }
 });

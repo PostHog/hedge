@@ -529,7 +529,7 @@ export type Agent = "claude" | "codex";
 
 const applyWaits = (name: string) => `hedge apply keeps ${name} on its own sign-in until the proxy serves it.`;
 const applyKeeps = (name: string) => `${name} has Hedge's whole proxy route, so the check passes and hedge apply keeps it on the proxy until it answers.`;
-const wholeRoute = {
+export const wholeRoute = {
   claude: async (home: string) => readClaude(home).then(({ settings }) => settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === keyHelper).catch(() => false),
   codex: async (home: string) => readableCodex(home).then((read) => read?.config.model_provider === codexProvider && read.untouched),
 };
