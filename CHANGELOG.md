@@ -16,6 +16,70 @@
 - `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
   longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
 
+### Ship it, draft PR and stamp it: one delivery path
+
+- "ship it" is the one merge word, and "draft PR" the stop word. "full
+  send", "ship it to production" and "full stop" no longer start a skill:
+  the pinned agent-skills rename `full-send` to `ship-it` and `full-stop` to
+  `draft-pr`, and `hedge update` removes the old skill links.
+- "stamp it" only asks the approval bot for its stamp. Your mode, or "ship
+  it" said with it, decides the merge: "stamp it, ship it" stamps and
+  merges, and "stamp it" alone in mode supervised or auto leaves the pull
+  request open.
+- `ship-it` holds the one path, with three stops: Draft, Ready and Merge.
+  Your word for a pull request picks its stop in any mode, else the
+  thread's mode does, else Draft.
+- The agent watches the deploy and rollout of every merge it learns of, in
+  every mode, also when you merge a pull request yourself.
+- Mode auto and mode full drop their copies of the stamp steps. In mode
+  full, the questions a stamp would ask you are the agent's: it stamps
+  another team's code and puts the message for that team in its final
+  report, leaves a pull request with a danger-area hunk open, and merges on
+  a person's approval in a repository without an approval bot.
+- The quality-loop and signal-loop prompts keep each lane at the Draft stop
+  with Ready on green off, whatever its mode.
+
+### A thread knows its mode while the hub is down
+
+- When the decision ledger cannot be read, such as while the hub is down,
+  `hedge mode show` now prints the mode from the last read of the ledger on
+  this machine, up to 24 hours old, when that read was of the same ledger:
+  after a switch to another hub, it gives no mode. A last line that starts
+  with `ledger:` says that the ledger could not be read and how old the
+  read is.
+- Each read of the ledger by `hedge mode show` or `hedge mode set`, the
+  read back after a write included, keeps its mode rows in a file of its own
+  in `~/.local/state/hedge/logs/mode-ledger/`, named by the time the read
+  started. The ledger only grows, so the read that saw the most rows counts,
+  whichever command wrote it last; its age counts from the newest read of
+  that size. Each write removes the reads of its ledger that saw less, and
+  keeps the reads of another ledger. A broken read
+  gives no mode until a person removes it. The ledger guard refuses an agent's write to these reads,
+  as it does for the ledger.
+- The proof and decision commands and the merge hook do not use that read.
+  They still stop, and the merge hook still refuses every merge, until the
+  ledger can be read, because only the ledger shows a proof gap that an
+  agent accepted.
+
+### Each review level has a hard cap on reads
+
+- A pull request gets 2 reads at review level low, 3 at medium, and 4 at
+  high. Medium no longer reads `pull-requests.reviewCeiling`; that setting
+  now limits only the judge.
+- No read runs past the cap: `hedge proof review` refuses it with
+  `--agent` and with the user's `--override`, in every mode, and also when
+  the user set the level. The refusal names the way out: revert the
+  production fixes no read checked, then list each open blocker or major
+  under `## Known issues`.
+- Every spelling of the repository, such as `--repo Owner/Name` and
+  `--repo owner/name`, reads and writes the same review records of a PR,
+  so reads under each spelling count in one budget. Reads that an older
+  engine kept under another spelling count in that budget too.
+- Past the cap, only these reads run: at review level low the PR's first
+  panel, a final read of a merge of the base that resolved a conflict, and
+  a final read of a HEAD whose commits since the last read are only clean
+  base merges and quiet commits.
+
 ### Hedge tells you what changed after an update
 
 - When `hedge update` moves the engine, it prints the heading of each
