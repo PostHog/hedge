@@ -50,8 +50,8 @@ export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held:
   `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
 export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "dev-observed"] as const;
 export const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
-const anyLink = /(?<![\w.\/@-])(?:[a-z][\w+.-]*:\/\/|(?:www\.)?github\.com\/)[^\s<>()[\]"'`]+/gi;
-const shortRef = /(?<![\w.\/-])(?:([\w.-]+)\/)?([\w.-]+)?#(\d+)(?!\d)/g;
+const anyLink = /<[a-z][\w+.-]*:\/\/[^\s<>]+>|(?<![\w.\/@-])(?:[a-z][\w+.-]*:\/\/|(?:www\.)?github\.com\/)[^\s<>()[\]"'`]+/gi;
+const shortRef = /(?<![\w.\/)-])(?:([\w.-]+)\/)?([\w.-]+)?#(\d+)(?!\d)/g;
 const githubHosts = new Set(["github.com", "www.github.com"]);
 const namePart = /^(?!\.\.?$)[\w.-]+$/;
 type PrMention = { repository?: string; name?: string; pr: number };
@@ -60,7 +60,7 @@ const withoutProse = (link: string): string => {
   return trimmed === link ? link : withoutProse(trimmed);
 };
 const linkMention = (raw: string): PrMention[] => {
-  const link = withoutProse(raw);
+  const link = withoutProse(raw.replace(/^<(.*)>$/, "$1"));
   const url = URL.parse(/^[a-z][\w+.-]*:\/\//i.test(link) ? link : `https://${link}`);
   if (!url || !/^https?:$/.test(url.protocol) || !githubHosts.has(url.hostname) || url.port || url.username || url.password) return [];
   const [owner = "", repo = "", kind = "", number = ""] = url.pathname.split("/").slice(1);
@@ -90,7 +90,7 @@ const refForm = String.raw`(?:[\w.-]+\/[\w.-]+#\d+|${pullUrl}|\[(?:(?:[\w.-]+\/)
 const prSlot = String.raw`${refForm}(?: \(${refForm}\))?`;
 const headSlot = String.raw`at (?:(?:its |the )?head )?(?<head>[0-9a-f]{40})`;
 const kind = `(?:${gapKinds.join("|")})`;
-const heldItem = String.raw`(?:${heldId}(?: \(${kind}(?:\/${kind})*\))?|\(${heldId}\))`;
+const heldItem = String.raw`(?:${heldId}|d-[a-z0-9]+ \(${kind}(?:\/${kind})*\)|\(${heldId}\))`;
 const heldClause = String.raw`,? (?:with|accepting) (?:the )?(?:agent-accepted )?(?:(?<labels>${kind}(?:(?:, | and )${kind})*) )?(?:gaps? )?(?:accepted )?${heldItem}(?:(?:,? and |, )${heldItem})*(?: accepted)?`;
 const heldTail = String.raw`(?<tail> an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
 const mergeShape = new RegExp(String.raw`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prSlot} ${headSlot}(?<rest>${heldClause})?\?${heldTail}$`, "i");

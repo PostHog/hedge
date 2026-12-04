@@ -81,13 +81,13 @@ test("a gap answer names its PR by a link to one of its commits or files or in b
     pr.choose("Accept the gap", `Accept the prod-shape gap? ${host}/example/product/pull/43: No sandbox`);
     await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 4}:0`)).rejects.toThrow("does not name example/product#43");
   }
-  for (const [index, link] of ["https://elsewhere.example/product#43", "https://elsewhere.example/#43", "https://github.com/example/product/pull/43/.."].entries()) {
+  for (const [index, link] of ["https://elsewhere.example/product#43", "https://elsewhere.example/#43", "https://github.com/example/product/pull/43/..", "<https://elsewhere.example/docs_(draft)#43>", "[docs](https://elsewhere.example/docs_(draft)#43)"].entries()) {
     pr.choose("Accept the gap", `Accept the prod-shape gap? ${link}: No sandbox`);
     await expect(pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 8}:0`)).rejects.toThrow("does not name example/product#43");
   }
   for (const [index, wrapped] of ["`https://github.com/example/product/pull/43`", "**https://github.com/example/product/pull/43**", "https://github.com/example/product/pull/43/files?filter=one%20two"].entries()) {
     pr.choose("Accept the gap", `Accept the prod-shape gap? ${wrapped}: No sandbox`);
-    expect((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 11}:0`)).code).toBe(0);
+    expect((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--message", `request-${index + 13}:0`)).code).toBe(0);
   }
 });
 
