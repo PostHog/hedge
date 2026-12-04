@@ -17,7 +17,7 @@ test("the Claude sign-in probe that hedge setup runs leaves what changed in Hedg
   const announced = join(home, ".local/state/hedge/announced-changelog.md");
   mkdirSync(dirname(announced), { recursive: true });
   writeFileSync(announced, "# Changelog\n");
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn":true}'; exit 0; fi\necho '${startup}' | "${process.execPath}" "${hook}" claude > "$HOME/probe-hook.txt"\necho ok\n`);
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nif [ "$*" = "auth status" ]; then echo '{"loggedIn":true}'; exit 0; fi\n[ "$*" = "-p ok" ] || exit 64\necho '${startup}' | "${process.execPath}" "${hook}" claude > "$HOME/probe-hook.txt"\necho ok\n`);
   chmodSync(join(bin, "claude"), 0o755);
   const env = { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home };
   const exec: Machine["exec"] = async (command) => {
