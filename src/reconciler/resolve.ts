@@ -628,60 +628,57 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
 type SkillLink = { pack: string; dir: string; path: string };
 
 function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan) {
+  const offline = sources.filter((source) => "error" in source);
+  const searched = new Set<string>();
   let offered: Map<string, string[]> | undefined;
-  const outage = sources.some((source) => "error" in source);
-  const unfound = new Set<string>();
   for (const [caller, { pack, dir }] of links) {
-    const names = requiredNames(join(dir, "SKILL.md"));
-    if (!names) {
-      plan.dropped.push({ pack, item: `metadata.requires of skill ${caller}`, reason: "it is not a space-separated string of skill names", shown: true });
+    const required = requiredNames(join(dir, "SKILL.md"));
+    if ("problem" in required) {
+      plan.dropped.push({ pack, item: `metadata.requires of skill ${caller}`, reason: required.problem, shown: true });
       continue;
     }
-    for (const name of names) {
-      if (links.has(name) || unfound.has(name)) continue;
+    for (const name of required.names) {
+      if (links.has(name) || searched.has(name)) continue;
+      searched.add(name);
+      if (offline.length) continue;
       const found = (offered ??= offeredSkills(sources)).get(name) ?? [];
-      if (outage) plan.dropped.push({ pack, item: `skill ${name}`, reason: "its source is unreachable" });
-      if (found.length === 1) {
-        links.set(name, { pack, dir: found[0]!, path: name });
-        continue;
-      }
-      unfound.add(name);
-      const reason = found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`;
-      if (!outage || found.length) plan.dropped.push({ pack, item: `skill ${name}`, reason, shown: true });
+      if (found.length === 1) links.set(name, { pack, dir: found[0]!, path: name });
+      else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
     }
   }
+  if (searched.size) for (const source of offline) plan.dropped.push({ pack: source.ref.name, item: "required skills", reason: "its source is unreachable" });
 }
 
-function requiredNames(skillFile: string): string[] | undefined {
-  const front = isFile(skillFile) ? /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"))?.[1] : undefined;
-  if (!front) return [];
+function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
+  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(isRegularFile(skillFile) ? readFileSync(skillFile, "utf8") : "")?.[1];
+  if (!front) return { names: [] };
   let header: { metadata?: { requires?: unknown } } | undefined;
   try {
     header = Bun.YAML.parse(front) as typeof header;
   } catch {
-    return [];
+    return /^\s+requires:/m.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
   }
   const requires = header?.metadata?.requires;
-  if (requires === undefined) return [];
-  return typeof requires === "string" ? requires.split(/\s+/).filter(Boolean) : undefined;
+  if (requires === undefined) return { names: [] };
+  return typeof requires === "string" ? { names: requires.split(/\s+/).filter(Boolean) } : { problem: "it is not a space-separated string of skill names" };
 }
 
 const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);
 
 function offeredSkills(sources: FetchedSource[]) {
   const offered = new Map<string, string[]>();
-  const walk = (root: string, dir: string, source: string) => {
+  const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules" || unreleasedSkillFolders.has(entry.name)) continue;
+      if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
-      if (!isFile(join(path, "SKILL.md"))) walk(root, path, source);
-      else offered.set(entry.name, [...(offered.get(entry.name) ?? []), within(root, relative(root, path), source)]);
+      if (isRegularFile(join(path, "SKILL.md"))) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
+      else walk(path);
     }
   };
   for (const source of sources) {
     if ("error" in source) continue;
     const root = join(source.dir, "skills");
-    if (statSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root, root, source.ref.name);
+    if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root);
   }
   return offered;
 }
@@ -733,8 +730,8 @@ function within(root: string, path: string, pack: string) {
   return full;
 }
 
-function isFile(path: string) {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+function isRegularFile(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
 function isLink(path: string) {
