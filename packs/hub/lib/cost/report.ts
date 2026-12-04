@@ -17,13 +17,14 @@ type ThreadRow = Spend & { thread: string; repo?: string; parent?: string; prs: 
 type SubscriptionRow = { subscription: string; provider: string; rise: number; allocated: number; unallocated: number; noBaseline?: true };
 type Span = { from: number; to: number };
 type Unreached = { machine: string; reason: string };
+const t3Silent = "T3 did not answer, so its threads have no parent or pull requests";
 export type Daily = {
   day: string; builtAt: number; threads: ThreadRow[]; unattributed: Spend & { requests: number; sessions: number };
   coverage: { requests: number; joined: number; weight: number; joinedWeight: number };
-  subscriptions: SubscriptionRow[]; drainGaps: Span[]; unfinishedDrains: number[]; reached: string[]; unreached: Unreached[]; unpriced: string[];
+  subscriptions: SubscriptionRow[]; drainGaps: Span[]; unfinishedDrains: number[]; unreached: Unreached[]; unpriced: string[];
   lineage: Record<string, ThreadInfo>; baseline: Baseline;
 };
-type Gathered = { sessions: SessionRow[]; lineage: Record<string, ThreadInfo>; reached: string[]; unreached: Unreached[]; missed: string[] };
+type Gathered = { sessions: SessionRow[]; lineage: Record<string, ThreadInfo>; unreached: Unreached[] };
 type DrainRow = { at: number; state: string };
 type Mark = { used: number; at: number };
 type Baseline = Record<string, Mark>;
@@ -83,16 +84,11 @@ async function gather(deps: ReportDeps, since: number): Promise<Gathered> {
     const parsed = answer.code === 0 ? answerOf(answer.stdout) : undefined;
     return [alias, parsed ?? { machine: alias, reason: answer.code === 0 ? "an answer it could not read" : `exit ${answer.code}` }];
   })));
-  const gathered: Gathered = { sessions: [], lineage: Object.create(null), reached: [], unreached: [], missed: [] };
+  const gathered: Gathered = { sessions: [], lineage: Object.create(null), unreached: [] };
   for (const [machine, answer] of answers) {
-    if ("reason" in answer) { gathered.unreached.push(answer); gathered.missed.push(machine); continue; }
+    if ("reason" in answer) { gathered.unreached.push(answer); continue; }
     gathered.sessions.push(...answer.sessions);
-    gathered.reached.push(machine);
-    if (answer.threads && Object.keys(answer.threads).length) gathered.reached.push(`T3 on ${machine}`);
-    if (!answer.threads) {
-      gathered.unreached.push({ machine, reason: "T3 did not answer, so its threads have no parent or pull requests" });
-      gathered.missed.push(`T3 on ${machine}`);
-    }
+    if (!answer.threads) gathered.unreached.push({ machine, reason: t3Silent });
     Object.assign(gathered.lineage, answer.threads);
   }
   return gathered;
@@ -234,7 +230,7 @@ function build(deps: ReportDeps, { day, requests }: Loaded, baseline: Baseline, 
     threads: [...threads.values()].map((thread) => ({ ...roundedSpend(thread), skills: Object.fromEntries(Object.entries(thread.skills).map(([skill, spend]) => [skill, roundedSpend(spend)])) })).sort((a, b) => b.pp - a.pp || tokenTotal(b.tokens) - tokenTotal(a.tokens)),
     unattributed: roundedSpend({ ...unattributed, sessions: unattributedSessions.size }),
     coverage: { ...coverage, weight: rounded(coverage.weight), joinedWeight: rounded(coverage.joinedWeight) },
-    subscriptions, drainGaps: gaps.filter((gap) => gap.to > from), unfinishedDrains: unfinished(drainRows, from, to), reached: gathered.reached, unreached: gathered.unreached, unpriced: [...unpriced].sort(), lineage: gathered.lineage, baseline,
+    subscriptions, drainGaps: gaps.filter((gap) => gap.to > from), unfinishedDrains: unfinished(drainRows, from, to), unreached: gathered.unreached, unpriced: [...unpriced].sort(), lineage: gathered.lineage, baseline,
   };
 }
 
@@ -251,14 +247,20 @@ function write(home: string, env: Env, daily: Daily) {
 
 type Rebuilt = { daily: Daily; kept?: string };
 
+function loss(saved: Daily, daily: Daily): string | undefined {
+  const tokensOf = new Map(daily.threads.map((row) => [row.thread, tokenTotal(row.tokens)]));
+  const shrunk = saved.threads.filter((row) => (tokensOf.get(row.thread) ?? 0) < tokenTotal(row.tokens));
+  if (shrunk.length) return `this run gives fewer tokens to ${shrunk.length} of the saved report's threads`;
+  const unlinked = Object.keys(saved.lineage).filter((thread) => !Object.hasOwn(daily.lineage, thread));
+  const silent = daily.unreached.filter((item) => item.reason === t3Silent).map((item) => item.machine);
+  if (unlinked.length && silent.length) return `T3 on ${silent.join(", ")} did not answer, so this run lacks the parent and pull requests of ${unlinked.length} of the saved report's threads`;
+}
+
 function rebuild(deps: ReportDeps, item: Loaded, gathered: Gathered, drainRows: DrainRow[]): Rebuilt {
   const saved = savedDaily(savedPath(deps.home, deps.env, item.day));
   const daily = build(deps, item, item.previous.length || !saved ? observed(item.previous) : saved.baseline, gathered, drainRows);
-  const lost = (saved?.reached ?? []).filter((source) => gathered.missed.includes(source));
-  if (lost.length) return { daily: saved!, kept: `this run did not reach ${lost.join(", ")}, and the saved one did` };
-  const tokensOf = new Map(daily.threads.map((row) => [row.thread, tokenTotal(row.tokens)]));
-  const shrunk = (saved?.threads ?? []).filter((row) => (tokensOf.get(row.thread) ?? 0) < tokenTotal(row.tokens));
-  if (shrunk.length) return { daily: saved!, kept: `this run gives fewer tokens to ${shrunk.length} of the saved report's threads` };
+  const kept = saved && loss(saved, daily);
+  if (kept) return { daily: saved, kept };
   write(deps.home, deps.env, daily);
   return { daily };
 }

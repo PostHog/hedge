@@ -202,10 +202,11 @@ the person's own subscriptions, never for someone else's.
   apart. Run it again to rebuild a day while its request rows exist; after
   that it prints the saved day. `--last <days>` rebuilds the days before
   today. One report runs at a time; a second one ends at once with exit 1. A
-  rebuild that cannot reach a machine, or a machine's T3, that the saved
-  report reached, or that gives a saved thread fewer tokens, keeps the saved
-  report and says so. The report keeps the day before's highest values, so a
-  rebuild after the day before's request rows are gone still starts from them.
+  rebuild that gives a saved thread fewer tokens, or that lacks a saved
+  thread's parent and pull requests because a T3 did not answer, keeps the
+  saved report and says so. The report keeps the day before's highest values,
+  so a rebuild after the day before's request rows are gone still starts from
+  them.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the

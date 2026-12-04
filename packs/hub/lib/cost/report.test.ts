@@ -181,7 +181,6 @@ test("hedge cost report joins the proxy's requests with the session rows of the 
     ]);
     expect(daily.drainGaps).toEqual([{ from: at("00:15:00"), to: at("00:30:00") }]);
     expect(daily.unfinishedDrains).toEqual([at("00:47:00")]);
-    expect(daily.reached).toEqual(["this hub", "T3 on this hub", "devbox-1", "T3 on devbox-1", "devbox-idle"]);
     expect(daily.unreached).toEqual([{ machine: "devbox-off", reason: "exit 255" }]);
     expect(daily.threads).toEqual([
       {
@@ -263,7 +262,7 @@ test("hedge cost report counts a skill of any name, constructor included", async
   expect((await reportOf(home)).threads[0].skills).toEqual({ constructor: expect.objectContaining({ pp: 2 }) });
 });
 
-test("hedge cost report keeps the saved report when a rebuild cannot reach a machine or a T3 that the saved one reached", async () => {
+test("hedge cost report keeps the saved report when a rebuild cannot reach a machine that spent, or a T3 whose links the saved one holds", async () => {
   const { home, peer, finish } = await dayOfWork();
   const stub = await withT3([home, peer], fixtureShell());
   try {
@@ -272,9 +271,9 @@ test("hedge cost report keeps the saved report when a rebuild cannot reach a mac
     const complete = readFileSync(dailyPath(home), "utf8");
     const json = await cost(home, ["report", "--json"], now, { "devbox-1": 255 });
     expect(json.out).toBe(`${JSON.stringify(JSON.parse(complete))}\n`);
-    expect(json.warnings).toEqual(["Kept the saved report: this run did not reach devbox-1, and the saved one did."]);
+    expect(json.warnings).toEqual(["Kept the saved report: this run gives fewer tokens to 2 of the saved report's threads."]);
     rmSync(join(peer, ".t3/userdata/server-runtime.json"));
-    expect((await cost(home, ["report", "--last", "1"], Date.parse("2026-12-05T01:00:00Z"), { "devbox-1": peer })).out).toBe("2026-12-04: Kept the saved report: this run did not reach T3 on devbox-1, and the saved one did.\n");
+    expect((await cost(home, ["report", "--last", "1"], Date.parse("2026-12-05T01:00:00Z"), { "devbox-1": peer })).out).toBe("2026-12-04: Kept the saved report: T3 on devbox-1 did not answer, so this run lacks the parent and pull requests of 1 of the saved report's threads.\n");
     expect(readFileSync(dailyPath(home), "utf8")).toBe(complete);
     copyFileSync(join(home, ".t3/userdata/server-runtime.json"), join(peer, ".t3/userdata/server-runtime.json"));
     expect((await cost(home, ["report"], now, { "devbox-1": peer, "devbox-new": 255 })).out).toContain("Not reached: devbox-new (exit 255).");
@@ -313,7 +312,6 @@ test("hedge cost report saves a rebuild when T3 answers with none of the named t
     try {
       expect((await cost(home, ["report"], at("00:50:00"), { "devbox-1": peer })).out).not.toContain("Kept the saved report");
       const rebuilt = JSON.parse(readFileSync(dailyPath(home), "utf8"));
-      expect(rebuilt.reached).toEqual(["this hub", "T3 on this hub", "devbox-1"]);
       expect(rebuilt.coverage).toMatchObject({ requests: 9, joined: 8 });
     } finally {
       await forgot.stop();

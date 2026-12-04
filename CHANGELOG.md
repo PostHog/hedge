@@ -10,9 +10,9 @@
   skills, parent and pull requests; the requests it could not join; join
   coverage; drain gaps; and each subscription's rise, split by tokens weighted
   at list prices (a heuristic). `--last <days>` rebuilds the days before
-  today. A rebuild that cannot reach a machine, or a machine's T3, that the
-  saved report reached, or that gives a saved thread fewer tokens, keeps the
-  saved report. A saved report keeps the day before's highest values, so a
+  today. A rebuild that gives a saved thread fewer tokens, or that lacks a
+  saved thread's parent and pull requests because a T3 did not answer, keeps
+  the saved report. A saved report keeps the day before's highest values, so a
   later rebuild still starts from them.
 
 ### Each machine maps its agent sessions to threads
