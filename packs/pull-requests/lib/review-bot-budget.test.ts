@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { hubLedger } from "./decision-ledger.ts";
 import { readsOf } from "./proof.ts";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
-import { reviewRound } from "./review-bot.ts";
+import { reviewRound, type ReviewRound } from "./review-bot.ts";
 
 afterEach(cleanFixtures);
 
@@ -57,7 +57,7 @@ async function panel(pr: Checkout) {
   return pr.git("rev-parse", "HEAD");
 }
 
-const refusalOf = (round: { reason?: string }) => round.reason ?? "";
+const refusalOf = (round: ReviewRound) => "reason" in round ? round.reason : "";
 const lastRead = (cap: number, level: string) => `The review budget of ${cap} reads at review level ${level} has one read left, and the review bot never takes it: hedge proof review needs it to read HEAD.`;
 
 test.each([
