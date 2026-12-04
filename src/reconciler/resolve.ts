@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { type Stats, existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
 import type {
   AiPlan,
@@ -175,7 +175,8 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   plan.t3ProjectScripts = plan.t3ProjectScripts?.map((script) => withProjectSetting(script, plan.settings));
   plan.jobs = plan.jobs.flatMap((job) => withProject(job, plan, settings));
   const whole = order.map((candidate) => (byOldName.has(candidate.manifest.name) ? { ...candidate, manifest: { ...candidate.manifest, instructions: undefined, guides: undefined, skills: undefined } } : candidate));
-  plan.files = checkTargets([...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key))), ...skillFiles(whole, profile, sources, plan)]);
+  const otherFiles = [...instructionFiles(whole, profile, plan.models, active), ...packFiles, ...guideFiles(whole, settings, plan, oldLoopValues(profile.settings, settings.map((setting) => setting.key)))];
+  plan.files = checkTargets([...otherFiles, ...skillFiles(whole, profile, sources, plan, new Set(otherFiles.map((item) => item.target)))]);
   plan.commands = packCommands(order);
   return plan;
 }
@@ -604,8 +605,8 @@ function skillSettings(settings: Array<PackSetting & { pack: string }>, values: 
   return lines.join("\n") + "\n";
 }
 
-function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan): DesiredFile[] {
-  const links = new Map<string, { pack: string; dir: string; path: string }>();
+function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan, packTargets: Set<string>): DesiredFile[] {
+  const links = new Map<string, SkillLink>();
   const add = (pack: string, packDir: string, path: string) => {
     const dir = skillDir(pack, packDir, path, sources);
     if (!dir) return plan.dropped.push({ pack, item: `skill ${path}`, reason: "its source is unreachable" });
@@ -617,11 +618,118 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   };
   for (const { manifest, dir } of order) for (const path of manifest.skills ?? []) add(manifest.name, dir, path);
   for (const path of profile.overrides?.skills ?? []) add("profile", profile.dir, path);
-  return [...links].flatMap(([name, { dir }]) => [
-    { target: `.agents/skills/${name}`, source: dir },
-    { target: `.claude/skills/${name}`, source: dir },
-    { target: `.gemini/config/skills/${name}`, source: dir },
-  ]);
+  linkRequiredSkills(links, sources, plan, packTargets);
+  return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
+}
+
+const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
+
+type SkillLink = { pack: string; dir: string; path: string };
+
+function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>) {
+  const shipped = new Set([...packTargets].map((target) => target.toLowerCase()).flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!)));
+  const searched = new Set([...links.keys()].map((name) => name.toLowerCase()));
+  let search: SkillSearch | undefined;
+  for (const [caller, { pack, dir }] of links) {
+    const required = requiredNames(join(dir, "SKILL.md"));
+    if ("problem" in required) {
+      plan.dropped.push({ pack, item: `metadata.requires of skill ${caller}`, reason: required.problem, shown: true });
+      continue;
+    }
+    for (const name of required.names) {
+      if (!skillName.test(name)) {
+        plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a skill name has only lowercase letters, digits and hyphens`, shown: true });
+        continue;
+      }
+      if (searched.has(name)) continue;
+      searched.add(name);
+      search ??= searchSkills(sources);
+      if (search.unreachable.length) continue;
+      if (shipped.has(name)) {
+        plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a pack ships files in its skill folder, so Hedge links no copy of it`, shown: true });
+        continue;
+      }
+      const found = search.offered.get(name) ?? [];
+      if (found.length === 1) links.set(basename(found[0]!), { pack, dir: found[0]!, path: basename(found[0]!) });
+      else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
+    }
+  }
+  if (!search?.unreachable.length) return;
+  for (const source of search.unreachable) {
+    plan.dropped.push({ pack: source, item: "required skills", reason: "its source is unreachable" });
+    plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot reach or search them, so it adds no required skill until it can", shown: true });
+  }
+}
+
+function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
+  let stat: Stats | undefined;
+  try {
+    stat = lstatSync(skillFile, { throwIfNoEntry: false });
+  } catch {
+    return { problem: "its SKILL.md cannot be read" };
+  }
+  if (stat?.isSymbolicLink()) return { problem: "its SKILL.md is a link, and Hedge reads requires only from a plain file" };
+  if (!stat) return { problem: "it has no SKILL.md" };
+  if (!stat.isFile()) return { problem: "its SKILL.md is not a file" };
+  let text: string;
+  try {
+    text = readFileSync(skillFile, "utf8");
+  } catch {
+    return { problem: "its SKILL.md cannot be read" };
+  }
+  const front = frontMatter(text);
+  if (front === null) return { problem: "its front matter has no closing --- line" };
+  if (front === undefined) return { names: [] };
+  let header: { metadata?: { requires?: unknown } } | undefined;
+  try {
+    header = Bun.YAML.parse(front) as typeof header;
+  } catch {
+    return /\brequires\b|\\/.test(front) ? { problem: "its front matter is not valid YAML" } : { names: [] };
+  }
+  const requires = header?.metadata?.requires;
+  if (requires === undefined) return { names: [] };
+  return typeof requires === "string" ? { names: requires.split(/\s+/).filter(Boolean) } : { problem: "it is not a space-separated string of skill names" };
+}
+
+function frontMatter(text: string) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (lines[0]?.trimEnd() !== "---") return undefined;
+  const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  return end < 0 ? null : lines.slice(1, end).join("\n");
+}
+
+const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);
+
+type SkillSearch = { offered: Map<string, string[]>; unreachable: string[] };
+
+function searchSkills(sources: FetchedSource[]): SkillSearch {
+  const offered = new Map<string, string[]>();
+  const unreachable: string[] = [];
+  const walk = (dir: string, group: boolean) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name.toLowerCase())) continue;
+      const path = join(dir, entry.name);
+      const definition = lstatSync(join(path, "SKILL.md"), { throwIfNoEntry: false });
+      if (definition?.isFile()) offered.set(entry.name.toLowerCase(), [...new Set([...(offered.get(entry.name.toLowerCase()) ?? []), path])]);
+      else if (!definition && !group) walk(path, true);
+    }
+  };
+  for (const source of sources) {
+    if ("error" in source) {
+      unreachable.push(source.ref.name);
+      continue;
+    }
+    try {
+      statSync(source.dir);
+      const root = join(source.dir, "skills");
+      if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root, false);
+    } catch {
+      unreachable.push(source.ref.name);
+    }
+  }
+  return { offered, unreachable };
 }
 
 function skillDir(pack: string, packDir: string, path: string, sources: FetchedSource[]) {

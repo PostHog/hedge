@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
@@ -190,6 +190,407 @@ describe("resolve", () => {
     const result = plan({}, mac, [engine, { ref: agentSkills.ref, error: "offline" }]);
     expect(result.files.some((item) => item.target.endsWith("writing-voice"))).toBe(false);
     expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "skill agent-skills:communication/writing-voice", reason: "its source is unreachable" });
+  });
+
+  describe("skills a linked skill requires", () => {
+    function skillSource(name: string, skills: Record<string, string | undefined>): AvailableSource {
+      const dir = temp.make(`${name}-`);
+      for (const [path, requires] of Object.entries(skills)) writeSkill(join(dir, "skills", path), requires);
+      return { ref: { name, repo: `owner/${name}`, ref: "v1" }, dir, packs: [] };
+    }
+
+    function writeSkill(dir: string, requires?: string, { start = "", description = "A skill." } = {}) {
+      mkdirSync(dir, { recursive: true });
+      const front = requires === undefined ? "" : `metadata:\n  requires: ${requires}\n`;
+      writeFileSync(join(dir, "SKILL.md"), `${start}---\nname: ${dir.split("/").at(-1)}\ndescription: ${description}\n${front}---\n\n# Skill\n`);
+    }
+
+    function callerProfile(requires?: string, header?: { start?: string; description?: string }) {
+      const dir = temp.make("profile-");
+      writeSkill(join(dir, "skills/caller"), requires, header);
+      return { dir, overrides: { skills: ["skills/caller"] } };
+    }
+
+    const linked = (result: Plan) => Object.fromEntries(result.files.filter((item) => "source" in item && item.target.startsWith(".agents/skills/")).map((item) => [item.target.slice(".agents/skills/".length), "source" in item ? item.source : ""]));
+
+    const doctor = async (result: Plan) => (await check(result, { home: temp.make("home-") })).findings.map((finding) => finding.say).filter((say) => say.startsWith("Hedge leaves out"));
+
+    test("links each skill a linked skill requires from any skill source, and what those require in turn", () => {
+      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined, "engineering/tdd": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)).toMatchObject({ "code-review": join(matt.dir, "skills/engineering/code-review"), handoff: join(matt.dir, "skills/productivity/handoff") });
+      expect(linked(result).tdd).toBeUndefined();
+    });
+
+    test("reads names split by any whitespace", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined, "engineering/retro": undefined });
+      const result = plan(callerProfile("|\n    code-review\n    retro"), mac, [engine, agentSkills, matt]);
+      expect(Object.keys(linked(result)).sort()).toEqual(["caller", "code-review", "full-stop", "retro", "writing-voice"]);
+    });
+
+    test("reads front matter after a byte order mark", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("code-review", { start: "\uFEFF" }), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("stops at a cycle without naming a skill in doctor", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": "caller retro", "engineering/retro": "code-review" });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(Object.keys(linked(result)).sort()).toEqual(["caller", "code-review", "full-stop", "retro", "writing-voice"]);
+      expect(await doctor(result)).toEqual([]);
+    });
+
+    test("keeps a skill a pack or the profile already links in place of a source's copy", () => {
+      const matt = skillSource("matt", { "engineering/full-stop": undefined });
+      const result = plan(callerProfile("full-stop"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["full-stop"]).toBe(join(fixtures, "engine/packs/pull-requests/skills/full-stop"));
+    });
+
+    test("never takes a required skill from a deprecated or in-progress folder in any case", () => {
+      const upper = skillSource("upper", { "Deprecated/retro": undefined, "In-Progress/handoff": undefined });
+      const none = plan(callerProfile("retro handoff"), mac, [engine, agentSkills, upper]);
+      expect(linked(none).retro).toBeUndefined();
+      expect(linked(none).handoff).toBeUndefined();
+    });
+
+    test("never takes a required skill from a deprecated or in-progress folder", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined, "deprecated/code-review": undefined, "in-progress/handoff": undefined });
+      const result = plan(callerProfile("code-review handoff"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+      expect(linked(result).handoff).toBeUndefined();
+    });
+
+    test("names in doctor a required skill that no source has, or that two sources have, and keeps the caller", async () => {
+      const matt = skillSource("matt", { "engineering/retro": undefined });
+      const other = skillSource("other", { "misc/retro": undefined });
+      const caller = callerProfile("handoff retro handoff");
+      const result = plan(caller, mac, [engine, agentSkills, matt, other]);
+      expect(linked(result).caller).toBe(join(caller.dir, "skills/caller"));
+      expect(linked(result).retro).toBeUndefined();
+      expect(await doctor(result)).toEqual([
+        "Hedge leaves out the skill handoff: caller needs it, and no skill source has it.",
+        `Hedge leaves out the skill retro: caller needs it, and the skill sources have more than one copy: ${join(matt.dir, "skills/engineering/retro")}, ${join(other.dir, "skills/misc/retro")}.`,
+      ]);
+    });
+
+    test("while a source is unreachable, keeps each required skill's link and adds none", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review retro");
+      const matt = skillSource("matt", { "engineering/code-review": undefined, "engineering/retro": undefined });
+      const other = skillSource("other", { "misc/retro": undefined, "misc/handoff": undefined });
+      await apply(plan(caller, mac, [engine, agentSkills, matt, other]), { home });
+      writeSkill(join(other.dir, "skills/misc/code-review"));
+      writeSkill(join(caller.dir, "skills/caller"), "code-review retro handoff");
+      const report = await apply(plan(caller, mac, [engine, agentSkills, { ref: matt.ref, error: "offline" }, other]), { home });
+      expect(realpathSync(join(home, ".agents/skills/code-review"))).toBe(realpathSync(join(matt.dir, "skills/engineering/code-review")));
+      expect(existsSync(join(home, ".agents/skills/retro"))).toBe(false);
+      expect(existsSync(join(home, ".agents/skills/handoff"))).toBe(false);
+      expect(report.findings.map((finding) => finding.say)).toContainEqual(expect.stringContaining("until required skills of matt can be fetched"));
+    });
+
+    test("while a source is unreachable, keeps the links of what a held skill requires in turn", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined });
+      await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
+      await apply(plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), { home });
+      for (const root of [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"]) {
+        expect(readlinkSync(join(home, root, "handoff"))).toBe(join(matt.dir, "skills/productivity/handoff"));
+      }
+    });
+
+    test("names in doctor a caller with no SKILL.md, and links nothing from it", async () => {
+      const bare = callerProfile();
+      rmSync(join(bare.dir, "skills/caller/SKILL.md"));
+      expect(await doctor(plan(bare, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: it has no SKILL.md."]);
+    });
+
+    test("while a source is unreachable, leaves every managed file as it is, as for an unreachable pack source", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const withNote = (result: Plan, note: string) => ({ ...result, files: [...result.files, { target: ".agents/note.md", content: note }] });
+      await apply(withNote(plan(caller, mac, [engine, agentSkills, matt]), "first\n"), { home });
+      writeSkill(join(caller.dir, "skills/caller"), "code-review handoff");
+      await apply(withNote(plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), "second\n"), { home });
+      expect(readFileSync(join(home, ".agents/note.md"), "utf8")).toBe("first\n");
+      expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("names in doctor a requires value that is not a space-separated string", async () => {
+      for (const requires of ["[code-review]", ""]) {
+        expect(await doctor(plan(callerProfile(requires), mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: it is not a space-separated string of skill names."]);
+      }
+    });
+
+    test("names in doctor front matter it cannot read that mentions requires, in any YAML form", async () => {
+      expect(await doctor(plan(callerProfile("code-review", { description: "Use when: the user asks." }), mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
+      for (const metadata of ["{requires: code-review", '{"requires": code-review', "\n  ? requires # all of them\n  : [code-review", '{"requir\\u0065s": [code-review']) {
+        const flow = callerProfile();
+        writeFileSync(join(flow.dir, "skills/caller/SKILL.md"), `---\nname: caller\ndescription: A skill.\nmetadata: ${metadata}\n---\n`);
+        expect(await doctor(plan(flow, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
+      }
+    });
+
+    test("stays quiet about front matter it cannot read that never mentions requires", async () => {
+      for (const description of ["Use when: the user asks.", "Use when: the job needs: discussion."]) {
+        expect(await doctor(plan(callerProfile(undefined, { description }), mac, [engine, agentSkills]))).toEqual([]);
+      }
+    });
+
+    test("names in doctor a caller whose SKILL.md is a folder, and links nothing from it", async () => {
+      const folder = callerProfile();
+      rmSync(join(folder.dir, "skills/caller/SKILL.md"));
+      mkdirSync(join(folder.dir, "skills/caller/SKILL.md"));
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(folder, mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md is not a file."]);
+    });
+
+    test("names in doctor front matter that has no closing line of its own, and links nothing from it", async () => {
+      const draft = callerProfile();
+      writeFileSync(join(draft.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata:\n  requires: code-review\n---draft\n");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(draft, mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter has no closing --- line."]);
+    });
+
+    test("leaves out a required skill whose folder a pack ships as files, and says so in doctor", async () => {
+      for (const target of [".agents/skills/code-review", ".claude/skills/code-review/SKILL.md"]) {
+        const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "code-review/SKILL.md", target }] }, { "code-review/SKILL.md": "---\nname: code-review\ndescription: A skill.\n---\n" });
+        const matt = skillSource("matt", { "engineering/code-review": undefined });
+        const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
+        expect(result.files.filter((item) => "source" in item && item.source === join(matt.dir, "skills/engineering/code-review"))).toEqual([]);
+        expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
+      }
+    });
+
+    test("names in doctor a pack folder that differs from a required skill only by case", async () => {
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "notes.md", target: ".agents/skills/Code-Review/notes.md" }] }, { "notes.md": "notes\n" });
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
+    });
+
+    test("while a source is unreachable, keeps a required skill's links when a pack starts shipping files in its folder, and names the source", async () => {
+      const home = temp.make("home-");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      await apply(plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]), { home });
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "notes.md", target: ".agents/skills/code-review/notes.md" }] }, { "notes.md": "notes\n" });
+      const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the never source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
+      await apply(result, { home });
+      for (const root of [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"]) expect(readlinkSync(join(home, root, "code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("while a source is unreachable, keeps a skill link that a pack file at the same path would replace", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "notes.md", target: ".agents/skills/code-review" }] }, { "notes.md": "not a skill\n" });
+      await apply(plan({ ...caller, packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), { home });
+      expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("names in doctor broken front matter with an explicit requires key", async () => {
+      const explicit = callerProfile();
+      writeFileSync(join(explicit.dir, "skills/caller/SKILL.md"), "---\nname: caller\ndescription: A skill.\nmetadata:\n  ? requires\n  : [code-review\n---\n");
+      expect(await doctor(plan(explicit, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter is not valid YAML."]);
+    });
+
+    test("counts a skill linked under another case as the required skill", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const upper = callerProfile("code-review");
+      writeSkill(join(upper.dir, "skills/Code-Review"));
+      const result = plan({ ...upper, overrides: { skills: ["skills/caller", "skills/Code-Review"] } }, mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(linked(result)["Code-Review"]).toBe(join(upper.dir, "skills/Code-Review"));
+    });
+
+    test("names in doctor a pack folder whose skills root differs only by case", async () => {
+      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "notes.md", target: ".agents/Skills/code-review/notes.md" }] }, { "notes.md": "notes\n" });
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
+    });
+
+    test("finds a required skill in a folder of any case, and links it by its folder's name", () => {
+      const matt = skillSource("matt", { "engineering/Code-Review": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["Code-Review"]).toBe(join(matt.dir, "skills/engineering/Code-Review"));
+    });
+
+    test("names in doctor a required name that is no skill name, and links nothing for it", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined, "misc/café": undefined });
+      const result = plan(callerProfile("Code-Review café code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+      expect(linked(result)["café"]).toBeUndefined();
+      expect(await doctor(result)).toEqual([
+        "Hedge leaves out the skill Code-Review: caller needs it, and a skill name has only lowercase letters, digits and hyphens.",
+        "Hedge leaves out the skill café: caller needs it, and a skill name has only lowercase letters, digits and hyphens.",
+      ]);
+    });
+
+    test("names in doctor copies that differ only by case", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const other = skillSource("other", { "misc/CODE-REVIEW": undefined });
+      expect(await doctor(plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, other]))).toEqual([`Hedge leaves out the skill code-review: caller needs it, and the skill sources have more than one copy: ${join(matt.dir, "skills/engineering/code-review")}, ${join(other.dir, "skills/misc/CODE-REVIEW")}.`]);
+    });
+
+    test("counts a source listed twice once", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+      expect(await doctor(result)).toEqual([]);
+    });
+
+    test("finds a required skill only at skills/<name> or skills/<group>/<name>", async () => {
+      const deep = skillSource("deep", { "node_modules/package/code-review": undefined, "handoff": undefined });
+      const result = plan(callerProfile("code-review handoff"), mac, [engine, agentSkills, deep]);
+      expect(linked(result)["handoff"]).toBe(join(deep.dir, "skills/handoff"));
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and no skill source has it."]);
+    });
+
+    test("ends front matter at its first closing line, also when it is empty", async () => {
+      const empty = callerProfile();
+      writeFileSync(join(empty.dir, "skills/caller/SKILL.md"), "---\n---\n\n# Caller\n\nmetadata:\n  requires: code-review\n---\n");
+      expect(await doctor(plan(empty, mac, [engine, agentSkills]))).toEqual([]);
+    });
+
+    test.skipIf(process.getuid?.() === 0)("holds a required skill's link while its source cannot be searched or is gone, and says so in doctor", async () => {
+      const lockedFolder = (source: AvailableSource) => join(source.dir, "skills/.drafts");
+      const breaks = [
+        { lock: (source: AvailableSource) => chmodSync(source.dir, 0o000), unlock: (source: AvailableSource) => chmodSync(source.dir, 0o755) },
+        { lock: (source: AvailableSource) => chmodSync(lockedFolder(source), 0o000), unlock: (source: AvailableSource) => chmodSync(lockedFolder(source), 0o755) },
+        { lock: (source: AvailableSource) => rmSync(source.dir, { recursive: true }), unlock: () => {} },
+      ];
+      for (const { lock, unlock } of breaks) {
+        const home = temp.make("home-");
+        const caller = callerProfile("code-review");
+        const kept = skillSource("kept", { "x/code-review": undefined });
+        mkdirSync(lockedFolder(kept));
+        const other = skillSource("other", { "misc/retro": undefined });
+        await apply(plan(caller, mac, [engine, agentSkills, kept, other]), { home });
+        writeSkill(join(other.dir, "skills/misc/code-review"));
+        lock(kept);
+        const result = plan(caller, mac, [engine, agentSkills, kept, other]);
+        const report = await apply(result, { home });
+        unlock(kept);
+        expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(kept.dir, "skills/x/code-review"));
+        expect(report.findings.map((finding) => finding.say)).toContainEqual(expect.stringContaining("until required skills of kept can be fetched"));
+        expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the kept source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
+      }
+    });
+
+    test("says in doctor that a source it cannot fetch adds no required skill, also on a fresh home", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the never source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
+    });
+
+    test("treats a source checkout whose cache link lost its target as one it cannot search", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const dangling = join(temp.make("cache-"), "gone");
+      symlinkSync(join(temp.make("target-"), "missing"), dangling);
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "gone", repo: "owner/gone", ref: "v1" }, dir: dangling, packs: [] }]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the gone source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
+    });
+
+    test.skipIf(process.getuid?.() === 0)("says in doctor that a source it cannot search adds no required skill, also on a fresh home", async () => {
+      const locked = skillSource("locked", { "x/code-review": undefined });
+      chmodSync(locked.dir, 0o000);
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, locked]);
+      chmodSync(locked.dir, 0o755);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the locked source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
+    });
+
+    test.skipIf(process.getuid?.() === 0)("names in doctor a SKILL.md Hedge cannot read, and keeps the caller", async () => {
+      const caller = callerProfile("code-review");
+      chmodSync(join(caller.dir, "skills/caller/SKILL.md"), 0o000);
+      const result = plan(caller, mac, [engine, agentSkills]);
+      expect(linked(result).caller).toBe(join(caller.dir, "skills/caller"));
+      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md cannot be read."]);
+    });
+
+    test.skipIf(process.getuid?.() === 0)("names in doctor a caller whose folder Hedge cannot search, and keeps the caller", async () => {
+      const caller = callerProfile("code-review");
+      chmodSync(join(caller.dir, "skills/caller"), 0o600);
+      const result = plan(caller, mac, [engine, agentSkills]);
+      chmodSync(join(caller.dir, "skills/caller"), 0o755);
+      expect(linked(result).caller).toBe(join(caller.dir, "skills/caller"));
+      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md cannot be read."]);
+    });
+
+    test("finds nothing in a source whose skills entry is a file, and still links from a healthy source", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const flat = temp.make("flat-");
+      writeFileSync(join(flat, "skills"), "not a folder\n");
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "flat", repo: "owner/flat", ref: "v1" }, dir: flat, packs: [] }]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("finds nothing through a skills folder that is a link, and still links from a healthy source", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const outside = skillSource("outside", { "x/code-review": undefined });
+      const borrowed = temp.make("borrowed-");
+      symlinkSync(join(outside.dir, "skills"), join(borrowed, "skills"));
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "borrowed", repo: "owner/borrowed", ref: "v1" }, dir: borrowed, packs: [] }]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("offers no skill whose SKILL.md is a link", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const outside = skillSource("outside", { "x/code-review": undefined });
+      mkdirSync(join(matt.dir, "skills/loop/code-review"), { recursive: true });
+      symlinkSync("SKILL.md", join(matt.dir, "skills/loop/code-review/SKILL.md"));
+      mkdirSync(join(matt.dir, "skills/linked/code-review"), { recursive: true });
+      symlinkSync(join(outside.dir, "skills/x/code-review/SKILL.md"), join(matt.dir, "skills/linked/code-review/SKILL.md"));
+      mkdirSync(join(matt.dir, "skills/held/code-review/in-progress"), { recursive: true });
+      writeFileSync(join(matt.dir, "skills/held/code-review/in-progress/definition.md"), "---\nname: code-review\ndescription: A draft.\n---\n");
+      symlinkSync("in-progress/definition.md", join(matt.dir, "skills/held/code-review/SKILL.md"));
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("looks for no skill inside a folder whose SKILL.md is a link", () => {
+      const matt = skillSource("matt", { "demo": undefined });
+      rmSync(join(matt.dir, "skills/demo/SKILL.md"));
+      symlinkSync("definition.md", join(matt.dir, "skills/demo/SKILL.md"));
+      writeSkill(join(matt.dir, "skills/demo/retro"));
+      const result = plan(callerProfile("retro"), mac, [engine, agentSkills, matt]);
+      expect(linked(result).retro).toBeUndefined();
+    });
+
+    test("offers no skill whose SKILL.md is a folder", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      mkdirSync(join(matt.dir, "skills/misc/code-review/SKILL.md"), { recursive: true });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("names in doctor a caller whose SKILL.md is a link, follows no link, and keeps the caller", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      for (const target of ["parts/definition.md", "gone.md"]) {
+        const caller = callerProfile("code-review");
+        const callerDir = join(caller.dir, "skills/caller");
+        mkdirSync(join(callerDir, "parts"));
+        writeFileSync(join(callerDir, "parts/definition.md"), readFileSync(join(callerDir, "SKILL.md")));
+        rmSync(join(callerDir, "SKILL.md"));
+        symlinkSync(target, join(callerDir, "SKILL.md"));
+        const result = plan(caller, mac, [engine, agentSkills, matt]);
+        expect(linked(result).caller).toBe(callerDir);
+        expect(linked(result)["code-review"]).toBeUndefined();
+        expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md is a link, and Hedge reads requires only from a plain file."]);
+      }
+    });
   });
 
   test("gives each config key one owner and throws on a clash", () => {
