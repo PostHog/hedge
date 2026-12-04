@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
@@ -297,8 +297,10 @@ describe("resolve", () => {
       }
     });
 
-    test("stays quiet about front matter it cannot read that never mentions requires", async () => {
-      expect(await doctor(plan(callerProfile(undefined, { description: "Use when: the user asks." }), mac, [engine, agentSkills]))).toEqual([]);
+    test("stays quiet about front matter it cannot read that has no requires key", async () => {
+      for (const description of ["Use when: the user asks.", "Use when: the job requires: discussion."]) {
+        expect(await doctor(plan(callerProfile(undefined, { description }), mac, [engine, agentSkills]))).toEqual([]);
+      }
     });
 
     test("reads no requires from front matter that has no closing line of its own", async () => {
@@ -313,19 +315,38 @@ describe("resolve", () => {
       expect(await doctor(plan(empty, mac, [engine, agentSkills]))).toEqual([]);
     });
 
-    test.skipIf(process.getuid?.() === 0)("treats a source it cannot fully search as unreachable, so it adds no required link", async () => {
+    test.skipIf(process.getuid?.() === 0)("holds a required skill's link while its source cannot be searched or is gone, and says so in doctor", async () => {
       const lockedFolder = (source: AvailableSource) => join(source.dir, "skills/.drafts");
-      for (const lock of [(source: AvailableSource) => source.dir, lockedFolder]) {
-        const matt = skillSource("matt", { "engineering/code-review": undefined });
-        const locked = skillSource("locked", { "x/retro": undefined });
-        mkdirSync(lockedFolder(locked));
-        chmodSync(lock(locked), 0o000);
-        const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, locked, matt]);
-        chmodSync(lock(locked), 0o755);
-        expect(linked(result)["code-review"]).toBeUndefined();
-        expect(result.dropped).toContainEqual({ pack: "locked", item: "required skills", reason: "its source is unreachable" });
-        expect(await doctor(result)).toEqual([]);
+      const breaks = [
+        { lock: (source: AvailableSource) => chmodSync(source.dir, 0o000), unlock: (source: AvailableSource) => chmodSync(source.dir, 0o755) },
+        { lock: (source: AvailableSource) => chmodSync(lockedFolder(source), 0o000), unlock: (source: AvailableSource) => chmodSync(lockedFolder(source), 0o755) },
+        { lock: (source: AvailableSource) => rmSync(source.dir, { recursive: true }), unlock: () => {} },
+      ];
+      for (const { lock, unlock } of breaks) {
+        const home = temp.make("home-");
+        const caller = callerProfile("code-review");
+        const kept = skillSource("kept", { "x/code-review": undefined });
+        mkdirSync(lockedFolder(kept));
+        const other = skillSource("other", { "misc/retro": undefined });
+        await apply(plan(caller, mac, [engine, agentSkills, kept, other]), { home });
+        writeSkill(join(other.dir, "skills/misc/code-review"));
+        lock(kept);
+        const result = plan(caller, mac, [engine, agentSkills, kept, other]);
+        const report = await apply(result, { home });
+        unlock(kept);
+        expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(kept.dir, "skills/x/code-review"));
+        expect(report.findings.map((finding) => finding.say)).toContainEqual(expect.stringContaining("until required skills of kept can be fetched"));
+        expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the kept source: Hedge cannot search them, so it adds no required skill until it can."]);
       }
+    });
+
+    test.skipIf(process.getuid?.() === 0)("says in doctor that a source it cannot search adds no required skill, also on a fresh home", async () => {
+      const locked = skillSource("locked", { "x/code-review": undefined });
+      chmodSync(locked.dir, 0o000);
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, locked]);
+      chmodSync(locked.dir, 0o755);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the locked source: Hedge cannot search them, so it adds no required skill until it can."]);
     });
 
     test.skipIf(process.getuid?.() === 0)("names in doctor a SKILL.md Hedge cannot read, and keeps the caller", async () => {
