@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `hedge proof` drops `miss` and `eval`
+
+- `hedge proof miss` and `hedge proof eval` are gone. `hedge lessons` no
+  longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is,
+  and Hedge does not read it.
+
 ### Hedge tells you what changed after an update
 
 - When `hedge update` moves the engine, it prints the heading of each

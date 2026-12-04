@@ -42,11 +42,10 @@ export function securityRow(env: Record<string, string | undefined>): ModelRow |
 export type Usage = { input?: number; cacheRead?: number; cacheWrite?: number; output?: number; total?: number; costUsd?: number };
 export type ModelAnswer = { ok: true; text: string; model: string; usage?: Usage } | { ok: false; cause: string; model: string; held?: true };
 export type ModelRequest = { prompt: string; cwd: string; readable?: string[]; images?: string[]; schema?: object; started?: (pid: number) => Promise<void> };
-export type Role = "reviewer" | "judge" | "eval-judge";
+export type Role = "reviewer" | "judge";
 
-const prefixes: Record<Role, string> = { reviewer: "HEDGE_PROOF_REVIEWER", judge: "HEDGE_PROOF_JUDGE", "eval-judge": "HEDGE_PROOF_EVAL_JUDGE" };
+const prefixes: Record<Role, string> = { reviewer: "HEDGE_PROOF_REVIEWER", judge: "HEDGE_PROOF_JUDGE" };
 const prefixOf = (role: Role) => prefixes[role];
-const codexSandboxes: Record<Role, "read-only" | "danger-full-access"> = { "eval-judge": "read-only", reviewer: "danger-full-access", judge: "danger-full-access" };
 
 export function modelLabel(role: Role, row: ModelRow, env: Record<string, string | undefined>, pinned = false) {
   const replacement = env[prefixOf(role)];
@@ -105,7 +104,7 @@ async function modelCommand(role: Role, row: ModelRow, request: ModelRequest, sc
   }
   const schema = request.schema ? join(scratch, "schema.json") : undefined;
   if (schema) await writeFile(schema, JSON.stringify(request.schema));
-  return ["codex", "exec", "--json", "-m", row.model, "-c", `model_reasoning_effort="${row.effort}"`, "-s", codexSandboxes[role], "--ephemeral", "-C", request.cwd, "-o", output,
+  return ["codex", "exec", "--json", "-m", row.model, "-c", `model_reasoning_effort="${row.effort}"`, "-s", "danger-full-access", "--ephemeral", "-C", request.cwd, "-o", output,
     ...(schema ? ["--output-schema", schema] : []), ...(request.images ?? []).flatMap((image) => ["-i", image]), "-"];
 }
 

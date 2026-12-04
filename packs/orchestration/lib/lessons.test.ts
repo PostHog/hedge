@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLessons, type LessonsIo } from "./lessons.ts";
-import { missesPath, type Miss } from "../../pull-requests/lib/proof-misses.ts";
 import { ledgerRoot } from "../../pull-requests/lib/proof-store.ts";
 import { fakeGitHub, fixtureFetchers, issueNode, runPackCommand, type GitHubFixture } from "./testing.ts";
 
@@ -45,13 +44,6 @@ const failures = [
   `| Use a \\| pipe | It split | [#3](https://github.com/${repository}/issues/3#c2) |`,
 ];
 
-function miss(fields: Partial<Miss>): string {
-  return JSON.stringify({
-    id: "case-1", at: "2026-11-03T00:00:00Z", repo: "acme/app", pr: 11, commit: "abc123", source: "human", finding: "Null check",
-    base: "base123", head: "head123", scope: "diff", round: "1", title: "Add the cache", body: "Adds a cache.", ...fields,
-  });
-}
-
 async function writeLedger(home: string): Promise<string> {
   const reviews = (pr: number) => join(ledgerRoot(home), "acme/app", String(pr), "reviews");
   for (const [pr, round] of [[10, "1"], [10, "2"], [10, "3"], [11, "1"]] as const) {
@@ -60,10 +52,6 @@ async function writeLedger(home: string): Promise<string> {
   }
   await mkdir(join(reviews(10), "4"), { recursive: true });
   await writeFile(join(reviews(10), "3", "round.json"), JSON.stringify({ arbiter: { verdict: "escalate", reason: "scope grew" } }));
-  await writeFile(missesPath(home), [
-    miss({}),
-    miss({ id: "case-2", pr: 99, finding: "Elsewhere" }),
-  ].join("\n"));
   const log = join(home, "rollouts.jsonl");
   await writeFile(log, [
     JSON.stringify({ repo: "acme/app", pr: 11, stage: "10%", state: "rolled-back", note: "errors rose" }),
@@ -75,7 +63,7 @@ async function writeLedger(home: string): Promise<string> {
 const signals = (host: string, log: string) => [
   `PR signals from the proof ledger on ${host} and the rollout log ${log}:`,
   "- acme/app#10: 3 review rounds",
-  "- acme/app#11: missed by review: Null check (human); rollout rolled-back at 10%: errors rose",
+  "- acme/app#11: rollout rolled-back at 10%: errors rose",
   "- No proof ledger on this machine has acme/app#12.",
 ];
 
@@ -126,7 +114,7 @@ test("hedge lessons says when nothing went wrong and when the map has no stack P
     "No ❌ lines on the map or its tickets.",
     "",
     "PR signals from the proof ledger on this-box and no rollout log (orchestration.rolloutLog is empty, so holds and rollbacks are unknown):",
-    "- none: no stack PR took more than two review rounds or had a miss, a hold, or a rollback.",
+    "- none: no stack PR took more than two review rounds or had a hold or a rollback.",
   ].join("\n"));
   expect(await run("No board.")).toBe("No ❌ lines on the map or its tickets.\n\nNo stack PRs in the lane records of the map's tickets or on its Stacks board.");
 });
@@ -279,42 +267,14 @@ test("hedge lessons skips malformed rollout rows with a warning that names the f
   expect(command).toEqual({ stdout: `${[...failures, "", ...signals(hostname(), log)].join("\n")}\n`, stderr: `${warnings.join("\n")}\n`, code: 0 });
 });
 
-test("hedge lessons skips malformed miss ledger entries with a warning, and still reports the valid ones", async () => {
-  const home = await temporaryHome();
-  const log = await writeLedger(home);
-  const ledger = missesPath(home);
-  await writeFile(ledger, [
-    "null",
-    miss({}),
-    '{"repo":"acme/app",',
-    miss({ id: "case-3", pr: "11" as unknown as number }),
-    miss({ id: "case-4", source: "gut" as Miss["source"] }),
-    miss({ id: "case-5", line: "7" as unknown as number }),
-    JSON.stringify({ repo: "acme/app", pr: 11, finding: "Partial", source: "human" }),
-  ].join("\n"));
-  const lines: string[] = [];
-  const warnings: string[] = [];
-
-  await runLessons(["acme/maps#1"], io(home, lines, log, warnings));
-
-  expect(lines.join("\n")).toBe([...failures, "", ...signals("this-box", log)].join("\n"));
-  expect(warnings).toEqual([
-    ...[1, 3, 4, 5, 6].map((line) => `Skipped line ${line} of ${ledger}: ${line === 3 ? "not valid JSON" : "missing or mistyped fields"}.`),
-    `Skipped 1 more line of ${ledger}.`,
-  ]);
-});
-
 test("hedge lessons caps the warnings for one file, and reads no ledger for a map without stack PRs", async () => {
   const home = await temporaryHome();
   const log = await writeLedger(home);
-  await writeFile(missesPath(home), Array.from({ length: 2000 }, () => "null").join("\n"));
   await writeFile(log, Array.from({ length: 2000 }, () => "null").join("\n"));
   const warnings: string[] = [];
 
   await runLessons(["acme/maps#1"], io(home, [], log, warnings));
   expect(warnings).toEqual([
-    ...[1, 2, 3, 4, 5].map((line) => `Skipped line ${line} of ${missesPath(home)}: missing or mistyped fields.`),
-    `Skipped 1995 more lines of ${missesPath(home)}.`,
     ...[1, 2, 3, 4, 5].map((line) => `Skipped line ${line} of ${log}: missing or mistyped fields.`),
     `Skipped 1995 more lines of ${log}.`,
   ]);

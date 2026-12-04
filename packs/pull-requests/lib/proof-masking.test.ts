@@ -66,19 +66,3 @@ test("the judge gets the marked diff", async () => {
   expect(judge.prompts()[0]).toContain(`+${masked}`);
   expect(judge.prompts()[0]).not.toContain(fakeToken);
 });
-
-test("hedge proof eval sends the reviewer the marked diff, in its prompt and in the diff file it names", async () => {
-  const pr = await tokenCheckout();
-  await reviewHead(pr);
-  await pr.hedge("miss", "--source", "human", "--finding", "A token is committed");
-  const [prompt, diffFile] = ["eval-prompt", "eval-diff"].map((name) => join(pr.home, name));
-  pr.env.HEDGE_PROOF_REVIEWER = `cat > "${prompt}"; cp "$(sed -n 's/^.*The full diff is in \\(.*\\); the copy below.*$/\\1/p' "${prompt}")" "${diffFile}"; echo 'feature.txt:1: a token is committed'`;
-  pr.env.HEDGE_PROOF_EVAL_JUDGE = "cat >/dev/null; echo 'NAMED: the review names the token'";
-
-  await pr.hedge("eval");
-
-  for (const seen of [readFileSync(prompt, "utf8"), readFileSync(diffFile, "utf8")]) {
-    expect(seen).toContain(`+${masked}`);
-    expect(seen).not.toContain(fakeToken);
-  }
-});
