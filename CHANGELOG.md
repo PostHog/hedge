@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### The hub reports cost per thread
+### The hub reports cost per thread and per pull request
 
 - `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
   request rows with the session rows of the hub and its devboxes, and saves
@@ -12,6 +12,10 @@
   at list prices (a heuristic). `--last <days>` rebuilds the days before
   today. A rebuild after the day ended that misses a machine the saved report
   reached keeps the saved report.
+- `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
+  pull request, with the newest thread-to-pull-request links.
+- With Own-account balancing on, the hub rebuilds the 2 days before today
+  each night.
 
 ### Each machine maps its agent sessions to threads
 

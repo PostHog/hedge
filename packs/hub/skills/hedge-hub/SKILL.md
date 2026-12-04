@@ -199,7 +199,12 @@ the person's own subscriptions, never for someone else's.
   while its request rows exist; after that it prints the saved day.
   `--last <days>` rebuilds the days before today. A rebuild after the day
   ended that cannot reach a machine the saved report reached keeps the saved
-  report and says so.
+  report and says so. Each night at 01:17 the hub rebuilds the 2 days before
+  today. `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread
+  rows per pull request with the newest thread-to-pull-request links: a
+  thread with one linked pull request gives it its cost, a thread with none
+  takes its nearest ancestor's, and a thread with several stays on a "several
+  pull requests" row.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the
