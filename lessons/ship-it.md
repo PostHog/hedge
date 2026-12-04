@@ -15,11 +15,11 @@ Your mode is a dial for how often it asks you. Supervised asks before every deci
 
 ## Some work runs in every mode
 
-Some work never waits for you. In every mode, supervised, auto, and full, the agent writes the tests. It gets CI green. It fixes or answers every review bot comment. And it runs the proof gate. All of that happens before it comes to you. The merge gate holds in every mode too. The agent never merges past a failed gate. Only you can override one. And after any merge, in every mode, it watches the deploy and the rollout.
+Some work never waits for you. In every mode, supervised, auto, and full, the agent writes the tests. It gets CI green. It fixes or answers every review bot comment. And it runs the proof gate. All of that happens before the pull request comes to you. The merge gate holds in every mode too. The agent never merges past a failed gate. Only you can override one. And after any merge, in every mode, it watches the deploy and the rollout.
 
 ## Mode supervised asks you often
 
-First, mode supervised. CI and the bots are green before it comes to you. So you never babysit a broken build. But it asks you before every decision. The plan. The review level, low, medium, or high. Each proof gap. Each design choice. Each hold or park. It stops at the draft. You read it, and you mark it ready yourself.
+First, mode supervised. CI and the bots are green before the pull request comes to you. So you never babysit a broken build. But it asks you before every decision. The plan. The review level, low, medium, or high. Each proof gap. Each design choice. Each hold or park. It stops at the draft. You read it, and you mark it ready yourself.
 
 ## Mode auto brings one merge card
 
@@ -35,7 +35,7 @@ Side by side, each mode sets a default stop. Supervised stops at the draft. Auto
 
 ## The merge gate holds in every mode
 
-Every merge waits for the same gate. Before auto brings a merge card. Before full, or ship it, merges. Every check is green. Every bot finding is fixed, or answered. The proof gate is green. A teammate or your bot approved it. And no question from a teammate waits for you. Does a teammate ask a question? Then the merge holds, until you answer. The agent never merges past a failed gate. Only you can override it.
+Every merge waits for the same gate. Before auto brings a merge card. Before full, or ship it, merges. Every check is green. Every bot finding is fixed, or answered. The proof gate is green. A teammate or your bot approved it. And no question or concern from a teammate waits for you. Does a teammate raise one? Then the merge holds, until you answer. The agent never merges past a failed gate. Only you can override it.
 
 ## Then it watches the rollout
 
@@ -47,7 +47,7 @@ What if the errors climb? The agent checks again, half an hour later. Still bad?
 
 ## Stamp it uses your approval bot
 
-Some teams have an approval bot. It reads a pull request, and approves it. Name yours once, with one setting. Then say stamp it. Now the bot approves, not a teammate. That is all stamp it does. Your mode, or a phrase, still decides the stop. Want the bot to approve, and merge? Say stamp it, ship it. But some code always goes to a person. Such as sign-in and permissions. Secrets. Billing. Database migrations. Code that another team owns? Then it asks you first. With no bot set, a teammate approves as usual.
+Some teams have an approval bot. It reads a pull request, and approves it. Name yours once, with one setting. Then say stamp it. Now the bot approves, not a teammate. The pull request goes at least to ready. Your mode, or a phrase, still decides the merge. Want the bot to approve, and merge? Say stamp it, ship it. But some code always goes to a person. Such as sign-in and permissions. Secrets. Billing. Database migrations. Code that another team owns? Then it asks you first. With no bot set, a teammate approves as usual.
 
 ## Pick your pace
 
