@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { main } from "../../src/cli.ts";
 import { loadPacks } from "../../src/pack/manifest.ts";
 import { apply } from "../../src/reconciler/apply.ts";
 import type { AiPlan, AvailableSource, KnownMachine, Plan, Profile } from "../../src/pack/types.ts";
@@ -159,14 +160,11 @@ describe("the Base pack", () => {
     expect(plan("both", devbox).config.some((entry) => entry.key === "linkedEnvironmentsEnabled")).toBe(true);
   });
 
-  test("links its add-hedge-machine and learn-hedge skills for every agent on a Mac and on a devbox", () => {
-    const linked = (result: Plan) => result.files.filter((item) => item.target.startsWith(".agents/skills/"));
-    for (const machine of [mac, devbox]) {
-      expect(linked(plan("both", machine))).toEqual([
-        { target: ".agents/skills/add-hedge-machine", source: join(engine.dir, "packs/base/skills/add-hedge-machine") },
-        { target: ".agents/skills/learn-hedge", source: join(engine.dir, "packs/base/skills/learn-hedge") },
-      ]);
-    }
+  test("links its add-hedge-machine, hedge, and learn-hedge skills for every agent on a Mac and on a devbox", () => {
+    const roots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
+    const linked = (result: Plan) => result.files.filter((item) => roots.some((root) => item.target.startsWith(root)));
+    const expected = roots.flatMap((root) => ["add-hedge-machine", "hedge", "learn-hedge"].map((name) => ({ target: `${root}${name}`, source: join(engine.dir, `packs/base/skills/${name}`) })));
+    for (const machine of [mac, devbox]) expect(linked(plan("both", machine)).sort((a, b) => a.target.localeCompare(b.target))).toEqual(expected.sort((a, b) => a.target.localeCompare(b.target)));
   });
 
   test("its add-hedge-machine skill leads with a plain SSH host, offers Coder only when the profile uses it, and names no team pack", () => {
@@ -181,6 +179,26 @@ describe("the Base pack", () => {
       teamPacks: ownDevboxPacks.filter((pack) => new RegExp(`\\b${pack}\\b`, "i").test(skill)),
       sections: ["### Linux 1. Reach the machine", "## Hedge on a Linux machine", "**A plain Linux machine.**"].map((heading) => guide.includes(heading)),
     }).toEqual({ readsPacks: true, plainFirst: true, coderOnlyWhenUsed: [true], teamPacks: [], sections: [true, true, true] });
+  });
+
+  test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {
+    const skill = readFileSync(join(import.meta.dir, "skills/hedge/SKILL.md"), "utf8");
+    let usage = "";
+    await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
+    const known = new Set(["help", ...[...usage.matchAll(/^ {2}hedge ([a-z][a-z-]*)/gm)].map((match) => match[1]!)]);
+    const spans = [...skill.replace(/^ *```[\s\S]*?^ *```$/gm, "").matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!);
+    const commands = spans.flatMap((span) => [...span.matchAll(/(?:^|[^/\w-])hedge ([a-z][a-z-]*)/g)].map((match) => match[1]!));
+    const shipped = (engine.packs.find((pack) => pack.manifest.name === "base")!.manifest.skills ?? []).map((path) => path.split("/").at(-1)!);
+    const rows = [...skill.matchAll(/^\| (.+?) \| (.+) \|$/gm)].map((match) => ({ asks: match[1]!, skill: match[2]!.match(/`packs\/base\/skills\/([a-z-]+)\/SKILL\.md`/)?.[1] }));
+    const routeOf = (ask: string) => rows.find((row) => row.asks.includes(ask))?.skill;
+    const lessons = [...skill.matchAll(/https:\/\/posthog\.github\.io\/hedge\/learn\/([a-z-]+)\//g)].map((match) => match[1]!);
+    expect({
+      unknownCommands: commands.length > 0 && commands.filter((command) => !known.has(command)),
+      routes: { lesson: routeOf("a lesson"), word: routeOf("what a Hedge word means"), machine: routeOf("add a machine"), hub: routeOf("place the hub") },
+      notShipped: rows.flatMap((row) => (row.skill && !shipped.includes(row.skill) ? [row.skill] : [])),
+      lessons: [...new Set(lessons)].toSorted(),
+      lessonsExist: lessons.every((id) => existsSync(join(engine.dir, "lessons", `${id}.md`))),
+    }).toEqual({ unknownCommands: [], routes: { lesson: "learn-hedge", word: "learn-hedge", machine: "add-hedge-machine", hub: "add-hedge-machine" }, notShipped: [], lessons: ["build-your-first-feature", "ship-it", "what-hedge-is"], lessonsExist: true });
   });
 
   test("names no person, host, or private path in anything it writes", () => {

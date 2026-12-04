@@ -483,7 +483,6 @@ describe("the agent setup guide", () => {
     const added = await runShell(remote, { PATH: `${bin}:/usr/bin:/bin`, HOME: home });
     expect(added.code).toBe(0);
     expect(readFileSync(join(home, "t3-args"), "utf8")).toBe(["project", "add", "--title", "hedge-profile", checkout, ""].join("\n"));
-    expect(words(step(11))).toContain("open a thread in the `hedge-profile` project");
   });
 
   test("follows a team pack's own setup note first, at the path where setup keeps that team's pack", async () => {
@@ -510,7 +509,7 @@ describe("the agent setup guide", () => {
   });
 
   test("a change to an earlier setup ends at step 8, so step 9's first-install defaults never turn off a workflow the person did not name", () => {
-    expect(words(step(1))).toContain("Then check the hub as in step 8, and end there. Skip step 9: its command sets first-install defaults, such as `mcp-gateway=off`, that would change what they did not name.");
+    expect(words(step(1))).toContain("Then check the hub as in step 8, and end with the `/hedge` overview of step 11. Skip step 9: its command sets first-install defaults, such as `mcp-gateway=off`, that would change what they did not name.");
     expect(words(hubStep())).toContain("Item 2 runs only on a first setup, because its command sets first-install defaults.");
   });
 
@@ -823,6 +822,25 @@ describe("the learning and the pack picks of the agent setup guide", () => {
     expect(waits).toContain("when the download fails, give the page link only.");
     expect(mac).toContain("When the person picked any topic in Mac 2, start with the three-minute lesson \"What Hedge is\" as soon as the install runs. Do not ask whether to show it");
     expect(words(linuxPath())).toContain("the lesson without a question, then the explainers they picked");
+  });
+});
+
+describe("the end of each setup path in the agent setup guide", () => {
+  test("ends every path, also a change that creates no node, with the overview of the hedge skill that Base links, and gives Mac and Linux the add-hedge-machine skill", async () => {
+    const base = (await loadPacks(root)).find((pack) => pack.manifest.name === "base")!;
+    const linked = (base.manifest.skills ?? []).map((path) => `packs/base/${path}/SKILL.md`);
+    const skill = words(step(11)).match(/`~\/\.claude\/skills\/([^/`]+)\/SKILL\.md` or `~\/\.agents\/skills\/\1\/SKILL\.md`/)?.[1];
+    const overview = skill && `packs/base/skills/${skill}/SKILL.md`;
+    const section = (text: string, heading: string) => words(text.slice(text.indexOf(`\n${heading}\n`)));
+    const mac = section(macPath(), "### Mac 6. Hand over");
+    const linux = section(linuxPath(), "### Linux 8. Hand over");
+    expect({
+      overview,
+      linked: linked.includes(overview ?? ""),
+      noNode: [words(step(1)).includes("end with the `/hedge` overview of step 11"), words(hubStep()).includes("goes from step 8 to the `/hedge` overview of step 11")],
+      macLinux: [mac, linux].map((text) => [text.includes("end setup as step 11 says, with the `/hedge` overview"), text.includes("`/add-hedge-machine`")]),
+      shipsAddMachine: linked.includes("packs/base/skills/add-hedge-machine/SKILL.md"),
+    }).toEqual({ overview: "packs/base/skills/hedge/SKILL.md", linked: true, noNode: [true, true], macLinux: [[true, true], [true, true]], shipsAddMachine: true });
   });
 });
 
