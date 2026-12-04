@@ -46,12 +46,14 @@ Lessons: [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/) �
    Hetzner, a Coder workspace, or a box at home. It needs x86_64 or arm64, a
    login as your own user, not root, and systemd with lingering on for that
    user. Coder is optional. Install Hedge on one always-on VM with the
-   `get.sh` line below, and make it your hub with `hedge hub here`. Then add
-   each other VM from the hub with `hedge machine add <ssh host>`. Turn on
-   **T3 Connect** in T3 Code, in **Settings → Sharing & access**, to see
-   every machine on your Mac and your phone.
-   [Getting started](docs/getting-started.md) shows each step. Not built
-   yet: adding a Mac over SSH, a Mac as the hub, and moving an existing hub.
+   `get.sh` line below, run `t3 up --connect` there and sign in, and make it
+   your hub with `hedge hub here`. Then add each other VM from the hub with
+   `hedge machine add <ssh host>`. Turn on **T3 Connect** in T3 Code, in
+   **Settings → Sharing & access**, to see every machine on your Mac and
+   your phone. [Getting started](docs/getting-started.md) shows each step,
+   with the SSH names each machine needs. Not built yet: adding a Mac over
+   SSH, a Mac as the hub, moving an existing hub, and the MCP gateway on a
+   Mac whose hub is not a Coder workspace.
 
 ## Packs
 
@@ -72,11 +74,12 @@ Base is in every Hedge. You pick the rest.
 - [Hub](https://posthog.github.io/hedge/packs/hub/): the hub links your machines, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit.
 - [Slack](https://posthog.github.io/hedge/packs/slack/): your own Slack message or reaction with your trigger emoji, or a mention of your Slack app, starts a T3 thread about it.
 - [Paging (incident.io)](https://posthog.github.io/hedge/packs/incident-io/): an agent that watches a risky change pages you, and only you, when it goes wrong.
-- [MCP gateway](https://posthog.github.io/hedge/packs/mcp-gateway/): the hub signs in to your MCP servers once, and agents on every machine reach them through it.
+- [MCP gateway](https://posthog.github.io/hedge/packs/mcp-gateway/): the hub signs in to your MCP servers once, and agents on every Linux machine reach them through it. A Mac reaches it only when the hub is a Coder workspace, so keep it off while a Mac shares a profile with a hub outside Coder.
 
 Switch Quality gates, Orchestration, Communication, and Memory on
 [the Hedge site](https://posthog.github.io/hedge/), and it builds a setup
-prompt with your picks in it. [The Packs page](https://posthog.github.io/hedge/packs/) builds a
+prompt with your picks in it. That prompt sets up a hub and nodes on Coder;
+for your Mac, use the prompt above. [The Packs page](https://posthog.github.io/hedge/packs/) builds a
 prompt that adds packs to a Hedge you already run. Five pack pages have a
 short video.
 
@@ -104,8 +107,9 @@ On any of your machines:
 
 Hedge was named Fleet before. Run the Linux `get.sh` line below once on each
 Linux box that ran Fleet: it stops Fleet, copies your setup, and starts
-Hedge. On a Mac, the same line without `HEDGE_MAC_PREVIEW=1` only stops
-Fleet's jobs. The Mac preview does not take over an earlier Fleet yet.
+Hedge. On a Mac, the same line only stops and turns off Fleet's jobs. Its
+message still says Hedge runs on cloud boxes only. Do not run the Mac
+preview line on a Mac that ran Fleet: nobody has tested it there yet.
 `fleet` still runs the same command. To undo the move, see
 [Go back to Fleet](SETUP.md#go-back-to-fleet).
 
@@ -123,10 +127,13 @@ lists every change since v0.1.0, released under the name Fleet.
 Run `get.sh` as your login user, not with `sudo`. Run it again to pick up
 where it stopped: every step skips what is done.
 
-**On your Mac**, a preview. Set `HEDGE_MAC_PREVIEW=1` on the shell side of
-the pipe: without it, `get.sh` stops on a Mac and installs nothing.
+**On your Mac**, a preview, and not on a Mac that ran Fleet. Open the T3
+Code app once first, so it writes its `t3` command to `~/.t3/bin`. Set
+`HEDGE_MAC_PREVIEW=1` on the shell side of the pipe: without it, `get.sh`
+stops on a Mac and installs nothing.
 
 ```sh
+export PATH="$HOME/.t3/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh
 ```
 

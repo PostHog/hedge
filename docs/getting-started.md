@@ -19,22 +19,30 @@ You need:
   manager, with lingering on so T3 Code keeps running after you log out. An
   administrator turns it on once with `sudo loginctl enable-linger <user>`.
 
-Not built yet: adding a Mac over SSH, a Mac as the hub, and moving an
-existing hub.
+Not built yet: adding a Mac over SSH, a Mac as the hub, moving an existing
+hub, and the MCP gateway on a Mac whose hub is not a Coder workspace.
 
 ## 1. Start on your Mac
 
 Hedge on a Mac is a preview. Skip to step 2 to start on a Linux VM instead.
-On your Mac, run this as yourself, not with `sudo`:
+Do not use this step on a Mac that ran Fleet: nobody has tested the preview
+there yet.
+
+Open the T3 Code app once, so it writes its `t3` command to `~/.t3/bin`.
+Setup needs that command. Then, on your Mac, run this as yourself, not with
+`sudo`:
 
 ```sh
+export PATH="$HOME/.t3/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh
 ```
 
 `HEDGE_MAC_PREVIEW=1` lets `get.sh` past the stop that keeps it off a Mac
 until the preview ends. Set it on the shell side of the pipe, never in a
-login file. `get.sh` installs Apple's Command Line Tools, the GitHub CLI and
-Bun when they are missing, then starts `hedge setup`. Setup asks the same
+login file. When Apple's Command Line Tools are missing, `get.sh` asks macOS
+to install them and stops: finish the window that opens, then run the same
+line again. `get.sh` installs the GitHub CLI and Bun when they are missing,
+then starts `hedge setup`. Setup asks the same
 questions and sign-ins as on Linux (step 2), makes your profile repo, and
 applies your packs to the Mac. Your agents run on the Mac, so they stop
 while it sleeps. [The Mac in Hedge](mac-path.md) says what the preview
@@ -122,8 +130,10 @@ hedge packs --add hub --workflows mcp-gateway=off
 
 `hedge hub here` saves this machine's name as the hub in your profile. When
 your other machines reach it under another SSH name, pass that name, such as
-`hedge hub here my-hub`. It names only a first hub: moving an existing hub is
-not supported yet.
+`hedge hub here my-hub`. The hub reaches itself under that name too, when
+`hedge machine add` updates it, so `ssh <hub name> true` must work in batch
+mode on the hub itself and on each node. It names only a first hub: moving an
+existing hub is not supported yet.
 
 ## 4. Add more Linux VMs
 

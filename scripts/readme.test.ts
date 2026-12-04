@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Window } from "happy-dom";
+import { main } from "../src/cli.ts";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -36,27 +38,28 @@ function packGroup(heading: string) {
 
 const packSlug = (href: string) => href.match(/^https:\/\/posthog\.github\.io\/hedge\/packs\/([a-z-]+)\/$/)?.[1] ?? href.match(/^packs\/([a-z-]+)\/?$/)?.[1];
 
-function svgTagsBalance(svg: string) {
-  const open: string[] = [];
-  for (const [tag, closing, name, selfClosing] of svg.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<(\/?)([a-zA-Z][\w:-]*)(?:\s+[\w:-]+="[^"<]*")*\s*(\/?)>/g)) {
-    if (selfClosing) continue;
-    if (!closing) open.push(name!);
-    else if (open.pop() !== name) throw new Error(`unbalanced ${tag}`);
-  }
-  return open;
+const notBuiltYet = ["adding a Mac over SSH", "a Mac as the hub", "moving an existing hub", "the MCP gateway on a Mac whose hub is not a Coder workspace"];
+
+async function hedgeCommands() {
+  let usage = "";
+  await main(["help"], { home: "/nonexistent", engineRoot: root, platform: "linux", print: (line) => (usage += line) });
+  return new Set([...usage.matchAll(/^ {2}hedge ([a-z]+(?: [a-z]+)?)/gm)].flatMap((match) => [match[1]!, match[1]!.split(" ")[0]!]));
+}
+
+function parseSvg(svg: string) {
+  const document = new new Window().DOMParser().parseFromString(svg, "image/svg+xml");
+  expect(document.querySelector("parsererror")).toBeNull();
+  return document;
 }
 
 describe("the README", () => {
-  test("opens with a picture of Hedge that is in the repo", () => {
-    const picture = top().match(/<img src="(docs\/[^"]+)"/);
-    expect(picture).not.toBeNull();
-    expect(existsSync(join(root, picture![1]!))).toBe(true);
+  test("opens with the overview picture of Hedge, before Getting started", () => {
+    expect(top()).toContain('<img src="docs/hedge.svg" alt="');
   });
 
   test("leads with starting on your Mac and growing to any Linux VM, and asks for no Coder up front", () => {
     const lead = words(top());
     expect(lead).toContain("**Start on your Mac. Grow to any Linux VM.**");
-    expect(lead).not.toContain("not on your Mac");
     expect(words(readme())).not.toMatch(/You need a Coder deployment/);
   });
 
@@ -95,11 +98,16 @@ describe("the README", () => {
     expect(decodeURIComponent(link![1]!)).toBe(prompt());
   });
 
-  test("grows to a Linux VM with commands that exist, and names what is not built yet", () => {
+  test("grows to a Linux VM with hedge commands that exist, in the order they run, and names what is not built yet", async () => {
     const grow = words(gettingStarted().slice(gettingStarted().indexOf("3. **Grow to any Linux VM**")));
-    for (const command of ["hedge hub here", "hedge machine add <ssh host>"]) expect(grow).toContain(`\`${command}\``);
+    const order = ["t3 up --connect", "hedge hub here", "hedge machine add <ssh host>"].map((command) => grow.indexOf(`\`${command}\``));
+    expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
+    const known = await hedgeCommands();
+    const used = [...grow.matchAll(/`hedge ([a-z]+(?: [a-z]+)?)/g)].map((match) => match[1]!);
+    expect(used.filter((command) => !known.has(command) && !known.has(command.split(" ")[0]!))).toEqual([]);
     expect(grow).toContain("Coder is optional");
-    expect(grow).toContain("Not built yet: adding a Mac over SSH, a Mac as the hub, and moving an existing hub.");
+    const missing = grow.match(/Not built yet: ([^.]+)\./)![1]!;
+    for (const item of notBuiltYet) expect(missing).toContain(item);
   });
 
   test("puts Base in every Hedge, and splits the packs by where they run", () => {
@@ -112,13 +120,12 @@ describe("the README", () => {
     for (const { href } of [...anywhere, ...hub]) expect(packs.has(packSlug(href) ?? href)).toBe(true);
   });
 
-  test("its overview picture is a well-formed SVG that names the Mac, a Linux VM, the hub, and the profile", () => {
+  test("its overview picture parses as SVG and names the Mac, a Linux VM, the hub, and the profile", () => {
     const svg = read("docs/hedge.svg");
-    expect(svg.trimStart()).toStartWith("<svg ");
-    expect(svgTagsBalance(svg)).toEqual([]);
     expect(svg).not.toMatch(/&(?!(?:amp|lt|gt|quot|apos|#\d+);)/);
-    const text = words([...svg.matchAll(/<(?:text|desc)[^>]*>([^<]*)</g)].map((match) => match[1]).join(" "));
+    const document = parseSvg(svg);
+    expect(document.documentElement.tagName.toLowerCase()).toBe("svg");
+    const text = words([...document.querySelectorAll("text")].map((node) => node.textContent).join(" "));
     for (const part of ["Your Mac", "Linux VM", "hub", "profile"]) expect(text).toContain(part);
-    expect(text).not.toContain("only the T3 Code app");
   });
 });

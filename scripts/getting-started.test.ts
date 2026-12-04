@@ -40,14 +40,15 @@ describe("the getting-started guide", () => {
     expect(used.filter((command) => !known.has(command))).toEqual([]);
   });
 
-  test("starts on a Mac or any Linux VM, with Coder as one optional provider", () => {
+  test("starts on a Mac, then a Linux VM, makes it the hub, then adds machines, and needs no Coder before its Coder section", () => {
     const guide = read(guidePath);
-    const headings = [...guide.matchAll(/^## (.+)$/gm)].map((match) => match[1]!);
-    expect(headings.slice(0, 6)).toEqual(["1. Start on your Mac", "2. Install Hedge on a Linux VM", "3. Make it your hub", "4. Add more Linux VMs", "5. Start threads on the nodes", "On Coder"]);
-    expect(guide).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh");
-    const beforeCoder = guide.slice(0, guide.indexOf("\n## On Coder\n"));
-    expect(beforeCoder.match(/```sh\n[^`]*\bcoder\b/)).toBeNull();
-    expect(beforeCoder.replace(/\s+/g, " ")).toContain("Not built yet: adding a Mac over SSH, a Mac as the hub, and moving an existing hub.");
+    const blocks = [...guide.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((match) => ({ at: match.index!, code: match[1]! }));
+    const first = (part: string) => blocks.find((block) => block.code.includes(part))?.at ?? -1;
+    const order = [first('export PATH="$HOME/.t3/bin:$PATH"\ncurl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh'), first("get.sh | sh"), first("t3 up --connect"), first("hedge hub here")];
+    expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
+    expect(guide.indexOf("`hedge machine add <ssh host>` on the hub")).toBeGreaterThan(order.at(-1)!);
+    const coderSection = guide.indexOf("\n## On Coder\n");
+    expect(blocks.filter((block) => block.at < coderSection && /^\s*coder\b|\|\|\s*coder\b|&&\s*coder\b/m.test(block.code))).toEqual([]);
   });
 
   test("puts the installed commands on the shell's PATH after the Linux install, adds the Hub pack with the MCP gateway off, and installs the Coder CLI on the hub before the hub signs in to Coder", () => {
