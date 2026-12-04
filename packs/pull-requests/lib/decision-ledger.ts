@@ -64,7 +64,7 @@ const linkMention = (raw: string): PrMention[] => {
   const url = URL.parse(/^[a-z][\w+.-]*:\/\//i.test(link) ? link : `https://${link}`);
   if (!url || !/^https?:$/.test(url.protocol) || !githubHosts.has(url.hostname) || url.port || url.username || url.password) return [];
   const [owner = "", repo = "", kind = "", number = ""] = url.pathname.split("/").slice(1);
-  const plainPath = !/\/\.{1,2}(?=[\/?#]|$)|%/.test(link);
+  const plainPath = !/\\|\/\.{1,2}(?=\/|$)|%/.test(link.split(/[?#]/)[0]!);
   if (plainPath && namePart.test(owner) && namePart.test(repo) && /^(?:pull|issues)$/i.test(kind) && /^\d+$/.test(number)) return [{ repository: `${owner}/${repo}`, pr: Number(number) }];
   return /\/(?:pull|issues)(?:\/|$)/i.test(link) ? [{ pr: Number.NaN }] : [];
 };
@@ -91,7 +91,7 @@ const prSlot = String.raw`${refForm}(?: \(${refForm}\))?`;
 const headSlot = String.raw`at (?:(?:its |the )?head )?(?<head>[0-9a-f]{40})`;
 const kind = `(?:${gapKinds.join("|")})`;
 const heldItem = String.raw`(?:${heldId}(?: \(${kind}(?:\/${kind})*\))?|\(${heldId}\))`;
-const heldClause = String.raw`,? (?:with|accepting) (?:the )?(?:agent-accepted )?(?:${kind}(?:(?:, | and )${kind})* )?(?:gaps? )?(?:accepted )?${heldItem}(?:(?:,? and |, )${heldItem})*(?: accepted)?`;
+const heldClause = String.raw`,? (?:with|accepting) (?:the )?(?:agent-accepted )?(?:(?<labels>${kind}(?:(?:, | and )${kind})*) )?(?:gaps? )?(?:accepted )?${heldItem}(?:(?:,? and |, )${heldItem})*(?: accepted)?`;
 const heldTail = String.raw`(?<tail> an agent accepted ${heldId}(?:, ${heldId})*\.)?`;
 const mergeShape = new RegExp(String.raw`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prSlot} ${headSlot}(?<rest>${heldClause})?\?${heldTail}$`, "i");
 const levelShape = new RegExp(String.raw`^(?:which|what) review level (?:does|should|will) ${prSlot}(?: ${headSlot})? get\?$`, "i");
@@ -108,15 +108,23 @@ export function isLevelCard(question: string, ref: PrRef, head?: string) {
 }
 
 const heldReference = new RegExp(String.raw`(?<![\w-])(d-[a-z0-9]+)(?: for ([a-z-]+(?:\/[a-z-]+)*)| \((${kind}(?:\/${kind})*)\))?(?![\w-])`, "gi");
-export function heldNames(question: string) {
-  const asked = mergeShape.exec(plain(question))?.groups;
-  return [...new Set([...`${asked?.rest ?? ""} ${asked?.tail ?? ""}`.matchAll(heldReference)].map(([, id, named, listed]) => `${id}${named ?? listed ? ` for ${named ?? listed}` : ""}`.toLowerCase()))];
+const heldIn = (text = "") => [...text.matchAll(heldReference)].map(([, id, named, listed]) => `${id}${named ?? listed ? ` for ${named ?? listed}` : ""}`.toLowerCase());
+const kindsOf = (names: string[]) => new Set(names.flatMap((name) => name.split(" for ")[1]?.split("/") ?? []));
+function readHeld(groups: Record<string, string | undefined> | undefined) {
+  const clause = heldIn(groups?.rest);
+  const labels = groups?.labels?.toLowerCase().split(/, | and /);
+  const only = clause.length === 1 && !clause[0]!.includes(" for ") ? clause[0] : undefined;
+  const named = labels && only ? [`${only} for ${labels.join("/")}`] : clause;
+  const kinds = kindsOf(named);
+  const agree = !labels || (kinds.size === new Set(labels).size && labels.every((label) => kinds.has(label)));
+  return { names: [...new Set([...named, ...heldIn(groups?.tail)])], agree };
 }
+export const heldNames = (question: string) => readHeld(mergeShape.exec(plain(question))?.groups).names;
 export const namesHeld = (question: string, name: string) => heldNames(question).includes(name.toLowerCase());
-
 export function isMergeCard(question: string, ref: PrRef, head: string) {
   const asked = card(question, mergeShape, ref);
-  return asked?.head?.toLowerCase() === head.toLowerCase() && mergeCardQuestion(ref, head, heldNames(question)).length < answeredCap;
+  const held = readHeld(asked);
+  return asked?.head?.toLowerCase() === head.toLowerCase() && held.agree && mergeCardQuestion(ref, head, held.names).length < answeredCap;
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 
