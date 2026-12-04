@@ -652,7 +652,9 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
 function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
   let text: string;
   try {
-    if (!statSync(skillFile, { throwIfNoEntry: false })?.isFile()) return { names: [] };
+    const stat = statSync(skillFile, { throwIfNoEntry: false });
+    if (!stat && isLink(skillFile)) return { problem: "its SKILL.md cannot be read" };
+    if (!stat?.isFile()) return { names: [] };
     text = readFileSync(skillFile, "utf8");
   } catch {
     return { problem: "its SKILL.md cannot be read" };
@@ -691,14 +693,14 @@ function offeredSkills(sources: FetchedSource[]) {
     for (const entry of entries) {
       if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
-      if (isRegularFile(join(path, "SKILL.md"))) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
+      if (lstatOrNothing(join(path, "SKILL.md"))?.isFile()) offered.set(entry.name, [...(offered.get(entry.name) ?? []), path]);
       else walk(path);
     }
   };
   for (const source of sources) {
     if ("error" in source) continue;
     const root = join(source.dir, "skills");
-    if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root);
+    if (lstatOrNothing(root)?.isDirectory()) walk(root);
   }
   return offered;
 }
@@ -750,11 +752,11 @@ function within(root: string, path: string, pack: string) {
   return full;
 }
 
-function isRegularFile(path: string) {
+function lstatOrNothing(path: string) {
   try {
-    return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+    return lstatSync(path, { throwIfNoEntry: false });
   } catch {
-    return false;
+    return undefined;
   }
 }
 

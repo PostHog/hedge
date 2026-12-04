@@ -222,10 +222,16 @@ describe("resolve", () => {
       expect(linked(result).tdd).toBeUndefined();
     });
 
-    test("reads names split by any whitespace, after a byte order mark", () => {
+    test("reads names split by any whitespace", () => {
       const matt = skillSource("matt", { "engineering/code-review": undefined, "engineering/retro": undefined });
-      const result = plan(callerProfile("|\n    code-review\n    retro", { start: "\uFEFF" }), mac, [engine, agentSkills, matt]);
+      const result = plan(callerProfile("|\n    code-review\n    retro"), mac, [engine, agentSkills, matt]);
       expect(Object.keys(linked(result)).sort()).toEqual(["caller", "code-review", "full-stop", "retro", "writing-voice"]);
+    });
+
+    test("reads front matter after a byte order mark", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("code-review", { start: "\uFEFF" }), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
     });
 
     test("stops at a cycle without naming a skill in doctor", async () => {
@@ -305,6 +311,25 @@ describe("resolve", () => {
       const empty = callerProfile();
       writeFileSync(join(empty.dir, "skills/caller/SKILL.md"), "---\n---\n\n# Caller\n\nmetadata:\n  requires: code-review\n---\n");
       expect(await doctor(plan(empty, mac, [engine, agentSkills]))).toEqual([]);
+    });
+
+    test("names in doctor a caller whose SKILL.md link lost its target, and keeps the caller", async () => {
+      const caller = callerProfile();
+      rmSync(join(caller.dir, "skills/caller/SKILL.md"));
+      writeFileSync(join(caller.dir, "skills/caller/definition.md"), "---\nname: caller\ndescription: A skill.\n---\n");
+      symlinkSync("gone.md", join(caller.dir, "skills/caller/SKILL.md"));
+      const result = plan(caller, mac, [engine, agentSkills]);
+      expect(linked(result).caller).toBe(join(caller.dir, "skills/caller"));
+      expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its SKILL.md cannot be read."]);
+    });
+
+    test.skipIf(process.getuid?.() === 0)("skips a source checkout it cannot search and finds the skill in another", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const locked = skillSource("locked", { "x/retro": undefined });
+      chmodSync(locked.dir, 0o000);
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, locked, matt]);
+      chmodSync(locked.dir, 0o755);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
     });
 
     test.skipIf(process.getuid?.() === 0)("names in doctor a SKILL.md Hedge cannot read, and keeps the caller", async () => {
