@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { missesPath, missSources, type Miss } from "../../pull-requests/lib/proof-misses.ts";
 import { ledgerRoot } from "../../pull-requests/lib/proof-store.ts";
 import {
   descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, isLaneRecord, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
@@ -9,7 +8,7 @@ import {
 
 export type LessonsIo = MapIo & { home: string; host: string; rolloutLog(): string; warn(line: string): void };
 export type PullRequest = { repo: string; pr: number };
-export type PrReview = { pr: string; rounds: number; misses: string[] };
+export type PrReview = { pr: string; rounds: number };
 export type Signals = { review(pr: PullRequest): PrReview; rollouts(pr: PullRequest): string[]; sources: string[] };
 
 export const rolloutLogSetting = "orchestration.rolloutLog";
@@ -27,12 +26,7 @@ type Shape<T> = { [K in keyof Required<T>]: (value: unknown) => boolean };
 
 const text = (value: unknown) => typeof value === "string";
 const integer = (value: unknown) => Number.isInteger(value);
-const optional = (check: (value: unknown) => boolean) => (value: unknown) => value === undefined || check(value);
 const rolloutShape: Shape<Rollout> = { repo: text, pr: integer, stage: text, state: text, note: text };
-const missShape: Shape<Miss> = {
-  id: text, at: text, repo: text, pr: integer, commit: text, source: (value) => (missSources as readonly unknown[]).includes(value), finding: text,
-  file: optional(text), line: optional(integer), url: optional(text), base: text, head: text, scope: text, round: text, reviewer: optional(text), title: text, body: text, introducedByFix: optional((value) => value === true),
-};
 
 export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDiscussion: FetchDiscussion, signals: (pullRequests: PullRequest[]) => Promise<Signals>, warn: Warn): Promise<string> {
   const map = await fetchDiscussion(ref.owner, ref.repo, ref.number);
@@ -103,31 +97,22 @@ function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
   if (!pullRequests.length) return ["No stack PRs in the lane records of the map's tickets or on its Stacks board."];
   const unreviewed = pullRequests.filter((pr) => !signals.review(pr).rounds);
   const lines = pullRequests.flatMap((pr) => {
-    const { rounds, misses } = signals.review(pr);
-    const parts = [
-      ...rounds > 2 ? [`${rounds} review rounds`] : [],
-      ...misses.map((finding) => `missed by review: ${finding}`),
-      ...signals.rollouts(pr),
-    ];
+    const { rounds } = signals.review(pr);
+    const parts = [...rounds > 2 ? [`${rounds} review rounds`] : [], ...signals.rollouts(pr)];
     return parts.length ? [`- ${key(pr)}: ${parts.join("; ")}`] : [];
   });
   return [
     `PR signals from ${signals.sources.join(" and ")}:`,
-    ...lines.length || unreviewed.length === pullRequests.length ? lines : ["- none: no stack PR took more than two review rounds or had a miss, a hold, or a rollback."],
+    ...lines.length || unreviewed.length === pullRequests.length ? lines : ["- none: no stack PR took more than two review rounds or had a hold or a rollback."],
     ...unreviewed.length ? [`- No proof ledger on this machine has ${unreviewed.map(key).join(", ")}.`] : [],
   ];
 }
 
-export function localReview(home: string, pullRequests: PullRequest[], warn: Warn): PrReview[] {
-  if (!pullRequests.length) return [];
-  const misses = validLines(missesPath(home), missShape, warn);
+export function localReview(home: string, pullRequests: PullRequest[]): PrReview[] {
   return pullRequests.map(({ repo, pr }) => {
     const reviews = join(ledgerRoot(home), repo, String(pr), "reviews");
     const finished = existsSync(reviews) ? readdirSync(reviews).filter((name) => existsSync(join(reviews, name, "findings.md"))) : [];
-    return {
-      pr: key({ repo, pr }), rounds: finished.filter((name) => /^\d+$/.test(name)).length,
-      misses: misses.filter((miss) => miss.repo === repo && miss.pr === pr).map((miss) => `${miss.finding} (${miss.source})`),
-    };
+    return { pr: key({ repo, pr }), rounds: finished.filter((name) => /^\d+$/.test(name)).length };
   });
 }
 
@@ -181,7 +166,7 @@ export async function runLessons(args: string[], io: LessonsIo): Promise<number>
   const ref = mapRef(map, usage, io.tracker);
   const rolloutLog = expandHome(file ?? io.rolloutLog(), io.home);
   const signals = async (pullRequests: PullRequest[]): Promise<Signals> => {
-    const reviews = new Map(localReview(io.home, pullRequests, io.warn).map((review) => [review.pr, review]));
+    const reviews = new Map(localReview(io.home, pullRequests).map((review) => [review.pr, review]));
     return {
       review: (pr) => reviews.get(key(pr))!,
       rollouts: rolloutTrouble(rolloutLog, io.warn),

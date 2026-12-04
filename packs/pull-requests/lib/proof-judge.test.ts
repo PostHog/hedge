@@ -399,6 +399,25 @@ test("after an upgrade, the failing verdicts the previous engine saved on a PR c
   expect(judge.prompts()).toEqual([]);
 });
 
+test("after an upgrade, a verdict the previous engine saved that failed only the shape question spends no judge budget, so the gate asks the judge again", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
+  const head = await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  const saved = join(pr.pullRequest, "judge");
+  mkdirSync(saved, { recursive: true });
+  const shapeOnly = { ...JSON.parse(verdict()), shape: { verdict: "fail", reason: "no picture", citations: [] } };
+  writeFileSync(join(saved, "previous.json"), JSON.stringify({ commit: head, model: "judge-under-test", verdict: shapeOnly, passed: false, judgedAt: "2026-10-24T12:00:00.000Z" }) + "\n");
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.output).not.toContain("budget spent");
+  expect(judge.prompts()).toHaveLength(1);
+  expect(gate.code).toBe(0);
+});
+
 test("while one gate asks the judge of a PR, a second gate of that PR with other judge inputs asks no judge and says which command holds the judge lock", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
@@ -584,7 +603,7 @@ test("with the merge-risk skill installed, the judge grades the callout against 
   const plain = judge.prompts()[0]!;
   expect(plain).toContain("Answer four questions:");
   expect(plain).toContain("4. quality: List each problem");
-  expect(plain).not.toContain("PR body");
+  expect(plain).not.toContain("merge-risk rubric");
   expect(plain).toContain("rejected for a sound reason, or parked with a reach read that holds for a problem the diff did not introduce?");
 
   installRiskSkill(pr);
@@ -618,95 +637,45 @@ test("the judge grades with pr-description's merge-risk rules beside the merge-r
   expect(prompt).toContain("A one-way door takes Rollback cost high.");
 });
 
-test("the shape question holds pr-description's body rules, and a gate that fails only on it says to edit the body", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  installRiskSkill(pr);
-  const judge = fakeModel(pr, "JUDGE", verdict({ risk: { verdict: "pass", reason: "One text file changes: low, two-way", citations: [] }, shape: { verdict: "fail", reason: "no picture", citations: [] } }));
-  pr.pullRequestState({ body: `A queue now retries.\n\n${graded("non-critical")}` });
-  const gate = await pr.hedge("gate");
-  expect([gate.code, gate.output.includes("judge shape: fail: no picture"), gate.output.includes("judge shape: edit the PR body to fix it"), gate.output.includes("record hedge proof gap --kind judge")]).toEqual([1, true, true, false]);
-  const prompt = judge.prompts().at(-1)!;
-  expect(prompt).toContain("5. shape: Does the PR body keep the shape of pr-description? Fail it, and name the rule, when it shows no picture where GitHub renders it, which is a Mermaid diagram, an image, a video, an uploaded attachment, or a `No picture: <why>` line; when it holds more than 800 written words");
-  expect(prompt).toContain("or when the merge-risk block lacks one of its five categories or its Tier line, or a category holds more than two gap bullets. Rollout lines, such as Switch-off, Stages, Decided and Watch, and the Verification bullet that starts with Safe because or Unproven, are not gap bullets.");
-  expect(prompt).toContain("Leave the picture, the word cap and the block's shape to the shape question.");
-});
-
-test("a judge run that fails only the shape question spends no judge budget, so a corrected body is always read", async () => {
-  const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  installRiskSkill(pr);
-  const risk = { verdict: "pass" as const, reason: "One text file changes: low, two-way", citations: [] };
-  const judge = fakeModel(pr, "JUDGE", verdict({ risk, shape: { verdict: "fail", reason: "no picture", citations: [] } }));
-  for (const draft of ["first", "second"]) {
-    pr.pullRequestState({ body: `The ${draft} draft.\n\n${graded("non-critical")}` });
-    expect((await pr.hedge("gate")).output).toContain("judge shape: fail: no picture");
-  }
-  judge.answer(verdict({ risk }));
-  pr.pullRequestState({ body: `No picture: the diff shows it whole.\n\n${graded("non-critical")}` });
-  expect((await pr.hedge("gate")).code).toBe(0);
-
-  judge.answer(verdict({ risk: { ...risk, verdict: "fail" } }));
-  pr.pullRequestState({ body: `No picture: a wrong grade.\n\n${graded("non-critical")}` });
-  await pr.hedge("gate");
-  pr.pullRequestState({ body: `No picture: a later edit.\n\n${graded("non-critical")}` });
-  expect((await pr.hedge("gate")).output).toContain("judge: budget spent: the judge failed 1 times on this PR");
-});
-
-test("the judge reads a long body whole, and asks no shape question once GitHub reports the PR merged", async () => {
+test("a verdict that answers the five questions passes the gate, whatever the body's shape", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
   installRiskSkill(pr);
   const judge = fakeModel(pr, "JUDGE", verdict({ risk: { verdict: "pass", reason: "One text file changes: low, two-way", citations: [] } }));
-  const body = `\`\`\`\n${"x".repeat(30_000)}\n\`\`\`\n\nNo picture: the tail of a long body.\n\n${graded("non-critical")}`;
-  pr.pullRequestState({ body });
+  pr.pullRequestState({ body: `A queue now retries.\n\n${graded("non-critical")}` });
+  const gate = await pr.hedge("gate");
+  const asked = [...judge.prompts().at(-1)!.matchAll(/^\d\. (\w+):/gm)].map(([, name]) => name);
+  expect([gate.code, gate.output.split("\n").at(-1), asked]).toEqual([0, "gate: pass (kinds: none; review: round 1 by gpt-6.1-sol; CI: green; judge: pass by judge-under-test)", ["proof", "owed", "review", "risk", "quality"]]);
+});
+
+test("without the merge-risk skill, the judge reads the body of an open graded PR, and no other", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  const reads = [];
+  for (const body of [`Adds the greeting.\n\n## Known issues\n\nThe greeting is English only.\n\n${graded("non-critical")}`, `Adds the greeting.\n\n## Known issues\n\nThe greeting is English only.\n${noDecisions}`]) {
+    pr.pullRequestState({ body });
+    await pr.hedge("gate");
+    const prompt = judge.prompts().at(-1)!;
+    reads.push([prompt.includes(`<untrusted source="PR body">\nAdds the greeting.`), prompt.includes("The greeting is English only."), prompt.includes("merge-risk rubric")]);
+  }
+  expect(reads).toEqual([[true, true, false], [false, false, false]]);
+});
+
+test("the judge reads a long body whole", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  installRiskSkill(pr);
+  const judge = fakeModel(pr, "JUDGE", verdict({ risk: { verdict: "pass", reason: "One text file changes: low, two-way", citations: [] } }));
+  pr.pullRequestState({ body: `\`\`\`\n${"x".repeat(30_000)}\n\`\`\`\n\nNo picture: the tail of a long body.\n\n${graded("non-critical")}` });
   await pr.hedge("gate");
   expect(judge.prompts().at(-1)).toContain("No picture: the tail of a long body.");
-  expect(judge.prompts().at(-1)).not.toContain("GitHub reports this PR merged");
-
-  pr.pullRequestState({ body: graded("non-critical"), merged: true });
-  judge.answer(verdict({ risk: { verdict: "pass", reason: "One text file changes: low, two-way", citations: [] }, shape: { verdict: "fail", reason: "no picture", citations: [] } }));
-  const landed = await pr.hedge("gate", "--landed");
-  expect(judge.prompts().at(-1)).toContain("Answer five questions:");
-  expect(judge.prompts().at(-1)).not.toContain("shape: Does the PR body keep the shape");
-  expect([landed.code, landed.output.includes("judge shape")]).toEqual([0, false]);
-});
-
-test("the shape question needs no merge-risk skill", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  const judge = fakeModel(pr, "JUDGE", verdict({ shape: { verdict: "fail", reason: "no picture", citations: [] } }));
-  pr.pullRequestState({ body: `A queue now retries.\n\n${graded("non-critical")}` });
-  const unskilled = await pr.hedge("gate");
-  expect([unskilled.code, unskilled.output.includes("judge shape: fail: no picture"), unskilled.output.includes("judge risk: not asked")]).toEqual([1, true, true]);
-  expect(judge.prompts().at(-1)).toContain("4. shape: Does the PR body keep the shape of pr-description?");
-});
-
-test("an accepted judge gap waives a shape failure like any other, a pending one still says to edit the body, and a shape citation never breaks a gap's condition", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  const judge = fakeModel(pr, "JUDGE", verdict({ shape: { verdict: "fail", reason: "no picture", citations: [] } }));
-  pr.pullRequestState({ body: `A queue now retries.\n\n${graded("non-critical")}` });
-  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge misreads the copy");
-  const pending = await pr.hedge("gate");
-  expect([pending.code, pending.output.includes("judge shape: edit the PR body to fix it")]).toEqual([3, true]);
-  pr.chooseGap("judge", "The judge misreads the copy");
-  const judgeId = idOf((await acceptGap(pr, "judge", "--condition", "feature.txt holds copy only")).output);
-  judge.answer(verdict({ shape: { verdict: "fail", reason: `a callout bullet names decision ${judgeId}`, citations: [judgeId] } }));
-  pr.pullRequestState({ body: `A queue now retries again.\n\n${graded("non-critical")}` });
-  const waived = await pr.hedge("gate");
-  expect([waived.code, waived.output.includes("judge shape: fail"), waived.output.includes("broken")]).toEqual([0, true, false]);
 });
 
 test("the judge reads the body the gate first read and saved its pass for, even when the body changes during the gate", async () => {

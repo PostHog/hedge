@@ -13,6 +13,20 @@
 - "draft PR, stamp it" goes to Ready only in a repository with an approval
   bot; without one, the pull request stays a draft.
 
+### `hedge proof` drops `dev-observed` and the judge's shape question
+
+- The proof kind `dev-observed` and `hedge proof require --after-dev` are
+  gone. A PR whose owed proofs still name `dev-observed` records them again
+  with `hedge proof require --kinds <kind>`.
+- The judge no longer asks the shape question about the PR description. The
+  `pr-description` skill keeps the body's shape. A gate pass saved by the
+  last engine counts as no gate until the gate runs again.
+
+### `hedge proof` drops `miss` and `eval`
+
+- `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
+  longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
+
 ### The review bot says which commit it reviewed
 
 - `hedge pr review` reads the PR's head commit before it asks the review
