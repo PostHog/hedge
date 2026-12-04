@@ -6,6 +6,10 @@
   "cost": "You set up nothing. Every Hedge machine gets it.",
   "risk": "Hedge owns its hooks in Claude Code and Codex. Hedge keeps a hook that you wrote yourself on the same event until you adopt Hedge's.",
   "instructions": "AGENTS.md",
+  "skills": [
+    "skills/add-hedge-machine",
+    "skills/learn-hedge"
+  ],
   "guides": [
     {
       "guide": "coding-standards",

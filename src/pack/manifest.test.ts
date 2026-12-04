@@ -324,3 +324,16 @@ describe("loadPacks", () => {
     for (const field of [{ key: "ledger", question: "Where?", unique: "yes" }, { key: "ledger", question: "Where?", fallback: "" }]) await expect(loadPacks(sourceWith({ base: { ...base, settings: [{ ...entries, fields: [field] }] } }))).rejects.toThrow("an entries setting needs fields, each with a key and a question, and optional, unique and fallback only as true, true and a setting key");
   });
 });
+
+describe("the engine's packs", () => {
+  test("ship each skill of their own folder with a SKILL.md whose name is the folder and that has a description", async () => {
+    const packs = await loadPacks(join(import.meta.dir, "../.."));
+    const local = packs.flatMap((pack) => (pack.manifest.skills ?? []).filter((path) => !path.includes(":")).map((path) => join(pack.dir, path)));
+    expect(local.map((dir) => dir.split("/").at(-1))).toEqual(expect.arrayContaining(["add-hedge-machine", "learn-hedge"]));
+    for (const dir of local) {
+      const front = (await Bun.file(join(dir, "SKILL.md")).text()).match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+      const value = (key: string) => front.match(new RegExp(`^${key}: *(["']?)(.*?)\\1 *$`, "m"))?.[2];
+      expect({ dir, name: value("name"), described: /\S/.test(value("description") ?? "") }).toEqual({ dir, name: dir.split("/").at(-1), described: true });
+    }
+  });
+});

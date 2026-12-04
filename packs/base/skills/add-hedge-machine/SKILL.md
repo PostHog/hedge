@@ -1,0 +1,106 @@
+---
+name: add-hedge-machine
+description: Add another machine to the person's Hedge, or place their hub. Use when the person wants another machine, node, or hub in their Hedge.
+---
+
+# Add a Hedge machine
+
+You add a machine to the person's Hedge for them. The person answers your
+questions and signs in. You run every `hedge` command. When `hedge` is not
+found, run `~/.local/bin/hedge`. The engine holds this skill at
+`packs/base/skills/add-hedge-machine`: resolve this skill folder's link and
+go four folders up to find the engine and its `SETUP.md`.
+
+## What works today
+
+- **A Linux machine over SSH.** `hedge machine add <ssh host>` adds a Coder
+  workspace or a plain Linux machine as a node. It installs Hedge there,
+  applies the same profile, signs the machine in, turns on T3 Connect there,
+  and links T3 Code on the hub and the new machine.
+- **A first hub on a Linux machine.** `hedge hub here` makes this machine
+  the hub of the profile. The hub stays where it is placed.
+
+When the person asks for something else, say plainly that it is not built
+yet, and offer the nearest step that works:
+
+- A Mac over SSH. `hedge machine add` stops on a host that runs macOS.
+- The hub on a Mac. `hedge hub here` takes a Mac, but Hedge does not
+  support a Mac hub yet, and the hub cannot move later.
+- Moving the hub to another machine. `hedge hub here` keeps the hub that
+  the profile names.
+
+## Steps
+
+1. **Read the state.** Run `hedge hub status`. You now know this machine's
+   name and role, and the hub or that none is named. The machines already
+   added are the `devboxes` list in the profile's `hedge.json`, plus the
+   ones `hedge machine` lists on the hub.
+2. **Ask for what is missing.** Ask only what step 1 left open, with your
+   question tool, one question per entry, your recommendation first:
+   - **The machine.** Its SSH host, as `~/.ssh/config` names it on the
+     machine that runs the add. A Coder workspace is `coder.<workspace>`.
+     Take only a host of lowercase letters, digits, dots, and dashes that
+     starts with a letter or a digit and not with `box-`, the names
+     `hedge machine add` takes. Ask again for any other answer, and never
+     put it in a command.
+   - **The hub**, only when none is named and the person wants one. Say
+     that the hub cannot move later. Recommend this machine when
+     `uname -s` prints `Linux` and it stays on. Otherwise recommend a Linux
+     cloud box, set up as the hub by `SETUP.md`. For this machine, also ask
+     the SSH name that the other machines reach it by, such as
+     `coder.<workspace>`, with the same rule as the host.
+3. **Place the hub**, when the person picked this machine. Check that
+   `uname -s` prints `Linux`. On any other system, stop: tell the person
+   that a Mac hub is not supported yet, and that `hedge hub here` does not
+   refuse it yet. Run
+   `hedge hub here <ssh name>`, then `hedge hub status`: it prints this
+   machine as the hub.
+4. **Check the route.** The add runs on the hub: here when this machine is
+   the hub or when no hub is named, else over SSH:
+
+   ```sh
+   ssh -t <hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine add <ssh host>'
+   ```
+
+   On the machine that runs the add, `ssh -o BatchMode=yes <ssh host> true`
+   passes before you go on. For a plain Linux machine outside Coder, read
+   "A plain Linux machine" in `SETUP.md` first. It names what the machine
+   needs before the add.
+5. **Add the machine.** Before it starts, tell the person which sign-ins
+   come: GitHub, Claude when their plan uses Claude, ChatGPT when it uses
+   Codex, and T3 Connect. Run the add in the background and read its output
+   as it comes:
+   - **`▶ <sign-in>`.** Say what it is for. Give the person the link and any
+     one-time code it prints. The add goes on by itself when they finish.
+   - **`$ ssh -t <ssh host> claude auth login`.** Claude's sign-in needs
+     the person's keyboard. Stop the add. Ask the person to run this in a
+     terminal of their own on the machine that runs the add, and to tell
+     you when it is done:
+
+     ```sh
+     ssh -t <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; claude auth login'
+     ```
+
+   - **`✗ <reason>`, or a stop.** Do what the message says.
+
+   After a stop, run the same add again. It starts again from the start, and
+   passes each sign-in that is done.
+
+   The add is done when it prints `<ssh host> is your devbox now.` When a
+   line before it says `<ssh host> does not link back to this machine`, the
+   machine is added but not linked both ways: do what that line says, then
+   run the same add again. Other lines that start with `·` name steps that
+   step 6 covers.
+6. **Finish the steps left for the person.** When the add prints
+   `Left for you on <ssh host>:`, give the person each line and its
+   command. When they are done, run `hedge apply` on that machine.
+7. **Check.** Run `hedge doctor` on the new machine. It names nothing to
+   fix. Ask the person to check that the machine shows in T3 Code's
+   **Settings → Environments**. When it is missing, pair it as step 10 of
+   `SETUP.md` says.
+
+Steps 7 to 10 of the engine's `SETUP.md` hold the details of each sign-in,
+the hub, and pairing.
+
+To take a machine out again, run `hedge machine remove <ssh host>` on the
+hub. Ask the person before you run it.
