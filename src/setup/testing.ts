@@ -387,7 +387,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
     if (line.startsWith("gh auth status")) return ghStatus("box:github", scopes);
     if (line === "gh auth setup-git") return result(true);
     if (line === "claude auth status") return claudeStatus("box:claude");
-    if (line === "claude -p ok") return claudeReply("box:claude");
+    if (line === "env HEDGE_HEADLESS=1 claude -p ok") return claudeReply("box:claude");
     if (line.includes("codex exec") && options.boxCodexAfterSignIn && started.has("box:chatgpt") && passes("box:chatgpt")) return result(false, options.boxCodexAfterSignIn);
     if (line.includes("codex exec")) return result(codexReads("box:chatgpt", line), "ok");
     if (line === "codex login status") return passes("box:chatgpt") ? result(true, "Logged in using ChatGPT") : result(false, "Not logged in");
@@ -416,7 +416,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "gh auth setup-git") return result(true);
       if (line.startsWith("gh api user/memberships/orgs/")) return options.org ? result(true, "active\n") : result(false, "Not Found");
       if (line === "claude auth status") return claudeStatus("claude");
-      if (line === "claude -p ok") return claudeReply("claude");
+      if (line === "env HEDGE_HEADLESS=1 claude -p ok") return claudeReply("claude");
       if (line.startsWith("codex exec") && options.codexProbe?.afterSignIn && codexCredential === "replaced") return result(false, options.codexProbe.afterSignIn);
       if (line.startsWith("codex exec")) return codexReads("chatgpt", line) ? result(true, "ok") : result(false, options.codexProbe?.output ?? "ok");
       if (line.startsWith("sh -c ") && line.endsWith("/config.toml\"")) return options.codexConfig === undefined ? result(false, "cat: config.toml: No such file or directory") : result(true, options.codexConfig);

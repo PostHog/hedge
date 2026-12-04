@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { contextHook, runHook } from "../lib/hook.ts";
 import { takeWhatsNew } from "../../../src/whats-new.ts";
 
-const newSessions = new Set(["startup", "clear"]);
+const newSessions = new Set(["startup", "clear", "fork"]);
 
 export const whatsNewHook = (engineDir: string, env: Record<string, string | undefined> = process.env) =>
   contextHook<{ source?: unknown }>("SessionStart", async ({ source }, _provider, home) => {

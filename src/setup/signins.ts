@@ -85,7 +85,7 @@ async function claudeSignedIn(machine: Machine, host: string | undefined): Promi
 const claudeAuthRejection = /\b401\b|Please run \/login|Invalid API key|OAuth token (?:has )?(?:been )?(?:revoked|expired)/i;
 
 async function claudeRequestRejected(machine: Machine): Promise<boolean> {
-  const reply = await machine.exec(["claude", "-p", "ok"], { timeoutMs: claudeProbeTimeoutMs });
+  const reply = await machine.exec(["env", "HEDGE_HEADLESS=1", "claude", "-p", "ok"], { timeoutMs: claudeProbeTimeoutMs });
   return reply.code !== 0 && claudeAuthRejection.test(reply.output);
 }
 

@@ -183,7 +183,7 @@ describe("hedge setup sign-ins", () => {
     const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box);
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ Sign in to Claude: already done");
-    expect(box.calls.find((call) => call.command.join(" ") === "claude -p ok")?.timeoutMs).toBe(claudeProbeTimeoutMs);
+    expect(box.calls.find((call) => call.command.join(" ") === "env HEDGE_HEADLESS=1 claude -p ok")?.timeoutMs).toBe(claudeProbeTimeoutMs);
   });
 
   test("GitHub sets up Git's credentials before a team pack is fetched, and checks the active account", async () => {
