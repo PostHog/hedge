@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
 import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
@@ -22,7 +23,18 @@ const sha = /^[0-9a-f]{40}$/;
 export function prDirectory(home: string, { repository, pr }: PrRef) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.split("/").some((part) => part === "." || part === "..")) throw new Error(`Invalid repository ${repository || "(none)"}. Use owner/name`);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error("Use a positive PR number and a full commit SHA");
-  return join(ledgerRoot(home), repository, String(pr));
+  const exact = join(ledgerRoot(home), repository, String(pr));
+  return existsSync(exact) ? exact : recordedSpelling(ledgerRoot(home), repository, String(pr)) ?? exact;
+}
+
+function recordedSpelling(root: string, repository: string, pr: string) {
+  const [owner, name] = repository.toLowerCase().split("/");
+  const variants = (directory: string, part: string) => (existsSync(directory) ? readdirSync(directory) : []).filter((entry) => entry.toLowerCase() === part).sort();
+  for (const ownerSpelling of variants(root, owner!)) for (const nameSpelling of variants(join(root, ownerSpelling), name!)) {
+    const directory = join(root, ownerSpelling, nameSpelling, pr);
+    if (existsSync(directory)) return directory;
+  }
+  return undefined;
 }
 
 export function pullRequestDirectory(home: string, identity: ProofIdentity) {
@@ -134,37 +146,18 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
   return { spent: present.filter(({ spends }) => spends).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
-async function reservedReads(reviews: string) {
-  const rounds = (await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round !== undefined);
-  return { reads: rounds.length, spent: rounds.filter((round) => !round.conflictRead).length };
+async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []) {
+  return reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
 }
 
-async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []): Promise<Spent & { elsewhere: number }> {
-  const own = join(pullRequestDirectory(home, identity), "reviews");
-  const spent = await reviewsSpent(own, dropping);
-  const seen = new Set([await inodeOf(own)]);
-  const elsewhere = { reads: 0, spent: 0 };
-  for (const directory of await spellingsOf(home, identity)) {
-    const reviews = join(directory, "reviews");
-    const inode = await inodeOf(reviews);
-    if (inode === undefined || seen.has(inode)) continue;
-    seen.add(inode);
-    const there = await reservedReads(reviews);
-    elsewhere.reads += there.reads;
-    elsewhere.spent += there.spent;
+export const readsOf = async (home: string, identity: ProofIdentity) => (await readsSpent(home, identity)).names.length;
+
+export async function fullPanelReserved(home: string, identity: ProofIdentity) {
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  for (const name of await reviewNames(reviews)) {
+    const round = await readJson<{ panel?: boolean; scope?: string } | undefined>(join(reviews, name, "round.json"), undefined);
+    if (round?.panel === true && round.scope === "full") return true;
   }
-  return { ...spent, spent: spent.spent + elsewhere.spent, elsewhere: elsewhere.reads };
-}
-
-const inodeOf = (path: string) => stat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
-
-export const readsOf = async (home: string, identity: ProofIdentity) => {
-  const { names, elsewhere } = await readsSpent(home, identity);
-  return names.length + elsewhere;
-};
-
-export async function panelUnderAnySpelling(home: string, identity: ProofIdentity) {
-  for (const directory of await spellingsOf(home, identity)) if (await panelCommit(home, { ...identity, repository: relative(ledgerRoot(home), dirname(directory)) })) return true;
   return false;
 }
 
@@ -322,13 +315,14 @@ export async function startReview(home: string, identity: ProofIdentity, request
 type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
 
 async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
-  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews) });
-  const permitRound = async ({ round, spent }: Awaited<ReturnType<typeof snapshot>>) => {
+  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews), latest: (await finishedReviews(home, identity)).at(-1)?.commit });
+  const permitRound = async ({ round, spent, latest }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);
     const first = await opening();
     const opened = round > 1 && scope === "full" && first;
-    const permitted = permitReview(spent >= capOf(permit.limits) && !(first && scope === "full") ? budgetSpent(permit.limits) : undefined, permit.limits);
+    const unread = latest !== undefined && latest !== identity.commit ? fixesUnread(permit.limits, latest) : budgetSpent(permit.limits);
+    const permitted = permitReview(spent >= capOf(permit.limits) && !(first && scope === "full") ? unread : undefined, permit.limits);
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
     return permitted;
@@ -1046,17 +1040,17 @@ async function devObservedStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, q
   return { ...status("missing", { state: "waiting", dev: dev ? devText(dev.ref) : "an unrecorded dev PR", reason }), ...lapseOf(weighed) };
 }
 
-type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string; pastBudget: boolean };
+type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string };
 
 export async function finishedReviews(home: string, identity: ProofIdentity) {
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   const finished: FinishedReview[] = [];
   for (const name of await reviewNames(reviews)) {
-    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; pastBudget?: unknown }) | undefined>(join(reviews, name, "round.json"), undefined);
+    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string }) | undefined>(join(reviews, name, "round.json"), undefined);
     const findings = await stat(join(reviews, name, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(join(reviews, name));
     const counted = panel === "none" || (panel === "finished" && reservation?.capturedBy === "hedge");
-    if (reservation && findings && counted) finished.push({ name, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, pastBudget: reservation.pastBudget === true });
+    if (reservation && findings && counted) finished.push({ name, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
 }

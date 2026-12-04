@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, panelUnderAnySpelling, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, levelLockDirectory, fullPanelReserved, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -82,8 +82,8 @@ started later, or when its lock file stays empty for a minute. A new review read
 under the lock of the PR's reviews directory, which is taken over by the same rule, and runs its git and GitHub reads
 outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
 The PR's review level, which hedge proof level prints, sets the review budget: 2 reads at low, 3 at medium and 4 at
-high, whoever set the level. Every read counts, clean reads included, in every phase, under every spelling of the
-repository; a dropped read and a final read of a merge of the base that resolved a conflict count for nothing. The PR's
+high, whoever set the level. Every read counts, clean reads included, in every phase. Every spelling of the repository
+reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base that resolved a conflict count for nothing. The PR's
 first full panel runs even when earlier reads spent the budget. Low: the combined panel and one final read of its
 fixes. High: the loop also ends at the first round that finds no blocker or major the PR introduced. Past the budget, revert each production commit since the last read, or list each open blocker
 or major under Known issues. One final read still runs at the budget: of a HEAD whose commits since the last read are
@@ -837,7 +837,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelUnderAnySpelling(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await fullPanelReserved(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from, phase: options.get("--phase") };
 }
 
@@ -845,9 +845,9 @@ type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 
 const limitsOf = ({ level }: GradedLevel) => ({ level });
 
-async function levelAt(head: ProofIdentity, context: CommandContext, known?: string): Promise<ReviewLevel> {
+async function levelAt(head: ProofIdentity, context: CommandContext): Promise<ReviewLevel> {
   let body: string | Error;
-  try { body = known ?? readPullRequest(head, context.run).body; } catch (error) { body = error as Error; }
+  try { body = readPullRequest(head, context.run).body; } catch (error) { body = error as Error; }
   if (body instanceof Error) return { ungraded: `the PR body cannot be read (${body.message})` };
   const pin = await pinnedLevel(context.home, head);
   const decisions = pin ? [] : await readDecisions(ledgerOf(context));

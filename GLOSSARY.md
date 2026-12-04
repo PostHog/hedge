@@ -133,7 +133,7 @@ The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non
 _Avoid_: Risk level, grade
 
 **Review level**:
-How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof level` derives it from the merge-risk grade and the Tier line, and `hedge proof level set` records another one as a review decision. The first review read pins it. It picks the panel's lenses, the cap on reads, and when the review loop ends. The cap is 2 reads at low, 3 at medium, and 4 at high. Panel rounds and final reads count against it, and no read runs past it.
+How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof level` derives it from the merge-risk grade and the Tier line, and `hedge proof level set` records another one as a review decision. The first review read pins it. It picks the panel's lenses, the cap on reads, and when the review loop ends. The cap is 2 reads at low, 3 at medium, and 4 at high. Panel rounds and final reads count against it. Past it, only three reads run: the first full panel of the pull request, a final read of a merge of the base that resolved a conflict, and a final read of a HEAD whose commits since the last read are only clean base merges and quiet commits.
 _Avoid_: Review tier, review budget
 
 **Mode**:

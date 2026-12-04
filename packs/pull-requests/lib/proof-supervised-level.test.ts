@@ -1,6 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { localLedger } from "./decision-ledger.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -147,40 +145,19 @@ test("a read under another spelling of the repository counts in the same budget"
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
   await pr.commit("feature.ts", "greet 3\n");
-  await expect(pr.hedge("review", ...respelled)).rejects.toThrow("The review budget of 3 reads at review level medium is spent. At review level medium no further read runs");
+  await expect(pr.hedge("review", ...respelled)).rejects.toThrow(capReached);
 });
 
-async function unreadableUnderAnotherSpelling(pr: Checkout) {
-  const respelled = join(pr.pullRequest, "../../../Example/Product/42/reviews/1");
-  mkdirSync(respelled, { recursive: true });
-  writeFileSync(join(respelled, "round.json"), "{}");
-  writeFileSync(join(respelled, "findings.md"), "FINDINGS:\n(none)\n");
-  chmodSync(join(respelled, "findings.md"), 0);
-}
-
-test("at a high level the user set, reads under another spelling count from their reservations alone, so an unreadable findings file there blocks nothing", async () => {
-  const { pr } = await supervisedAt("low");
-  pr.choose("High", levelCard);
-  await pr.hedge("level", "set", "high", "--message", "request-1:0");
-  await unreadableUnderAnotherSpelling(pr);
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-});
-
-test("at a medium level the user set, reads under another spelling count from their reservations alone, so an unreadable findings file there blocks nothing", async () => {
-  const { pr } = await supervisedAt("low");
-  pr.choose("Medium", levelCard);
-  await pr.hedge("level", "set", "medium", "--message", "request-1:0");
-  await unreadableUnderAnotherSpelling(pr);
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-});
-
-test("at a derived level, reads under another spelling count from their reservations alone, so an unreadable findings file there blocks nothing", async () => {
-  const { pr } = await supervisedAt("high");
-  await unreadableUnderAnotherSpelling(pr);
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+test("reads under two spellings of the repository land in one record, so either spelling shows each read", async () => {
+  const { pr, reviewer } = await supervisedAt("medium");
+  const base = await panel(pr);
+  reviewer.answer(clean);
+  const respelled = ["--repo", "Example/Product", "--pr", "42"];
+  await pr.commit("feature.ts", "greet 1\n");
+  const read = await pr.hedge("review", "--scope", "final", "--base", base, ...respelled).then(({ code }) => `exit ${code}`, (error: Error) => error.message);
+  expect(read).toBe("exit 0");
+  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("final-1");
+  expect((await pr.hedge("show", "--round", "1", ...respelled)).output).toContain("round 1");
 });
 
 test("a level card that names the PR as a Markdown link is refused before its answer is used", async () => {

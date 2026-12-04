@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
@@ -70,6 +71,16 @@ test.each([["medium", "auto", "non-critical", 3], ["high", "full", "critical (b)
   expect(refused).toMatch(/Revert each commit of the PR since [0-9a-f]{7} that changes production code/);
 });
 
+test("past the cap a round of the fixes is refused with the revert of the commits no read checked", async () => {
+  const { pr, reviewer } = await pullRequestAt("medium");
+  const next = await spendTo(pr, reviewer, 3);
+  const base = next.at(-1)!;
+  const refused = await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", base).then(() => "ran", (error: Error) => error.message);
+  expect(refused).toContain(`${spent(3, "medium")}, and no read checks the production changes since ${base.slice(0, 7)}`);
+  expect(refused).toContain(`Revert each commit of the PR since ${base.slice(0, 7)} that changes production code`);
+  expect(refused).toContain(knownIssues);
+});
+
 test("a level the user set on the level card allows no read past its cap either", async () => {
   const { pr, reviewer } = await pullRequestAt("low", "non-critical", "supervised");
   pr.choose("medium", levelCard);
@@ -101,4 +112,34 @@ test("past the budget the PR's first full panel still runs once, under any spell
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
   await expect(pr.hedge("review", ...respelled)).rejects.toThrow(spent(2, "low"));
+});
+
+test("past the budget a full panel that still runs under one spelling leaves no pass for a full panel under another", async () => {
+  const { pr } = await pullRequestAt("low");
+  const first = await pr.git("rev-parse", "HEAD");
+  await savedRead(pr, "1", "--scope", "full");
+  await pr.commit("feature.ts", "greet 1\n");
+  await savedRead(pr, "2", "--scope", "fixes", "--base", first);
+  const [started, held] = [join(pr.home, "lens-started"), join(pr.home, "lens-held")];
+  execFileSync("mkfifo", [started, held]);
+  pr.env.HEDGE_PROOF_REVIEWER = `cat > /dev/null; if mkdir "${pr.home}/lens-holds"; then echo started > "${started}"; cat "${held}"; else printf "%s" '${clean}'; fi`;
+  const panel = pr.hedge("review");
+  await Bun.spawn(["cat", started], { stdout: "ignore" }).exited;
+  const respelled = ["--repo", "Example/Product", "--pr", "42"];
+  await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
+  const second = await pr.hedge("review", ...respelled).then(() => "ran", (error: Error) => error.message);
+  await Bun.spawn(["sh", "-c", 'printf "%s" "$1" > "$2"', "release", clean, held]).exited;
+  expect((await panel).code).toBe(0);
+  expect(second).toContain("Wait for it to end, or run hedge proof review --wait");
+});
+
+test("past the budget a finished panel of the fixes leaves the PR's first full panel its pass", async () => {
+  const { pr } = await pullRequestAt("low");
+  const first = await pr.git("rev-parse", "HEAD");
+  await savedRead(pr, "1", "--scope", "full");
+  await pr.commit("feature.ts", "greet 1\n");
+  fakeModel(pr, "REVIEWER", clean);
+  expect((await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", first)).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect((await pr.hedge("review")).code).toBe(0);
 });
