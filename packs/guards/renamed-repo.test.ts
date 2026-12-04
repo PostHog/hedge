@@ -117,15 +117,7 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
     }
   });
 
-  test("a newer failed gate run at the head under the other name revokes a pass under either name", async () => {
-    const failed = (repository: string, commit = head): LedgerEvent => ({ type: "gate", repository, pr: 9, commit, passed: false, machine: "box-2", at: "2026-11-16T09:00:00Z" });
-    expect(await machine(github(), [pass("example/old-name"), failed("example/product")])(enqueue("example/old-name"))).toContain("has not passed at the head of example/old-name#9");
-    expect(await machine(github(), [pass("example/product"), failed("example/old-name")])(enqueue("example/product"))).toContain("has not passed at the head of example/product#9");
-    expect(await machine(github(), [pass("example/product"), failed("example/other")])(enqueue("example/product"))).toBeUndefined();
-    expect(await machine(github(), [pass("example/product"), failed("example/old-name", lowerHead)])(enqueue("example/product"))).toBeUndefined();
-  });
-
-  test("a failed run under the other name leaves an exempt layer's recorded gaps holding", async () => {
+  test("a failed run under the other name leaves an exempt layer's recorded gaps holding, since gate rows stay with their name", async () => {
     const stack = github({
       "repos/example/product/pulls/9": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lowerHead),
       "repos/example/product/pulls?state=open&per_page=2&head=example:layer-1": [{ number: 6 }],
