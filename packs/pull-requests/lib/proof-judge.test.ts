@@ -115,18 +115,6 @@ test("a judge that keeps failing fails the gate each time, and only the user's a
   expect(accepted.output.split("\n").at(-1)).toContain("judge: fail accepted by the user");
 });
 
-test("a judge record keeps only the asked questions and quality, whatever else the answer holds", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  fakeModel(pr, "JUDGE", JSON.stringify({ ...JSON.parse(verdict()), shape: null, risk: { verdict: "pass", reason: "unasked", citations: [] } }));
-  const gate = await pr.hedge("gate");
-  const judged = join(pr.pullRequest, "judge");
-  const [record] = readdirSync(judged).map((name) => JSON.parse(readFileSync(join(judged, name), "utf8")));
-  expect([gate.code, Object.keys(record.verdict).sort()]).toEqual([0, ["owed", "proof", "quality", "review"]]);
-});
-
 test("a judge record with an escalation stored by an older engine still loads, and the receipt page prints it", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet new members\n");

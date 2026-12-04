@@ -194,7 +194,8 @@ function parseVerdict(text: string, asked: QuestionName[]): Verdict | undefined 
     const isFinding = (finding: Finding) => (ratings as readonly string[]).includes(finding?.rating) && typeof finding.problem === "string" && typeof finding.citation === "string";
     const quality = value.quality;
     const valid = asked.every((name) => isQuestion(value[name]!)) && typeof quality?.reason === "string" && isStrings(quality.citations) && Array.isArray(quality.findings) && quality.findings.every(isFinding);
-    return valid ? { ...Object.fromEntries(asked.map((name) => [name, value[name]])), quality } as Verdict : undefined;
+    for (const name of allQuestions) if (!asked.includes(name)) delete value[name];
+    return valid ? value : undefined;
   } catch { return undefined; }
 }
 
