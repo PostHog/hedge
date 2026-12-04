@@ -583,7 +583,7 @@ describe("the agent setup guide", () => {
 
   test("on the cloud path, stops and turns off each launchd job of an earlier Fleet on the Mac, leaves Hedge's and other jobs alone, and fails and names a job it cannot check off", async () => {
     const stop = blocksIn(cloudPath()).find((code) => code.includes("launchctl bootout"))!;
-    const run = async ({ keepRunning = "", disabledFails = false, agents = "readable" }: { keepRunning?: string; disabledFails?: boolean; agents?: "readable" | "unreadable" | "unsearchable" | "missing" }) => {
+    const run = async ({ keepRunning = "", disabledFails = false, sortFails = false, agents = "readable" }: { keepRunning?: string; disabledFails?: boolean; sortFails?: boolean; agents?: "readable" | "unreadable" | "unsearchable" | "missing" }) => {
       const home = temp.make("home-");
       const agentDir = join(home, "Library/LaunchAgents");
       if (agents !== "missing") {
@@ -610,7 +610,8 @@ case "$1" in
   print) grep -qx "$label" "${loaded}" && exit 0; exit 113 ;;
   print-disabled) echo 'disabled services = {'; while read -r job; do printf '\\t"%s" => disabled\\n' "$job"; done < "${off}"; echo '}'; ${disabledFails ? "exit 1" : ":"} ;;
 esac` });
-      const result = await runShell(stop, { HOME: home, PATH: `${launchctl}:/usr/bin:/bin` });
+      const sort = sortFails ? `${fakeTools({ sort: "exit 2" })}:` : "";
+      const result = await runShell(stop, { HOME: home, PATH: `${sort}${launchctl}:/usr/bin:/bin` });
       if (agents === "unsearchable") chmodSync(join(home, "Library"), 0o755);
       if (agents === "unreadable") chmodSync(agentDir, 0o755);
       const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean).sort();
@@ -620,8 +621,8 @@ esac` });
     expect(await run({ agents: "missing" })).toEqual({ code: 0, output: "", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.nightly"] });
     expect(await run({ keepRunning: "dev.fleet.nightly" })).toEqual({ code: 1, output: "These Fleet jobs are not off: dev.fleet.nightly", loaded: ["dev.fleet.nightly", "dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.idle", "dev.fleet.nightly"] });
     expect(await run({ disabledFails: true })).toEqual({ code: 1, output: "These Fleet jobs are not off: com.fleet.mcphub dev.fleet.idle dev.fleet.nightly", loaded: ["dev.hedge.update"], off: ["com.fleet.mcphub", "dev.fleet.idle", "dev.fleet.nightly"] });
-    for (const agents of ["unreadable", "unsearchable"] as const) {
-      const result = await run({ agents });
+    for (const broken of [{ agents: "unreadable" }, { agents: "unsearchable" }, { sortFails: true }] as const) {
+      const result = await run(broken);
       expect(result.code).not.toBe(0);
       expect(result).toMatchObject({ output: "", loaded: ["com.fleet.mcphub", "dev.fleet.nightly", "dev.hedge.update"], off: [] });
     }

@@ -37,9 +37,11 @@ for arg in "$@"; do [ "$arg" != --dry-run ] || preview=1; done
 [ "$(id -u)" -ne 0 ] || fail "run this as your login user, without sudo."
 
 fleet_on_mac() {
+  { [ ! -e "$HOME/Library" ] || [ -x "$HOME/Library" ]; } && { [ ! -e "$HOME/Library/LaunchAgents" ] || ls "$HOME/Library/LaunchAgents" >/dev/null 2>&1; } && listed=$(launchctl list 2>/dev/null) ||
+    fail "get.sh could not list the launchd jobs on this Mac, so it cannot rule out an earlier Fleet, and it installed nothing. Check that launchctl list and ls ~/Library/LaunchAgents work, then run $rerun again."
   old_jobs=$({
     for plist in "$HOME"/Library/LaunchAgents/*.plist; do [ -e "$plist" ] && basename "$plist" .plist; done
-    launchctl list 2>/dev/null | cut -f 3-
+    printf '%s\n' "$listed" | cut -f 3-
   } | grep -E '^(dev[.]fleet|com[.]fleet)[.][A-Za-z0-9._-]+$' | sort -u)
   [ -z "$old_jobs" ] || return 0
   for old in .config/fleet .local/state/fleet .local/share/fleet .local/share/fleet-cli-proxy .local/share/fleet-hub-https .local/share/fleet-mcphub .ssh/fleet_ed25519 .ssh/fleet_ed25519.pub .ssh/fleet-allowed-signers .ssh/fleet-coder-git.pub .ssh/fleet-peers.conf; do

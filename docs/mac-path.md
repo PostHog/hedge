@@ -2,8 +2,8 @@
 
 The Mac is a full machine in Hedge: Hedge installs there, and agents run
 there ([ADR 0001](adr/0001-the-mac-is-a-full-machine.md)). `get.sh` installs
-Hedge on every Mac. This document says what touches the Mac, how each part
-is tested, and which Mac code the install uses.
+Hedge on every Mac that did not run Fleet. This document says what touches
+the Mac, how each part is tested, and which Mac code the install uses.
 
 A test name is written as `file › describe › test`.
 
@@ -40,6 +40,9 @@ its `~/Library/LaunchAgents/<label>.plist` out of that folder so that it
 does not start at the next login. Do not turn it off with
 `launchctl disable`: Hedge on a Mac could not load a job under that label
 again.
+
+When `get.sh` cannot run `launchctl list` or read `~/Library/LaunchAgents`,
+it cannot rule out Fleet. Then it says so, installs nothing, and exits 1.
 
 With `-- --dry-run` on such a Mac, it changes no launchd job. It only names
 each Fleet job that it would stop and turn off.

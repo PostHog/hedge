@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getShHarness, onLinuxHost } from "./testing/get-sh.ts";
 import { earlierJobs, expectJobs, launchd, macBox } from "./testing/get-sh-mac.ts";
@@ -92,6 +92,28 @@ echo "${join(box.root, "CommandLineTools")}"`);
       expect(result.output).toBe(`${fleetStop}\n`);
       expect(readdirSync(box.home, { recursive: true }).sort()).toEqual(before);
       expect(jobs.state()).toEqual({ loaded: ["dev.hedge.update"], off: [] });
+    });
+  }
+
+  for (const [why, broken] of [
+    ["launchctl list fails", (box: ReturnType<typeof macBox>) => box.stub("launchctl", "exit 5")],
+    ["~/Library/LaunchAgents cannot be read", (box: ReturnType<typeof macBox>) => {
+      mkdirSync(join(box.home, "Library/LaunchAgents"), { recursive: true });
+      chmodSync(join(box.home, "Library/LaunchAgents"), 0o000);
+    }],
+    ["~/Library cannot be searched", (box: ReturnType<typeof macBox>) => {
+      mkdirSync(join(box.home, "Library"));
+      chmodSync(join(box.home, "Library"), 0o600);
+    }],
+  ] as const) {
+    onLinuxHost(`when ${why}, says it cannot rule out Fleet, installs nothing, and exits 1`, () => {
+      const box = macBox(sandbox);
+      broken(box);
+      const result = getSh(box, ["--ref", "v0.1.0", "--install-only"]);
+      for (const dir of ["Library", "Library/LaunchAgents"]) if (existsSync(join(box.home, dir))) chmodSync(join(box.home, dir), 0o755);
+      expect(result.code).toBe(1);
+      expect(result.output).toBe("Hedge: get.sh could not list the launchd jobs on this Mac, so it cannot rule out an earlier Fleet, and it installed nothing. Check that launchctl list and ls ~/Library/LaunchAgents work, then run the same command again.\n");
+      expect(readdirSync(box.home, { recursive: true })).toEqual(why === "launchctl list fails" ? [] : ["Library", ...(why.includes("LaunchAgents") ? ["Library/LaunchAgents"] : [])]);
     });
   }
 

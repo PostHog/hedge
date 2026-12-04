@@ -76,6 +76,8 @@ export function macBox(sandbox: SandboxMaker, options: MacOptions = {}) {
   const box = sandbox("Darwin", bun ? {} : { without: ["bun"] });
   const { standins } = macTools(box, chip, tools);
   if (gh) box.stub("gh", "exit 0");
+  box.stub("launchctl", `[ "$1" = list ] || { echo "launchctl: this Mac has no launchd fake for $1" >&2; exit 1; }
+printf 'PID\\tStatus\\tLabel\\n'`);
   for (const release of Object.values(releases)) {
     serveRelease(box, standins, ghUrl(release.gh), `${release.gh}/bin/gh`, `#!/bin/sh\necho "gh version 2.106.0 (stand-in for ${release.gh})"\n`, release.ghSum);
     serveRelease(box, standins, bunUrl(release.bun), `${release.bun}/bun`, standInBun, release.bunSum);
@@ -88,6 +90,7 @@ export function launchd(box: Sandbox, options: { failDisable?: string[]; keepRun
   const disabled = join(box.root, "disabled");
   const agents = join(box.home, "Library/LaunchAgents");
   writeFileSync(disabled, "");
+  writeFileSync(loaded, "");
   box.stub("launchctl", `domain="gui/$(id -u)"
 label=\${2##*/}
 case "$1" in

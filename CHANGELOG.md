@@ -11,7 +11,9 @@
 - On a Mac that ran Fleet, `get.sh` keeps its stop: it stops and turns off
   Fleet's launchd jobs, installs nothing, and says that Hedge does not move
   an earlier Fleet on a Mac yet. It still leaves Hedge's own `dev.hedge.*`
-  jobs alone. `fleet` on a Mac says the same.
+  jobs alone. `fleet` on a Mac says the same. When it cannot list the
+  launchd jobs or read `~/Library/LaunchAgents`, it cannot rule out Fleet,
+  so it stops and installs nothing.
 - On a Mac, `get.sh` never copies Fleet's setup, never stops Fleet's other
   pieces, never relinks Fleet's `~/.local/bin/fleet`, and never applies a
   Fleet copy that an earlier run left pending.
