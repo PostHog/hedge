@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bunScript } from "../../../src/runner/bun.ts";
 import { tierOf } from "./decision-ledger.ts";
-import { runGh, type Gh } from "./gh.ts";
+import { ghWithin, type Gh } from "./gh.ts";
 
 type Env = Record<string, string | undefined>;
 export type ReviewBotAction = "review" | "stamp" | "forecast";
@@ -64,7 +64,7 @@ export async function askReviewBot(request: ReviewBotRequest, env: Env = Bun.env
   return 2;
 }
 
-export async function reviewRound(request: ReviewBotRequest, env: Env = Bun.env, gh: Gh = runGh): Promise<ReviewRound> {
+export async function reviewRound(request: ReviewBotRequest, env: Env = Bun.env, gh: Gh = ghWithin(60_000)): Promise<ReviewRound> {
   const handler = handlerOf(env);
   if (!handler) {
     printFallback(request, env);
@@ -79,10 +79,16 @@ export async function reviewRound(request: ReviewBotRequest, env: Env = Bun.env,
   }
   const deep = request.deep || tierOf(pull.body) === "critical";
   if (deep && !request.deep) console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
-  const dir = mkdtempSync(join(tmpdir(), "hedge-review-"));
+  const args = handlerArgs({ ...request, deep });
+  let dir: string;
+  try { dir = mkdtempSync(join(tmpdir(), "hedge-review-")); }
+  catch (error) {
+    console.log(`Hedge could not make a result file, so no review of ${pull.head} will be known: ${(error as Error).message}`);
+    return roundOf(pull.head, undefined, await runHandler(handler, args, env));
+  }
   try {
     const path = join(dir, "result.json");
-    const exitCode = await runHandler(handler, handlerArgs({ ...request, deep }), { ...env, HEDGE_REVIEW_RESULT: path });
+    const exitCode = await runHandler(handler, args, { ...env, HEDGE_REVIEW_RESULT: path });
     return roundOf(pull.head, readResult(path), exitCode);
   } finally {
     rmSync(dir, { recursive: true, force: true });
