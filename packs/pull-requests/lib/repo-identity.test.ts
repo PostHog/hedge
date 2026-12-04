@@ -10,7 +10,7 @@ const renamed = readFileSync(join(import.meta.dir, "../../guards/fixtures/rename
 const answer = (body: string, status = "200 OK") => `HTTP/2.0 ${status}\r\n\r\n${body}`;
 const github = (pr: Checkout) => join(pr.home, "..", "github");
 
-async function agentAcceptedProdShape() {
+async function agentAcceptedProdShape(ref = "example/product#42") {
   const pr = await checkout();
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical") });
@@ -18,7 +18,7 @@ async function agentAcceptedProdShape() {
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", "Accept the prod-shape gap? example/product#42: No production read access", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", ref, "--question", `Accept the prod-shape gap? ${ref}: No production read access`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
   return pr;
 }
 
@@ -27,24 +27,42 @@ const keptOwedAs = (pr: Checkout, ref: string) => {
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(kept)}\n`);
 };
 
+const repository = (pr: Checkout, name: string, body: string, status = "200 OK") => writeFileSync(join(github(pr), `repo-${name.replace("/", "_")}`), answer(body, status));
+const renamedTo = (pr: Checkout) => { repository(pr, "example/product", renamed); repository(pr, "example/old-name", renamed); };
+
 test("the gate keeps a proof owed that the person kept owed under another name of the repository, so the agent's acceptance lapses", async () => {
   const pr = await agentAcceptedProdShape();
   expect((await pr.hedge("gate")).output).toMatch(/prod-shape: gap from \w+, accepted by 🤖 decision/);
   keptOwedAs(pr, "example/old-name#42");
-  writeFileSync(join(github(pr), "repo-example_product"), answer(renamed));
-  writeFileSync(join(github(pr), "repo-example_old-name"), answer(renamed));
-  expect((await pr.hedge("gate")).output).toContain("the user keeps it owed, decision d-owed");
+  renamedTo(pr);
+  const gate = await pr.hedge("gate");
+  expect(gate.code).not.toBe(0);
+  expect(gate.output).toContain("the user keeps it owed, decision d-owed");
 });
 
-test("a keep-owed under the name of another repository leaves the agent's acceptance in place, and a name GitHub cannot answer for fails the gate", async () => {
+test("a keep-owed under the name of another repository leaves the agent's acceptance in place", async () => {
   const pr = await agentAcceptedProdShape();
   keptOwedAs(pr, "example/old-name#42");
-  writeFileSync(join(github(pr), "repo-example_product"), answer(renamed));
-  writeFileSync(join(github(pr), "repo-example_old-name"), answer(JSON.stringify({ ...JSON.parse(renamed), id: 102, full_name: "example/old-name" })));
+  repository(pr, "example/product", renamed);
+  repository(pr, "example/old-name", JSON.stringify({ ...JSON.parse(renamed), id: 102, full_name: "example/old-name" }));
   expect((await pr.hedge("gate")).output).toMatch(/prod-shape: gap from \w+, accepted by 🤖 decision/);
-  writeFileSync(join(github(pr), "repo-example_old-name"), answer("{}", "502 Bad Gateway"));
+});
+
+test("a keep-owed under a name GitHub cannot answer for counts no agent acceptance, and the gate names GitHub's answer", async () => {
+  const pr = await agentAcceptedProdShape();
+  keptOwedAs(pr, "example/old-name#42");
+  repository(pr, "example/product", renamed);
+  repository(pr, "example/old-name", "{}", "502 Bad Gateway");
   const gate = await pr.hedge("gate");
   expect(gate.code).not.toBe(0);
   expect(gate.output).not.toMatch(/accepted by 🤖 decision/);
   expect(gate.output).toContain("GitHub answered 502 for repos/example/old-name");
+});
+
+test("an agent's acceptance recorded under the old name accepts no gap of the new name", async () => {
+  const pr = await agentAcceptedProdShape("example/old-name#42");
+  renamedTo(pr);
+  const gate = await pr.hedge("gate");
+  expect(gate.code).not.toBe(0);
+  expect(gate.output).not.toMatch(/accepted by 🤖 decision/);
 });

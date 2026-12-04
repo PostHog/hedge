@@ -5,7 +5,7 @@ import { fold, gateOverride, sameThread, live, keepOpenChoice, isMergeCard, kept
 import { isTextList, latestGateResult, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { grantFor, grantOf, noGrant, NoMode, t3Threads, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "../../pull-requests/lib/mode.ts";
 import { normalized } from "../../pull-requests/lib/proof-answers.ts";
-import { agentGap, followRenames, onceEach, repoIdIn, type RepoId } from "../../pull-requests/lib/repo-identity.ts";
+import { agentGap, apiAnswer, followHolds, onceEach, repoIdIn, type RepoId } from "../../pull-requests/lib/repo-identity.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
@@ -497,6 +497,7 @@ function latestPassed(results: GateResult[], decidesAllNow: boolean) {
 }
 
 const namesLayer = (decision: DecisionState, layer: Layer) => decision.scope.prs.some((ref) => sameRepo(ref.replace(/#\d+$/, ""), layer.repository) && ref.endsWith(`#${layer.pr}`));
+const inRepository = (decision: DecisionState, repository: string) => decision.scope.prs.some((ref) => sameRepo(prRef(ref).repository, repository));
 const usersMergeAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "👤" && namesLayer(decision, layer);
 const overrideAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 const chosen = (answer: string) => normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, ""));
@@ -569,10 +570,10 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
   const io = { ...given, pull: once(given.pull), repoId: onceEach(given.repoId) };
   let ledger: Promise<LedgerEvent[] | undefined> | undefined;
   const read = () => ledger ??= io.ledger().catch(() => undefined);
-  const viewOf = async (layers: Layer[]) => {
+  const viewOf = async (repository: string, prs: number[]) => {
     const events = await read();
     if (events === undefined) return undefined;
-    const followed = await followRenames(events, layers, io.repoId);
+    const followed = await followHolds(events, repository, prs, io.repoId);
     return { events: followed, decisions: fold(followed) };
   };
   const missing: string[] = [];
@@ -586,7 +587,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     for (const target of intent.targets) {
       const layers = await layersOf(target, io);
       if (!layers.length) continue;
-      const view = await viewOf(layers);
+      const view = await viewOf(target.repository, layers.map((layer) => layer.pr));
       if (!view) return unreadReason(repositories(intent.targets));
       for (const layer of layers) {
         const results = sharedResults(view.events, layer);
@@ -601,15 +602,15 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
       if (events === undefined) return unreadReason(repositories(intent.exempt ?? []));
       if (!fold(events).some(agentGap)) continue;
       const layers = await layersOf(target, io);
-      const view = layers.length ? await viewOf(layers) : undefined;
-      if (!view) continue;
-      for (const layer of layers) if (view.decisions.some((decision) => agentGap(decision) && namesLayer(decision, layer))) hold(view.decisions, sharedResults(view.events, layer), layer, await modeOf(layer.repository, view.events));
+      const view = layers.length ? await viewOf(target.repository, layers.map((layer) => layer.pr)) : undefined;
+      if (!view?.decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
+      for (const layer of layers) hold(view.decisions, sharedResults(view.events, layer), layer, await modeOf(layer.repository, view.events));
     }
     if (!missing.length && !held.length) for (const target of direct) {
       if (await read() === undefined) return unreadReason([target.repository]);
       const pull = await io.pull(target.repository, target.pr);
       if (!pull?.open) return `Hedge blocked this merge: ${target.repository}#${target.pr} is not an open PR on GitHub.`;
-      const view = (await viewOf([{ repository: target.repository, pr: target.pr, head: pull.head }]))!;
+      const view = (await viewOf(target.repository, [target.pr]))!;
       const refusal = await directRisk(target, pull, io, view.events, view.decisions, person);
       if (refusal) return refusal;
     }
@@ -656,7 +657,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (!pull) return { unchecked: `GitHub shows this machine no PR ${ref.repository}#${ref.pr}` };
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
-  const events = await followRenames(await io.ledger(), layers, io.repoId);
+  const events = await followHolds(await io.ledger(), ref.repository, layers.map((layer) => layer.pr), io.repoId);
   const decisions = fold(events);
   const top = layers.find((layer) => layer.pr === ref.pr)!;
   const ungated: string[] = [];
@@ -667,7 +668,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
     const skips = isExempt(layer.repository, exempt);
     if (!skips && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.push(`\`${gateCommand(layer)}\``);
-    const scans = !skips || decisions.some((decision) => agentGap(decision) && namesLayer(decision, layer));
+    const scans = !skips || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
     if (layer.pr === top.pr) gaps = held;
     else if (held.length) lower.push({ layer, gaps: held });
@@ -742,14 +743,9 @@ export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Thre
   const answer = async (path: string) => {
     const child = Bun.spawn(["gh", "api", "-i", path], { stdout: "pipe", stderr: "pipe", timeout: 8_000, env: { ...process.env, ...env, GH_PAGER: "cat" } });
     const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    return { stdout, code, status: Number(stdout.match(/^HTTP\/[\d.]+ (\d{3})/)?.[1] ?? 0) };
+    return { stdout, code };
   };
-  const api = async (path: string) => {
-    const { stdout, code, status } = await answer(path);
-    if (status === 404) return undefined;
-    if (code !== 0 || status !== 200) throw new Error(`GitHub answered ${status || `exit ${code}`} for ${path}`);
-    return JSON.parse(stdout.slice(stdout.search(/\r?\n\r?\n/)).trim()) as unknown;
-  };
+  const api = async (path: string) => { const { stdout, code } = await answer(path); return apiAnswer(stdout, code, path); };
   return {
     pull: async (repository, pr) => {
       const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string } }; state: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
