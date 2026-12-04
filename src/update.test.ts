@@ -991,16 +991,20 @@ describe("what changed in Hedge", () => {
     expect(result.output).not.toContain("A review level");
   });
 
-  test("a session never writes through a link that waits at its temporary file", async () => {
+  test("a folder where the announced changelog belongs makes hedge update warn, and leaves no temporary file behind", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    const state = join(home, ".local/state/hedge");
+    mkdirSync(join(state, "announced-changelog.md"), { recursive: true });
     await commitChangelog(remote, changelog(mergeCard, reviewLevel));
-    await updateTrack(engineDir, remote, home);
-    const outside = join(temp.make("outside-"), "kept.txt");
-    writeFileSync(outside, "kept\n");
-    symlinkSync(outside, join(home, `.local/state/hedge/announced-changelog.md.${process.pid}.partial`));
 
-    expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once");
-    expect(readFileSync(outside, "utf8")).toBe("kept\n");
+    const first = await updateTrack(engineDir, remote, home);
+    await commitChangelog(remote, changelog(pushWaits, mergeCard, reviewLevel));
+    await updateTrack(engineDir, remote, home);
+
+    expect(first.code).toBe(0);
+    expect(first.output).toContain("could not keep the changelog that your agents last told you about");
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    expect(readdirSync(state).sort()).toEqual(["announced-changelog.md"]);
   });
 
   test("a resumed or compacted session leaves what changed for the next new session", async () => {

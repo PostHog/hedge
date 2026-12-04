@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { checkParents } from "./files/install.ts";
 import { refuseLegacyPath } from "./legacy.ts";
@@ -51,7 +51,8 @@ async function announcedPath(home: string) {
   const path = join(home, announcedFile);
   await checkParents(home, announcedFile);
   refuseLegacyPath(path);
-  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not use it as the announced changelog.`);
+  const found = lstatSync(path, { throwIfNoEntry: false });
+  if (found && !found.isFile()) throw new Error(`${path} is not a plain file, so Hedge does not use it as the announced changelog.`);
   return path;
 }
 
@@ -69,6 +70,10 @@ async function changelogBeforeLastMove(engineDir: string) {
 async function saveAnnounced(path: string, changelog: string) {
   const partial = `${path}.${randomUUID()}.partial`;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(partial, changelog, { flag: "wx" });
-  await rename(partial, path);
+  try {
+    await writeFile(partial, changelog, { flag: "wx" });
+    await rename(partial, path);
+  } finally {
+    await rm(partial, { force: true });
+  }
 }
