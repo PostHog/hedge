@@ -161,14 +161,10 @@ describe("the Base pack", () => {
   });
 
   test("links its add-hedge-machine, hedge, and learn-hedge skills for every agent on a Mac and on a devbox", () => {
-    const linked = (result: Plan) => result.files.filter((item) => item.target.startsWith(".agents/skills/"));
-    for (const machine of [mac, devbox]) {
-      expect(linked(plan("both", machine))).toEqual([
-        { target: ".agents/skills/add-hedge-machine", source: join(engine.dir, "packs/base/skills/add-hedge-machine") },
-        { target: ".agents/skills/hedge", source: join(engine.dir, "packs/base/skills/hedge") },
-        { target: ".agents/skills/learn-hedge", source: join(engine.dir, "packs/base/skills/learn-hedge") },
-      ]);
-    }
+    const roots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
+    const linked = (result: Plan) => result.files.filter((item) => roots.some((root) => item.target.startsWith(root)));
+    const expected = roots.flatMap((root) => ["add-hedge-machine", "hedge", "learn-hedge"].map((name) => ({ target: `${root}${name}`, source: join(engine.dir, `packs/base/skills/${name}`) })));
+    for (const machine of [mac, devbox]) expect(linked(plan("both", machine)).sort((a, b) => a.target.localeCompare(b.target))).toEqual(expected.sort((a, b) => a.target.localeCompare(b.target)));
   });
 
   test("its add-hedge-machine skill leads with a plain SSH host, offers Coder only when the profile uses it, and names no team pack", () => {
