@@ -145,7 +145,13 @@ function quota(rows: RequestRow[], marks: Baseline, from: number, gaps: Span[], 
   const subscriptions: SubscriptionRow[] = [];
   for (const [subscription, list] of Map.groupBy(rows.toSorted((a, b) => a.at - b.at), (row) => row.subscription)) {
     const total: SubscriptionRow = { subscription, provider: list[0]!.provider, rise: 0, allocated: 0, unallocated: 0 };
-    for (const [resetsAt, cycle] of Map.groupBy(list, (row) => row.week?.resetsAt)) {
+    const sampled = list.filter((row) => row.week);
+    const cycleOf = (row: RequestRow) => {
+      if (row.week) return row.week.resetsAt;
+      const before = sampled.findLast((other) => other.at <= row.at)?.week!.resetsAt;
+      return before === sampled.find((other) => other.at >= row.at)?.week!.resetsAt ? before : undefined;
+    };
+    for (const [resetsAt, cycle] of Map.groupBy(list, cycleOf)) {
       let mark: Mark | undefined = resetsAt === undefined ? undefined : marks[markKey(subscription, resetsAt)] ?? (resetsAt - weekMs >= from ? { used: 0, at: resetsAt - weekMs } : undefined);
       if (resetsAt !== undefined && !mark && cycle.some((row) => row.week)) total.noBaseline = true;
       let rise = 0;
@@ -250,7 +256,9 @@ function rebuild(deps: ReportDeps, item: Loaded, gathered: Gathered, drainRows: 
   const daily = build(deps, item, item.previous.length || !saved ? observed(item.previous) : saved.baseline, gathered, drainRows);
   const lost = (saved?.reached ?? []).filter((source) => gathered.missed.includes(source));
   if (lost.length) return { daily: saved!, kept: `this run did not reach ${lost.join(", ")}, and the saved one did` };
-  if (saved && daily.coverage.joined < saved.coverage.joined) return { daily: saved, kept: `this run joined ${daily.coverage.joined} requests to a thread, and the saved one joined ${saved.coverage.joined}` };
+  const tokensOf = new Map(daily.threads.map((row) => [row.thread, tokenTotal(row.tokens)]));
+  const shrunk = (saved?.threads ?? []).filter((row) => (tokensOf.get(row.thread) ?? 0) < tokenTotal(row.tokens));
+  if (shrunk.length) return { daily: saved!, kept: `this run gives fewer tokens to ${shrunk.length} of the saved report's threads` };
   write(deps.home, deps.env, daily);
   return { daily };
 }
