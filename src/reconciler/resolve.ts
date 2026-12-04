@@ -637,21 +637,23 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       plan.dropped.push({ pack, item: `metadata.requires of skill ${caller}`, reason: "it is not a space-separated string of skill names", shown: true });
       continue;
     }
-    for (const name of names.filter((name) => !links.has(name) && !unfound.has(name))) {
+    for (const name of names) {
+      if (links.has(name) || unfound.has(name)) continue;
       const found = (offered ??= offeredSkills(sources)).get(name) ?? [];
+      if (outage) plan.dropped.push({ pack, item: `skill ${name}`, reason: "its source is unreachable" });
       if (found.length === 1) {
         links.set(name, { pack, dir: found[0]!, path: name });
         continue;
       }
       unfound.add(name);
-      const reason = found.length ? `${caller} needs it, and more than one skill source has it: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`;
-      plan.dropped.push(outage && !found.length ? { pack, item: `skill ${name}`, reason: "its source is unreachable" } : { pack, item: `skill ${name}`, reason, shown: true });
+      const reason = found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`;
+      if (!outage || found.length) plan.dropped.push({ pack, item: `skill ${name}`, reason, shown: true });
     }
   }
 }
 
 function requiredNames(skillFile: string): string[] | undefined {
-  const front = statSync(skillFile, { throwIfNoEntry: false })?.isFile() ? /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"))?.[1] : undefined;
+  const front = isFile(skillFile) ? /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"))?.[1] : undefined;
   if (!front) return [];
   let header: { metadata?: { requires?: unknown } } | undefined;
   try {
@@ -660,7 +662,7 @@ function requiredNames(skillFile: string): string[] | undefined {
     return [];
   }
   const requires = header?.metadata?.requires;
-  if (requires === undefined || requires === null) return [];
+  if (requires === undefined) return [];
   return typeof requires === "string" ? requires.split(/\s+/).filter(Boolean) : undefined;
 }
 
@@ -672,14 +674,14 @@ function offeredSkills(sources: FetchedSource[]) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules" || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
-      if (!existsSync(join(path, "SKILL.md"))) walk(root, path, source);
+      if (!isFile(join(path, "SKILL.md"))) walk(root, path, source);
       else offered.set(entry.name, [...(offered.get(entry.name) ?? []), within(root, relative(root, path), source)]);
     }
   };
   for (const source of sources) {
     if ("error" in source) continue;
     const root = join(source.dir, "skills");
-    if (existsSync(root)) walk(root, root, source.ref.name);
+    if (statSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root, root, source.ref.name);
   }
   return offered;
 }
@@ -729,6 +731,10 @@ function within(root: string, path: string, pack: string) {
   if (!existsSync(full) && isLink(full)) throw new ResolveError(`${pack}: path ${path} is a broken link`);
   if (existsSync(full) && leaves(realpathSync(root), realpathSync(full))) throw new ResolveError(`${pack}: path ${path} links outside its pack`);
   return full;
+}
+
+function isFile(path: string) {
+  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
 function isLink(path: string) {
