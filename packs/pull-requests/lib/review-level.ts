@@ -1,4 +1,4 @@
-import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
+import { asksAbout, covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
@@ -53,10 +53,8 @@ const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toL
 
 export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
 
-const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
-
-export function levelCardChoice(question: string, choice: string, ref: PrRef) {
-  if (plain(question) !== levelQuestion(ref).toLowerCase()) throw new Error(`The user answered "${question}", not the level card. Ask exactly "${levelQuestion(ref)}", with the PR as plain owner/repo#n, not a Markdown link, and the options low, medium and high`);
+export function levelCardChoice(question: string, choice: string, head: PrRef & { commit: string }) {
+  if (!asksAbout(question, "level", head, head.commit)) throw new Error(`The user answered "${question}", not the level card. A level card asks the review level of ${refText(head)} and names no other PR and no head but ${head.commit}, such as "${levelQuestion(head)}", with the options low, medium and high`);
   const level = /^(low|medium|high)(?: \(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
   if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
   return level;

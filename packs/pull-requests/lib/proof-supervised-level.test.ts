@@ -93,18 +93,24 @@ test("in mode supervised level set refuses a choice that joins the level and its
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "Medium(Recommended)", which names no level`);
 });
 
-test("in mode supervised level set refuses another PR's card", async () => {
+test("a level card counts by its structure: a reworded one that asks the level of this PR, at its head when it names one, sets the level, and one that names another PR, a second PR, another head, or no level is refused", async () => {
   const { pr } = await supervisedAt("low");
-  pr.choose("Medium", "Which review level does example/product#7 get?");
-  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("not the level card");
-});
-
-test("a level card with words after the question is refused before its answer is used, and the level stays derived", async () => {
-  const { pr } = await supervisedAt("low");
-  pr.choose("Medium", `${levelCard} It touches the gate.`);
-  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("not the level card");
+  const head = await pr.git("rev-parse", "HEAD");
+  const refused = [
+    "Which review level does example/product#7 get?",
+    "Which review level do example/product#42 and example/product#7 get?",
+    `Which review level does example/product#42 at ${"c".repeat(40)} get?`,
+    `Which review level does example/product#42 at ${head} get, after ${"c".repeat(40)}?`,
+    "Which merge-risk grade does example/product#42 get?",
+  ];
+  for (const [index, question] of refused.entries()) {
+    pr.choose("Medium", question);
+    await expect(pr.hedge("level", "set", "medium", "--message", `request-${index + 1}:0`)).rejects.toThrow("not the level card");
+  }
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
+  pr.choose("Medium", `It touches the gate. What review level should [example/product#42](https://github.com/example/product/pull/42) at ${head} get?`);
+  expect((await pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 1}:0`)).output).toMatch(setLine("medium"));
 });
 
 test("a level the user picked with 👍 through decision record covers the reads it allows", async () => {
@@ -269,10 +275,3 @@ test("reads the user's level covered leave the agent its own 3 reads past the bu
   await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "one more look")).rejects.toThrow("3 reads past the budget ran on the agent's reasons");
 });
 
-test("a level card that names the PR as a Markdown link is refused before its answer is used", async () => {
-  const { pr } = await supervisedAt("low");
-  pr.choose("High", "Which review level does [example/product#42](https://github.com/example/product/pull/42) get?");
-  await expect(pr.hedge("level", "set", "high", "--message", "request-1:0")).rejects.toThrow("not a Markdown link");
-  expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
-  expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
-});

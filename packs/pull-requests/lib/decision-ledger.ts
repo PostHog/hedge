@@ -47,12 +47,21 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held: string[] = []) =>
   `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
-const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
-export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
-  const asked = question.replace(/\s+/g, " ").trim().toLowerCase();
-  const card = mergeCardQuestion(ref, head).toLowerCase();
-  return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
+const prMention = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)/gi;
+export const prMentions = (text: string): PrRef[] => [...text.matchAll(prMention)].map((match) => ({ repository: (match[1] ?? match[3])!, pr: Number(match[2] ?? match[4]) }));
+export function onlyPr(text: string): PrRef | undefined {
+  const refs = prMentions(text);
+  return new Set(refs.map(({ repository, pr }) => `${repository.toLowerCase()}#${pr}`)).size === 1 ? refs[0] : undefined;
 }
+const fullShas = (text: string) => new Set([...text.matchAll(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/gi)].map(([sha]) => sha.toLowerCase()));
+const asksWord = (text: string, word: string) => new RegExp(`(?<![\\w/-])${word}(?![\\w-])`, "i").test(text);
+
+export function asksAbout(question: string, subject: string, ref: PrRef, head: string) {
+  const asked = onlyPr(question);
+  return asked !== undefined && sameRef(asked, ref) && asksWord(question, subject) && [...fullShas(question)].every((sha) => sha === head.toLowerCase());
+}
+
+export const isMergeCard = (question: string, ref: PrRef, head: string) => asksAbout(question, "merge", ref, head) && fullShas(question).has(head.toLowerCase());
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
