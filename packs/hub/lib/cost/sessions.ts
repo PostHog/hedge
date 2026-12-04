@@ -1,6 +1,6 @@
 import { readSessions } from "../../../base/lib/cost-log.ts";
-import type { ShellThread } from "../../../base/lib/t3/index.ts";
-import { linkedPullRequests, readT3Threads } from "../../../pull-requests/lib/pr-owners.ts";
+import { readSnapshots, type ShellThread, withT3Session } from "../../../base/lib/t3/index.ts";
+import { linkedPullRequests } from "../../../pull-requests/lib/pr-owners.ts";
 import type { Env } from "../coder.ts";
 
 export type SessionsDeps = { home: string; env: Env; now(): number; print(text: string): void; warn(line: string): void };
@@ -20,12 +20,20 @@ function infoOf(thread: ShellThread): ThreadInfo {
   return { ...(parent ? { parent } : {}), prs };
 }
 
+const optional = (value: unknown, type: string) => value === undefined || value === null || typeof value === type;
+
+function readable(thread: ShellThread | null): thread is ShellThread {
+  return typeof thread === "object" && thread !== null && typeof thread.id === "string" && optional(thread.lineage?.parentThreadId, "string");
+}
+
 async function threadsNamed(home: string, named: Set<string>): Promise<Record<string, ThreadInfo> | undefined> {
   if (!named.size) return {};
   try {
-    const known = await readT3Threads(home);
-    if (known?.some((thread) => typeof thread?.id !== "string")) return undefined;
-    return known && Object.fromEntries(known.filter((thread) => named.has(thread.id)).map((thread) => [thread.id, infoOf(thread)]));
+    const snapshots = await withT3Session(readSnapshots, { home });
+    if (!snapshots.every((snapshot) => Array.isArray(snapshot.threads))) return undefined;
+    const known = snapshots.flatMap((snapshot) => snapshot.threads as Array<ShellThread | null>);
+    if (!known.every(readable)) return undefined;
+    return Object.fromEntries(known.filter((thread) => named.has(thread.id)).map((thread) => [thread.id, infoOf(thread)]));
   } catch {
     return undefined;
   }
