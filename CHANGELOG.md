@@ -2,21 +2,28 @@
 
 ## Unreleased
 
-### One delivery path, stopped by your word or the mode
+### "ship it", "draft PR" and "stamp it": one delivery path
 
-- The pinned agent-skills hold one delivery path in `full-send`, with three
-  stops: Draft, Ready and Merge. Your word for a pull request picks its stop
-  in any mode, else the thread's mode does, else Draft. "full stop", "full
-  send", "ship it to production" and "stamp it" keep their meaning;
-  `full-stop` and `stamp-pr` now only name their stop.
+- "ship it" is the one merge word, and "draft PR" the stop word. "full
+  send", "ship it to production" and "full stop" no longer start a skill:
+  the pinned agent-skills rename `full-send` to `ship-it` and `full-stop` to
+  `draft-pr`, and `hedge update` removes the old skill links.
+- "stamp it" only asks the approval bot for its stamp. Your mode, or "ship
+  it" said with it, decides the merge: "stamp it, ship it" stamps and
+  merges, and "stamp it" alone in mode supervised or auto leaves the pull
+  request open.
+- `ship-it` holds the one path, with three stops: Draft, Ready and Merge.
+  Your word for a pull request picks its stop in any mode, else the
+  thread's mode does, else Draft.
+- Every merge gets its deploy and rollout watched, in every mode, also when
+  you merge a pull request yourself.
 - Mode auto and mode full drop their copies of the stamp steps. In mode
   full, the questions a stamp would ask you are the agent's: it stamps
   another team's code and puts the message for that team in its final
   report, leaves a pull request with a danger-area hunk open, and merges on
   a person's approval in a repository without an approval bot.
 - The quality-loop and signal-loop prompts keep each lane at the Draft stop
-  with Ready on green off, whatever its mode, without naming `full-send`,
-  which `full-stop` now runs.
+  with Ready on green off, whatever its mode.
 
 ### Hedge tells you what changed after an update
 

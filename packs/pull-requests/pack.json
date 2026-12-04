@@ -24,8 +24,8 @@
     "skills/mode-supervised",
     "skills/mode-auto",
     "skills/mode-full",
-    "agent-skills:pull-requests/full-stop",
-    "agent-skills:pull-requests/full-send",
+    "agent-skills:pull-requests/draft-pr",
+    "agent-skills:pull-requests/ship-it",
     "agent-skills:pull-requests/stamp-pr",
     "agent-skills:pull-requests/pr-description",
     "agent-skills:pull-requests/qa-swarm",
@@ -242,7 +242,7 @@
         "pull-requests.mergeCommand",
         "pull-requests.approvalBot"
       ],
-      "sentence": "Say \"full send\" or \"stamp it\", and the agent takes a pull request to merged and rolled out.",
+      "sentence": "Say \"ship it\", or \"stamp it, ship it\" for the approval bot, and the agent takes a pull request to merged and rolled out.",
       "risk": "The agent merges without asking again once you say the words."
     },
     {
