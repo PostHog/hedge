@@ -199,19 +199,19 @@ the person's own subscriptions, never for someone else's.
   quota headers shares the rise only when the requests just before and after
   it name the same week; otherwise it gets no pp. Use of a subscription
   outside the proxy raises its weekly use too, and the report cannot tell it
-  apart. Run it again to rebuild a day while its request rows exist; after
-  that it prints the saved day. `--last <days>` rebuilds the days before
-  today. One report runs at a time; a second one ends at once with exit 1. A
-  rebuild that cannot reach a machine, or a machine's T3, that the saved
-  report reached, or that gives a saved thread fewer tokens, keeps the saved
-  report and says so. The report keeps the day before's highest values, so a
-  rebuild after the day before's request rows are gone still starts from them.
-  Each night at 01:17 the hub rebuilds the 2 days before today. `hedge cost
-  prs [--since <UTC day>] [--json]` sums the daily thread rows per pull
-  request with the links of the day built last: a thread with one linked pull
-  request gives it its cost, a thread with none takes its nearest ancestor's,
-  and a thread with several stays on a "several pull requests" row. It names
-  the days whose report missed a machine or its T3.
+  apart. Run it again to rebuild a saved day up to 2 days after it ends; after
+  that, or once its request rows are gone, it prints the saved day. A day
+  without a saved report is built while its request rows exist. `--last
+  <days>` does the same for each of the days before today. One report runs at
+  a time; a second one ends at once with exit 1. A rebuild that gives a saved
+  thread fewer tokens, or that lacks a saved thread's parent and pull requests
+  because a T3 did not answer, keeps the saved report and says so. Each night
+  at 01:17 the hub rebuilds the 2 days before today. `hedge cost prs [--since
+  <UTC day>] [--json]` sums the daily thread rows per pull request with the
+  links of the day built last: a thread with one linked pull request gives it
+  its cost, a thread with none takes its nearest ancestor's, and a thread with
+  several stays on a "several pull requests" row. It names the days whose
+  report missed a machine or its T3.
 - **Claude Code.** On the `claude` and `both` plans, on the hub and on each
   devbox, Hedge sets `env.ANTHROPIC_BASE_URL` to the proxy and `apiKeyHelper`
   to a command that reads the client key file. The key is never in the
