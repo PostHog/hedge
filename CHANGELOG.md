@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### "ship it", "draft PR" and "stamp it": one delivery path
+### Ship it, draft PR and stamp it: one delivery path
 
 - "ship it" is the one merge word, and "draft PR" the stop word. "full
   send", "ship it to production" and "full stop" no longer start a skill:

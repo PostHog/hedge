@@ -44,7 +44,7 @@ When every pull request of a stack is ready, bring them together: one merge card
 
 Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question: each pull request's question is exactly the one the merge gate's refusal names, `Merge [<owner/repo>#<n>](<pull request URL>) at <full head SHA>?`, and the record refuses any other text.
 
-A pull request with a gap you accepted gets its own question on the card, as the merge gate's refusal names it. The user's "Merge" is the merge word for that pull request at that head. Record the answer, "Merge" or "Keep it open", with `hedge decision record --mark 👤 --class merge`; on "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card. When the user merges a pull request outside the card, watch its deploy with `rollout` from its Deploy step.
+A pull request with a gap you accepted gets its own question on the card, as the merge gate's refusal names it. The user's "Merge" is the merge word for that pull request at that head. Record the answer, "Merge" or "Keep it open", with `hedge decision record --mark 👤 --class merge`; on "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card. While the card waits, keep each of its pull requests watched until it merges (`watch_pull_request` with `until: "merged"` in T3 Code), even where `ship-it` says to unwatch before a question, so a merge on GitHub wakes you: then watch its deploy with `rollout` from its Deploy step, and change no flag.
 
 ## Last line
 

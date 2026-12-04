@@ -21,7 +21,7 @@ Build the work as `draft-pr` says, with these changes:
 - Ask no card for a read the level covers. When `hedge proof` refuses a read, do what it prints, and ask a question it prints only under the condition it names.
 - Ask before each proof gap, each design choice, and each hold or park, and record each answer with `hedge decision record --mark 👤` or `--mark 👍`. `hedge decision record --mark 🤖`, `hedge proof level set --reason`, and `hedge proof review --agent` refuse in this mode.
 - Keep each pull request a draft. Mark it ready, ask for a stamp, or merge only on the user's word for that pull request.
-- Watch the deploy of every pull request that merges, on the user's word or by their own hand: once you learn of the merge, run `rollout` from its Deploy step.
+- Watch the deploy of every pull request that merges, on the user's word or by their own hand: once you learn of the merge, run `rollout` from its Deploy step. Change its flags only on the user's word.
 
 When the user lets you decide a part, such as "decide the review level yourself", ask the mode question as **Start** says, and tell them that mode auto lets you decide every class, not only that part. Until they choose another mode, ask them about that part too. For another mode on a sub task, ask the question for its thread and record it with `--for`, as `hedge mode --help` says.
 
