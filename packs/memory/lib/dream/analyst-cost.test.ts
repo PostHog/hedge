@@ -72,14 +72,22 @@ test("a Dream Codex run hands Codex Hedge's proxy route when the machine's Codex
   expect(configOf(codex.argv())).toMatchObject(hedgeRoute);
 });
 
-test("a failed Dream Codex run still writes its session, and names the error Codex reported in its events", async () => {
+function lastTurnFailed(events: string) {
+  const lines = events.trimEnd().split("\n");
+  const failed = JSON.parse(lines.at(-1)!) as { type: string; error: { message: string } };
+  expect(failed.type).toBe("turn.failed");
+  failed.error.message = `turn failed: ${failed.error.message}`;
+  return [...lines.slice(0, -1), JSON.stringify(failed)].join("\n") + "\n";
+}
+
+test("a failed Dream Codex run still writes its session, and names the error of the failed turn Codex reported in its events", async () => {
   const home = machine();
   const session = fakeId();
-  const codex = fakeCodex(fixture("codex-failed").replace("THREAD_ID", session), 1);
+  const codex = fakeCodex(lastTurnFailed(fixture("codex-failed").replace("THREAD_ID", session)), 1);
   const failure = await modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {})("input", home).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(AnalystFailure);
   expect((failure as AnalystFailure).reason).toBe("exit 1");
-  expect((failure as AnalystFailure).detail).toStartWith("unexpected status 401 Unauthorized");
+  expect((failure as AnalystFailure).detail).toStartWith("turn failed: unexpected status 401 Unauthorized");
   expect(await sessions(home)).toEqual([{ at: expect.any(Number), provider: "codex", session, thread: lane }]);
 });
 

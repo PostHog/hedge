@@ -13,8 +13,8 @@
   and helpers keep the thread that started them.
 - Dream's Codex analyst and checker write their own row with the session id
   Codex prints. On a machine with Hedge's unedited Codex proxy route they now
-  use the proxy too; before, they skipped your Codex config and reached the OpenAI
-  API with no sign-in.
+  use the proxy too, unless `CODEX_HOME` is set; before, they skipped your Codex
+  config and reached the OpenAI API with no sign-in.
 - `hedge cost sessions --since <time>` prints the rows with each thread's
   parent and linked pull requests from T3.
 
