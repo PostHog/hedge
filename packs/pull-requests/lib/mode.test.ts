@@ -804,19 +804,6 @@ describe("hedge mode", () => {
       expect(await firstLine(run, printed)).toBe("Mode: Supervised");
     });
 
-    test("a good read removes a read dated after now, so a clock that ran ahead never brings an expired read back", async () => {
-      const printed: string[] = [];
-      let clock = new Date("2026-12-07T08:00:00.000Z");
-      const run = grantStrict({ ...context([], threads, printed), now: () => clock });
-      await show(run);
-      clock = new Date(cachedAt);
-      await show(run);
-      expect(readdirSync(readsIn(run.home))).toHaveLength(1);
-      breakLedger(run);
-      clock = new Date("2026-12-07T09:00:00.000Z");
-      await expect(show(run)).rejects.toThrow(`this machine's last read of it, of ${cachedAt}, is older than 24 hours`);
-    });
-
     test("set saves the read it checks the answer against, also when it refuses the answer", async () => {
       const printed: string[] = [];
       const words = [card("mode full", modeQuestion("conductor"), "m1"), card("mode full", modeQuestion("conductor"), "m3", "2026-11-27T09:00:00.000Z")];

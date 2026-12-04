@@ -73,16 +73,14 @@ async function savedRead(home: string, source: string, now: Date) {
   return same.filter(({ events, at }) => events.length === longest && at <= now.getTime()).sort(laterFirst)[0];
 }
 
-async function keepModeRead(home: string, source: string, events: LedgerEvent[], readAt: Date, clock: () => Date) {
+async function keepModeRead(home: string, source: string, events: LedgerEvent[], readAt: Date) {
   const directory = readsDirectory(home);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const own: SavedRead = { name: `${String(readAt.getTime()).padStart(15, "0")}-${process.pid}-${written++}.json`, at: readAt.getTime(), source, events: events.filter(isModeRow) };
   const staged = join(directory, `.${own.name}`);
   await writeFile(staged, JSON.stringify({ at: readAt.toISOString(), source, events: own.events }), { mode: 0o600 });
   await rename(staged, join(directory, own.name));
-  const reads = await savedReads(home);
-  const now = clock().getTime();
-  const stale = reads.filter(({ at, read }) => !read || at > now || (read.source === source && laterFirst(own, read) < 0));
+  const stale = (await savedReads(home)).filter(({ read }) => !read || (read.source === source && laterFirst(own, read) < 0));
   for (const { name } of stale) await rm(join(directory, name), { force: true });
 }
 
@@ -95,7 +93,7 @@ export function savingReads<L extends SourcedLedger>(home: string, ledger: L, cl
     read: async () => {
       const readAt = clock();
       const events = await ledger.read();
-      await keepModeRead(home, ledger.source, events, readAt, clock).catch(() => undefined);
+      await keepModeRead(home, ledger.source, events, readAt).catch(() => undefined);
       return events;
     },
   };
