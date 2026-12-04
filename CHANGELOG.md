@@ -11,6 +11,10 @@
   or prompt text is kept.
 - `claude -p` helpers that Hedge starts get their own session id and row,
   and helpers keep the thread that started them.
+- Dream's Codex analyst and checker write their own row with the session id
+  Codex prints. On a machine that sends Codex to the proxy they now use the
+  proxy too; before, they skipped your Codex config and reached the OpenAI
+  API with no sign-in.
 - `hedge cost sessions --since <time>` prints the rows with each thread's
   parent and linked pull requests from T3.
 
