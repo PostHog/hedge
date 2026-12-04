@@ -64,7 +64,7 @@ export async function askModel(role: Role, row: ModelRow, request: ModelRequest,
   const scratch = await mkdtemp(join(tmpdir(), "hedge-proof-model-"));
   try {
     const output = join(scratch, "answer.txt");
-    const command = replacement ? ["sh", "-c", replacement] : await modelCommand(role, { ...row, model }, request, scratch, output);
+    const command = replacement ? ["sh", "-c", replacement] : await modelCommand({ ...row, model }, request, scratch, output);
     const lean = replacement ? undefined : row.provider;
     const limits = { timeout, grace: graceOf(env.HEDGE_PROOF_QUOTA_GRACE_MS), events: lean !== undefined };
     const headless = { ...env, HEDGE_HEADLESS: "1" };
@@ -96,7 +96,7 @@ function graceOf(value: string | undefined) {
   return Number.isFinite(grace) && grace >= 0 ? grace : quotaGraceMs;
 }
 
-async function modelCommand(role: Role, row: ModelRow, request: ModelRequest, scratch: string, output: string) {
+async function modelCommand(row: ModelRow, request: ModelRequest, scratch: string, output: string) {
   if (row.provider === "claude") {
     return ["claude", "-p", "--model", row.model, "--effort", row.effort, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--disable-slash-commands", "--no-session-persistence", "--output-format", "json", "--tools", "Read,Grep,Glob",

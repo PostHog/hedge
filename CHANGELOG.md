@@ -4,9 +4,8 @@
 
 ### `hedge proof` drops `miss` and `eval`
 
-- `hedge proof miss` and `hedge proof eval` are gone. `hedge lessons` no
-  longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is,
-  and Hedge does not read it.
+- `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
+  longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
 
 ### Hedge tells you what changed after an update
 
