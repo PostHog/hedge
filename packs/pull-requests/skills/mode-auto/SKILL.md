@@ -14,12 +14,11 @@ You run the work on your own until each pull request is ready to merge. Then you
 
 ## Build
 
-Build the work as `full-stop` says: slice it, build it test-first, prove it, and review it. `full-stop` turns on **Ready on green** in this mode: mark each pull request ready once it passes the ready gate. These parts of `full-stop` change:
+Run the delivery path in `full-send` to its **Ready** stop: **Ready on green** is on in this mode, and the approval bot's verdict goes on the merge card. Never merge on the stamp alone. These parts change:
 
 - **No plan question.** Decide the plan yourself and write it on the tracking issue, with each decision and its reason. Ask only for what the next section keeps for the user, and for a **Shape** round of the `build` skill, which is no plan question.
 - **Review level.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`. Never ask the user for an `--override` read: when `hedge proof` refuses a read, run it with `--agent` only when the level allows one and it is worth it, or revert, cut, or list the findings as `hedge proof` prints.
 - **Proof.** Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
-- **Stamp.** When the repo has an approval bot, slice the work to the stamp before you write code, and ask the bot for a stamp once the pull request is ready, as `full-stop` **Ready on green** says. Its verdict goes on the merge card. Never merge on the stamp alone.
 
 ## What you bring to the user at once
 

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### One delivery path, stopped by your word or the mode
+
+- The pinned agent-skills hold one delivery path in `full-send`, with three
+  stops: Draft, Ready and Merge. Your word for a pull request picks its stop
+  in any mode, else the thread's mode does, else Draft. "full stop", "full
+  send", "ship it to production" and "stamp it" keep their meaning;
+  `full-stop` and `stamp-pr` now only name their stop.
+- The mode skills name their stop on that path and keep only their decision
+  rules. In mode full, the questions a stamp would ask you are the agent's:
+  it stamps another team's code and drafts their message, and leaves a pull
+  request with a danger-area hunk open for the final report.
+
 ### Hedge tells you what changed after an update
 
 - When `hedge update` moves the engine, it prints the heading of each
