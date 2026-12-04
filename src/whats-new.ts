@@ -24,24 +24,34 @@ export function whatChanged(entries: string[]) {
 const announcedFile = ".local/state/hedge/announced-changelog.md";
 
 export async function keepChangelogBeforeUpdate(home: string, engineDir: string) {
-  if (await Bun.file(join(home, announcedFile)).exists()) return;
+  const path = await announcedPath(home);
+  if (await Bun.file(path).exists()) return;
   const before = (await changelogBeforeLastMove(engineDir)) ?? (await readText(join(engineDir, "CHANGELOG.md")));
-  if (before !== undefined) await saveAnnounced(home, before);
+  if (before !== undefined) await saveAnnounced(path, before);
 }
 
 export async function takeWhatsNew(home: string, engineDir: string): Promise<string | undefined> {
   const changelogPath = join(engineDir, "CHANGELOG.md");
   const current = await readText(changelogPath);
   if (current === undefined) return undefined;
-  const saved = await readText(join(home, announcedFile));
+  const path = await announcedPath(home);
+  const saved = await readText(path);
   const entries = addedEntries(saved ?? (await changelogBeforeLastMove(engineDir)) ?? current, current);
-  if (saved !== current) await saveAnnounced(home, current);
+  if (saved !== current) await saveAnnounced(path, current);
   if (!entries.length) return undefined;
   return [
     "Hedge updated on this machine since the person last heard what changed. At the end of your next reply that the person reads, add a short note that names what changed in Hedge:",
     ...entries.map((title) => `- ${title}`),
     `Each change is a heading in ${changelogPath}, which has the details.`,
   ].join("\n");
+}
+
+async function announcedPath(home: string) {
+  const path = join(home, announcedFile);
+  await checkParents(home, announcedFile);
+  refuseLegacyPath(path);
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not use it as the announced changelog.`);
+  return path;
 }
 
 async function readText(path: string) {
@@ -55,11 +65,7 @@ async function changelogBeforeLastMove(engineDir: string) {
   return code === 0 ? text : undefined;
 }
 
-async function saveAnnounced(home: string, changelog: string) {
-  const path = join(home, announcedFile);
-  await checkParents(home, announcedFile);
-  refuseLegacyPath(path);
-  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not write the announced changelog there.`);
+async function saveAnnounced(path: string, changelog: string) {
   const partial = `${path}.${process.pid}.partial`;
   await mkdir(dirname(path), { recursive: true });
   await writeFile(partial, changelog);

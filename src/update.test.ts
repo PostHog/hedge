@@ -931,7 +931,7 @@ describe("what changed in Hedge", () => {
     expect((await startSession(engineDir, home))?.additionalContext).toContain("- A merge card asks once");
   });
 
-  test("Hedge writes no changelog through a linked state folder, and the update still applies", async () => {
+  test("with a linked state folder, hedge update changes nothing and a session writes no changelog through the link", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
     const elsewhere = temp.make("fleet-state-");
     mkdirSync(join(home, ".local/state"), { recursive: true });
@@ -941,9 +941,26 @@ describe("what changed in Hedge", () => {
     const result = await updateTrack(engineDir, remote, home);
     const session = await startSession(engineDir, home);
 
-    expect(result.applied).toBe(0);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("so hedge update changed nothing");
+    expect(readFileSync(join(engineDir, "CHANGELOG.md"), "utf8")).not.toContain("A merge card asks once");
     expect(session).toBeUndefined();
     expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  test("a linked announced changelog is neither read nor written", async () => {
+    const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
+    const fleetCopy = join(temp.make("fleet-state-"), "announced-changelog.md");
+    writeFileSync(fleetCopy, changelog(mergeCard, reviewLevel));
+    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+    symlinkSync(fleetCopy, join(home, ".local/state/hedge/announced-changelog.md"));
+    await commitChangelog(remote, changelog(pushWaits, reviewLevel));
+
+    const result = await updateTrack(engineDir, remote, home);
+
+    expect(result.output).toContain("could not keep the changelog that your agents last told you about");
+    expect(await startSession(engineDir, home)).toBeUndefined();
+    expect(readFileSync(fleetCopy, "utf8")).toBe(changelog(mergeCard, reviewLevel));
   });
 
   test("hedge update prints the entries of the commit it installed, even when another run moves the engine during the package install", async () => {
