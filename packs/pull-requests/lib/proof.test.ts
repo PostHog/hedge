@@ -363,7 +363,7 @@ test("in mode auto below the review budget an agent runs one more round on its o
   expect((await pr.hedge("show", "--round", "3")).output).toContain(`decided by 🤖 decision ${round.decision.id}`);
 });
 
-test("at the review budget a supervised thread runs no fixes round: --agent is not the user's, and the user's --override is refused too", async () => {
+test("at the review budget a supervised thread refuses --agent and asks for the user's --override, which runs the round", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   const reviewed = await pr.commit("feature.txt", "new\n");
@@ -372,31 +372,34 @@ test("at the review budget a supervised thread runs no fixes round: --agent is n
   const fixes = await pr.commit("feature.txt", "fix 1\n");
   await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed);
   await finishRound(pr, "2");
-  await pr.commit("feature.txt", "fix 2\n");
+  const second = await pr.commit("feature.txt", "fix 2\n");
   await pr.hedge("review-start", "--scope", "final", "--base", fixes);
   await finishRound(pr, "final-1");
   await pr.commit("feature.txt", "fix 3\n");
-  const fourth = ["review-start", "--scope", "fixes", "--base", fixes];
-  const stop = /The review budget of 3 reads at review level medium is spent\. At review level medium no further read runs, --agent and --override alike\. Revert each production fix no read checked yet: the gate carries a revert of a PR commit/;
+  await pr.hedge("review-start", "--scope", "final", "--base", second);
+  await finishRound(pr, "final-2");
+  await pr.commit("feature.txt", "fix 4\n");
+  const fifth = ["review-start", "--scope", "fixes", "--base", fixes];
+  const stop = /The review budget of 4 reads at review level medium is spent\. Stop here, or ask the user for one --override read instead of closing and recreating the PR/;
 
-  await expect(pr.hedge(...fourth)).rejects.toThrow(stop);
-  await expect(pr.hedge(...fourth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
-  pr.choose("Run one more round");
-  await expect(pr.hedge(...fourth, "--override", `2026-11-14 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow(stop);
+  await expect(pr.hedge(...fifth)).rejects.toThrow(stop);
+  await expect(pr.hedge(...fifth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
   expect(ledgerDecisions(pr)).toEqual([]);
   await expect(pr.hedge("show", "--round", "3")).rejects.toThrow("reviews/3 has no reservation");
+  pr.choose("Run one more round");
+  expect((await pr.hedge(...fifth, "--override", `2026-11-14 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);
 });
 
-test("the review budget sets where the loop stops", async () => {
+test("the review budget sets where the loop stops without --agent or --override", async () => {
   const pr = await checkout();
   const head = await pr.commit("feature.txt", "new\n");
-  for (const round of ["1", "2", "3"]) {
+  for (const round of ["1", "2", "3", "4"]) {
     await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
     await finishRound(pr, round);
   }
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 4 reads at review level medium is spent");
   await pr.commit("feature.txt", "fixed\n");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 4 reads at review level medium is spent");
 });
 
 test("an answer recorded on one round or PR cannot be reused on another", async () => {

@@ -852,3 +852,54 @@ test("a judge command over a review row of another T3 provider does not claim to
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(judge.prompts().at(-1)).toContain("You judge it in a fresh session, apart from the session that wrote it");
 });
+
+test("the judge prompt tells review and quality to respect non-blocking majors answered known under Known issues after the review budget", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const prompt = judge.prompts().at(-1)!;
+  expect(prompt).toContain(`Do not rate a non-blocking major high when an earlier review already raised it, the author answered it "known" after the review budget was spent, and the PR body lists it under "## Known issues" at its file:line`);
+  expect(prompt).toContain(`An answer "known" holds once the review budget is spent for any non-blocking major finding`);
+  expect(prompt).not.toContain("reverted, never known");
+});
+
+test("a PR with a gate-verified listed known major that already hit the old judge ceiling gets one retry under the revised policy, and stops if it still fails", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
+  const body = `Greets new members.\n\n## Known issues\n\n- major: feature.txt:1 the greeting names no member\n\n## Decisions\n\nNo load-bearing decisions.\n`;
+  pr.pullRequestState({ body: `${graded("non-critical", "low")}\n\n${body}` });
+  const panel = await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "REVIEWER", "FINDINGS:\n- feature.txt:1 | major | Correctness | the greeting names no member | name the member | anchor: greet\nCOVERED: feature.txt\n");
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const second = await pr.commit("feature.txt", "greet member\n");
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  const head = await pr.commit("feature.txt", "greet every member\n");
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n");
+  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
+
+  const saved = join(pr.pullRequest, "judge");
+  mkdirSync(saved, { recursive: true });
+  writeFileSync(join(saved, "old-policy-fail.json"), JSON.stringify({ commit: head, model: "judge-under-test", verdict: JSON.parse(verdict({ review: { verdict: "fail", reason: "old prompt rejected known", citations: [] } })), passed: false, judgedAt: "2026-10-24T12:00:00.000Z" }) + "\n");
+
+  const judge = fakeModel(pr, "JUDGE", verdict({ review: { verdict: "fail", reason: "still fails under policy 2", citations: [] } }));
+  const firstRetry = await pr.hedge("gate");
+  expect(firstRetry.code).toBe(1);
+  expect(firstRetry.output).toContain("still fails under policy 2");
+  expect(judge.prompts()).toHaveLength(1);
+
+  await pr.commit("feature.test.ts", "test(\"greets\", () => {});\n");
+  const secondTry = await pr.hedge("gate");
+  expect(secondTry.code).toBe(1);
+  expect(secondTry.output).toContain("judge: budget spent: the judge failed 2 times on this PR");
+  expect(judge.prompts()).toHaveLength(1);
+});

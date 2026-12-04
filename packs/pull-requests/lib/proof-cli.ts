@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -49,11 +49,18 @@ type Subcommand = {
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
 };
 
-const overrideHelp = `The review budget ends every review loop: past it no read runs, --agent and --override alike.
-Below it, in mode auto or full (hedge mode show), --agent with your reason runs a read hedge would not start alone: a
-round with --scope full after round 1, or a final read of a HEAD the gate already carries. In mode supervised only the
-user's --override runs such a read, and after a clean round only their --override runs another numbered round. When
-hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
+const overrideHelp = `The PR's review level, which hedge proof level prints, sets the base review budget: 3 reads at low, 4 at medium and 5 at
+high, whoever set the level. Every read counts, clean reads included, in every phase. Every spelling of the repository
+reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base that resolved a conflict count for nothing.
+Past the base budget, in mode auto or full (hedge mode show), --agent with your reason runs up to 2 narrow --scope final
+reads (a hard agent ceiling of 5 at low, 6 at medium, and 7 at high), for example to check fixes from a review bot, StampHog,
+the judge, or a proof failure; --agent never runs another --scope full or --scope fixes panel past the base budget.
+Below the base budget, --agent also runs a read hedge would not start alone: a round with --scope full after round 1, or a
+final read of a HEAD the gate already carries. After three final reads in a row that each find a blocker or major the PR
+introduced, non-override reads wait for a scope decision that cuts the failing mechanism, whose question ends with the last of
+those reads and a digest of its commit and findings, as the refusal prints.
+In mode supervised and mode auto, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
+when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here". Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
@@ -77,12 +84,10 @@ which waits for it. A round is taken over when its command is gone, when its pro
 started later, or when its lock file stays empty for a minute. A new review reads the reviews and reserves its round
 under the lock of the PR's reviews directory, which is taken over by the same rule, and runs its git and GitHub reads
 outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
-The PR's review level, which hedge proof level prints, sets the review budget: 2 reads at low, 3 at medium and 4 at
-high, whoever set the level. Every read counts, clean reads included, in every phase. Every spelling of the repository
-reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base that resolved a conflict count for nothing. Low: the
-combined panel and one final read of its fixes; the PR's first panel runs even when earlier reads spent the budget.
-High: the loop also ends at the first round that finds no blocker or major the PR introduced. Past the budget, revert
-each production fix no read checked, then list each open blocker or major under Known issues. One final read still runs at the budget: of a HEAD whose commits since the last read are
+Low: the combined panel and up to two final reads before --agent; the PR's first panel runs even when earlier reads spent the budget.
+High: the loop also ends at the first round that finds no blocker or major the PR introduced. Once the base budget is spent,
+non-blocking majors may be listed under "## Known issues" and answered "<n>. known: <why>" (an open blocker still holds the merge).
+Never close and recreate a PR or split a small fix into a stack to reset a spent read budget. One final read still runs at any budget: of a HEAD whose commits since the last read are
 only clean base merges and quiet commits, past what the gate carries, that change files of the PR.`;
 
 const earlierHelp = `Every read by one reviewer, a final read included, gets the earlier findings with their answers, each named
@@ -663,7 +668,7 @@ needs the hub; a round whose decision is recorded finishes without it.`,
   },
 };
 
-type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string };
+type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string; pastBudget?: boolean };
 
 async function runReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, run } = context;
@@ -672,7 +677,7 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   const pending = await unfinishedReview(home, head, "hedge");
   if (pending) requireSameRequest(pending, options, run);
   const reserved: SingleRound = pending
-    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase }
+    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase, pastBudget: pending.reservation.pastBudget }
     : await reserveHedgeReview(options, head, context, level);
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
@@ -723,7 +728,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
   const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelLenses.get("correctness")?.text : undefined;
-  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, answered: historyOf(records) });
+  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, deltaOnly: Boolean(reserved.pastBudget), answered: historyOf(records) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
   if (!answer.ok) {
@@ -764,13 +769,13 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const from = lastRead ? await panelCommit(context.home, head) ?? base : rangeStart(scope, base, head, context.run);
   const { decision, ...permit } = await decisionOf(options, head, context);
   const level = await levelNow();
-  if (level.level === "low" && capturedBy === "hedge" && !panel && !decision && !await panelCommit(context.home, head)) throw new Error("A PR at review level low gets one read, and it is the panel: run hedge proof review, which runs its combined lens");
+  if (level.level === "low" && capturedBy === "hedge" && !panel && !decision && !await panelCommit(context.home, head)) throw new Error("A PR at review level low starts with its panel read: run hedge proof review, which runs its combined lens");
   const limits = limitsOf(level);
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
-  const emptyRange = () => from !== undefined && rangeIsEmpty(context.run, from, head.commit, mergeBase(head, context.run));
+  const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
   const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
-  return { ...reserved, scope, base, from, phase: options.get("--phase") };
+  return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
@@ -1122,10 +1127,15 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; decision?: Decision }> {
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; allowsOverride: () => Promise<boolean>; scopeCut: ScopeCut; decision?: Decision }> {
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
-  const rest = { agentDecides: () => mode().then((known) => known !== "supervised") };
+  const affirmativeCut = /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut\b/i;
+  const scopeCut = async () => {
+    const agentCuts = await mode() !== "supervised";
+    return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && affirmativeCut.test(recorded.answer.trim()) && (recorded.mark !== "🤖" || agentCuts) && covers(recorded, head)).map(({ question }) => question);
+  };
+  const rest = { agentDecides: () => mode().then((known) => known !== "supervised"), allowsOverride: () => mode().then((known) => known !== "full"), scopeCut };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
