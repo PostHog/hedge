@@ -80,6 +80,17 @@ function lastTurnFailed(events: string) {
   return [...lines.slice(0, -1), JSON.stringify(failed)].join("\n") + "\n";
 }
 
+test("each Dream Codex launch reads the route again, so a route removed during a batch is not used by the launches after it", async () => {
+  const home = machine();
+  const codex = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
+  const ask = modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {});
+  expect(await ask("input", home)).toEqual({ done: true });
+  expect(configOf(codex.argv())).toMatchObject(hedgeRoute);
+  writeFileSync(join(home, ".codex/config.toml"), stringify({ model: "codex-small", model_provider: "openai" }));
+  expect(await ask("input", home)).toEqual({ done: true });
+  expect(Object.keys(configOf(codex.argv())).filter((key) => key.startsWith("model_provider"))).toEqual([]);
+});
+
 test("a failed Dream Codex run still writes its session, and names the error of the failed turn Codex reported in its events", async () => {
   const home = machine();
   const session = fakeId();

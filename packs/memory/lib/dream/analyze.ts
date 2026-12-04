@@ -231,7 +231,6 @@ export type Ask<T> = (input: string, cwd: string) => Promise<T>;
 export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn, prompt: string, schema: object): Ask<T> {
   const refused = cliRow(row, "hedge dream runs its models");
   if (refused) throw new Error(refused);
-  const route = row.provider === "codex" ? codexProxyRoute(home, env) : Promise.resolve([]);
   return async (input, cwd) => {
     if (row.provider === "claude") {
       const lean = leanClaude(analystCommand(row, cwd, prompt, schema), home, env, cwd);
@@ -246,8 +245,9 @@ export function modelAsk<T>(row: ModelRow, home: string, env: Env, spawn: Spawn,
     const scratch = mkdtempSync(join(tmpdir(), "hedge-dream-analyst-"));
     try {
       writeFileSync(join(scratch, "schema.json"), JSON.stringify(schema));
+      const route = await codexProxyRoute(home, env);
       const started = Date.now();
-      const answer = await spawn(analystCommand(row, scratch, prompt, schema, await route), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
+      const answer = await spawn(analystCommand(row, scratch, prompt, schema, route), { cwd: scratch, env, stdin: `${prompt}\n\n${input}`, timeoutMs: analystTimeoutMs });
       recordCodexSession(home, env, started, codexEvents(answer.stdout));
       checked(answer, false);
       return answerIn(() => JSON.parse(readFileSync(join(scratch, "answer.json"), "utf8")) as T);
