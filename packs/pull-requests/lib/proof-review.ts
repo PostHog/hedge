@@ -2,7 +2,7 @@ import { replaceSecrets } from "../../base/hooks/secret-guard.ts";
 
 export type ReviewInput = {
   scope: string; from: string; commit: string; diff: string; diffFile: string; note?: string; crossFamily: boolean;
-  title: string; body: string; rubric: string; references: string[]; reviewRules: string; lens?: string; deltaOnly?: boolean; answered?: string;
+  title: string; body: string; rubric: string; references: string[]; reviewRules: string; lens?: string; deltaOnly?: "post-budget" | "quiet"; answered?: string;
 };
 
 export const diffCap = 300_000;
@@ -36,7 +36,7 @@ export function reviewPrompt(input: ReviewInput) {
 
 Review the change ${range} (scope: ${input.scope}). The full diff is in ${input.diffFile}; the copy below is cut when it is long. Read any file of this checkout you need around it.
 
-${input.lens ? `${input.deltaOnly ? "This is a post-budget narrow final read: the diff holds only the fixes since the latest reviewed commit." : "This is the last read: the diff holds every fix since the panel."} Read it with the Correctness lens:
+${input.lens ? `${input.deltaOnly === "post-budget" ? "This is a post-budget narrow final read: the diff holds only the fixes since the latest reviewed commit." : input.deltaOnly === "quiet" ? "This is a narrow final read: the diff holds only the changes since the latest reviewed commit." : "This is the last read: the diff holds every fix since the panel."} Read it with the Correctness lens:
 
 ${input.lens}
 ` : `Check, in order:

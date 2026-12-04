@@ -13,7 +13,7 @@ import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
 import { receiptMarker } from "./proof-receipt.ts";
 import { baseRefs, cleanBaseMerge, diffOf, mergeBase, pullRequestDetails, remotesOf, topLevel } from "./proof-checkout.ts";
-import { gitCommitReader, quietCommitIn, testOnlyRange } from "./proof-delta.ts";
+import { gitCommitReader, quietCommitIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
 import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import type { Modes } from "./mode.ts";
@@ -62,7 +62,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   const pushedHead = pushedHeadOf(head, run, (read) => { pull ??= read; });
   const files = await proofFiles(home, head);
   const checked = await proofGate(home, head, {
-    landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
+    landed, cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
     pushedHead, openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(),
   });
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, pull as PullRequest | undefined) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
@@ -118,7 +118,7 @@ export async function currentSummary(ref: PrRef, pull: PullRequest, ledger: Ledg
   const head = { ...ref, commit: pull.head };
   let readAsSaved = true;
   const live = await proofGate(home, head, {
-    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)),
+    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run),
     ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
     pushedHead: pushedHeadOf(head, run, (read) => { readAsSaved &&= JSON.stringify(keyOf(read, saved.key.landed, saved.key.fingerprint)) === JSON.stringify(saved.key); }), openBotFindings: botFindingsOf(head, run),
     ledger, now: now?.(),
@@ -133,7 +133,7 @@ export async function receiptSummary(head: ProofIdentity, pull: PullRequest, led
   if (current) return { summary: current, gated: true };
   const { home, env, run, now } = context;
   const live = await proofGate(home, head, {
-    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)),
+    landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run),
     ci: () => ciOf(home, head, run, now?.() ?? new Date(), env), pushedHead: pushedHeadOf(head, run), openBotFindings: botFindingsOf(head, run), ledger, now: now?.(),
   });
   return { summary: { ...live.proofSummary, code: live.code, judge: { state: "skipped", lines: [] } }, gated: false };

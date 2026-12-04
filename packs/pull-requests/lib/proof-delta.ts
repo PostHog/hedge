@@ -1,5 +1,6 @@
-export type DeltaKind = "test" | "revert";
+export type DeltaKind = "test" | "revert" | "unchanged";
 export type QuietStep = { parent: string; kinds: DeltaKind[]; cancels?: { commit: string; parent: string } };
+export type SameTree = (start: string, reviewed: Set<string>, limit: number) => { from: string; commits: string[] } | undefined;
 type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 export type FileChange = { status: string; oldMode: string; newMode: string; oldBlob: string; newBlob: string; path: string };
 
@@ -75,7 +76,7 @@ export function testOnlyRange(reader: CommitReader, from: string, to: string) {
   return Boolean(changes?.length) && changes!.every(quietChange) && !changes!.some((change) => importedByCode(reader, to, change.path));
 }
 
-const kindReasons: Record<DeltaKind, string> = { test: "test-only delta", revert: "revert of a PR commit" };
+const kindReasons: Record<DeltaKind, string> = { test: "test-only delta", revert: "revert of a PR commit", unchanged: "unchanged tree" };
 export const quietReason = (kinds: Iterable<DeltaKind>) => [...new Set(kinds)].map((kind) => kindReasons[kind]).join(" and ");
 
 export function parseRawDiff(output: string): FileChange[] | undefined {
@@ -118,3 +119,27 @@ export const quietCommitIn = (run: Run, baseRefs: () => string[]) => {
   const reader = gitCommitReader(run, baseRefs);
   return (commit: string) => quietStep(reader, commit);
 };
+
+export function sameTreeIn(run: Run): SameTree {
+  const rev = (spec: string) => { const result = run(["git", "rev-parse", "--verify", spec]); return result.code === 0 ? result.stdout.trim() : undefined; };
+  const parentOf = (commit: string) => {
+    const result = run(["git", "rev-list", "--parents", "-n", "1", commit]);
+    if (result.code !== 0) return undefined;
+    const parts = result.stdout.trim().split(" ");
+    return parts.length === 2 ? parts[1] : undefined;
+  };
+  return (start, reviewed, limit) => {
+    const headTree = rev(`${start}^{tree}`);
+    if (!headTree) return undefined;
+    const commits: string[] = [];
+    let commit = start;
+    while (commits.length < limit) {
+      const parent = parentOf(commit);
+      if (!parent) return undefined;
+      commits.push(commit);
+      if (reviewed.has(parent) && rev(`${parent}^{tree}`) === headTree) return { from: parent, commits };
+      commit = parent;
+    }
+    return undefined;
+  };
+}

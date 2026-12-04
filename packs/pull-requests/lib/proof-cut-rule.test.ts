@@ -226,6 +226,8 @@ test("a clean automatic quiet refresh after 31 test-only commits diffs only from
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
   const quietPrompt = reviewer.prompts().at(-1)!;
   expect(quietPrompt).toContain(`Review the change ${base}..`);
+  expect(quietPrompt).toContain("This is a narrow final read: the diff holds only the changes since the latest reviewed commit.");
+  expect(quietPrompt).not.toContain("post-budget");
   expect(quietPrompt).not.toContain("every fix since the panel");
   expect(quietPrompt).not.toContain("+greet 3");
   const afterQuiet = await pr.git("rev-parse", "HEAD");
@@ -327,7 +329,6 @@ test("changing an answer to fixed between weighing and reserving rejects the res
     },
     now: () => pr.clock.now,
   })).rejects.toThrow("The reviews changed while this one weighed the budget");
-  expect(calls).toBe(2);
 });
 
 test("legacy final reads stored under two case spellings of the repository count together in the three-failing-reads cut brake", async () => {

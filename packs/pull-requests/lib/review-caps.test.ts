@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
+import { spawnAsync } from "../../../src/testing/spawn.ts";
 
 afterEach(cleanFixtures);
 
@@ -199,20 +200,43 @@ test("post-budget --scope final reads diff only from the validated --base even w
   expect(prompt).not.toContain("+greet 1");
 });
 
-test("when ordinary post-budget commits restore the latest reviewed file contents, --agent falls back to the panel range instead of blocking on an empty delta", async () => {
+test("when ordinary post-budget commits restore the latest reviewed tree, the gate carries the review even when the panel tree matches or in babysit phase", async () => {
   const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
   const next = await spendTo(pr, reviewer, 3);
   const latest = next[next.indexOf("--base") + 1]!;
 
   await pr.git("reset", "-q", "--hard", latest);
-  await pr.commit("feature.ts", "greet 3\n");
-  const restored = await pr.commit("feature.ts", "greet 2\n");
+  await pr.commit("feature.ts", "greet\n");
   reviewer.answer("No findings.\n");
-  expect((await pr.hedge("review", "--scope", "final", "--base", latest, "--agent", "Confirm restored tree")).code).toBe(0);
-  const prompt = reviewer.prompts().at(-1)!;
-  expect(prompt).not.toContain("This is a post-budget narrow final read");
-  expect(prompt).toContain(`..${restored}`);
-  expect((await pr.hedge("gate")).output).not.toContain("review: HEAD not reviewed");
+  expect((await pr.hedge("review", "--scope", "final", "--base", latest, "--agent", "Restore original greeting")).code).toBe(0);
+  const matchingPanel = await pr.git("rev-parse", "HEAD");
+
+  await pr.commit("feature.ts", "greet 3\n");
+  await pr.commit("feature.ts", "greet\n");
+  expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${matchingPanel.slice(0, 7)}: unchanged tree`);
+  await expect(pr.hedge("review", "--scope", "final", "--base", matchingPanel, "--agent", "Re-read restored tree")).rejects.toThrow(`final read carried from ${matchingPanel.slice(0, 7)}: unchanged tree`);
+  await expect(pr.hedge("review", "--scope", "final", "--phase", "babysit", "--base", matchingPanel, "--agent", "Babysit restored tree")).rejects.toThrow(`final read carried from ${matchingPanel.slice(0, 7)}: unchanged tree`);
+});
+
+test("more than 30 test-only commits with no net change cannot bypass the hard review ceiling by falling back to the panel diff", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const next = await spendTo(pr, reviewer, 3);
+  let latest = next[next.indexOf("--base") + 1]!;
+
+  for (const read of [4, 5]) {
+    await pr.commit("feature.ts", `greet ${read}\n`);
+    reviewer.answer("No findings.\n");
+    expect((await pr.hedge("review", "--scope", "final", "--base", latest, "--agent", `Post-stage fix ${read}`)).code).toBe(0);
+    latest = await pr.git("rev-parse", "HEAD");
+  }
+
+  const churn = await spawnAsync(["sh", "-ec", `for i in $(seq 16); do
+  echo "test(\\"churn $i\\", () => {});" > feature.test.ts; git add feature.test.ts; git commit -qm "Add test $i"
+  git rm -q feature.test.ts; git commit -qm "Remove test $i"
+done`], { cwd: pr.repository, env: pr.env });
+  expect(churn.exitCode).toBe(0);
+
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", latest)).rejects.toThrow("The review ceiling of 5 reads (3 base + 2 post-stage final reads) at review level low is spent.");
 });
 
 test("a medium-level PR without a full-scope panel cannot use a post-budget --lens final read as its required panel", async () => {
