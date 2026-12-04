@@ -86,10 +86,11 @@ yet, and offer the nearest step that works:
    After a stop, run the same add again. It starts again from the start, and
    passes each sign-in that is done.
 
-   The add is done when it prints `<ssh host> is your devbox now.` and no
-   line before it starts with `·`. A `·` line says what did not link, such
-   as T3 Connect that is off on the hub: the machine is added, but not
-   linked both ways. Do what the line says, then run the same add again.
+   The add is done when it prints `<ssh host> is your devbox now.` When a
+   line before it says `<ssh host> does not link back to this machine`, the
+   machine is added but not linked both ways: do what that line says, then
+   run the same add again. Other lines that start with `·` name steps that
+   step 6 covers.
 6. **Finish the steps left for the person.** When the add prints
    `Left for you on <ssh host>:`, give the person each line and its
    command. When they are done, run `hedge apply` on that machine.

@@ -60,9 +60,9 @@ When `hedge` is not found, run `~/.local/bin/hedge`.
    or real work. When it has no `next`, offer the lesson library,
    `https://posthog.github.io/hedge/learn/`, in place of the next lesson.
 6. **Start real work**, when the person knows what to build. Ask for one
-   sentence that says what. For a Claude thread, when
-   `~/.claude/skills/build/SKILL.md` exists, the first prompt is
-   `/build <their sentence>`. Otherwise, a Codex thread included, it is the
+   sentence that says what. For a Claude thread, when `hedge packs` marks
+   `orchestration` with `✓` and `~/.claude/skills/build/SKILL.md` is a
+   readable file, the first prompt is `/build <their sentence>`. Otherwise, a Codex thread included, it is the
    sentence alone. Offer to start it in a new T3 Code thread in their
    project: use `t3_thread_launch` when you have it, and link the thread.
    Without it, give the person the prompt to paste into a new thread.
