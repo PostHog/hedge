@@ -35,8 +35,8 @@ test("a passing gate prints the merge card line: grade and door, reads, each gap
   expect(gate.output.split("\n").at(-1)).toStartWith("gate: pass");
 });
 
-test("the merge card line names each held decision once, with every kind it accepts", async () => {
-  const { pr, id } = await agentAcceptedGap();
+test("the merge card line names each held decision once, with every kind it accepts, and a card may list those kinds in any order", async () => {
+  const { pr, head, id } = await agentAcceptedGap();
   await pr.hedge("require", "--kinds", "prod-shape,live-run,cross-version");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
   await pr.hedge("gap", "--kind", "cross-version", "--reason", "No old client");
@@ -47,6 +47,15 @@ test("the merge card line names each held decision once, with every kind it acce
   expect(/ · held: ([^·]+) · /.exec(gate.output)?.[1]).toBe(`${other} for live-run/cross-version, ${id} for prod-shape`);
   const json = await pr.hedge("gate", "--json");
   expect((JSON.parse(json.output.trim().split("\n").at(-1) ?? "{}") as { mergeCard?: string }).mergeCard).toContain(` · held: ${other} for live-run/cross-version, ${id} for prod-shape · `);
+  const home = join(tmpdir(), `merge-card-order-${process.pid}-${Date.now()}`);
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  try {
+    writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": "" }));
+    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
+    const where = { home, env: { HEDGE_SETTINGS: "{}" }, github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined } };
+    const question = `Merge example/product#42 at ${head}, with ${id} for prod-shape and ${other} for cross-version/live-run accepted?`;
+    expect(await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question, header: "Merge", options: [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }], multiSelect: false }] } }, where)).toBeUndefined();
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("the merge card takes the door from the grade line, and a draft has no ready time yet", async () => {
