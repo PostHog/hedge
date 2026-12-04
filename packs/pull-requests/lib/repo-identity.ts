@@ -90,7 +90,7 @@ export async function followKeptOwed(events: LedgerEvent[], ref: PrRef, repoId: 
 }
 
 export async function seenUnderOtherNames(decisions: DecisionState[], ref: PrRef, repoId: RepoId): Promise<string[]> {
-  const agents = decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap");
+  const agents = decisions.filter(agentGap);
   const same = await namesOfRepository(ref.repository, otherNames(agents, ref.repository, [ref.pr]), repoId).catch(() => new Set<string>());
   return agents.filter((decision) => decision.scope.prs.some((text) => { const other = refOf(text); return other !== undefined && other.pr === ref.pr && same.has(lower(other.repository)); })).map((decision) => decision.id);
 }

@@ -68,7 +68,7 @@ test("an agent's acceptance recorded under the old name accepts no gap of the ne
   expect(gate.output).not.toMatch(/accepted by 🤖 decision/);
 });
 
-test("a clean gate under the new name sees an agent's gap recorded under the old name, so the merge hook stops holding it", async () => {
+async function gapUnderOldName() {
   const pr = await checkout();
   inMode(pr, "auto");
   const head = await pr.commit("feature.txt", "greet new members\n");
@@ -79,10 +79,32 @@ test("a clean gate under the new name sees an agent's gap recorded under the old
   const ids: Record<string, number> = { "example/product": 101, "example/old-name": 101 };
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async (name: string) => ids[name] };
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined, T3CODE_THREAD_ID: pr.env.T3CODE_THREAD_ID ?? "thread-1" }, github }))?.hookSpecificOutput.permissionDecisionReason;
+  return { pr, merge };
+}
+
+test("a clean gate under the new name sees an agent's gap recorded under the old name, so the merge hook stops holding it", async () => {
+  const { pr, merge } = await gapUnderOldName();
   renamedTo(pr);
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(await merge()).toBeUndefined();
+});
+
+test("a clean gate that GitHub cannot answer for the old name leaves the agent's gap holding the merge", async () => {
+  const { pr, merge } = await gapUnderOldName();
+  repository(pr, "example/product", renamed);
   repository(pr, "example/old-name", "{}", "502 Bad Gateway");
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(await merge()).toContain("an agent accepted proof gaps of example/product#42");
+});
+
+test("a clean gate asks GitHub nothing for a voided agent decision under another name", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const voided: LedgerEvent = { type: "decide", decision: { id: "d-gone", at: "2026-10-25T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the prod-shape gap? example/other#42", answer: "Accept the gap", scope: { prs: ["example/other#42"], kinds: ["prod-shape"] }, effect: "accept", where: { thread: "t", message: "m-gone", machine: "hub" } } };
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(voided)}\n${JSON.stringify({ type: "void", id: "d-gone", reason: "wrong PR", at: "2026-10-25T09:00:00Z" })}\n`);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(readFileSync(join(github(pr), "calls"), "utf8")).not.toContain("repos/example/other");
 });

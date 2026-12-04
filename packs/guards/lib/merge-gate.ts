@@ -657,7 +657,8 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
   const recorded = await io.ledger();
-  const events = await followHolds(recorded, ref.repository, layers, io.repoId).catch((error: Error) => error);
+  const follows = layers.some((layer) => !isExempt(layer.repository, exempt)) || fold(recorded).some(agentGap);
+  const events = follows ? await followHolds(recorded, ref.repository, layers, io.repoId).catch((error: Error) => error) : recorded;
   if (events instanceof Error) return { refusal: `Hedge blocked this merge card: GitHub could not confirm which names belong to ${ref.repository} (${events.message}), so the merge hook would refuse the merge too. Ask again when GitHub answers.` };
   const decisions = fold(events);
   const top = layers.find((layer) => layer.pr === ref.pr)!;
