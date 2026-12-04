@@ -7,7 +7,7 @@ import { cannotTell, waitsForPerson } from "../pack/types.ts";
 import type { Action, CatalogEntry, Finding, HumanStep, Owned, PackCheck, Plan, Report } from "../pack/types.ts";
 import { engineCommand } from "./engine-command.ts";
 import { changeLedger, currentNames, ledgerKey, readLedger, renameLedger, undoVariable, type Ledger, type LedgerStep } from "./ledger.ts";
-import { hublessReason, listedPack, requiredSkillsItem, skillLinkRoots } from "./resolve.ts";
+import { hublessReason, listedPack, requiredSkillsItem } from "./resolve.ts";
 import { wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
 import { withLegacyNames } from "../legacy.ts";
 
@@ -42,7 +42,7 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const held = (action: Action) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && action.operation === "remove" && skillLinkRoots.some((root) => action.target.startsWith(root)));
+    const held = (action: Action) => outage.everything.length > 0 || (action.operation === "remove" && (plan.heldSkillLinks ?? []).includes(action.target));
     const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action));
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
@@ -482,7 +482,7 @@ function waiter(plan: Plan, run: Runner) {
   };
 }
 
-/** What this plan lacks because a source could not be fetched: packs and named skills hold every file, required skills hold only the removal of skill links. */
+/** What this plan lacks because a source could not be fetched: packs and named skills hold every file, required skills hold only the removal of their own links. */
 function unreachable(plan: Plan) {
   const packs = plan.packs.filter((pack) => !pack.available && pack.reason?.startsWith("not found; unreachable")).map((pack) => `the ${pack.name} pack`);
   const lacking = plan.dropped.filter((item) => item.reason === "its source is unreachable");

@@ -629,6 +629,7 @@ export const requiredSkillsItem = "required skills";
 type SkillLink = { pack: string; dir: string; path: string };
 
 function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan, packTargets: Set<string>) {
+  const shipped = new Set([...packTargets].flatMap((target) => skillLinkRoots.filter((root) => target.startsWith(root)).map((root) => target.slice(root.length).split("/")[0]!)));
   const searched = new Set<string>();
   let search: SkillSearch | undefined;
   for (const [caller, { pack, dir }] of links) {
@@ -638,8 +639,12 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       continue;
     }
     for (const name of required.names) {
-      if (links.has(name) || searched.has(name) || skillLinkRoots.some((root) => packTargets.has(`${root}${name}`))) continue;
+      if (links.has(name) || searched.has(name)) continue;
       searched.add(name);
+      if (shipped.has(name)) {
+        plan.dropped.push({ pack, item: `skill ${name}`, reason: `${caller} needs it, and a pack ships files in its skill folder, so Hedge links no copy of it`, shown: true });
+        continue;
+      }
       search ??= searchSkills(sources);
       if (search.unreachable.length) continue;
       const found = search.offered.get(name) ?? [];
@@ -647,7 +652,9 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
     }
   }
-  for (const source of search?.unreachable ?? []) {
+  if (!search?.unreachable.length) return;
+  plan.heldSkillLinks = [...searched].filter((name) => !links.has(name) && !shipped.has(name)).flatMap((name) => skillLinkRoots.map((root) => `${root}${name}`));
+  for (const source of search.unreachable) {
     plan.dropped.push({ pack: source, item: requiredSkillsItem, reason: "its source is unreachable" });
     plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot reach or search them, so it adds no required skill until it can", shown: true });
   }

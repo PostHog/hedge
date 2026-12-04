@@ -274,6 +274,7 @@ export type Plan = {
   unanswered: PackSetting[];
   ask: PackSetting[];
   dropped: Array<{ pack: string; item: string; reason: string; check?: string; shown?: true }>;
+  heldSkillLinks?: string[];
   repeatedHeadings?: Array<{ pack: string; guide: string; section: string; heading: string; owner: string }>;
 };
 

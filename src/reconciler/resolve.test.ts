@@ -292,6 +292,17 @@ describe("resolve", () => {
       expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
     });
 
+    test("while a source is unreachable, still removes a file in a skill folder that is no required skill", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(caller, mac, [engine, agentSkills, matt]);
+      await apply({ ...result, files: [...result.files, { target: ".agents/skills/README.md", content: "skills\n" }] }, { home });
+      await apply(plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]), { home });
+      expect(existsSync(join(home, ".agents/skills/README.md"))).toBe(false);
+      expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
     test("while a source is unreachable, holds only skill links and updates every other file", async () => {
       const home = temp.make("home-");
       const caller = callerProfile("code-review");
@@ -334,11 +345,14 @@ describe("resolve", () => {
       expect(await doctor(result)).toEqual(["Hedge leaves out the metadata.requires of skill caller: its front matter has no closing --- line."]);
     });
 
-    test("counts a skill folder a pack ships as a file as already linked", () => {
-      const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "code-review", target: ".agents/skills/code-review" }] }, { "code-review/SKILL.md": "---\nname: code-review\ndescription: A skill.\n---\n" });
-      const matt = skillSource("matt", { "engineering/code-review": undefined });
-      const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
-      expect(result.files.filter((item) => item.target.endsWith("skills/code-review"))).toEqual([{ target: ".agents/skills/code-review", source: join(shipper.dir, "packs/shipper/code-review") }]);
+    test("leaves out a required skill whose folder a pack ships as files, and says so in doctor", async () => {
+      for (const target of [".agents/skills/code-review", ".claude/skills/code-review/SKILL.md"]) {
+        const shipper = withPack({ schema: 1, name: "shipper", summary: "Shipper.", files: [{ path: "code-review/SKILL.md", target }] }, { "code-review/SKILL.md": "---\nname: code-review\ndescription: A skill.\n---\n" });
+        const matt = skillSource("matt", { "engineering/code-review": undefined });
+        const result = plan({ ...callerProfile("code-review"), packs: ["pull-requests", "orchestration", "shipper"] }, mac, [engine, agentSkills, shipper, matt]);
+        expect(result.files.filter((item) => "source" in item && item.source === join(matt.dir, "skills/engineering/code-review"))).toEqual([]);
+        expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
+      }
     });
 
     test("ends front matter at its first closing line, also when it is empty", async () => {
