@@ -93,7 +93,7 @@ test("in mode supervised level set refuses a choice that joins the level and its
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "Medium(Recommended)", which names no level`);
 });
 
-test("a level card counts by its structure: a reworded one that asks the level of this PR, at its head when it names one, sets the level at the PR's GitHub head, and one that names another PR, a second PR in any form, another head, words around the question, or no level is refused", async () => {
+test("a level card counts by its structure: a reworded one that asks the level of this PR, at its head when it names one, sets the level for that head only, and one as long as T3's cap, or one that names another PR, a second PR in any form, another head, words around the question, or no level is refused", async () => {
   const { pr } = await supervisedAt("low");
   const head = await pr.git("rev-parse", "HEAD");
   const refused = [
@@ -126,8 +126,24 @@ test("a level card counts by its structure: a reworded one that asks the level o
   pr.choose("Medium", reworded);
   await expect(pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 1}:0`)).rejects.toThrow(`no head but ${"d".repeat(40)}`);
   pr.githubHead(undefined);
+  const padded = `Which review level does example/product#42 ${" ".repeat(1000 - levelCard.length)}get?`;
+  expect(padded.length).toBe(1000);
+  pr.choose("Medium", padded);
+  await expect(pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 2}:0`)).rejects.toThrow("not the level card");
   pr.choose("Medium", reworded);
-  expect((await pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 2}:0`)).output).toMatch(setLine("medium"));
+  const atHead = new RegExp(`^Review level: medium \\(set by 👤 on \\d{4}-\\d{2}-\\d{2}: Which review level does example/product#42 at ${head} get\\?\\)$`, "m");
+  expect((await pr.hedge("level", "set", "medium", "--message", `request-${refused.length + 3}:0`)).output).toMatch(atHead);
+  expect((await pr.hedge("level")).output).toMatch(atHead);
+  await pr.commit("feature.ts", "greet again\n");
+  expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
+});
+
+test("a level card that names no head keeps its PR-wide meaning after a push", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium", levelCard);
+  expect((await pr.hedge("level", "set", "medium", "--message", "request-1:0")).output).toMatch(setLine("medium"));
+  await pr.commit("feature.ts", "greet again\n");
+  expect((await pr.hedge("level")).output).toMatch(setLine("medium"));
 });
 
 test("a level card with words after the question is refused before its answer is used, and the level stays derived", async () => {

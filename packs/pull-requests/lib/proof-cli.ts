@@ -908,19 +908,23 @@ async function setByThisAnswer(error: unknown, head: ProofIdentity, level: Level
   return current?.id === id && answeredLevel(current.answer) === level;
 }
 
-const levelCardAt = (question: string, choice: string, { repository, pr }: PrRef, run: Run) =>
-  levelCardChoice(question, choice, { repository, pr, ...namesFullSha(question) ? { commit: readPullRequest({ repository, pr, commit: "" }, run).head } : {} });
+function levelCardAt(question: string, choice: string, { repository, pr }: PrRef, run: Run) {
+  const commit = namesFullSha(question) ? readPullRequest({ repository, pr, commit: "" }, run).head : undefined;
+  return { level: levelCardChoice(question, choice, { repository, pr, ...commit ? { commit } : {} }), commit };
+}
 
 async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {
   const message = options.get("--message");
   if (message !== undefined) {
+    let named: string | undefined;
     const heard = await hearUser({ class: "review", prs: [head], mark: "👤", message, thread: options.get("--thread"), fits: (answer) => {
       if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to the level card counts: ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high`);
       const chosen = levelCardAt(answer.answered, answer.words, head, context.run);
-      if (chosen !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
+      if (chosen.level !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
+      named = chosen.commit;
     } }, context, ledger).catch(async (error: unknown) => { if (await setByThisAnswer(error, head, level, ledger)) return undefined; throw error; });
     if (!heard) return undefined;
-    return { ...heard, question: levelQuestion(head), answer: `${heard.at.slice(0, 10)} "${level}"` };
+    return { ...heard, question: levelQuestion(head, named), answer: `${heard.at.slice(0, 10)} "${level}"` };
   }
   if ((await context.modes(head.repository)).mode === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high, then run hedge proof level set <their level> --message <id> with the id of their answer`);
   return decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before}`, reason: required(options, "--reason", "level") }, context, ledger);

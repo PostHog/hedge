@@ -35,7 +35,7 @@ test("a passing gate prints the merge card line: grade and door, reads, each gap
   expect(gate.output.split("\n").at(-1)).toStartWith("gate: pass");
 });
 
-test("the merge card line names each held decision once, with every kind it accepts, and a card may list those kinds in any order", async () => {
+test("the merge card line names each held decision once, with every kind it accepts, a card may list those kinds in any order, and an answer whose card with the ledger's kinds would not fit is refused, not stored in another form", async () => {
   const { pr, head, id } = await agentAcceptedGap();
   await pr.hedge("require", "--kinds", "prod-shape,live-run,cross-version");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
@@ -71,8 +71,9 @@ test("the merge card line names each held decision once, with every kind it acce
     expect(nearCap.length).toBe(996);
     expect(mergeCardQuestion({ repository: "example/product", pr: 42 }, head, [`${twice} for ui-walk/ui-walk`, ...named.slice(1)]).length).toBeGreaterThan(1000);
     pr.choose("Merge", nearCap);
-    expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
-    expect(readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).at(-1).decision.question).toBe(nearCap);
+    const before = readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8");
+    await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow(/The merge card answer is not recorded: the card that names each held decision with the kinds the ledger gives it, which Hedge records and an older Hedge engine reads back, is 10\d\d characters/);
+    expect(readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8")).toBe(before);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -190,7 +191,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
 
-test("a merge card counts by its structure: a reworded one that names this PR, its full head and each held decision passes the precheck, the recorder and the merge hook, is recorded under the plain card an older Hedge reads, and one that names another PR, a second PR in any form, another head, no head, words around the question or no held decision counts for nothing", async () => {
+test("a merge card counts by its structure: a reworded one that names this PR, its full head and each held decision passes the precheck, the recorder and the merge hook, is recorded under the plain card an older Hedge reads, and one that names another PR, a second PR in any form, another head, no head, words around the question, no held decision, or the length of T3's cap, which a cut question also has, counts for nothing", async () => {
   const { pr, head, id } = await agentAcceptedGap();
   expect((await pr.hedge("gate")).code).toBe(0);
   const other = join(tmpdir(), `merge-card-precheck-${process.pid}-${Date.now()}`);
@@ -244,6 +245,11 @@ test("a merge card counts by its structure: a reworded one that names this PR, i
     expect(overCap.length).toBeLessThan(1000);
     expect(await precheck(overCap)).toStartWith("Hedge blocked this merge card");
     await expect(record(overCap)).rejects.toThrow("is not the merge card");
+    const padded = (length: number) => `Merge example/product#42 at ${head}?${" ".repeat(length - `Merge example/product#42 at ${head}? ${held}`.length + 1)}${held}`;
+    expect(padded(1000).length).toBe(1000);
+    expect(await precheck(padded(1000))).toStartWith("Hedge blocked this merge card");
+    await expect(record(padded(1000))).rejects.toThrow("is not the merge card");
+    expect(await precheck(padded(999))).toBeUndefined();
     for (const fits of [
       `Merge [example/product#42](https://github.com/example/product/pull/42)\nat ${head}?  An  agent accepted ${id} for prod-shape.`,
       `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}? An agent accepted ${id}\nfor prod-shape.`,

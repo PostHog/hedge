@@ -47,9 +47,10 @@ export function derivedLevel(body: string | undefined): ReviewLevel {
   return { level, source: `derived: merge-risk grade ${grade}, Tier ${tier}` };
 }
 
-export const levelQuestion = (ref: PrRef) => `Which review level does ${refText(ref)} get?`;
+export const levelQuestion = (ref: PrRef, head?: string) => `Which review level does ${refText(ref)}${head ? ` at ${head}` : ""} get?`;
 
-const asksLevel = (decision: DecisionState, ref: PrRef) => decision.question.toLowerCase() === levelQuestion(ref).toLowerCase();
+type HeadRef = PrRef & { commit?: string };
+const asksLevel = (decision: DecisionState, ref: HeadRef) => [levelQuestion(ref), ...ref.commit ? [levelQuestion(ref, ref.commit)] : []].some((question) => decision.question.toLowerCase() === question.toLowerCase());
 
 export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d{2}-\d{2} "(low|medium|high)")$/.exec(answer.trim())?.slice(1).find(Boolean) as Level | undefined;
 
@@ -60,21 +61,21 @@ export function levelCardChoice(question: string, choice: string, head: PrRef & 
   return level;
 }
 
-export const levelDecisionOf = (decisions: DecisionState[], ref: PrRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
+export const levelDecisionOf = (decisions: DecisionState[], ref: HeadRef) => decisions.filter((decision) => live(decision) && decision.class === "review" && asksLevel(decision, ref) && covers(decision, ref) && answeredLevel(decision.answer)).at(-1);
 
-const setLevelOf = (decisions: DecisionState[], ref: PrRef): ReviewLevel | undefined => {
+const setLevelOf = (decisions: DecisionState[], ref: HeadRef): ReviewLevel | undefined => {
   const set = levelDecisionOf(decisions, ref);
   return set && { level: answeredLevel(set.answer)!, source: `set by ${set.mark} on ${set.at.slice(0, 10)}: ${set.reason ?? set.question}`, ...set.mark === "🤖" ? {} : { user: true as const } };
 };
 
-export function reviewLevel(body: string | undefined, decisions: DecisionState[], ref: PrRef): ReviewLevel {
+export function reviewLevel(body: string | undefined, decisions: DecisionState[], ref: HeadRef): ReviewLevel {
   const derived = derivedLevel(body);
   return "ungraded" in derived ? derived : setLevelOf(decisions, ref) ?? derived;
 }
 
 const setByUser = (pin: Pin) => pin.user === true || /^set by (?:👤|👍) /u.test(pin.source);
 
-export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: PrRef, pin: Pin | undefined): ReviewLevel | undefined {
+export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: HeadRef, pin: Pin | undefined): ReviewLevel | undefined {
   const derived = derivedLevel(body);
   if ("ungraded" in derived) return derived;
   if (pin) return { level: pin.level, source: pin.source, ...setByUser(pin) ? { user: true as const } : {}, pinned: true };

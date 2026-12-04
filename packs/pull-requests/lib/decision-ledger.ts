@@ -79,7 +79,7 @@ function slotPr(slot: string): PrRef | undefined {
 function card(question: string, shape: RegExp, ref: PrRef) {
   const asked = shape.exec(plain(question))?.groups;
   const named = asked && slotPr(asked.pr!);
-  return question.length <= answeredCap && named && sameRef(named, ref) ? asked : undefined;
+  return question.length < answeredCap && named && sameRef(named, ref) ? asked : undefined;
 }
 
 export function isLevelCard(question: string, ref: PrRef, head?: string) {
@@ -99,7 +99,7 @@ export const inLedgerOrder = (names: string[], decisions: Decision[]) => names.m
 export const namesHeld = (question: string, name: string) => heldNames(question).map(heldKey).includes(heldKey(name));
 export function isMergeCard(question: string, ref: PrRef, head: string) {
   const asked = card(question, mergeShape, ref);
-  return asked?.head?.toLowerCase() === head.toLowerCase() && mergeCardQuestion(ref, head, heldNames(question)).length <= answeredCap;
+  return asked?.head?.toLowerCase() === head.toLowerCase() && mergeCardQuestion(ref, head, heldNames(question)).length < answeredCap;
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 
