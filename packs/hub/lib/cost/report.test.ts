@@ -374,6 +374,7 @@ test("hedge cost prs gives a thread's cost to its one pull request, else to its 
       prs: [{ url: lonerPr, state: "open", ...summed(spendOf(loner)) }, { url: lanePr, state: "open", ...summed([...spendOf(lane), ...spendOf(helper)], 2) }].sort((a, b) => b.pp - a.pp),
       several: summed(spendOf(conductor)),
       none: summed(spendOf(unknownThread)),
+      incomplete: [],
     });
     expect((await cost(home, ["prs"], 0)).out).toContain(`threads  ${lanePr} (open)\n`);
   } finally {
@@ -390,18 +391,31 @@ test("hedge cost prs --since sums only the days from that day on", async () => {
   }
 });
 
-test("hedge cost prs takes each thread's links from the day built last, not the latest day", async () => {
+test("hedge cost prs takes each thread's links from the day built last, even a day before --since", async () => {
   const { home, peer, shell, stub } = await twoDays();
   try {
     shell.threads[2]!.pullRequests = [];
     await cost(home, ["report", "--day", "2026-12-04"], Date.parse("2026-12-05T00:20:00Z"), { "devbox-1": peer });
     expect(JSON.parse((await cost(home, ["prs", "--json"], 0)).out).prs.map((row: { url: string }) => row.url)).toEqual([lanePr]);
+    expect(JSON.parse((await cost(home, ["prs", "--since", "2026-12-05", "--json"], 0)).out).prs.map((row: { url: string }) => row.url)).toEqual([lanePr]);
   } finally {
     await stub.stop();
   }
 });
 
-test("hedge cost prs refuses unknown arguments and dates that do not exist", async () => {
+test("hedge cost prs names the days whose report missed a machine or its T3", async () => {
+  const { home, peer, stub } = await twoDays();
+  try {
+    await cost(home, ["report", "--day", "2026-12-05"], Date.parse("2026-12-05T00:20:00Z"), { "devbox-1": peer, "devbox-off": 255 });
+    expect(JSON.parse((await cost(home, ["prs", "--json"], 0)).out).incomplete).toEqual(["2026-12-05"]);
+    expect((await cost(home, ["prs"], 0)).out).toContain("Days whose report missed a machine or its T3, so some threads may lack their pull request: 2026-12-05.\n");
+  } finally {
+    await stub.stop();
+  }
+});
+
+test("hedge cost prs refuses unknown arguments and dates that do not exist, and runs only on the hub", async () => {
   const home = hub();
   for (const args of [["--since"], ["--since", "yesterday"], ["--since", "2026-02-31"], ["--day", "2026-12-04"]]) await expect(cost(home, ["prs", ...args], 0)).rejects.toThrow("Usage: hedge cost prs");
+  await expect(cost(roleHome(temp.make("hedge-cost-node-"), "node"), ["prs"], 0)).rejects.toThrow("runs only on the hub");
 });
