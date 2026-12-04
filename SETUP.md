@@ -1263,7 +1263,9 @@ for the host. Take each answer only when it is one line without control
 characters: the user of letters, digits, dots, dashes, and underscores, the
 address of letters, digits, dots, dashes, and colons, and a key path
 without a double quote. Ask again for any other answer, and for a name
-that a `Host` line of `~/.ssh/config` names already. Write a new file
+that leads somewhere already: `ssh -G <ssh host>` must print
+`hostname <ssh host>`, the name itself, which it does only for a name that
+no `Host` entry, also one that `~/.ssh/config` includes, routes. Write a new file
 that holds this entry first, with the key path in double quotes, and then
 every line of `~/.ssh/config`, when it exists. SSH takes the first value it reads, so the
 entry must come before a `Host *` block that sets the same options. Its
@@ -1421,19 +1423,19 @@ thread.
 
 ### Linux 7. The hub, when they want one
 
+Run `hedge hub status` on the machine first. When it names a hub that is
+not this machine, skip this step: the hub packs are set up on the hub. When
+it names this machine as the hub already, ask nothing about the hub and
+skip `hedge hub here`: go on with the check and the hub packs below, with
+that name as `<hub name>`, and turn on only the packs that `hedge packs`
+does not mark `✓` yet.
+
 The hub is the one machine that adds the others and keeps the secrets of
-the packs that need it. Ask with your question tool whether to make this
-machine the hub now. Recommend Yes when the picks from the page name packs
+the packs that need it. When no hub is named, ask with your question tool
+whether to make this machine the hub now. Recommend Yes when the picks from the page name packs
 for once the hub runs, and "Not now" otherwise: the add-hedge-machine skill
 places the hub when they add a second machine. Say that the hub cannot move
 later.
-
-When `hedge hub status` on the machine names a hub that is not this
-machine, skip this step: the hub packs are set up on the hub. When it
-names this machine as the hub already, ask nothing about the hub and skip
-`hedge hub here`: go on with the check and the hub
-packs below, with that name as `<hub name>`, and turn on only the packs that
-`hedge packs` does not mark `✓` yet.
 
 For Yes, ask for the hub's name: the SSH name their other machines reach it
 by, with the same rule as the host in Linux 1. Name the hub:

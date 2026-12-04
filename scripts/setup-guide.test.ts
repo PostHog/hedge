@@ -851,7 +851,7 @@ describe("the Linux path of the agent setup guide", () => {
     expect(resolve("new", "my-vm")).toEqual(["user ada", "hostname 203.0.113.7", "port 2222", "serveraliveinterval 30", "identityfile /keys/My Key"]);
     expect(resolve("new", "other")).toEqual(resolve("old", "other"));
     const rules = words(linuxStep("Linux 1. Reach the machine"));
-    expect([rules.includes("for a name that a `Host` line of `~/.ssh/config` names already"), rules.includes("prints the same as `ssh -G -F ~/.ssh/config <host>`")]).toEqual([true, true]);
+    expect([rules.includes("`ssh -G <ssh host>` must print `hostname <ssh host>`, the name itself"), rules.includes("prints the same as `ssh -G -F ~/.ssh/config <host>`")]).toEqual([true, true]);
   });
 
   test("its machine check passes a ready machine, names each missing tool that hedge machine add needs, and finds the user manager without XDG_RUNTIME_DIR in the SSH session", async () => {
