@@ -71,7 +71,7 @@ test("install on the hub downloads the pinned release, checks it, and writes a l
   expect(calls.some((call) => call.startsWith("install -m 0755 ") && call.endsWith(join(dataDir(home), "cli-proxy-api")))).toBe(true);
   const config = readFileSync(join(dataDir(home), "config.yaml"), "utf8");
   expect(config.split("\n")[0]).toBe("# Managed by Hedge CLI proxy.");
-  for (const line of ['host: "127.0.0.1"', "port: 8317", "  allow-remote: false", "  disable-control-panel: true", `  - "${clientKey}"`, '  strategy: "fill-first"', "  session-affinity: true", `auth-dir: "${join(dataDir(home), "auth")}"`]) expect(config).toContain(`${line}\n`);
+  for (const line of ['host: "127.0.0.1"', "port: 8317", "  allow-remote: false", "  disable-control-panel: true", `  - "${clientKey}"`, '  strategy: "fill-first"', "  session-affinity: true", "usage-statistics-enabled: true", "redis-usage-queue-retention-seconds: 3600", `auth-dir: "${join(dataDir(home), "auth")}"`]) expect(config).toContain(`${line}\n`);
   const unit = readFileSync(unitFile(home), "utf8");
   expect(unit).toContain(`ExecStart=${join(dataDir(home), "cli-proxy-api")} -config ${join(dataDir(home), "config.yaml")}`);
   expect(unit).toContain(`EnvironmentFile=${join(dataDir(home), "management.env")}`);

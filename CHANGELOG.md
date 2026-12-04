@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The hub records what each request costs
+
+- With Own-account balancing on, the hub runs `hedge cost collect` every 5
+  minutes. It keeps one row per usage record of a Claude or Codex request
+  that went through the proxy: session, model, subscription, tokens, and
+  the subscription's weekly used percent. A later release ties these rows to threads, repos,
+  skills and pull requests.
+- The proxy now keeps its usage records for one hour instead of one minute.
+
 ### Ready PR: one phrase for each stop
 
 - Say "ready PR" to take one pull request to its Ready stop in any mode:

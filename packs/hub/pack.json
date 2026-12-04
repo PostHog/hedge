@@ -470,6 +470,26 @@
       ]
     },
     {
+      "id": "cost-collect",
+      "command": [
+        "hedge",
+        "cost",
+        "collect"
+      ],
+      "schedule": {
+        "every": "5m"
+      },
+      "roles": [
+        "hub"
+      ],
+      "workflow": "own-account-balancing",
+      "plans": [
+        "claude",
+        "codex",
+        "both"
+      ]
+    },
+    {
       "id": "recover",
       "command": [
         "hedge",
@@ -854,6 +874,9 @@
       "doctor",
       "remove",
       "left"
+    ],
+    "cost": [
+      "collect"
     ]
   }
 }
