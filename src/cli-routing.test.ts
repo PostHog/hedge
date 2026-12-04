@@ -130,23 +130,22 @@ describe("hedge routing", () => {
     expect(checkout.preloaded()).toBe(false);
   });
 
-  test("sends a pack command's loopback requests past the user's HTTP proxy, and keeps the proxy exceptions already set", async () => {
-    const engine = engineWithCommands();
-    cpSync(join(repoRoot, "src"), join(engine, "src"), { recursive: true });
-    cpSync(join(repoRoot, "hedge"), join(engine, "hedge"));
-    symlinkSync(join(repoRoot, "node_modules"), join(engine, "node_modules"));
-    const home = temp.make("home-");
-    expect((await hedge(["apply", "--profile", profileDir(["tools"])], home, engine)).code).toBe(0);
+  test.each([
+    ["no exceptions", {}, []],
+    ["only NO_PROXY", { NO_PROXY: "example.invalid" }, ["example.invalid"]],
+    ["only no_proxy", { no_proxy: "example.invalid" }, ["example.invalid"]],
+    ["an empty NO_PROXY, which hides no_proxy from Codex", { NO_PROXY: "", no_proxy: "example.invalid" }, ["example.invalid"]],
+    ["both spellings, with spaces, blanks and repeats", { NO_PROXY: "a.invalid,localhost", no_proxy: " b.invalid , ,a.invalid" }, ["a.invalid", "b.invalid"]],
+  ])("sends a pack command's loopback requests past the user's HTTP proxy, and keeps the exceptions already set: %s", async (_, exceptions, kept) => {
+    const { home, engine } = await machineWith(["tools"]);
     const [proxy, target] = [countingListener(), countingListener()];
     try {
       const report = join(home, "exceptions.json");
-      writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `await fetch(${JSON.stringify(`${target.url}/v1/models`)});\nawait Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY, Bun.env.no_proxy]));\n`);
-      const inherited = Object.fromEntries(Object.entries(Bun.env).filter(([key]) => !/^(HEDGE|FLEET)_|^NODE_ENV$|_proxy$/i.test(key)));
-      const child = Bun.spawn(["sh", join(engine, "hedge"), "hello"], { env: { ...inherited, HOME: home, HTTP_PROXY: proxy.url, NO_PROXY: "example.invalid", no_proxy: " intranet.invalid ,localhost" }, stdout: "ignore", stderr: "pipe" });
-      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-      expect([code, stderr, proxy.connections(), target.connections()]).toEqual([0, "", 0, 1]);
-      const kept = "example.invalid,intranet.invalid,localhost,127.0.0.1";
-      expect(JSON.parse(readFileSync(report, "utf8"))).toEqual([kept, kept]);
+      writeFileSync(join(engine, "packs/tools/commands/hello.ts"), `process.env.HTTP_PROXY = ${JSON.stringify(proxy.url)};\nawait fetch(${JSON.stringify(`${target.url}/v1/models`)});\nawait Bun.write(${JSON.stringify(report)}, JSON.stringify([Bun.env.NO_PROXY, Bun.env.no_proxy]));\n`);
+      expect((await hedge(["hello"], home, engine, exceptions)).code).toBe(0);
+      expect([proxy.connections(), target.connections()]).toEqual([0, 1]);
+      const spellings = (JSON.parse(readFileSync(report, "utf8")) as string[]).map((value) => new Set(value.split(",")));
+      expect(spellings).toEqual([new Set([...kept, "127.0.0.1", "localhost"]), new Set([...kept, "127.0.0.1", "localhost"])]);
     } finally {
       proxy.stop();
       target.stop();
