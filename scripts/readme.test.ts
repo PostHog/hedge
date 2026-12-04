@@ -38,12 +38,12 @@ function packGroup(heading: string) {
 
 const packSlug = (href: string) => href.match(/^https:\/\/posthog\.github\.io\/hedge\/packs\/([a-z-]+)\/$/)?.[1] ?? href.match(/^packs\/([a-z-]+)\/?$/)?.[1];
 
-const notBuiltYet = ["adding a Mac over SSH", "a Mac as the hub", "moving an existing hub", "the MCP gateway on a Mac whose hub is not a Coder workspace"];
+const notBuiltYet = ["adding a Mac over SSH", "a Mac as the hub", "moving an existing hub", "a Mac whose hub is not a Coder workspace while the MCP gateway or hub HTTPS is on"];
 
 async function hedgeCommands() {
   let usage = "";
-  await main(["help"], { home: "/nonexistent", engineRoot: root, platform: "linux", print: (line) => (usage += line) });
-  return new Set([...usage.matchAll(/^ {2}hedge ([a-z]+(?: [a-z]+)?)/gm)].flatMap((match) => [match[1]!, match[1]!.split(" ")[0]!]));
+  await main(["help"], { home: "/nonexistent", engineRoot: root, platform: "linux", print: (line) => (usage += `${line}\n`) });
+  return new Set([...usage.matchAll(/^ {2}hedge ([a-z-]+)(?: (\[[^\]\s]+|[a-z-]+))?/gm)].flatMap(([, command, sub]) => [command!, ...(sub ? sub.replace("[", "").split("|").map((word) => `${command} ${word}`) : [])]));
 }
 
 function parseSvg(svg: string) {
@@ -52,9 +52,16 @@ function parseSvg(svg: string) {
   return document;
 }
 
+function rendered(markdown: string) {
+  const document = new Window().document;
+  document.body.innerHTML = Bun.markdown.html(markdown);
+  return document;
+}
+
 describe("the README", () => {
   test("opens with the overview picture of Hedge, before Getting started", () => {
-    expect(top()).toContain('<img src="docs/hedge.svg" alt="');
+    const picture = rendered(top()).querySelector('img[src="docs/hedge.svg"]');
+    expect(picture?.getAttribute("alt")).toBeTruthy();
   });
 
   test("leads with starting on your Mac and growing to any Linux VM, and asks for no Coder up front", () => {
@@ -100,11 +107,13 @@ describe("the README", () => {
 
   test("grows to a Linux VM with hedge commands that exist, in the order they run, and names what is not built yet", async () => {
     const grow = words(gettingStarted().slice(gettingStarted().indexOf("3. **Grow to any Linux VM**")));
-    const order = ["t3 up --connect", "hedge hub here", "hedge machine add <ssh host>"].map((command) => grow.indexOf(`\`${command}\``));
+    const commands = [...rendered(grow).querySelectorAll("code")].map((node) => node.textContent);
+    const order = ["t3 up --connect", "hedge hub here", "hedge machine add <ssh host>"].map((command) => commands.indexOf(command));
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
     const known = await hedgeCommands();
-    const used = [...grow.matchAll(/`hedge ([a-z]+(?: [a-z]+)?)/g)].map((match) => match[1]!);
-    expect(used.filter((command) => !known.has(command) && !known.has(command.split(" ")[0]!))).toEqual([]);
+    const used = commands.filter((command) => command.startsWith("hedge ")).map((command) => command.split(" ").slice(1).filter((word) => /^[a-z-]+$/.test(word)).slice(0, 2).join(" "));
+    expect(used.length).toBeGreaterThan(0);
+    expect(used.filter((command) => !known.has(command))).toEqual([]);
     expect(grow).toContain("Coder is optional");
     const missing = grow.match(/Not built yet: ([^.]+)\./)![1]!;
     for (const item of notBuiltYet) expect(missing).toContain(item);
@@ -124,7 +133,7 @@ describe("the README", () => {
     const svg = read("docs/hedge.svg");
     expect(svg).not.toMatch(/&(?!(?:amp|lt|gt|quot|apos|#\d+);)/);
     const document = parseSvg(svg);
-    expect(document.documentElement.tagName.toLowerCase()).toBe("svg");
+    expect([document.documentElement.tagName.toLowerCase(), document.documentElement.namespaceURI]).toEqual(["svg", "http://www.w3.org/2000/svg"]);
     const text = words([...document.querySelectorAll("text")].map((node) => node.textContent).join(" "));
     for (const part of ["Your Mac", "Linux VM", "hub", "profile"]) expect(text).toContain(part);
   });

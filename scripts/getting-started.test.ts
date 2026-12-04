@@ -43,8 +43,9 @@ describe("the getting-started guide", () => {
   test("starts on a Mac, then a Linux VM, makes it the hub, then adds machines, and needs no Coder before its Coder section", () => {
     const guide = read(guidePath);
     const blocks = [...guide.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((match) => ({ at: match.index!, code: match[1]! }));
-    const first = (part: string) => blocks.find((block) => block.code.includes(part))?.at ?? -1;
-    const order = [first('export PATH="$HOME/.t3/bin:$PATH"\ncurl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh'), first("get.sh | sh"), first("t3 up --connect"), first("hedge hub here")];
+    const first = (...lines: string[]) => blocks.find((block) => lines.every((line) => block.code.split("\n").includes(line)))?.at ?? -1;
+    const getSh = "curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh |";
+    const order = [first('export PATH="$HOME/.t3/bin:$PATH"', `${getSh} HEDGE_MAC_PREVIEW=1 sh`), first(`${getSh} sh`), first("t3 up --connect"), first("hedge hub here")];
     expect(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!))).toBe(true);
     expect(guide.indexOf("`hedge machine add <ssh host>` on the hub")).toBeGreaterThan(order.at(-1)!);
     const coderSection = guide.indexOf("\n## On Coder\n");

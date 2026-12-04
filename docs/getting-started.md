@@ -20,7 +20,9 @@ You need:
   administrator turns it on once with `sudo loginctl enable-linger <user>`.
 
 Not built yet: adding a Mac over SSH, a Mac as the hub, moving an existing
-hub, and the MCP gateway on a Mac whose hub is not a Coder workspace.
+hub, and a Mac whose hub is not a Coder workspace while the MCP gateway or
+hub HTTPS is on: its `hedge update` fails then. When you hit that, run
+`hedge triage`.
 
 ## 1. Start on your Mac
 
@@ -131,8 +133,9 @@ hedge packs --add hub --workflows mcp-gateway=off
 `hedge hub here` saves this machine's name as the hub in your profile. When
 your other machines reach it under another SSH name, pass that name, such as
 `hedge hub here my-hub`. The hub reaches itself under that name too, when
-`hedge machine add` updates it, so `ssh <hub name> true` must work in batch
-mode on the hub itself and on each node. It names only a first hub: moving an
+`hedge machine add` updates it. Hedge's SSH calls never ask for a password
+or a host key, so check that `ssh -o BatchMode=yes <hub name> true` passes
+on the hub itself and on each node. It names only a first hub: moving an
 existing hub is not supported yet.
 
 ## 4. Add more Linux VMs

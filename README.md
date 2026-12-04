@@ -52,8 +52,9 @@ Lessons: [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/) Â
    **Settings â†’ Sharing & access**, to see every machine on your Mac and
    your phone. [Getting started](docs/getting-started.md) shows each step,
    with the SSH names each machine needs. Not built yet: adding a Mac over
-   SSH, a Mac as the hub, moving an existing hub, and the MCP gateway on a
-   Mac whose hub is not a Coder workspace.
+   SSH, a Mac as the hub, moving an existing hub, and a Mac whose hub is
+   not a Coder workspace while the MCP gateway or hub HTTPS is on: its
+   `hedge update` fails then. When you hit that, run `hedge triage`.
 
 ## Packs
 
@@ -74,7 +75,7 @@ Base is in every Hedge. You pick the rest.
 - [Hub](https://posthog.github.io/hedge/packs/hub/): the hub links your machines, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit.
 - [Slack](https://posthog.github.io/hedge/packs/slack/): your own Slack message or reaction with your trigger emoji, or a mention of your Slack app, starts a T3 thread about it.
 - [Paging (incident.io)](https://posthog.github.io/hedge/packs/incident-io/): an agent that watches a risky change pages you, and only you, when it goes wrong.
-- [MCP gateway](https://posthog.github.io/hedge/packs/mcp-gateway/): the hub signs in to your MCP servers once, and agents on every Linux machine reach them through it. A Mac reaches it only when the hub is a Coder workspace, so keep it off while a Mac shares a profile with a hub outside Coder.
+- [MCP gateway](https://posthog.github.io/hedge/packs/mcp-gateway/): the hub signs in to your MCP servers once, and agents on every Linux machine reach them through it. A Mac reaches it only when the hub is a Coder workspace.
 
 Switch Quality gates, Orchestration, Communication, and Memory on
 [the Hedge site](https://posthog.github.io/hedge/), and it builds a setup
@@ -107,8 +108,9 @@ On any of your machines:
 
 Hedge was named Fleet before. Run the Linux `get.sh` line below once on each
 Linux box that ran Fleet: it stops Fleet, copies your setup, and starts
-Hedge. On a Mac, the same line only stops and turns off Fleet's jobs. Its
-message still says Hedge runs on cloud boxes only. Do not run the Mac
+Hedge. On a Mac where `HEDGE_MAC_PREVIEW` is not set, the same line only
+stops and turns off Fleet's jobs. Its message still says Hedge runs on
+cloud boxes only. Do not run the Mac
 preview line on a Mac that ran Fleet: nobody has tested it there yet.
 `fleet` still runs the same command. To undo the move, see
 [Go back to Fleet](SETUP.md#go-back-to-fleet).
