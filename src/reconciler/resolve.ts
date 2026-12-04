@@ -706,7 +706,7 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
       if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
       const path = join(dir, entry.name);
       const definition = lstatSync(join(path, "SKILL.md"), { throwIfNoEntry: false });
-      if (definition?.isFile()) offered.set(entry.name.toLowerCase(), [...(offered.get(entry.name.toLowerCase()) ?? []), path]);
+      if (definition?.isFile()) offered.set(entry.name.toLowerCase(), [...new Set([...(offered.get(entry.name.toLowerCase()) ?? []), path])]);
       else if (!definition && !group) walk(path, true);
     }
   };

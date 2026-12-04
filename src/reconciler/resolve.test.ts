@@ -412,12 +412,24 @@ describe("resolve", () => {
       expect(await doctor(result)).toEqual(["Hedge leaves out the skill code-review: caller needs it, and a pack ships files in its skill folder, so Hedge links no copy of it."]);
     });
 
-    test("finds a required skill under any case, links it by its folder's name, and names copies that differ only by case", async () => {
+    test("finds a required skill under any case, and links it by its folder's name", () => {
       const matt = skillSource("matt", { "engineering/code-review": undefined });
       const result = plan(callerProfile("Code-Review code-review"), mac, [engine, agentSkills, matt]);
       expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+      expect(linked(result)["Code-Review"]).toBeUndefined();
+    });
+
+    test("names in doctor copies that differ only by case", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
       const other = skillSource("other", { "misc/CODE-REVIEW": undefined });
       expect(await doctor(plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, other]))).toEqual([`Hedge leaves out the skill code-review: caller needs it, and the skill sources have more than one copy: ${join(matt.dir, "skills/engineering/code-review")}, ${join(other.dir, "skills/misc/CODE-REVIEW")}.`]);
+    });
+
+    test("counts a source listed twice once", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+      expect(await doctor(result)).toEqual([]);
     });
 
     test("finds a required skill only at skills/<name> or skills/<group>/<name>", async () => {
