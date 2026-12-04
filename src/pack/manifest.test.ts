@@ -332,7 +332,8 @@ describe("the engine's packs", () => {
     expect(local.map((dir) => dir.split("/").at(-1))).toEqual(expect.arrayContaining(["add-hedge-machine", "learn-hedge"]));
     for (const dir of local) {
       const front = (await Bun.file(join(dir, "SKILL.md")).text()).match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
-      expect({ dir, name: front.match(/^name: (.+)$/m)?.[1], described: /^description: \S/m.test(front) }).toEqual({ dir, name: dir.split("/").at(-1), described: true });
+      const value = (key: string) => front.match(new RegExp(`^${key}: *(["']?)(.*?)\\1 *$`, "m"))?.[2];
+      expect({ dir, name: value("name"), described: /\S/.test(value("description") ?? "") }).toEqual({ dir, name: dir.split("/").at(-1), described: true });
     }
   });
 });

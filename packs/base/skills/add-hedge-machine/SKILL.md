@@ -7,7 +7,9 @@ description: Add another machine to the person's Hedge, or place their hub. Use 
 
 You add a machine to the person's Hedge for them. The person answers your
 questions and signs in. You run every `hedge` command. When `hedge` is not
-found, run `~/.local/bin/hedge`.
+found, run `~/.local/bin/hedge`. The engine holds this skill at
+`packs/base/skills/add-hedge-machine`: resolve this skill folder's link and
+go three folders up to find the engine and its `SETUP.md`.
 
 ## What works today
 
@@ -37,16 +39,21 @@ yet, and offer the nearest step that works:
    question tool, one question per entry, your recommendation first:
    - **The machine.** Its SSH host, as `~/.ssh/config` names it on the
      machine that runs the add. A Coder workspace is `coder.<workspace>`.
+     Take only a host of lowercase letters, digits, dots, and dashes that
+     starts with a letter or a digit. Ask again for any other answer, and
+     never put it in a command.
    - **The hub**, only when none is named and the person wants one. Say
      that the hub cannot move later. Recommend this machine when
      `uname -s` prints `Linux` and it stays on. Otherwise recommend a Linux
-     cloud box, set up as the hub by `SETUP.md`.
+     cloud box, set up as the hub by `SETUP.md`. For this machine, also ask
+     the SSH name that the other machines reach it by, such as
+     `coder.<workspace>`, with the same rule as the host.
 3. **Place the hub**, when the person picked this machine. Check that
    `uname -s` prints `Linux`; on any other system, stop and say why. Run
-   `hedge hub here`, then `hedge hub status`: it prints this machine as the
-   hub.
+   `hedge hub here <ssh name>`, then `hedge hub status`: it prints this
+   machine as the hub.
 4. **Check the route.** The add runs on the hub: here when this machine is
-   the hub, else over SSH:
+   the hub or when no hub is named, else over SSH:
 
    ```sh
    ssh -t <hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge machine add <ssh host>'
@@ -63,12 +70,16 @@ yet, and offer the nearest step that works:
    - **`▶ <sign-in>`.** Say what it is for. Give the person the link and any
      one-time code it prints. The add goes on by itself when they finish.
    - **`$ ssh -t <ssh host> claude auth login`.** Claude's sign-in needs
-     the person's keyboard. Ask them to run that line in a terminal of their
-     own on the machine that runs the add, and to tell you when it is done.
+     the person's keyboard. Stop the add. Ask the person to run that line in
+     a terminal of their own on the machine that runs the add, and to tell
+     you when it is done. Then run the same add again.
    - **`✗ <reason>`, or a stop.** Do what the message says, then run the
      same add again. It skips the steps that are done.
 
-   The add is done when it prints `<ssh host> is your devbox now.`
+   The add is done when it prints `<ssh host> is your devbox now.` Before
+   that line, a line that starts with `·` says what did not link, such as
+   T3 Connect that is off on the hub. Give the person each one and its
+   command.
 6. **Finish the steps left for the person.** When the add prints
    `Left for you on <ssh host>:`, give the person each line and its
    command. When they are done, run `hedge apply` on that machine.
@@ -77,9 +88,8 @@ yet, and offer the nearest step that works:
    **Settings → Environments**. When it is missing, pair it as step 10 of
    `SETUP.md` says.
 
-`SETUP.md` is in the engine, at
-`${HEDGE_ENGINE_DIR:-$HOME/.local/share/hedge/engine}/SETUP.md`. Steps 7 to
-10 there hold the details of each sign-in, the hub, and pairing.
+Steps 7 to 10 of the engine's `SETUP.md` hold the details of each sign-in,
+the hub, and pairing.
 
 To take a machine out again, run `hedge machine remove <ssh host>` on the
 hub. Ask the person before you run it.

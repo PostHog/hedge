@@ -10,8 +10,9 @@ never from memory: what the engine ships today is the truth.
 
 ## Sources
 
-The engine is at `${HEDGE_ENGINE_DIR:-$HOME/.local/share/hedge/engine}`.
-Read what the topic needs:
+The engine holds this skill at `packs/base/skills/learn-hedge`: resolve this
+skill folder's link and go three folders up. Read what the topic needs
+there:
 
 | Topic | Read |
 | --- | --- |
@@ -55,11 +56,12 @@ When `hedge` is not found, run `~/.local/bin/hedge`.
    pack they have on, their hub, their machines. Then ask one short check
    question, or offer the next chapter. The lesson is done when every
    chapter is covered and the person can do what its `after` line says.
-5. **Close the lesson.** Name the next lesson from `next`, and offer two
-   ways on: the next lesson, or real work.
+5. **Close the lesson.** Offer two ways on: the lesson its `next` names,
+   or real work. When it has no `next`, offer the lesson library,
+   `https://posthog.github.io/hedge/learn/`, in place of the next lesson.
 6. **Start real work**, when the person knows what to build. Ask for one
-   sentence that says what. When `hedge packs` marks `orchestration` with
-   `✓`, the first prompt is `/build <their sentence>`. Otherwise it is the
+   sentence that says what. When `~/.agents/skills/build/SKILL.md` exists,
+   the first prompt is `/build <their sentence>`. Otherwise it is the
    sentence alone. Offer to start it in a new T3 Code thread in their
    project: use `t3_thread_launch` when you have it, and link the thread.
    Without it, give the person the prompt to paste into a new thread.
