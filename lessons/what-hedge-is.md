@@ -20,7 +20,7 @@ T3 Code runs the threads. Hedge tells them how to work. Tests first, then the co
 
 ## One profile for every machine
 
-Setup saves your choices in a private repository. Hedge calls it your profile. It lives on your own GitHub. It holds your packs and your settings. With the Memory pack, it keeps what your agents learn. Every machine you add reads the same profile. So they all work the same way.
+Setup saves your choices in a private repository. Hedge calls it your profile. It lives on GitHub. It holds your packs and your settings. With the Memory pack, your machines also share what agents learn. Every machine you add reads the same profile. So they all work the same way.
 
 ## Threads come to you
 
@@ -32,7 +32,7 @@ Every thread ends with one next step for you. Waiting on someone else? It snooze
 
 ## Grow past your Mac
 
-Your Mac sleeps, and so do its agents. Need work overnight? Add an always-on Linux machine. Run `hedge machine add`. It reads the same profile. With T3 Connect, you steer it from your phone. Later, make one Linux machine your hub. Run `hedge hub here`. The hub keeps shared sign-ins. It pools your subscriptions. And a Slack reaction can start a thread.
+Your Mac sleeps, and so do its agents. Need work overnight? Add an always-on Linux machine. Run `hedge machine add` with its SSH name. It reads the same profile. With T3 Connect, you steer it from your phone. Later, make one Linux machine your hub. Run `hedge hub here` on it. The hub keeps shared sign-ins. With own-account balancing, it pools your subscriptions. With the Slack pack, a reaction starts a thread.
 
 ## Next: build your first feature
 
