@@ -444,9 +444,9 @@ describe("the site build", () => {
   test("a team pack that needs a hub waits for the hub on the start prompt and stays out of the Mac box, and a team pack that needs none stays in both", async () => {
     for (const requires of [["hub"], ["recovery"]]) {
       const team = [teamPack({ title: "PostHog", requires }), teamPack({ name: "acme", audience: undefined, workflows: [], settings: [] })];
-      const teamData = await pageData({ audience: "posthog", team });
-      const macBox = visibleText(boxOf(page("start/index.html", await buildSite({ ...withLessons(), audience: "posthog", team }))));
-      expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, acme\n- Packs once the hub runs: hub, posthog");
+      const start = page("start/index.html", await buildSite({ ...withLessons(), audience: "posthog", team }));
+      const macBox = visibleText(boxOf(start));
+      expect(promptOn(start, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, acme\n- Packs once the hub runs: hub, posthog");
       expect(macBox).toContain("Acme A team pack. Your team's pack");
       expect(macBox).not.toContain("PostHog A team pack.");
     }
