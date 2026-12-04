@@ -1011,21 +1011,22 @@ ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:
 ```
 
 Then end setup with the `/hedge` overview, the start screen of Hedge.
-Read the `hedge` skill in the engine, `packs/base/skills/hedge/SKILL.md`,
-and show its overview once, with each of its commands run on the hub over
-SSH. When the engine there has no such file, such as an older engine on a
-change to an earlier setup, skip the overview. Then say that this engine
-has no `/hedge` yet, and a newer engine brings it. Give the lines below
-with two more:
-open a thread in the project of the profile folder to customize Hedge, and
-the lesson library at `https://posthog.github.io/hedge/learn/`. The
-project of the profile folder is `hedge-profile`, or the title T3 Code
-already lists for that folder. The overview tells the person that `/hedge`
-shows it again any time, and that `/hedge <what you want>` goes straight to
-any Hedge task. Say that `/hedge` works on the machine where the overview
-ran, and on each other machine once its engine has the `hedge` skill. It holds the live setup, how
-to customize Hedge in the project of the profile folder, `/learn-hedge`,
-and the three video lessons. After it, give these lines:
+Check the skill link on the machine where setup ran, on the hub over SSH
+for a hub: `~/.claude/skills/hedge/SKILL.md` or
+`~/.agents/skills/hedge/SKILL.md` is a readable file there. When neither
+is, such as with an older engine on a change to an earlier setup, skip the
+overview. Then say that `/hedge` is not on this machine yet. Give the lines
+below with two more: open a thread in the project of the profile folder to
+customize Hedge, and the lesson library at
+`https://posthog.github.io/hedge/learn/`. Otherwise read the `hedge` skill
+through that link, and show its overview once, with each of its commands
+run on that machine. The project of the profile folder is
+`hedge-profile`, or the title T3 Code already lists for that folder. The
+overview tells the person that `/hedge` shows it again any time, and that
+`/hedge <what you want>` goes straight to any Hedge task. Say that
+`/hedge` works in a thread on each machine that has this skill link. It
+holds the live setup, how to customize Hedge in the project of the profile
+folder, `/learn-hedge`, and the three video lessons. After it, give these lines:
 
 - **The first prompt.** Give it exactly as setup printed it under "Start a
   new thread in T3 Code in a project of yours, and paste this:", when setup

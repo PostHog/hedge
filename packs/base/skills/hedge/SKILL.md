@@ -54,9 +54,8 @@ Show one short screen, in this order:
    hub yet", as `hedge hub status` prints them. Say that `hedge machine`
    lists the machines they added, on the machine they added them from.
 5. **Customize Hedge.** Say where the person changes Hedge: open a thread
-   in the T3 Code project of the profile folder and say what to change.
-   Setup names that project `hedge-profile`; when you have `t3_project_list`,
-   use the title of the project whose folder is `profileDir`. The
+   in the T3 Code project of their profile, on the hub when they have one,
+   and say what to change. Setup names that project `hedge-profile`. The
    agent there edits the rules that agents follow on every machine, in the
    profile's `about-me.md`, pulls in a new skill, turns packs and workflows
    on or off with `hedge packs`, or changes a setting. Every machine takes
@@ -86,7 +85,7 @@ Pick the first row that fits, and follow it:
 | To learn: a lesson, what a Hedge word means, or how a pack works | Follow the `learn-hedge` skill, at `packs/base/skills/learn-hedge/SKILL.md` in the engine. |
 | To add a machine or a node, move to a Linux machine, or place the hub | Follow the `add-hedge-machine` skill, at `packs/base/skills/add-hedge-machine/SKILL.md` in the engine. |
 | To list their packs | Run `hedge packs`, and show it as the overview does. |
-| To change their rules, a skill, a setting, or a pack or a workflow | The change goes to their profile: rules in its `about-me.md`. Offer a new thread in the project of the profile folder, found as the overview says, with `t3_thread_launch` when you have it, and link the thread. Without it, tell the person to open a thread in that project and say what to change. The agent there checks what a change does before it makes it. |
+| To change their rules, a skill, a setting, or a pack or a workflow | The change goes to their profile: rules in its `about-me.md`. Make no change here. Tell the person to open a thread in the project of their profile, as the overview says, and say what to change. The agent there checks what a change does before it makes it. |
 | A health check, the status, an update, or a bug report | Run `hedge doctor`, `hedge update`, or `hedge triage --print`, and explain the result in plain words. Ask before a command that changes the machine, such as `hedge update`, and before `hedge triage --send`, which opens a public issue. |
 | Any other question about Hedge | Answer from the engine: `packs/*/pack.json`, `GLOSSARY.md`, `SETUP.md`, `docs/`, and `hedge help`. |
 

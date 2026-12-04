@@ -829,7 +829,8 @@ describe("the end of each setup path in the agent setup guide", () => {
   test("ends every path, also a change that creates no node, with the overview of the hedge skill that Base links, and gives Mac and Linux the add-hedge-machine skill", async () => {
     const base = (await loadPacks(root)).find((pack) => pack.manifest.name === "base")!;
     const linked = (base.manifest.skills ?? []).map((path) => `packs/base/${path}/SKILL.md`);
-    const overview = words(step(11)).match(/Read the `hedge` skill in the engine, `([^`]+)`/)?.[1];
+    const skill = words(step(11)).match(/`~\/\.claude\/skills\/([^/`]+)\/SKILL\.md` or `~\/\.agents\/skills\/\1\/SKILL\.md`/)?.[1];
+    const overview = skill && `packs/base/skills/${skill}/SKILL.md`;
     const section = (text: string, heading: string) => words(text.slice(text.indexOf(`\n${heading}\n`)));
     const mac = section(macPath(), "### Mac 6. Hand over");
     const linux = section(linuxPath(), "### Linux 8. Hand over");
