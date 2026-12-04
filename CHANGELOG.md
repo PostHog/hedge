@@ -12,10 +12,9 @@
   Fleet's launchd jobs, installs nothing, and says that Hedge does not move
   an earlier Fleet on a Mac yet. It still leaves Hedge's own `dev.hedge.*`
   jobs alone. `fleet` on a Mac says the same.
-- On a Mac that already has Hedge and still has Fleet, `get.sh` stops and
-  turns off Fleet's launchd jobs, then installs Hedge again. On a Mac,
-  `get.sh` never copies Fleet's setup, never stops Fleet's other pieces, and
-  never relinks Fleet's `~/.local/bin/fleet`.
+- On a Mac, `get.sh` never copies Fleet's setup, never stops Fleet's other
+  pieces, never relinks Fleet's `~/.local/bin/fleet`, and never applies a
+  Fleet copy that an earlier run left pending.
 - On a Mac, `hedge update`, `hedge apply`, and `hedge refresh` name plain
   `get.sh` in their messages and no longer call Hedge on a Mac a preview. For
   a profile in a Fleet path, they say that Hedge does not move an earlier

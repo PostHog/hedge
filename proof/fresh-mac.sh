@@ -506,7 +506,7 @@ fi
 check_launch_agents "$home"
 check_marker "$home" "after the rerun"
 
-say "The one-liner on a Mac with Hedge that ran Fleet"
+say "The one-liner on a Mac that ran Fleet, over Hedge's loaded jobs"
 mkdir "$home/.config/fleet"
 plain="curl -fsSL file://$work/get.sh | sh"
 note "made ~/.config/fleet, a folder of an earlier Fleet"
@@ -518,28 +518,12 @@ note "exit $code"
 snapshot "$home" >"$work/after-fleet"
 hedge_switches >"$work/switches-after-fleet" || die "launchctl print-disabled $domain failed after the run on a Mac that ran Fleet."
 rmdir "$home/.config/fleet"
-if [ "$code" = 2 ] && only_signins "$work/run4" && ! grep -q -E '^(create|replace|remove) |Hedge does not move' "$work/run4" && cmp -s "$work/before-fleet" "$work/after-fleet" && cmp -s "$work/switches-before-fleet" "$work/switches-after-fleet"; then
-  pass "Hedge over Fleet" "exit 2 with only sign-ins open, no Fleet copy, and the managed files, loaded LaunchAgents and launchd switches stayed as they were"
+if [ "$code" = 1 ] && grep -q 'Hedge does not move an earlier Fleet on a Mac yet' "$work/run4" && cmp -s "$work/before-fleet" "$work/after-fleet" && cmp -s "$work/switches-before-fleet" "$work/switches-after-fleet"; then
+  pass "Fleet stop" "exit 1 with the Fleet stop, and Hedge's files, loaded LaunchAgents and launchd switches stayed as they were"
 else
-  grep -E '^(create|replace|remove) ' "$work/run4" | sed 's/^/   change: /' || true
   diff "$work/before-fleet" "$work/after-fleet" | sed 's/^/   diff: /' || true
   diff "$work/switches-before-fleet" "$work/switches-after-fleet" | sed 's/^/   switch: /' || true
-  fail "Hedge over Fleet" "expected exit 2 with only sign-ins open and nothing changed, got exit $code"
-fi
-check_launch_agents "$home"
-
-say "The one-liner on a Mac that ran Fleet and has no Hedge"
-fleet_home="$work/fleet-home"
-mkdir -p "$fleet_home/.config/fleet"
-note "made a new home with only ~/.config/fleet, a folder of an earlier Fleet"
-code=$(logged "$work/run5" in_home "$fleet_home" sh -c "$plain")
-note "exit $code"
-left=$(cd "$fleet_home" && find . | LC_ALL=C sort | tr '\n' ' ')
-hedge_switches >"$work/switches-after-stop" || die "launchctl print-disabled $domain failed after the run on a Mac that ran Fleet and has no Hedge."
-if [ "$code" = 1 ] && grep -q 'Hedge does not move an earlier Fleet on a Mac yet' "$work/run5" && [ "$left" = ". ./.config ./.config/fleet " ] && cmp -s "$work/switches-before-fleet" "$work/switches-after-stop"; then
-  pass "Fleet stop" "exit 1 with the Fleet stop, nothing written in that home, and Hedge's launchd switches as they were"
-else
-  fail "Fleet stop" "expected exit 1 with the Fleet stop and nothing written, got exit $code, home: $left"
+  fail "Fleet stop" "expected exit 1 with the Fleet stop and nothing changed, got exit $code"
 fi
 check_launch_agents "$home"
 

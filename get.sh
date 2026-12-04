@@ -10,10 +10,9 @@
 set -eu
 
 say() { printf 'Hedge: %s\n' "$*" >&2; }
-hedge_installed() { [ "$(sed -n 2p "$HOME/.local/bin/hedge" 2>/dev/null)" = "# Hedge" ]; }
 fail() {
   say "$*"
-  ! hedge_installed || say "Stuck? Run hedge triage. It shows a report of this setup that you can send to the Hedge maintainer."
+  [ "$(sed -n 2p "$HOME/.local/bin/hedge" 2>/dev/null)" != "# Hedge" ] || say "Stuck? Run hedge triage. It shows a report of this setup that you can send to the Hedge maintainer."
   exit 1
 }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -95,15 +94,11 @@ os=$(uname -s)
 rerun=get.sh
 [ "$os" != Darwin ] || rerun="the same command"
 if [ "$os" = Darwin ] && fleet_on_mac; then
-  if hedge_installed; then
-    retire_mac_jobs
-  else
-    for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac that ran Fleet, get.sh takes only --dry-run after --, not $arg."; done
-    retire_mac_jobs
-    say "Hedge does not move an earlier Fleet on a Mac yet, so get.sh installed nothing here. To set up Hedge on a Linux machine instead, follow https://posthog.github.io/hedge/#start"
-    [ -n "$old_jobs" ] || exit 1
-    exit 0
-  fi
+  for arg in "$@"; do [ "$arg" = --dry-run ] || fail "on a Mac that ran Fleet, get.sh takes only --dry-run after --, not $arg."; done
+  retire_mac_jobs
+  say "Hedge does not move an earlier Fleet on a Mac yet, so get.sh installed nothing here. To set up Hedge on a Linux machine instead, follow https://posthog.github.io/hedge/#start"
+  [ -n "$old_jobs" ] || exit 1
+  exit 0
 fi
 
 engine_slug=PostHog/hedge
@@ -453,7 +448,7 @@ if [ -n "$profile" ]; then
   [ -n "$preview" ] || rm -f "$pending"
   exit 0
 fi
-if [ -e "$pending" ] && [ $# -eq 0 ]; then
+if [ "$os" != Darwin ] && [ -e "$pending" ] && [ $# -eq 0 ]; then
   sh "$launcher" apply || exit $?
   rm -f "$pending"
   exit 0
