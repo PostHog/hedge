@@ -2,7 +2,7 @@
 title: What Hedge is
 shelf: start
 for: Your first setup, while Hedge installs on your Mac.
-after: You know how threads, packs, and your profile fit together, how threads reach you, and how your setup grows past your Mac.
+after: You know what the Base and Everyday packs do, what your profile holds, how threads come to you, how your setup grows past your Mac, and where to go next.
 next: build-your-first-feature
 ---
 
@@ -10,30 +10,22 @@ next: build-your-first-feature
 
 While you watch, Hedge sets up your Mac. It takes a few minutes. This tour shows you what you get. And where you step in.
 
-## Every thread gets its own copy
+## Packs: Base first, then Everyday
 
-You work in T3 Code. Each task is a thread. One agent, one job. Every thread gets its own worktree. That is a separate copy of the repository. So four threads can work at once. They never get in each other's way.
+Hedge gives your agents a way of working. That way of working comes in packs. Base is always on. It holds the safety rules and the model table. It tunes the defaults and updates every night. It guards your disk and cleans up old worktrees. The Everyday preset adds four packs. Quality gates: tests first, a second model reviews, proof before merge. Orchestration: type `/build`, and an idea becomes a sized plan. Big work becomes a map, built by parallel threads. Communication: short updates, outcome first, in your voice. Memory: notes on what your agents learn. More packs live on the Hedge website. Add them any time.
 
-## Hedge adds a way of working
+## Your profile: settings, context, and memory
 
-T3 Code runs the threads. Hedge tells them how to work. Tests first, then the code. A second model reviews the change. Big work gets a plan before any code. These ways of working come in packs. Base is always on. The Everyday preset adds more.
-
-## One profile for every machine
-
-Setup saves your choices in a private repository. Hedge calls it your profile. It lives on GitHub. It holds your packs and your settings. With the Memory pack, your machines also share what agents learn. Every machine you add reads the same profile. So they all work the same way.
+Setup saves your choices in a private repository. Hedge calls it your profile. It lives on GitHub. It holds your packs and your settings. It is also where your agents share context. Plans, maps, and tickets live there as issues. So each thread can see what the others do. With the Memory pack, your notes live there too.
 
 ## Threads come to you
 
-You do not watch threads. A thread comes to you when it finishes. Or when it needs a decision. It lands in your T3 Code inbox. A decision comes as a question card. The card has a recommended answer. So most answers take one tap.
-
-## Answer, snooze, settle
-
-Every thread ends with one next step for you. Waiting on someone else? It snoozes until there is news. When the work is done, you settle it. Then it leaves the inbox. You can also schedule a thread. Such as a check the morning after a deploy.
+By default, Hedge works tightly with T3 Code. Each task is a thread with its own worktree. You do not watch threads. A thread comes to you when it finishes. Or when it needs a decision. A decision comes as a question card. The card has a recommended answer. So most answers take one tap. Every thread ends with one next step for you. Waiting on someone else? It snoozes until there is news. When the work is done, you settle it. Watch the T3 Code video for a deep dive. It shows how it works, and what Hedge adds.
 
 ## Grow past your Mac
 
-Your Mac sleeps, and so do its agents. Need work overnight? Add an always-on Linux machine. Run `hedge machine add` with its SSH name. It reads the same profile. With T3 Connect, you steer it from your phone. Later, make one Linux machine your hub. Run `hedge hub here` on it. The hub keeps shared sign-ins. With own-account balancing, it pools your subscriptions. With the Slack pack, a reaction starts a thread.
+Your Mac sleeps, and so do its agents. Need work overnight? Ask your agent with /add-hedge-machine. It adds an always-on Linux machine for you. Every machine you add reads the same profile. And the same memory. So Hedge grows from your Mac without drift. With several machines, one can become your hub. It holds shared sign-ins and MCP servers. More on that in the Hub video.
 
-## Next: build your first feature
+## Next: type /learn-hedge
 
-So that is Hedge. Threads work side by side. Packs set how they work. Your profile keeps every machine the same. The inbox brings you only what needs you. When setup is done, open the next lesson. It shows you how to build your first feature.
+So that is Hedge. Packs set how your agents work. Your profile holds their context. Threads come to you when they need you. When setup is done, type /learn-hedge. It knows all of Hedge and plays these videos. It explains each idea when you ask. When you are ready, it starts a thread to build. Start with Build your first feature.
