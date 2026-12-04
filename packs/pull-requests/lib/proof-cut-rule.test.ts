@@ -209,7 +209,7 @@ test("a failing conflict-resolution merge read counts as the third failing read 
   await expect(pr.hedge("review-start", "--scope", "final", "--base", afterConflict)).rejects.toThrow(cutRule);
 });
 
-test("a clean automatic quiet refresh after 31 test-only commits does not erase the three-failing-reads cut streak", async () => {
+test("a clean automatic quiet refresh after 31 test-only commits diffs only from --base without resending production fixes and preserves the three-failing-reads cut streak", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
@@ -220,9 +220,11 @@ test("a clean automatic quiet refresh after 31 test-only commits does not erase 
 
   const quiet = await spawnAsync(["sh", "-ec", `for i in $(seq 31); do echo "test(\\"greets $i\\", () => {});" > feature.test.ts; git add feature.test.ts; git commit -qm "Test $i"; done`], { cwd: pr.repository, env: pr.env });
   expect(quiet.exitCode).toBe(0);
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", base)).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-  expect((await pr.hedge("review-finish", "--round", "final-4", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  const reviewer = fakeModel(pr, "REVIEWER", "No findings.\n");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+  const quietPrompt = reviewer.prompts().at(-1)!;
+  expect(quietPrompt).toContain(`Review the change ${base}..`);
+  expect(quietPrompt).not.toContain("+greet 3");
   const afterQuiet = await pr.git("rev-parse", "HEAD");
 
   await pr.commit("feature.ts", "greet 5\n");

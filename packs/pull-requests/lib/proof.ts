@@ -11,7 +11,7 @@ import { isProductionFile } from "./proof-checkout.ts";
 import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
-import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, knownMajorLocations, lineLocations, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
+import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import { capOf, extraFinalReads, finalCeilingOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
@@ -322,7 +322,8 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
   const snapshot = async () => {
     const dropping = await droppableReads(reviews, identity, dropUnanswered);
     const counted = await finishedReviews(home, identity);
-    return { ...await readsSpent(home, identity, dropping), reviews: counted, dropping };
+    const failing = (await failingReads(home, identity)).map(({ name, commit }) => ({ name, commit }));
+    return { ...await readsSpent(home, identity, dropping), reviews: counted, dropping, failing };
   };
   const permitRead = async ({ spent, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
     const { counted, found: carried } = gateCarry(identity, finished, cleanBaseMerge, quietCommit);
@@ -346,16 +347,16 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     };
     const quiet = onlyQuietSince(identity, counted, cleanBaseMerge, quietCommit);
     const conflictRead = !quiet && onlyQuietSince(identity, counted, baseMerge, quietCommit);
+    const quietRead = !conflictRead && !decision && quiet;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     if (carried && emptyRange?.(from ?? base)) throw new Error(nothingToRead(from ?? base, carried));
-    const readFrom = !conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried)) ? base : (from ?? base);
+    const readFrom = (!conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried))) || (quietRead && !carried && !emptyRange?.(base)) ? base : (from ?? base);
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
     if (!decision && carried) throw new Error(`${carriedNote}${await retry()}`);
     if (decision?.mark === "🤖" && carried && spent >= cap) throw new Error(`${carriedNote} Past the base budget of ${cap} reads at review level ${permit.limits.level}, --agent runs only on unread production changes.`);
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
     const stop = conflictRead || spent < cap ? undefined : carried ? budgetSpent(permit.limits) : quiet ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
-    const quietRead = !conflictRead && !decision && quiet;
-    return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || quietRead, decision, permit }), ...conflictRead ? { conflictRead: true as const } : {}, ...quietRead ? { quietRead: true as const } : {}, from: readFrom };
+    return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || (quietRead && readFrom === base), decision, permit }), ...conflictRead ? { conflictRead: true as const } : {}, ...quietRead && readFrom === base ? { quietRead: true as const } : {}, from: readFrom };
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, quietRead, pastBudget, from: readFrom }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
@@ -394,7 +395,7 @@ export async function startReview(home: string, identity: ProofIdentity, request
 type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
 
 async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
-  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews) });
+  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews), failing: (await failingReads(home, identity)).map(({ name, commit }) => ({ name, commit })) });
   const permitRound = async ({ round, spent }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);
@@ -1075,18 +1076,6 @@ async function allFinishedReviews(home: string, identity: ProofIdentity) {
 
 export async function finishedReviews(home: string, identity: ProofIdentity): Promise<FinishedReview[]> {
   return finishedReviewsIn(join(pullRequestDirectory(home, identity), "reviews"));
-}
-
-export function verifiedKnownMajorsFrom(reviews: { label: string; findings: string; responses?: string }[], body: string | undefined) {
-  if (body === undefined) return [];
-  const listed = knownIssues(body);
-  if (!listed.length) return [];
-  const entries = reviews.flatMap((review) =>
-    review.responses ? knownMajorLocations(review.findings, review.responses).map((item) => ({ label: review.label, ...item })) : [],
-  );
-  const knownAt = entries.reduce((map, { location }) => map.set(location, (map.get(location) ?? 0) + 1), new Map<string, number>());
-  const listedLocations = new Set(listed.flatMap(lineLocations));
-  return entries.filter(({ location }) => knownAt.get(location) === 1 && listedLocations.has(location)).map(({ label, number, location }) => `${label} #${number} (${location})`);
 }
 
 const reviewLabel = (name: string) => name.startsWith(finalReadPrefix) ? `final read ${name.slice(finalReadPrefix.length)}` : `round ${name}`;

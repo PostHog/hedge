@@ -204,18 +204,6 @@ export const unlistedKnown = (findings: string, responses: string, listed: strin
     return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-export const knownMajorLocations = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => {
-    if (finding.answer?.verdict !== "known" || finding.note || finding.test) return [];
-    const fields = fieldsOutsideCode(finding.text);
-    const severity = fields && statedSeverity(fields);
-    if (severity !== "major" && !majorItem.test(finding.text)) return [];
-    const location = locations(finding.text)[0];
-    return location ? [{ number: index + 1, location }] : [];
-  });
-
-export const lineLocations = (line: string) => [...new Set(locations(line))];
-
 const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (!test && flooredItem(text));
 
 export const unanswered = (findings: string, responses: string) =>

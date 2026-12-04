@@ -7,7 +7,8 @@ import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledge
 import { ciOf, readPullRequest, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
-import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, verifiedKnownMajorsFrom, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
+import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, isStandingCondition, judgeDirectory, judgeGap, judgeGapProof, listStanding, prDirectory, proofGate, pullRequestDirectory, readDecisions, readJson, pinnedLevel, readsOf, receiptOf, reviewRecords, withBrokenConditions, writeJson, type Decisions, type JudgeSummary, type ProofIdentity, type ProofSummary, type PushedHead } from "./proof.ts";
+import { answeredFindings } from "./proof-findings.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
 import { receiptMarker } from "./proof-receipt.ts";
@@ -156,11 +157,11 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
     ? (snapshot && snapshot.state !== "merged" && riskCalloutOf(snapshot.body) !== undefined ? snapshot.body : undefined)
     : (snapshot?.body ?? pullRequestDetails(head, run).body);
   const reviews = await reviewRecords(home, head);
-  const knownMajors = verifiedKnownMajorsFrom(reviews, snapshot?.body ?? body);
+  const hasKnown = reviews.some((review) => Boolean(review.responses) && answeredFindings(review.findings, review.responses!).findings.some((finding) => finding.answer?.verdict === "known"));
   const known = {
     ..."missing" in riskRubric ? { body } : { riskRubric: riskRubric.rubric, body },
     commit: head.commit, crossFamily: otherFamily(row, author), ci: checked.ci, owed: checked.owed!, ledger: checked.lines,
-    evidence: checked.evidence, reviews, rubric: await readRubric(home), references: skillReferences(home), knownMajors,
+    evidence: checked.evidence, reviews, rubric: await readRubric(home), references: skillReferences(home), hasKnown,
     conditions: [...checked.conditions, ...weighedGap?.condition ? [weighedGap.condition] : []], criticalPaths: await readCriticalPaths(home, head.repository, env),
   };
   const { mode } = await context.modes(head.repository);

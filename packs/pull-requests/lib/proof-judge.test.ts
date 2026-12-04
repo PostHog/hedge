@@ -853,56 +853,23 @@ test("a judge command over a review row of another T3 provider does not claim to
   expect(judge.prompts().at(-1)).toContain("You judge it in a fresh session, apart from the session that wrote it");
 });
 
-test("the judge prompt stays byte-identical when no listed known major exists or multiple known majors share one location across rounds or repeated bullets, and respects uniquely verified listed known majors", async () => {
+test("the judge prompt stays byte-identical when no known answer exists, and instructs review and quality to respect accurately listed non-blocking known majors once present", async () => {
   const pr = await checkout();
-  const body = `Greets new members.\n\n## Known issues\n\n- major: feature.txt:1 the greeting names no member\n- major: feature.txt:1 the greeting names no member\n\n## Decisions\n\nNo load-bearing decisions.\n`;
+  const body = `Greets new members.\n\n## Known issues\n\n- major: feature.txt:1 the greeting names no member\n\n## Decisions\n\nNo load-bearing decisions.\n`;
   pr.pullRequestState({ body: `${graded("non-critical", "low")}\n\n${body}` });
   const panel = await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "Docs only");
-  fakeModel(pr, "REVIEWER", "FINDINGS:\n- feature.txt:1 | major | Correctness | the greeting names no member | name the member | anchor: greet\n- feature.txt:1 | major | Correctness | empty greeting throws | guard empty | anchor: greet\nCOVERED: feature.txt\n");
+  fakeModel(pr, "REVIEWER", "FINDINGS:\n- feature.txt:1 | major | Correctness | the greeting names no member | name the member | anchor: greet\nCOVERED: feature.txt\n");
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  writeFileSync(join(pr.repository, "responses.md"), "1. rejected: fixture greets without a name.\n2. rejected: fixture never passes empty.\n");
+  writeFileSync(join(pr.repository, "responses.md"), "1. rejected: fixture greets without a name.\n");
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
   const judge = fakeModel(pr, "JUDGE", verdict());
   expect((await pr.hedge("gate")).code).toBe(0);
   const baselinePrompt = judge.prompts().at(-1)!;
   expect(baselinePrompt).toContain(`An answer "known" holds once the review budget is spent: the gate holds a blocker the PR lists as a known issue, and the user's merge word accepts a major. A blocker or major that a fix since the panel brought in is reverted, never known. An answer "known" needs an item under Known issues in the PR description that names the finding's file:line.`);
-  expect(baselinePrompt).not.toContain("gate-verified listed non-blocking major");
+  expect(baselinePrompt).not.toContain("accurately lists that specific finding");
 
-  const second = await pr.commit("feature.txt", "greet member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), "- major | feature.txt:1 | trailing newline missing | anchor: greet member\n");
-  expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  await pr.commit("feature.txt", "greet every member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-  expect((await pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n2. known: also listed.\n");
-  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  writeFileSync(join(pr.repository, "responses.md"), "1. known: also on line 1.\n");
-  expect((await pr.hedge("respond", "--round", "final-1", "responses.md")).code).toBe(0);
-  expect((await pr.hedge("gate")).code).toBe(0);
-  expect(judge.prompts().at(-1)!).not.toContain("gate-verified listed non-blocking major");
-
-  writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n2. rejected: fixture never passes empty.\n");
-  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  writeFileSync(join(pr.repository, "responses.md"), "1. rejected: newline is kept.\n");
-  expect((await pr.hedge("respond", "--round", "final-1", "responses.md")).code).toBe(0);
-  expect((await pr.hedge("gate")).code).toBe(0);
-  const prompt = judge.prompts().at(-1)!;
-  expect(prompt).toContain(`Do not rate a gate-verified listed non-blocking major high when an earlier review raised it, the author answered it "known" after the review budget was spent, and the PR body lists it under "## Known issues" at its file:line`);
-  expect(prompt).toContain(`round 1 #1 (feature.txt:1)`);
-  expect(prompt).not.toContain("reverted, never known");
-});
-
-async function spendLowBudgetReadyToRespond(pr: Checkout, severity: "major" | "minor", body: string) {
-  pr.pullRequestState({ body: `${graded("non-critical", "low")}\n\n${body}` });
-  const panel = await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  fakeModel(pr, "REVIEWER", `FINDINGS:\n- feature.txt:1 | ${severity} | Correctness | the greeting names no member | name the member | anchor: greet\nCOVERED: feature.txt\n`);
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const second = await pr.commit("feature.txt", "greet member\n");
   expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
@@ -911,80 +878,12 @@ async function spendLowBudgetReadyToRespond(pr: Checkout, severity: "major" | "m
   expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   expect((await pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-}
-
-async function seedPreUpgradeFailureThenKnown(pr: Checkout) {
-  writeFileSync(join(pr.repository, "responses.md"), "1. rejected: fixture greets without a name.\n");
-  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  const judge = fakeModel(pr, "JUDGE", verdict({ review: { verdict: "fail", reason: "old prompt rejected", citations: [] } }));
-  expect((await pr.hedge("gate")).code).toBe(1);
-  const dir = join(pr.pullRequest, "judge");
-  const file = readdirSync(dir).find((name) => name.endsWith(".json"))!;
-  const record = JSON.parse(readFileSync(join(dir, file), "utf8"));
-  delete record.policy;
-  writeFileSync(join(dir, file), JSON.stringify(record) + "\n");
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n");
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  return judge;
-}
 
-test("a PR with a gate-verified listed known major that hit a pre-upgrade judge ceiling gets one retry on the same head consumed on pass or fail, while post-upgrade failures and listed minors get no retry", async () => {
-  const majorBody = `Greets new members.\n\n## Known issues\n\n- major: feature.txt:1 the greeting names no member\n\n## Decisions\n\nNo load-bearing decisions.\n`;
-  const minorBody = `Greets new members.\n\n## Known issues\n\n- minor: feature.txt:1 the greeting names no member\n\n## Decisions\n\nNo load-bearing decisions.\n`;
-
-  const minorPr = await checkout();
-  minorPr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  await spendLowBudgetReadyToRespond(minorPr, "minor", minorBody);
-  const minorJudge = await seedPreUpgradeFailureThenKnown(minorPr);
-  minorJudge.answer(verdict());
-  const minorBlocked = await minorPr.hedge("gate");
-  expect(minorBlocked.code).toBe(1);
-  expect(minorBlocked.output).toContain("judge: budget spent: the judge failed 1 times on this PR");
-  expect(minorJudge.prompts()).toHaveLength(1);
-
-  const postUpgradePr = await checkout();
-  postUpgradePr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  await spendLowBudgetReadyToRespond(postUpgradePr, "major", majorBody);
-  writeFileSync(join(postUpgradePr.repository, "responses.md"), "1. rejected: fixture.\n");
-  expect((await postUpgradePr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  const postJudge = fakeModel(postUpgradePr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "post-upgrade failure", citations: [] } }));
-  expect((await postUpgradePr.hedge("gate")).code).toBe(1);
-  writeFileSync(join(postUpgradePr.repository, "responses.md"), "1. known: listed under Known issues.\n");
-  expect((await postUpgradePr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-  postJudge.answer(verdict());
-  const postStopped = await postUpgradePr.hedge("gate");
-  expect(postStopped.code).toBe(1);
-  expect(postStopped.output).toContain("judge: budget spent: the judge failed 1 times on this PR");
-  expect(postJudge.prompts()).toHaveLength(1);
-
-  const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  await spendLowBudgetReadyToRespond(pr, "major", majorBody);
-  const judge = await seedPreUpgradeFailureThenKnown(pr);
-  judge.answer(verdict());
   expect((await pr.hedge("gate")).code).toBe(0);
-  expect(judge.prompts()).toHaveLength(2);
-  expect((await pr.hedge("gate")).code).toBe(0);
-  expect(judge.prompts()).toHaveLength(2);
-
-  await pr.commit("feature.test.ts", 'test("after pass", () => {});\n');
-  const afterPass = await pr.hedge("gate");
-  expect(afterPass.code).toBe(1);
-  expect(afterPass.output).toContain("judge: budget spent: the judge failed 1 times on this PR");
-  expect(judge.prompts()).toHaveLength(2);
-
-  const failPr = await checkout();
-  failPr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  await spendLowBudgetReadyToRespond(failPr, "major", majorBody);
-  const failJudge = await seedPreUpgradeFailureThenKnown(failPr);
-  failJudge.answer(verdict({ review: { verdict: "fail", reason: "still fails under policy 2", citations: [] } }));
-  const firstRetry = await failPr.hedge("gate");
-  expect(firstRetry.code).toBe(1);
-  expect(firstRetry.output).toContain("still fails under policy 2");
-  expect(failJudge.prompts()).toHaveLength(2);
-  await failPr.commit("feature.test.ts", 'test("after fail", () => {});\n');
-  const secondTry = await failPr.hedge("gate");
-  expect(secondTry.code).toBe(1);
-  expect(secondTry.output).toContain("reaching pull-requests.reviewCeiling (1) plus its one-time Known-issues policy retry");
-  expect(failJudge.prompts()).toHaveLength(2);
+  const prompt = judge.prompts().at(-1)!;
+  expect(prompt).toContain(`Do not rate a non-blocking major high when an earlier review already raised it, the author answered it "known" after the review budget was spent, and the PR body accurately lists that specific finding under "## Known issues" at its file:line`);
+  expect(prompt).toContain(`fail if the finding is a blocker, unlisted, or not accurately described by its Known issues item.`);
+  expect(prompt).not.toContain("reverted, never known");
 });
