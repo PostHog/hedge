@@ -158,6 +158,16 @@ describe("the Base pack", () => {
     expect(plan("both", devbox).config.some((entry) => entry.key === "linkedEnvironmentsEnabled")).toBe(true);
   });
 
+  test("links its add-hedge-machine and learn-hedge skills for every agent on a Mac and on a devbox", () => {
+    const linked = (result: Plan) => result.files.filter((item) => item.target.startsWith(".agents/skills/"));
+    for (const machine of [mac, devbox]) {
+      expect(linked(plan("both", machine))).toEqual([
+        { target: ".agents/skills/add-hedge-machine", source: join(engine.dir, "packs/base/skills/add-hedge-machine") },
+        { target: ".agents/skills/learn-hedge", source: join(engine.dir, "packs/base/skills/learn-hedge") },
+      ]);
+    }
+  });
+
   test("names no person, host, or private path in anything it writes", () => {
     for (const ai of plans) {
       const text = JSON.stringify(plan(ai, devbox)) + agents(plan(ai));

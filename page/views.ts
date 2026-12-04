@@ -233,7 +233,7 @@ ${learnBand(root)}`;
         ${promptCard("start", "Your start prompt", startPrompt(data, firstStart), "how-it-works")}
       </form>
       <details class="by-hand" id="linux"><summary>Start on a Linux VM instead</summary>
-        <p>Any Linux machine you reach over SSH works: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, and a user that is not root. Log in to it over SSH as that user, and paste this line. Setup asks its questions there.</p>
+        <p>Any Linux machine you reach over SSH works: AWS, Hetzner, a cloud workspace, or a box at home. It needs x86_64 or arm64, systemd with lingering on, a user that is not root, and curl, git, tar, sha256sum, and python3. Log in to it over SSH as that user, and paste this line. Setup asks its questions there.</p>
         <div class="line"><pre id="by-hand-text" tabindex="0">${esc(installLine(data.engineRepo))}</pre><button type="button" class="btn btn-yellow" data-copy="by-hand-text" data-next="how-it-works">Copy</button></div>
       </details>
       <p><a href="#how-it-works">${firstLesson ? "Watch" : "Read"} how Hedge works</a> while setup runs.</p>`)}

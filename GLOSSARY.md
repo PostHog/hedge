@@ -101,7 +101,7 @@ A machine whose name the profile lists in `devboxes`. The hub can be a member to
 _Avoid_: Listed box
 
 **Hub**:
-The one cloud box that the profile's `hub` names, with `hedge hub here`. Setup starts on it. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge machine add`, and manages them.
+The one always-on Linux machine that the profile's `hub` names. Hedge can start on a Mac or on a Linux machine, and the person makes one always-on Linux machine the hub with `hedge hub here`, on that machine. It runs the items placed on the hub, keeps the pack secrets, such as the Slack, incident.io, and MCP gateway sign-ins, adds the nodes with `hedge machine add`, and manages them.
 _Avoid_: Controller, master box
 
 **T3 Connect**:
