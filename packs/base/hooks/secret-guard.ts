@@ -25,7 +25,7 @@ const cookieName = new RegExp(`^${metabaseCookie}$`);
 const cookieMention = new RegExp(metabaseCookie);
 const sessionId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const fieldSpace = String.raw`(?:\s|\\[rnt])*`;
-const fieldKey = String.raw`(?:(?<![\w/-])|(?<=\\[rnt])|(?<=\x1b\[[0-9;]*m))(?:${metabaseCookie}|value)${quote}\]?`;
+const fieldKey = String.raw`(?:(?<![\w/])|(?<=\x1b\[[0-9;]*m))(?:${metabaseCookie}|value)${quote}\]?`;
 const fieldDelimiter = String.raw`(?:${fieldSpace}[=:]${fieldSpace}(?:[|>][1-9+-]{0,2}${fieldSpace})?|\t+)`;
 const valueQuote = String.raw`\\?["'\x60]`;
 const fieldValue = new RegExp(String.raw`(?=${fieldKey}${fieldDelimiter}${colour}(?:${valueQuote}${colour})?([A-Za-z0-9._~+/-]+={0,2})(?<!\.))`, "gi");
@@ -115,7 +115,7 @@ const shapes: Shape[] = [
   { kind: "Convex deploy key", pattern: new RegExp(`(?<![A-Za-z0-9_-])(?:prod|dev|preview|project):[A-Za-z0-9:_-]{1,120}\\|[A-Za-z0-9+/=_-]{30,}`, "g") },
   { kind: "Coder session token", pattern: new RegExp(String.raw`(?<=(?:^${colour}[+-]?|\\[rn]${colour}[+-]?|["'])[ \t]*${colour})${coderToken}(?=${colour}[ \t]*(?:$|\\[rn]|\\?["']))`, "gm") },
   { kind: "Coder session token", pattern: new RegExp(String.raw`(?=${coderToken}(?![A-Za-z0-9]))(?<=(?:coder[_-]?session[_-]?token(?:\\?["'])?[ \t]*[:=]|--token[ \t=])[ \t]*(?:\\?["'])?)${coderToken}`, "gi") },
-  { kind: "Metabase session cookie", pattern: new RegExp(String.raw`(?<=(?<![\w.-])${metabaseCookie}${quote}(?:${gap}[=:]${gap}|\t+)${quote})${metabaseValue}(?<!\.)`, "g") },
+  { kind: "Metabase session cookie", pattern: new RegExp(String.raw`(?<=(?<![\w.-])${metabaseCookie}${quote}(?:${gap}[=:]${gap}|\t+)${quote})${metabaseValue}`, "g") },
   { kind: "Metabase session cookie", values: cookieRecordValues },
   { kind: "text escaped too deeply to check", values: (text) => (unescaped(text) === undefined ? [text] : []) },
   { kind: "private key", pattern: new RegExp(`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:${lineBreak}*[A-Za-z-]+:[^\\r\\n\\\\]*${lineEnd})*${lineBreak}*[A-Za-z0-9+/=]{20,}(?:[A-Za-z0-9+/=\\s]|\\\\[rn])*(?:-----END [A-Z ]*PRIVATE KEY-----)?`, "g") },

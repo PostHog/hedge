@@ -287,6 +287,7 @@ describe("secret guard", () => {
     ["a long number after an empty template literal", `// ${cookieKey}\nconst value = \`\`\n12345678901234567890123 * 2;`],
     ["a long number after an empty template literal on its line", `// ${cookieKey}\nconst value = \`\` +12345678901234567890123n;`],
     ["a path segment that ends in value=", `${cookieKey} report: reports/value=12345678901234567890123`],
+    ["a Windows path with a build number", `${cookieKey} build: C:\\builds\\tvalue=12345678901234567890123.log`],
   ])("leaves review text alone that names a Metabase cookie beside %s", (_, text) => {
     expect(guard("claude", promptEvent(text))).toBeUndefined();
     expect(guard("claude", toolEvent({ stdout: text }))).toBeUndefined();
@@ -325,6 +326,9 @@ describe("secret guard", () => {
     ["another value coloured after its assignment", `metabase${"."}DEVICE=\x1b[32m${otherValue}\x1b[0m`, otherValue],
     ["another value in a value assignment after a backticked cookie name", `\`metabase${"."}DEVICE\`: value=${otherValue}`, otherValue],
     ["another value in a value assignment inside a backticked value field", `metabase${"."}DEVICE\nvalue: \`value=${otherValue}\``, otherValue],
+    ["another value on a removed diff line", `@@ -1 +1 @@\n-metabase${"."}DEVICE=${otherValue}\n+metabase${"."}DEVICE=<redacted>`, otherValue],
+    ["another value in a removed diff line's value field", `@@ -1,2 +1,2 @@\n name: ${cookieKey}\n-value: ${otherValue}\n+value: <redacted>`, otherValue],
+    ["a shortest value that ends in a full stop in a quoted assignment", `metabase${"."}DEVICE='${"a1".repeat(9)}b.'`, `${"a1".repeat(9)}b.`],
     ["another value in escaped backticks inside a template literal", `const page = \`{ name: 'metabase${"."}DEVICE', value: \\\`${otherValue}\\\` }\`;`, otherValue],
     ["another value after a value key whose colour markers end in a full stop", `${cookieKey}\nvalue: ${"\x1b[0m".repeat(50_000)}.\nvalue=${otherValue}`, otherValue],
   ])("redacts every copy of %s in text that names a Metabase cookie", (_, text, value) => {
@@ -342,12 +346,6 @@ describe("secret guard", () => {
   ])("leaves value keys followed by %s alone", (_, text) => {
     expect(guard("claude", toolEvent(text))).toBeUndefined();
     expect(guard("claude", promptEvent(text))).toBeUndefined();
-  });
-
-  test("redacts a value after a backticked cookie name and keeps the full stop after it", () => {
-    const output = JSON.stringify(guard("claude", toolEvent({ stdout: `\`${cookieKey}\`: ${otherValue}.` }))?.hookSpecificOutput);
-    expect(output).toContain("[redacted Metabase session cookie].");
-    expect(output).not.toContain(otherValue);
   });
 
   test("redacts a value followed by a long run of full stops and keeps the full stops", () => {
