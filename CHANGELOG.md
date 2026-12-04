@@ -15,8 +15,8 @@
 - `ship-it` holds the one path, with three stops: Draft, Ready and Merge.
   Your word for a pull request picks its stop in any mode, else the
   thread's mode does, else Draft.
-- Every merge gets its deploy and rollout watched, in every mode, also when
-  you merge a pull request yourself.
+- The agent watches the deploy and rollout of every merge it learns of, in
+  every mode, also when you merge a pull request yourself.
 - Mode auto and mode full drop their copies of the stamp steps. In mode
   full, the questions a stamp would ask you are the agent's: it stamps
   another team's code and puts the message for that team in its final
