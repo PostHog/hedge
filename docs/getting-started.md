@@ -1,25 +1,182 @@
 # Getting started
 
-This guide sets up Hedge by hand, from two new Coder workspaces to a hub and
-a linked node that run the same Hedge setup. Your Mac and your phone run only
-the T3 Code app. The setup agent of the [README](../README.md) runs the same
-steps for you; this guide shows what it does.
+This guide sets up Hedge by hand. Start on your Mac, or on one Linux VM.
+Then grow: make one always-on Linux VM your **hub**, and add more Linux VMs
+as **nodes**. Any Linux VM that you reach over SSH works: AWS EC2, Hetzner,
+a box at home, or a Coder workspace. Coder is optional. The setup agent of
+the [README](../README.md) runs the Mac steps for you; this guide shows what
+it does, and the Linux steps.
 
 You need:
 
-- the T3 Code app on your Mac, signed in with T3 Connect. You run this setup
-  from the Mac. Add T3 Code on your phone once the boxes are linked;
+- the T3 Code app on your Mac. Add T3 Code on your phone once your machines
+  are linked;
 - a GitHub account;
 - a Claude plan, a ChatGPT plan, or both;
-- a Coder deployment where you can create workspaces, and the Coder CLI on
-  your Mac. Each workspace needs the Linux prerequisites in the
-  [README](../README.md#set-it-up-by-hand): `curl`, `git`, `tar`,
-  `sha256sum`, `python3`, cron, and systemd's user manager, with lingering
-  on so T3 Code keeps running after you log out.
+- for each Linux VM: x86_64 or arm64, an SSH login as your own user, not
+  root, the Linux prerequisites in the [README](../README.md#set-it-up-by-hand):
+  `curl`, `git`, `tar`, `sha256sum`, `python3`, cron, and systemd's user
+  manager, with lingering on so T3 Code keeps running after you log out. An
+  administrator turns it on once with `sudo loginctl enable-linger <user>`.
 
-## 1. Create the hub and a node
+Not built yet: adding a Mac over SSH, a Mac as the hub, and moving an
+existing hub.
 
-On your Mac, sign in to Coder and create two workspaces: a hub with a 200 GB
+## 1. Start on your Mac
+
+Hedge on a Mac is a preview. Skip to step 2 to start on a Linux VM instead.
+On your Mac, run this as yourself, not with `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | HEDGE_MAC_PREVIEW=1 sh
+```
+
+`HEDGE_MAC_PREVIEW=1` lets `get.sh` past the stop that keeps it off a Mac
+until the preview ends. Set it on the shell side of the pipe, never in a
+login file. `get.sh` installs Apple's Command Line Tools, the GitHub CLI and
+Bun when they are missing, then starts `hedge setup`. Setup asks the same
+questions and sign-ins as on Linux (step 2), makes your profile repo, and
+applies your packs to the Mac. Your agents run on the Mac, so they stop
+while it sleeps. [The Mac in Hedge](mac-path.md) says what the preview
+covers.
+
+## 2. Install Hedge on a Linux VM
+
+Create a Linux VM that stays on, with your provider: an AWS EC2 instance, a
+Hetzner server, a box at home, or a Coder workspace ("On Coder" below). Give
+it a 200 GB disk when it will be the hub, and a 500 GB disk for a node. Give
+it an SSH host in your Mac's `~/.ssh/config` that logs in as your own user,
+and check that SSH works:
+
+```sh
+ssh <ssh host> true
+```
+
+Open a shell on the VM with `ssh <ssh host>`, and run this as yourself, not
+with `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
+```
+
+`get.sh` installs the GitHub CLI, Bun, and the `t3` command when they are
+missing. Then it starts `hedge setup`. Setup asks plain-language questions.
+Where it shows a default, press ↵ to take it.
+
+`get.sh` puts `~/.local/bin` and `~/.bun/bin` on your `PATH` in your login
+file, which this shell has already read. Before the next steps, put them on
+the `PATH` of this shell too, or open a new shell:
+
+```sh
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
+```
+
+Setup asks you to sign in. A sign-in prints a link, and often a code. Open
+the link on your Mac or your phone:
+
+| Sign-in | What it asks |
+| --- | --- |
+| GitHub | The code from the terminal on `github.com/login/device`, then your approval. Hedge asks for `repo`, `read:org`, `admin:public_key`, `admin:ssh_signing_key`, and `workflow` once, so it can make your profile repo, add your keys, and push to large repos, where GitHub can ask for `workflow` even when a push changes no workflow file. |
+| Claude | Your Claude account in the browser. Paste the code it shows back into the terminal. Only when your plan includes Claude. |
+| ChatGPT | The code from the terminal, on the page it prints. Only when your plan includes Codex. Setup checks the sign-in with a real request, because a stale sign-in still looks signed in. When your ChatGPT account or workspace turns device code sign-in off, turn it on in ChatGPT's settings under Security, or ask the workspace admin. Without it, run `ssh -L 1455:localhost:1455 <ssh host>` on your Mac, run `codex login -c 'cli_auth_credentials_store="file"'` in that SSH session, open the link it prints on the Mac, and run setup again. |
+
+Setup creates the private repo `<login>-hedge` in your GitHub account and
+saves your answers there. When you started on your Mac, setup finds that
+profile and starts from its packs. Setup shows the name before it creates the repo, and
+you can type another. It marks the repo with the GitHub topic
+`hedge-for-<login>`, so setup on your next machine finds it without the name.
+When setup cannot add the topic, it prints the command that adds it. When a team pack you picked names a profile org, setup creates `<login>-hedge`
+in that org instead, private to the org, where teammates may read it.
+Setup first looks for a profile you already have, also with an older name
+such as `hedge-profile`, `hedge-profile-<login>` or `fleet-profile`, and
+keeps it with its name. When the Memory pack is on and you have no separate
+memory repo yet, setup points `context.repo` at that same profile repo, so
+memory (`memory/`), dreams (`dreams/`), and the context library live there too.
+If you already have a personal profile, setup keeps it
+and prints the two commands that move it to the org. Then it applies your
+packs to the hub and checks the result with `hedge doctor`. It ends with a
+screen that lists your packs and what runs by itself.
+
+If you stop, or a step fails, run the same line again. Every step skips what is
+done.
+
+## 3. Make it your hub
+
+Still on the VM, turn on T3 Connect:
+
+```sh
+t3 up --connect
+```
+
+It prints a link to sign in to T3 Connect. Open it on your Mac or your phone,
+and sign in with the account that the T3 Code app uses. In T3 Code, open
+**Settings → Sharing & access**, sign in, and turn on **T3 Connect** too.
+
+Then make this VM your hub, and turn on the Hub pack. The MCP gateway starts
+off, because it needs Docker on the hub:
+
+```sh
+hedge hub here
+hedge packs --add hub --workflows mcp-gateway=off
+```
+
+`hedge hub here` saves this machine's name as the hub in your profile. When
+your other machines reach it under another SSH name, pass that name, such as
+`hedge hub here my-hub`. It names only a first hub: moving an existing hub is
+not supported yet.
+
+## 4. Add more Linux VMs
+
+Create each VM as in step 2, but do not run `get.sh` there: the hub
+installs Hedge on it. Give the VM an SSH host in the hub's `~/.ssh/config`
+that logs in as your own user. Then give the machine an SSH host for the
+hub, named as in your profile, as `SETUP.md` step 9 says. The machine uses
+it for the hub's served ports and credentials. Then run
+`hedge machine add <ssh host>` on the hub.
+
+Before it installs anything, it checks that the machine runs Linux on x86_64
+or arm64, logs in as your own user, not root, has `curl`, `git`, `tar`,
+`sha256sum`, and `python3`, and runs systemd with a user manager that
+answers over SSH. When a check fails, it says what to fix.
+`hedge devbox add` is the same command.
+
+It runs these steps on the machine, in this order. It shows each one as it
+starts:
+
+| Step | What it asks |
+| --- | --- |
+| Install Hedge | Nothing. It runs `get.sh` on the machine at the engine ref your profile pins. |
+| Sign in to Coder | Nothing, and only for a Coder workspace, whose host starts with `coder.`. It makes a token on the hub and signs the workspace in with it. |
+| Sign in to GitHub | Type the code that the machine prints on `github.com/login/device`. |
+| Apply your profile | Nothing. It clones your profile repo on the machine and applies it. |
+| Sign in to Claude | Open the link it prints, sign in, and paste the code back into the terminal. |
+| Sign in to ChatGPT | Open the link it prints and type the code it shows. |
+| Link T3 Connect | Open the link that `t3 up --connect` prints on the machine and sign in. |
+| Link T3 Code | Nothing. It pairs T3 Code on the hub and the machine. |
+
+When it ends, it prints that the host is your devbox now, and that the hub
+took it. If a step stops, run `hedge machine add <ssh host>` again. It
+starts again from the start, and a step that still holds passes at once.
+
+`hedge machine` lists your nodes. When a new node replaces an old one,
+`hedge machine remove <ssh host>` on the hub takes the old one out of your
+profile and unlinks it in T3 Code.
+
+## 5. Start threads on the nodes
+
+In the T3 Code app, open **Settings → Environments**. The hub and the nodes
+show there through T3 Connect. To start new threads on the nodes, open
+**Load balancing**, turn it on, and set your Mac to **Manual only**. Set the
+hub to **Manual only** too, unless your profile lists it in `devboxes`: a
+hub that is a member takes new threads like a node.
+
+## On Coder
+
+A Coder workspace is one more Linux VM. Hedge needs no Coder, but when you
+have a Coder deployment, it can create your VMs, and `hedge machine add`
+signs a workspace in to Coder by itself.
+
+With the Coder CLI on your Mac, sign in to Coder and create two workspaces: a hub with a 200 GB
 disk and a node with a 500 GB disk. When the template has no secret
 parameter, give every template parameter with its own `--parameter`, so you
 see each value Coder uses. Set the dotfiles
@@ -68,131 +225,19 @@ the dotfiles repo, never a private value. It prints no value and no token.
 When the disk size or the region is wrong and the template does not let it
 change, delete the workspace and create it again.
 
-Check that SSH works. With the default prefix, the workspace `hedge-hub` is
-the host `coder.hedge-hub`:
+With the default prefix, the workspace `hedge-hub` is the SSH host
+`coder.hedge-hub`. Use it as `<ssh host>` in step 2.
 
-```sh
-ssh coder.hedge-hub true
-```
-
-## 2. Run the install line on the hub
-
-Open a shell on the hub with `ssh coder.hedge-hub`, and run this as yourself,
-not with `sudo`:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
-```
-
-`get.sh` installs the GitHub CLI, Bun, and the `t3` command when they are
-missing. Then it starts `hedge setup`. Setup asks plain-language questions.
-Where it shows a default, press ↵ to take it. On a Mac, `get.sh` installs
-nothing: it only stops the jobs of an earlier Fleet there.
-
-`get.sh` puts `~/.local/bin` and `~/.bun/bin` on your `PATH` in your login
-file, which this shell has already read. Before the next steps, put them on
-the `PATH` of this shell too, or open a new shell:
-
-```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
-```
-
-Setup asks you to sign in. A sign-in prints a link, and often a code. Open
-the link on your Mac or your phone:
-
-| Sign-in | What it asks |
-| --- | --- |
-| GitHub | The code from the terminal on `github.com/login/device`, then your approval. Hedge asks for `repo`, `read:org`, `admin:public_key`, `admin:ssh_signing_key`, and `workflow` once, so it can make your profile repo, add your keys, and push to large repos, where GitHub can ask for `workflow` even when a push changes no workflow file. |
-| Claude | Your Claude account in the browser. Paste the code it shows back into the terminal. Only when your plan includes Claude. |
-| ChatGPT | The code from the terminal, on the page it prints. Only when your plan includes Codex. Setup checks the sign-in with a real request, because a stale sign-in still looks signed in. When your ChatGPT account or workspace turns device code sign-in off, turn it on in ChatGPT's settings under Security, or ask the workspace admin. Without it, run `ssh -L 1455:localhost:1455 coder.hedge-hub` on your Mac, run `codex login -c 'cli_auth_credentials_store="file"'` in that SSH session, open the link it prints on the Mac, and run setup again. |
-
-Setup creates the private repo `<login>-hedge` in your GitHub account and
-saves your answers there. Setup shows the name before it creates the repo, and
-you can type another. It marks the repo with the GitHub topic
-`hedge-for-<login>`, so setup on your next machine finds it without the name.
-When setup cannot add the topic, it prints the command that adds it. When a team pack you picked names a profile org, setup creates `<login>-hedge`
-in that org instead, private to the org, where teammates may read it.
-Setup first looks for a profile you already have, also with an older name
-such as `hedge-profile`, `hedge-profile-<login>` or `fleet-profile`, and
-keeps it with its name. When the Memory pack is on and you have no separate
-memory repo yet, setup points `context.repo` at that same profile repo, so
-memory (`memory/`), dreams (`dreams/`), and the context library live there too.
-If you already have a personal profile, setup keeps it
-and prints the two commands that move it to the org. Then it applies your
-packs to the hub and checks the result with `hedge doctor`. It ends with a
-screen that lists your packs and what runs by itself.
-
-If you stop, or a step fails, run the same line again. Every step skips what is
-done.
-
-## 3. Turn on T3 Connect on the hub
-
-Still on the hub:
-
-```sh
-t3 up --connect
-```
-
-It prints a link to sign in to T3 Connect. Open it on your Mac or your phone,
-and sign in with the account that the T3 Code app uses.
-
-## 4. Name the hub and add the node
-
-Still on the hub, install the Coder CLI there when it is missing, and sign
-the hub in to Coder, so it reaches the node over SSH. The CLI comes from your
-Coder deployment, so its version matches. Then name the hub, turn on the Hub
-pack, and add the node. The MCP gateway starts off, because it needs Docker
-on the hub:
+Before step 4 adds a workspace, install the Coder CLI on the hub when it is
+missing, and sign the hub in to Coder, so it reaches the workspace over SSH.
+The CLI comes from your Coder deployment, so its version matches:
 
 ```sh
 command -v coder || { mkdir -p ~/.local/bin && curl -fsSL "<your Coder URL>/bin/coder-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" -o ~/.local/bin/coder && chmod +x ~/.local/bin/coder; }
 coder login <your Coder URL>
 coder config-ssh --yes
-hedge hub here
-hedge packs --add hub --workflows mcp-gateway=off
 hedge machine add coder.hedge-node-1
 ```
-
-`hedge machine add` runs these steps on the node, in this order. It shows each
-one as it starts:
-
-| Step | What it asks |
-| --- | --- |
-| Install Hedge | Nothing. It runs `get.sh` on the node at the engine ref your profile pins. |
-| Sign in to Coder | Nothing. It makes a token on the hub and signs the node in with it. |
-| Sign in to GitHub | Type the code that the node prints on `github.com/login/device`. |
-| Apply your profile | Nothing. It clones your profile repo on the node and applies it. |
-| Sign in to Claude | Open the link it prints, sign in, and paste the code back into the terminal. |
-| Sign in to ChatGPT | Open the link it prints and type the code it shows. |
-| Link T3 Connect | Open the link that `t3 up --connect` prints on the node and sign in. |
-| Link T3 Code | Nothing. It pairs T3 Code on the hub and the node. |
-
-When it ends, it prints that the host is your devbox now, and that the hub
-took it. If a step stops, run `hedge machine add coder.hedge-node-1` again. It
-starts again from the start, and a step that still holds passes at once.
-
-A plain Linux machine outside Coder can be a node too. Give it an SSH host in
-the hub's `~/.ssh/config` that logs in as your own user. Then give the machine
-an SSH host for the hub, named as in your profile, as `SETUP.md`
-step 9 says. The machine uses it for the hub's served ports and credentials.
-Then run `hedge machine add <ssh host>` on the hub. It skips the Coder
-sign-in, because the host does not start with `coder.`. Before it installs
-anything, it checks that the machine runs Linux on x86_64 or arm64, has
-`curl`, `git`, `tar`, `sha256sum`, and `python3`, and runs systemd with a user
-manager that answers over SSH. When a check fails, it says what to fix.
-`hedge devbox add` is the same command.
-
-`hedge machine` lists your nodes. When a new node replaces an old one,
-`hedge machine remove <ssh host>` on the hub takes the old one out of your
-profile and unlinks it in T3 Code.
-
-## 5. Start threads on the nodes
-
-In the T3 Code app, open **Settings → Environments**. The hub and the node
-show there through T3 Connect. Then open **Load balancing**, turn it on, and
-set your Mac to **Manual only**. Set the hub to **Manual only** too, unless
-your profile lists it in `devboxes`: a hub that is a member takes new threads
-like a node. New threads then start on the nodes.
 
 ## Change things later
 
