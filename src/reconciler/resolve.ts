@@ -667,7 +667,7 @@ function requiredNames(skillFile: string): { names: string[] } | { problem: stri
     return { problem: "its SKILL.md cannot be read" };
   }
   if (stat?.isSymbolicLink()) return { problem: "its SKILL.md is a link, and Hedge reads requires only from a plain file" };
-  if (!stat) return { names: [] };
+  if (!stat) return { problem: "it has no SKILL.md" };
   if (!stat.isFile()) return { problem: "its SKILL.md is not a file" };
   let text: string;
   try {

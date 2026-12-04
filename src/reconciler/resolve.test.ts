@@ -314,6 +314,22 @@ describe("resolve", () => {
       }
     });
 
+    test("while a source is unreachable, keeps a skill link that a pack file would turn into a folder", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined });
+      await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
+      const result = plan(caller, mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
+      await apply({ ...result, files: [...result.files, { target: ".agents/skills/handoff/notes.md", content: "notes\n" }] }, { home });
+      expect(readlinkSync(join(home, ".agents/skills/handoff"))).toBe(join(matt.dir, "skills/productivity/handoff"));
+    });
+
+    test("names in doctor a caller with no SKILL.md, and links nothing from it", async () => {
+      const bare = callerProfile();
+      rmSync(join(bare.dir, "skills/caller/SKILL.md"));
+      expect(await doctor(plan(bare, mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: it has no SKILL.md."]);
+    });
+
     test("while a source is unreachable, holds only skill links and updates every other file", async () => {
       const home = temp.make("home-");
       const caller = callerProfile("code-review");

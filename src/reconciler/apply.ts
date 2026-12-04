@@ -33,7 +33,7 @@ const retiredTargets = [".codex/rules/fleet.rules"];
  * file (a conflict), and during a source outage every file it would replace or
  * remove, because the plan lacks the unreachable packs' parts, and while a
  * source of required skills is unreachable, every link in a skills folder it
- * would remove. Held files keep
+ * would remove or write into. Held files keep
  * their ownership record, so a later apply still knows them.
  */
 export const filesAdapter: Adapter = {
@@ -44,7 +44,7 @@ export const filesAdapter: Adapter = {
     const choices = { adopt: own, release: adoptFrom, retire: retiredTargets };
     const first = await planFiles(home, plan.files, filesGroup, choices);
     const outage = unreachable(plan);
-    const held = (action: Action) => outage.everything.length > 0 || (action.operation === "remove" && outage.skillLinks.length > 0 && isSkillLink(home, action.target));
+    const held = (action: Action) => outage.everything.length > 0 || (outage.skillLinks.length > 0 && isUnderSkillLink(home, action));
     const parked = first.filter((action) => (action.operation === "remove" || action.operation === "replace") && held(action));
     const kept = first.filter((action) => action.operation === "conflict" && !action.owner);
     const claimed = first.filter((action) => action.operation === "conflict" && action.owner);
@@ -66,9 +66,12 @@ export const filesAdapter: Adapter = {
   },
 };
 
-function isSkillLink(home: string, target: string) {
-  if (!skillLinkRoots.some((root) => target.startsWith(root) && !target.slice(root.length).includes("/"))) return false;
-  return lstatSync(join(home, target), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+function isUnderSkillLink(home: string, { operation, target }: Action) {
+  const root = skillLinkRoots.find((prefix) => target.startsWith(prefix));
+  if (!root) return false;
+  const top = `${root}${target.slice(root.length).split("/")[0]}`;
+  if (operation === "replace" && top === target) return false;
+  return lstatSync(join(home, top), { throwIfNoEntry: false })?.isSymbolicLink() === true;
 }
 
 function keptFindings(kept: Action[]): Finding[] {
