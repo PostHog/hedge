@@ -124,7 +124,8 @@ and sign in with the account that the T3 Code app uses. In T3 Code, open
 Then pick the hub's name: the SSH name your other machines reach it by. The
 hub reaches itself under that name too, when `hedge machine add` updates
 it. Hedge's SSH calls never ask for a password or a host key, so first check
-that this passes on the hub itself:
+that this passes on the hub itself. On a Coder hub, sign the hub in to Coder
+first, as "On Coder" says:
 
 ```sh
 ssh -o BatchMode=yes <hub name> true
@@ -246,9 +247,11 @@ change, delete the workspace and create it again.
 With the default prefix, the workspace `hedge-hub` is the SSH host
 `coder.hedge-hub`. Use it as `<ssh host>` in step 2.
 
-Before step 4 adds a workspace, install the Coder CLI on the hub when it is
-missing, and sign the hub in to Coder, so it reaches the workspace over SSH.
-The CLI comes from your Coder deployment, so its version matches:
+Before the SSH check of step 3, install the Coder CLI on the hub when it is
+missing, and sign the hub in to Coder, so the hub reaches itself and each
+workspace over SSH. Its hub name is then `coder.hedge-hub`. The CLI comes
+from your Coder deployment, so its version matches. Run the first three
+lines before step 3, and the last line in step 4:
 
 ```sh
 command -v coder || { mkdir -p ~/.local/bin && curl -fsSL "<your Coder URL>/bin/coder-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" -o ~/.local/bin/coder && chmod +x ~/.local/bin/coder; }
