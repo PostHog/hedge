@@ -185,23 +185,49 @@ describe("the Base pack", () => {
     }).toEqual({ readsPacks: true, plainFirst: true, coderOnlyWhenUsed: [true], teamPacks: [], sections: [true, true, true] });
   });
 
-  test("its hedge skill runs only hedge commands that exist, sends each request to a skill Base ships, and links only lessons the engine has", async () => {
+  test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {
     const skill = readFileSync(join(import.meta.dir, "skills/hedge/SKILL.md"), "utf8");
     let usage = "";
     await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
     const known = new Set(["help", ...[...usage.matchAll(/^ {2}hedge ([a-z][a-z-]*)/gm)].map((match) => match[1]!)]);
-    const spans = [...skill.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!);
+    const spans = [...skill.replace(/^ *```[\s\S]*?^ *```$/gm, "").matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!);
     const commands = spans.flatMap((span) => [...span.matchAll(/(?:^|[^/\w-])hedge ([a-z][a-z-]*)/g)].map((match) => match[1]!));
     const shipped = (engine.packs.find((pack) => pack.manifest.name === "base")!.manifest.skills ?? []).map((path) => path.split("/").at(-1)!);
-    const routed = [...skill.matchAll(/`packs\/base\/skills\/([a-z-]+)\/SKILL\.md`/g)].map((match) => match[1]!);
+    const rows = [...skill.matchAll(/^\| (.+?) \| (.+) \|$/gm)].map((match) => ({ asks: match[1]!, skill: match[2]!.match(/`packs\/base\/skills\/([a-z-]+)\/SKILL\.md`/)?.[1] }));
+    const routeOf = (ask: string) => rows.find((row) => row.asks.includes(ask))?.skill;
     const lessons = [...skill.matchAll(/https:\/\/posthog\.github\.io\/hedge\/learn\/([a-z-]+)\//g)].map((match) => match[1]!);
     expect({
-      commands: commands.length > 0 && commands.filter((command) => !known.has(command)),
-      routed: routed.filter((name) => !shipped.includes(name)),
-      routesBoth: ["learn-hedge", "add-hedge-machine"].every((name) => routed.includes(name)),
+      unknownCommands: commands.length > 0 && commands.filter((command) => !known.has(command)),
+      routes: { lesson: routeOf("a lesson"), word: routeOf("what a Hedge word means"), machine: routeOf("add a machine"), hub: routeOf("place the hub") },
+      notShipped: rows.flatMap((row) => (row.skill && !shipped.includes(row.skill) ? [row.skill] : [])),
       lessons: [...new Set(lessons)].toSorted(),
       lessonsExist: lessons.every((id) => existsSync(join(engine.dir, "lessons", `${id}.md`))),
-    }).toEqual({ commands: [], routed: [], routesBoth: true, lessons: ["build-your-first-feature", "ship-it", "what-hedge-is"], lessonsExist: true });
+    }).toEqual({ unknownCommands: [], routes: { lesson: "learn-hedge", word: "learn-hedge", machine: "add-hedge-machine", hub: "add-hedge-machine" }, notShipped: [], lessons: ["build-your-first-feature", "ship-it", "what-hedge-is"], lessonsExist: true });
+  });
+
+  test("its hedge skill names the profile repo as owner/repo from a GitHub origin, and prints nothing for an origin with a token or another host", () => {
+    const skill = readFileSync(join(import.meta.dir, "skills/hedge/SKILL.md"), "utf8");
+    const command = skill.match(/^ *(git -C <profileDir> config --get remote\.origin\.url .+)$/m)![1]!;
+    const token = ["pretend", "token", "x"].join("-");
+    const nameFor = (url: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "profile-origin-"));
+      try {
+        Bun.spawnSync(["git", "init", "-q", dir]);
+        Bun.spawnSync(["git", "-C", dir, "remote", "add", "origin", url]);
+        const run = Bun.spawnSync(["sh", "-c", command.replace("<profileDir>", "\"$0\""), dir], { env: { PATH: process.env.PATH!, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null" } });
+        return run.stdout.toString();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    expect({
+      ssh: nameFor("git@github.com:ada/ada-hedge.git"),
+      sshUrl: nameFor("ssh://git@github.com/ada/ada-hedge.git"),
+      https: nameFor("https://github.com/ada/ada-hedge"),
+      token: nameFor(`https://ada:${token}@github.com/ada/ada-hedge.git`),
+      tokenOnly: nameFor(`https://${token}@github.com/ada/ada-hedge.git`),
+      otherHost: nameFor("https://gitlab.example.com/ada/ada-hedge.git"),
+    }).toEqual({ ssh: "ada/ada-hedge\n", sshUrl: "ada/ada-hedge\n", https: "ada/ada-hedge\n", token: "", tokenOnly: "", otherHost: "" });
   });
 
   test("names no person, host, or private path in anything it writes", () => {

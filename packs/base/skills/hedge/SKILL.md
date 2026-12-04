@@ -19,15 +19,25 @@ shows now is the truth.
   use `~/.local/share/hedge/engine`.
 - **The command.** When `hedge` is not found, run `~/.local/bin/hedge`.
 - **What to run.** Run these, and read the machine file:
-  - `hedge packs`: the packs, which ones are on (`✓`), and their workflows.
+  - `hedge packs`: each pack with its mark, and its workflows.
   - `hedge hub status`: this machine's name and role, and the hub.
   - `hedge doctor`: what is not as the profile says.
-  - `hedge machine`, only on the hub: the machines the person added.
   - `git -C <engine> log -1 --format="%h %cs"`: the engine version.
   - `~/.config/hedge/machine.json`: the role, the system, and `profileDir`,
-    the folder of the profile. Run
-    `git -C <profileDir> log -1 --format="%h %cs"` and
-    `git -C <profileDir> remote get-url origin` for its version and repo.
+    the folder of the profile.
+  - `git -C <profileDir> log -1 --format="%h %cs"`: the profile version.
+  - The profile repo, as `<owner>/<repo>`, from this command only. It never
+    prints the address itself, which can hold a token:
+
+    ```sh
+    git -C <profileDir> config --get remote.origin.url | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p' | sed 's/\.git$//'
+    ```
+
+    When it prints nothing, say "your profile repo" without a name.
+  - The machines: only the `devboxes` list of the profile, with
+    `jq -r '.devboxes[]?' <profileDir>/hedge.json`, or `fleet.json` in an
+    older profile, and on the hub also `hedge machine`. Never print the
+    whole file: it holds settings.
 
 Never print a token, a key, a password, or another secret, also when a
 command prints one. Name only commands, packs, skills, and workflows that
@@ -46,17 +56,20 @@ Show one short screen, in this order:
    "all good", or each problem in one line with what fixes it. Then one
    line on what runs by itself, from the workflows that are on in
    `hedge packs`, such as "Hedge updates itself every night".
-3. **Packs.** One line per pack: `✓` and its summary for each pack that is
-   on, then the names of the packs that are off. Say that Hub, Slack,
-   Paging (incident.io), MCP gateway, and Security need an always-on Linux
-   hub.
+3. **Packs.** One line per pack, with the mark `hedge packs` gives it and
+   its summary: `✓` is on, `~` still needs setup, `?` was not checked in
+   time, `!` is in the profile but not here, and `·` is off. Give the names
+   of the packs that are off on one line. For `~`, `?`, and `!`, say what
+   `hedge packs` says to do. Say that Hub, Slack, Paging (incident.io), MCP
+   gateway, and Security need an always-on Linux hub.
 4. **Machines and hub.** This machine's name and role, the hub or "no hub
    yet", and the other machines that you found.
 5. **Customize Hedge.** Say where the person changes Hedge: open a thread
    in the `hedge-profile` project in T3 Code and say what to change. The
-   agent there edits the profile's `AGENTS.md` rules, pulls in a new skill,
-   turns packs and workflows on or off with `hedge packs`, or changes a
-   setting, and every machine takes the change.
+   agent there edits the rules that agents follow on every machine, in the
+   profile's `about-me.md`, pulls in a new skill, turns packs and workflows
+   on or off with `hedge packs`, or changes a setting. Every machine takes
+   the change.
 6. **Learn Hedge.** Type `/learn-hedge` in any thread for a lesson that
    fits the setup. The three short video lessons:
    - [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/)
@@ -64,8 +77,9 @@ Show one short screen, in this order:
    - [Ship it](https://posthog.github.io/hedge/learn/ship-it/)
    - The lesson library: [posthog.github.io/hedge/learn/](https://posthog.github.io/hedge/learn/)
 7. **What you can run.** One line each:
-   - `/build <what you want>`, only when `hedge packs` marks `orchestration`
-     with `✓`.
+   - `/build <what you want>`, only in a Claude thread, when `hedge packs`
+     marks `orchestration` with `✓` and `~/.claude/skills/build/SKILL.md`
+     is a readable file. A Codex thread takes the sentence alone.
    - `/hedge add a machine`, which runs `/add-hedge-machine`.
    - `/hedge learn <topic>`, which runs `/learn-hedge`.
    - `hedge doctor`, `hedge update`, `hedge packs`, and `hedge triage`.
@@ -80,7 +94,8 @@ Pick the first row that fits, and follow it:
 | --- | --- |
 | To learn: a lesson, what a Hedge word means, or how a pack works | Follow the `learn-hedge` skill, at `packs/base/skills/learn-hedge/SKILL.md` in the engine. |
 | To add a machine or a node, move to a Linux machine, or place the hub | Follow the `add-hedge-machine` skill, at `packs/base/skills/add-hedge-machine/SKILL.md` in the engine. |
-| To change their rules, the profile's `AGENTS.md`, a skill, a setting, or their packs | The change goes to their profile. Offer a new thread in the `hedge-profile` project with `t3_thread_launch` when you have it, and link the thread. Without it, tell the person to open a thread in that project and say what to change. To only list or turn packs on or off, run `hedge packs` here. |
+| To list their packs, or turn a pack or a workflow on or off | To list, run `hedge packs`. To change, say the command first, ask, then run it: `hedge packs --add <pack>`, `hedge packs --remove <pack>`, or `hedge packs --workflows <id>=<on\|off>`. Run `hedge packs` again and show the new mark. |
+| To change their rules, a skill, or a setting | The change goes to their profile: rules in its `about-me.md`. Offer a new thread in the `hedge-profile` project with `t3_thread_launch` when you have it, and link the thread. Without it, tell the person to open a thread in that project and say what to change. |
 | A health check, the status, an update, or a bug report | Run `hedge doctor`, `hedge update`, or `hedge triage --print`, and explain the result in plain words. Ask before a command that changes the machine, such as `hedge update`, and before `hedge triage --send`, which opens a public issue. |
 | Any other question about Hedge | Answer from the engine: `packs/*/pack.json`, `GLOSSARY.md`, `SETUP.md`, `docs/`, and `hedge help`. |
 

@@ -202,7 +202,7 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
 - **Change only what they name** (recommended): run `hedge packs` on the hub
   with `--add`, `--remove`, and `--workflows` for each change, and follow the
   setup note of each pack they add. Then check the hub as in step 8, and end
-  there. Skip step 9: its command sets first-install defaults, such as
+  with the `/hedge` overview of step 11. Skip step 9: its command sets first-install defaults, such as
   `mcp-gateway=off`, that would change what they did not name. Everything
   else stays as it is.
 - **Run setup again**: setup reuses their profile repo and starts from its
@@ -597,10 +597,9 @@ Every command in this step runs on the hub over SSH. Wait until
 
    Each time setup exits, with any code, stop each background watcher you
    started on its output before you go on, such as a `Monitor` or a
-   `tail -f`: stop it with `TaskStop`, or kill it, and clear its
-   `t3_background_wait`. A rerun starts a new watcher. No background task
-   stays on the thread after setup ends, and none is left when you hand
-   over.
+   `tail -f`: stop it with `TaskStop`, or kill it, and check that it ended.
+   A rerun starts a new watcher. No background task stays on the thread
+   after setup ends, and none is left when you hand over.
 
    When it ends with code `2`, it lists what it still needs:
 
@@ -797,7 +796,8 @@ When it names another template than step 5 used, replace the nodes: see
 Item 2 runs only on a first setup, because its command sets first-install
 defaults. On a rerun of setup (step 1), skip item 2, and run items 1, 3, and
 4 for each node that step 5 created. A change to an earlier setup that
-creates no node ends at step 8 (see step 1).
+creates no node goes from step 8 to the `/hedge` overview of step 11 (see
+step 1).
 
 1. **The hub.** Item 4 of step 7 named it. Check that this prints
    `The hub: coder.<hub>`:
@@ -1012,39 +1012,31 @@ ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:
 
 Then end setup with the `/hedge` overview, the start screen of Hedge.
 Read the `hedge` skill in the engine, `packs/base/skills/hedge/SKILL.md`,
-on the hub, and show the overview it describes, with each of its commands
-run on the hub over SSH. Its heading tells the person that `/hedge` shows
-this overview again any time, and that `/hedge <what you want>` goes
-straight to any Hedge task. Its live summary shows the version, the result
-of `hedge doctor`, the packs, the hub, and the nodes. Add these to it:
+and show its overview once, with each of its commands run on the hub over
+SSH. The overview tells the person that `/hedge` shows it again any time,
+and that `/hedge <what you want>` goes straight to any Hedge task. It holds
+the live setup, how to customize Hedge in the `hedge-profile` project,
+`/learn-hedge`, and the three video lessons. After it, give these lines:
 
-- **The first prompt.** Setup ends with it under "Start a new thread in T3
-  Code in a project of yours, and paste this:". Give it to the person as it
-  is. A project is a folder with a Git repo that they added in T3 Code.
-- **Customize Hedge.** When something does not fit how you work, open a
-  thread in the `hedge-profile` project and say what to change: a rule in
-  your profile's `AGENTS.md`, a new skill to pull in, or a pack to turn on
-  or off. Every box takes the change.
-- **Learn Hedge.** Type `/learn-hedge` in any thread for a lesson, or watch
-  the three short video lessons:
-  [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/),
-  [Build your first feature](https://posthog.github.io/hedge/learn/build-your-first-feature/),
-  and [Ship it](https://posthog.github.io/hedge/learn/ship-it/). The lesson
-  library is at `https://posthog.github.io/hedge/learn/`.
-- **Updates.** Hedge keeps itself up to date: each box runs `hedge update`
-  every night.
+- **The first prompt.** Give it exactly as setup printed it under "Start a
+  new thread in T3 Code in a project of yours, and paste this:", when setup
+  printed one. A project is a folder with a Git repo that they added in T3
+  Code.
 - **Side fix.** When an agent finds an unrelated problem, it hands the fix to
   a new thread with its own pull request, and stays on its task.
 - **Build.** Type `/build` and say what you want. The agent sizes the work:
   a small change goes to a pull request, and big work becomes a map of
   tickets with one worker thread per ticket.
 
-Leave out a line whose pack they did not pick: **Side fix** and **Build**
-need the Orchestration pack.
+Give **Side fix** only with the Orchestration pack, and **Build** only when
+the first prompt that setup printed starts with `/build`.
 
-End with a short **TL;DR** of what setup did, then the line
-`➡️ You can **settle** this thread`. Before it, check that no background
-task of setup still runs on the thread, as item 3 of step 7 says.
+End with a short **TL;DR** of what setup did, then the next-action line
+that Base `AGENTS.md` picks. When `hedge doctor` names nothing to fix and
+nothing is left for the person, that is `➡️ You can **settle** this
+thread`. Otherwise, list what is left and end with
+`❓ **Read the above** and reply`. Before it, check that no background task
+of setup still runs on the thread, as item 3 of step 7 says.
 
 ## Hedge on this Mac (preview)
 
@@ -1205,21 +1197,11 @@ here, without SSH. When `t3` is not found, ask the person to add the folder
 that the command reads from `~/.config/hedge/machine.json` as a project in
 T3 Code, named `hedge-profile`.
 
-Then end setup with the `/hedge` overview, as step 11 says, with its
-commands run here. Its heading tells the person that `/hedge` shows this
-overview again any time, and that `/hedge <what you want>` goes straight to
-any Hedge task. Give the first prompt as step 11 says. With the
-Orchestration pack it starts with `/build`, and the agent in the new thread
-sizes the work and opens a draft pull request. Give the other lines of step
-11, with these changes:
+Then end setup as step 11 says, with the `/hedge` overview and its
+commands run here, and add one line:
 
-- **Updates.** This Mac runs `hedge update` itself, at the times the last
-  screen of setup lists under "Runs by itself".
 - **More machines.** To add a Linux machine that stays on, type
   `/add-hedge-machine` in any thread. It walks you through it.
-
-End with a short **TL;DR** and `➡️ You can **settle** this thread`, as step
-11 says.
 
 ### Mac: while something runs
 
@@ -1522,17 +1504,10 @@ there.
 ### Linux 8. Hand over
 
 Add their profile as a T3 Code project, with the command of step 11, and
-`<ssh host>` in place of `coder.<hub>`. Then end setup with the `/hedge`
-overview, as step 11 says, with its commands run on the machine over SSH.
-Its heading tells the person that `/hedge` shows this overview again any
-time, and that `/hedge <what you want>` goes straight to any Hedge task.
-Give the first prompt and the other lines of step 11, with these changes:
+`<ssh host>` in place of `coder.<hub>`. Then end setup as step 11 says,
+with the `/hedge` overview and its commands run on the machine, and add one
+line:
 
-- **Updates.** This machine runs `hedge update` itself, at the times the
-  last screen of setup lists under "Runs by itself".
 - **More machines.** To add another Linux machine later, type
   `/add-hedge-machine` in any thread. The add-hedge-machine skill walks
   you through it.
-
-End with a short **TL;DR** and `➡️ You can **settle** this thread`, as step
-11 says.

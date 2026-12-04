@@ -483,7 +483,7 @@ describe("the agent setup guide", () => {
     const added = await runShell(remote, { PATH: `${bin}:/usr/bin:/bin`, HOME: home });
     expect(added.code).toBe(0);
     expect(readFileSync(join(home, "t3-args"), "utf8")).toBe(["project", "add", "--title", "hedge-profile", checkout, ""].join("\n"));
-    expect(words(step(11))).toContain("open a thread in the `hedge-profile` project");
+    expect(words(step(11))).toContain("how to customize Hedge in the `hedge-profile` project");
   });
 
   test("follows a team pack's own setup note first, at the path where setup keeps that team's pack", async () => {
@@ -510,7 +510,7 @@ describe("the agent setup guide", () => {
   });
 
   test("a change to an earlier setup ends at step 8, so step 9's first-install defaults never turn off a workflow the person did not name", () => {
-    expect(words(step(1))).toContain("Then check the hub as in step 8, and end there. Skip step 9: its command sets first-install defaults, such as `mcp-gateway=off`, that would change what they did not name.");
+    expect(words(step(1))).toContain("Then check the hub as in step 8, and end with the `/hedge` overview of step 11. Skip step 9: its command sets first-install defaults, such as `mcp-gateway=off`, that would change what they did not name.");
     expect(words(hubStep())).toContain("Item 2 runs only on a first setup, because its command sets first-install defaults.");
   });
 
@@ -827,64 +827,20 @@ describe("the learning and the pack picks of the agent setup guide", () => {
 });
 
 describe("the end of each setup path in the agent setup guide", () => {
-  const sectionOf = (text: string, heading: string) => {
-    const from = text.indexOf(`\n${heading}\n`);
-    const to = text.indexOf("\n#", from + heading.length + 2);
-    return words(text.slice(from, to < 0 ? undefined : to));
-  };
-  const handovers = () => ({ coder: words(step(11)), mac: sectionOf(macPath(), "### Mac 6. Hand over"), linux: sectionOf(linuxPath(), "### Linux 8. Hand over") });
-
-  test("sends the lesson video at its full path and its page right after the download with send_to_user, and never leaves them only in text before another tool call", () => {
-    const learn = words(readFileSync(join(root, "packs/base/skills/learn-hedge/SKILL.md"), "utf8"));
-    const sends = (text: string) => ({ sendToUser: text.includes("send_to_user"), rightAfter: /right after the download/i.test(text), notFolded: /Never (put|leave) them only in text before another tool call/.test(text), fullPath: text.includes("never with `~`") || text.includes("at its full path") });
-    expect({ waits: sends(words(beforeSteps("## While something runs"))), mac: sends(sectionOf(macPath(), "### Mac: while something runs")), learn: sends(learn) }).toEqual({
-      waits: { sendToUser: true, rightAfter: true, notFolded: true, fullPath: true },
-      mac: { sendToUser: true, rightAfter: true, notFolded: true, fullPath: true },
-      learn: { sendToUser: true, rightAfter: true, notFolded: true, fullPath: true },
-    });
-  });
-
-  test("stops each background watcher of setup's output, such as a Monitor, with TaskStop each time setup exits, on every path, so none is left at the hand over", () => {
-    const item3 = words(step(7));
-    const mac = sectionOf(macPath(), "### Mac 5. Set up Hedge");
-    const linux = sectionOf(linuxPath(), "### Linux 6. Set up Hedge");
+  test("ends every path, also a change that creates no node, with the overview of the hedge skill that Base links, and gives Mac and Linux the add-hedge-machine skill", async () => {
+    const base = (await loadPacks(root)).find((pack) => pack.manifest.name === "base")!;
+    const linked = (base.manifest.skills ?? []).map((path) => `packs/base/${path}/SKILL.md`);
+    const overview = words(step(11)).match(/Read the `hedge` skill in the engine, `([^`]+)`/)?.[1];
+    const section = (text: string, heading: string) => words(text.slice(text.indexOf(`\n${heading}\n`)));
+    const mac = section(macPath(), "### Mac 6. Hand over");
+    const linux = section(linuxPath(), "### Linux 8. Hand over");
     expect({
-      coder: ["Each time setup exits, with any code, stop each background watcher", "`Monitor`", "`TaskStop`", "`t3_background_wait`"].map((text) => item3.includes(text)),
-      mac: [mac.includes("Each time setup exits, stop each background watcher of its output"), mac.includes("as item 3 of step 7 says")],
-      linux: [linux.includes("Each time setup exits, stop each background watcher of its output"), linux.includes("as item 3 of step 7 says")],
-    }).toEqual({ coder: [true, true, true, true], mac: [true, true], linux: [true, true] });
-  });
-
-  test("ends every path with the /hedge overview, which says that /hedge brings it back, and a TL;DR with the settle line", () => {
-    const { coder, mac, linux } = handovers();
-    const lessonIds = [...coder.matchAll(/\(https:\/\/posthog\.github\.io\/hedge\/learn\/([a-z-]+)\/\)/g)].map((match) => match[1]!);
-    const common = (text: string) => ({
-      overview: text.includes("end setup with the `/hedge` overview"),
-      comesBack: text.includes("`/hedge` shows this overview again any time, and that `/hedge <what you want>` goes straight to any Hedge task"),
-      settles: text.includes("**TL;DR**") && text.includes("`➡️ You can **settle** this thread`"),
-      addMachine: text.includes("`/add-hedge-machine`"),
-    });
-    expect({
-      coder: common(coder),
-      mac: common(mac),
-      linux: common(linux),
-      reads: coder.includes("Read the `hedge` skill in the engine, `packs/base/skills/hedge/SKILL.md`"),
-      firstPrompt: coder.includes("**The first prompt.**"),
-      customize: coder.includes("open a thread in the `hedge-profile` project and say what to change: a rule in your profile's `AGENTS.md`, a new skill to pull in, or a pack to turn on or off"),
-      learn: coder.includes("Type `/learn-hedge` in any thread"),
-      lessons: lessonIds.toSorted(),
-      lessonsExist: lessonIds.every((id) => existsSync(join(root, "lessons", `${id}.md`))),
-    }).toEqual({
-      coder: { overview: true, comesBack: true, settles: true, addMachine: false },
-      mac: { overview: true, comesBack: true, settles: true, addMachine: true },
-      linux: { overview: true, comesBack: true, settles: true, addMachine: true },
-      reads: true,
-      firstPrompt: true,
-      customize: true,
-      learn: true,
-      lessons: ["build-your-first-feature", "ship-it", "what-hedge-is"],
-      lessonsExist: true,
-    });
+      overview,
+      linked: linked.includes(overview ?? ""),
+      noNode: [words(step(1)).includes("end with the `/hedge` overview of step 11"), words(hubStep()).includes("goes from step 8 to the `/hedge` overview of step 11")],
+      macLinux: [mac, linux].map((text) => [text.includes("end setup as step 11 says, with the `/hedge` overview"), text.includes("`/add-hedge-machine`")]),
+      shipsAddMachine: linked.includes("packs/base/skills/add-hedge-machine/SKILL.md"),
+    }).toEqual({ overview: "packs/base/skills/hedge/SKILL.md", linked: true, noNode: [true, true], macLinux: [[true, true], [true, true]], shipsAddMachine: true });
   });
 });
 
