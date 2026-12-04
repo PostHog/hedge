@@ -82,7 +82,7 @@ async function keepModeRead(home: string, source: string, events: LedgerEvent[],
   await rename(staged, join(directory, own.name));
   const reads = await savedReads(home);
   const now = clock().getTime();
-  const stale = reads.filter(({ at, read }) => !read || at > now || (read.source === source ? laterFirst(own, read) < 0 : at < own.at));
+  const stale = reads.filter(({ at, read }) => !read || at > now || (read.source === source && laterFirst(own, read) < 0));
   for (const { name } of stale) await rm(join(directory, name), { force: true });
 }
 

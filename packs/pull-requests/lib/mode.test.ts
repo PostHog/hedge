@@ -663,8 +663,7 @@ describe("hedge mode", () => {
       rmSync(ledgerPath(run.home), { recursive: true });
       writeFileSync(ledgerPath(run.home), ledger);
       saveRead(run.home, "2026-12-04T21:00:00.000Z", "{not json");
-      saveRead(run.home, "2026-12-04T09:00:00.000Z", JSON.stringify({ at: "2026-12-04T09:00:00.000Z", source: "old-hub", events: [repoRow("auto", "2026-11-27T08:00:00.000Z", "a"), repoRow("full", "2026-11-27T09:00:00.000Z", "b")] }));
-      await show(run);
+            await show(run);
       expect(readdirSync(readsIn(run.home))).toHaveLength(1);
       expect(savedText(run.home)).not.toContain("a".repeat(40));
       breakLedger(run);
@@ -722,6 +721,33 @@ describe("hedge mode", () => {
       expect(printed.at(-1)).toStartWith(noGrant);
       newHub.down = true;
       expect(await firstLine(onNew, printed)).toBe("Mode: Auto");
+    });
+
+    test("a read of a new hub keeps the old hub's reads, so a switch back never revives a grant this machine saw revoked", async () => {
+      const printed: string[] = [];
+      let clock = new Date(cachedAt);
+      const oldHub = fakeHub();
+      const newHub = fakeHub();
+      oldHub.grant(repoRow("auto", "2026-11-27T08:00:00.000Z", "strict"));
+      const onOld = onHub(oldHub, printed, () => clock);
+      const onNew = { ...onOld, env: settings({ "hub.alias": "new-hub" }), ssh: newHub.ssh };
+      oldHub.hold = true;
+      const slow = show(onOld);
+      const read = await oldHub.next();
+      const seen = read.run();
+      oldHub.hold = false;
+      oldHub.grant(repoRow("supervised", "2026-11-27T09:00:00.000Z", "revoked"));
+      clock = new Date("2026-12-04T08:01:00.000Z");
+      expect(await firstLine(onOld, printed)).toBe("Mode: Supervised");
+      clock = new Date("2026-12-04T08:02:00.000Z");
+      await show(onNew);
+      read.answer(seen);
+      await slow;
+      oldHub.down = true;
+      expect(await firstLine(onOld, printed)).toBe("Mode: Supervised");
+      newHub.down = true;
+      expect(await firstLine(onNew, printed)).toStartWith("Mode: Supervised");
+      expect(printed.at(-1)).toContain("ledger: the decision ledger could not be read (hub new-hub unreachable");
     });
 
     test("the age counts from when a good read starts to when the failed read ends, so a slow read neither outlives 24 hours nor misses a show that read meanwhile", async () => {

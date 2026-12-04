@@ -15,8 +15,10 @@
   in `~/.local/state/hedge/logs/mode-ledger/`, named by the time the read
   started. The ledger only grows, so the read that saw the most rows counts,
   whichever command wrote it last; its age counts from the newest read of
-  that size. Each write removes the reads that saw less, reads dated after
-  now, and older reads of another ledger. A broken read gives no mode.
+  that size. Each write removes the reads of its ledger that saw less, and
+  reads dated after now; it keeps the reads of another ledger. A broken read
+  gives no mode. The ledger guard refuses an agent's write to these reads,
+  as it does for the ledger.
 - The proof and decision commands and the merge hook do not use that read.
   They still stop, and the merge hook still refuses every merge, until the
   ledger can be read, because only the ledger shows a proof gap that an
