@@ -1014,8 +1014,10 @@ Then end setup with the `/hedge` overview, the start screen of Hedge.
 Read the `hedge` skill in the engine, `packs/base/skills/hedge/SKILL.md`,
 and show its overview once, with each of its commands run on the hub over
 SSH. When the engine there has no such file, such as an older engine on a
-change to an earlier setup, skip the overview: give the lines below, and
-say that `/hedge` comes with the next nightly `hedge update`. The overview tells the person that `/hedge` shows it again any time,
+change to an earlier setup, skip the overview. Then say that
+`hedge update` brings `/hedge`, and give the lines below with two more:
+open a thread in the `hedge-profile` project to customize Hedge, and the
+lesson library at `https://posthog.github.io/hedge/learn/`. The overview tells the person that `/hedge` shows it again any time,
 and that `/hedge <what you want>` goes straight to any Hedge task. It holds
 the live setup, how to customize Hedge in the `hedge-profile` project,
 `/learn-hedge`, and the three video lessons. After it, give these lines:

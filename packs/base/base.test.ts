@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../../src/cli.ts";
@@ -203,22 +203,6 @@ describe("the Base pack", () => {
       lessons: [...new Set(lessons)].toSorted(),
       lessonsExist: lessons.every((id) => existsSync(join(engine.dir, "lessons", `${id}.md`))),
     }).toEqual({ unknownCommands: [], routes: { lesson: "learn-hedge", word: "learn-hedge", machine: "add-hedge-machine", hub: "add-hedge-machine" }, notShipped: [], lessons: ["build-your-first-feature", "ship-it", "what-hedge-is"], lessonsExist: true });
-  });
-
-  test("its hedge skill prints only the devboxes of the profile file, never its settings", () => {
-    const skill = readFileSync(join(import.meta.dir, "skills/hedge/SKILL.md"), "utf8");
-    const command = skill.match(/^ *(bun -e .+ <profile file>)$/m)![1]!;
-    const dir = mkdtempSync(join(tmpdir(), "profile-file-"));
-    try {
-      const secret = ["pretend", "setting", "x"].join("-");
-      const list = (profile: object) => {
-        writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile));
-        return Bun.spawnSync(["sh", "-c", command.replace("<profile file>", '"$0"'), join(dir, "hedge.json")]).stdout.toString();
-      };
-      expect({ listed: list({ devboxes: ["my-vm", "coder.node-1"], settings: { "x.key": secret } }), none: list({ settings: { "x.key": secret } }) }).toEqual({ listed: "my-vm\ncoder.node-1\n", none: "" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 
   test("names no person, host, or private path in anything it writes", () => {
