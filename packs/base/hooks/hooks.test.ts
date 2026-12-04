@@ -283,6 +283,8 @@ describe("secret guard", () => {
     ["a commit SHA after the word value in prose", `The check returns the value \`${commit}\` from the fixture that names ${cookieKey}.`],
     ["a file path with digits", `The pinned TypeScript at \`node_modules/typescript/lib/lib.es2021.string.d.ts\` declares it; the fixture names ${cookieKey}.`],
     ["a long test identifier", `const token = ["${body(10)}", "${body(22)}"].join("-"); // ${cookieKey}`],
+    ["a fence info string above a placeholder", `${cookieKey}\nvalue:\n\`\`\`typescript-v5.6.3-playground\n<redacted>\n\`\`\``],
+    ["a long number after an empty template literal", `// ${cookieKey}\nconst value = \`\`\n12345678901234567890123 * 2;`],
   ])("leaves review text alone that names a Metabase cookie beside %s", (_, text) => {
     expect(guard("claude", promptEvent(text))).toBeUndefined();
     expect(guard("claude", toolEvent({ stdout: text }))).toBeUndefined();
@@ -323,6 +325,7 @@ describe("secret guard", () => {
     ["another value in a value assignment inside a backticked value field", `metabase${"."}DEVICE\nvalue: \`value=${otherValue}\``, otherValue],
     ["another value in escaped backticks inside a template literal", `const page = \`{ name: 'metabase${"."}DEVICE', value: \\\`${otherValue}\\\` }\`;`, otherValue],
     ["another value in an escaped fence inside a template literal", `const note = \`${cookieKey}\nvalue:\n\\\`\\\`\\\`text\n${otherValue}\n\\\`\\\`\\\`\`;`, otherValue],
+    ["another value in a fenced block with a multiword info string after its value key", `${cookieKey}\nvalue:\n\`\`\`text title=example\n${otherValue}\n\`\`\``, otherValue],
     ["another value in a fenced block tagged c++ after its value key", `${cookieKey}\nvalue:\n\`\`\`c++\n${otherValue}\n\`\`\``, otherValue],
     ["another value in a fenced block tagged base64 after its value key", `${cookieKey}\nvalue:\n\`\`\`base64\n${otherValue}\n\`\`\``, otherValue],
     ["another value after a value key whose colour markers end in a full stop", `${cookieKey}\nvalue: ${"\x1b[0m".repeat(50_000)}.\nvalue=${otherValue}`, otherValue],
@@ -345,6 +348,13 @@ describe("secret guard", () => {
   ])("leaves value keys followed by %s alone", (_, text) => {
     expect(guard("claude", toolEvent(text))).toBeUndefined();
     expect(guard("claude", promptEvent(text))).toBeUndefined();
+  });
+
+  test("redacts a value followed by a long run of full stops and keeps the full stops", () => {
+    const stops = ".".repeat(256_000);
+    const output = JSON.stringify(guard("claude", toolEvent({ stdout: `${cookieKey} value: ${otherValue}${stops}` }))?.hookSpecificOutput);
+    expect(output).toContain(`[redacted Metabase session cookie]${stops}`);
+    expect(output).not.toContain(otherValue);
   });
 
   test.each([
