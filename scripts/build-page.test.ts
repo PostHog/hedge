@@ -4,7 +4,6 @@ import { join, posix } from "node:path";
 import type { LoadedPack, PackManifest } from "../src/pack/types.ts";
 import { tempDirs } from "../src/testing/git.ts";
 import { spawnAsync } from "../src/testing/spawn.ts";
-import { packCast } from "../page/cast.ts";
 import { packFlows } from "../page/flows.ts";
 import { logoMark } from "../page/logo.ts";
 import { firstStart, installLine, installPrompt, macLine, promptData, startPrompt, toggleSelected, type PageData, type PromptData } from "../page/model.ts";
@@ -231,8 +230,10 @@ describe("the site build", () => {
     const expected = data.packs.map((pack) => [pack.name, [hubOnly.includes(pack.name) ? "Needs an always-on Linux hub" : "Mac & Linux"]]);
     expect(data.packs.map((pack) => [pack.name, whereOf(page(`packs/${pack.name}/index.html`))])).toEqual(expected);
     expect(page("packs/index.html").split('<li class="pack-card').slice(1).map((card) => [card.match(/<a class="more" href="([a-z-]+)\/"/)![1], whereOf(card)])).toEqual(expected);
-    const pageWords = [...Object.values(packCast).map((role) => role.line), ...Object.values(packFlows).flat()];
-    expect(pageWords.filter((words) => /\bbox(es)?\b/i.test(words))).toEqual([]);
+    const cardLines = [...page("packs/index.html").matchAll(/<p class="pack-line">([^<]*)<\/p>/g)].map((match) => unescaped(match[1]!));
+    const flowSteps = data.packs.flatMap((pack) => [...(page(`packs/${pack.name}/index.html`).match(/<ol class="flow" id="flow-steps">[\s\S]*?<\/ol>/)?.[0] ?? "").matchAll(/<span class="flow-step">([^<]*)<\/span>/g)].map((match) => unescaped(match[1]!)));
+    expect([cardLines.length, flowSteps.length]).toEqual([data.packs.length, Object.values(packFlows).flat().length]);
+    expect([...cardLines, ...flowSteps].filter((words) => /\bbox(es)?\b/i.test(words))).toEqual([]);
     for (const [path, html] of pagesOf(files)) expect([path, visibleText(html).match(/Needs a hub\b/g)]).toEqual([path, null]);
   });
 
