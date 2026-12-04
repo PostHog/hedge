@@ -7,6 +7,28 @@
 - `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
   longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
 
+### A thread knows its mode while the hub is down
+
+- When the decision ledger cannot be read, such as while the hub is down,
+  `hedge mode show` now prints the mode from the last read of the ledger on
+  this machine, up to 24 hours old, when that read was of the same ledger:
+  after a switch to another hub, it gives no mode. A last line that starts
+  with `ledger:` says that the ledger could not be read and how old the
+  read is.
+- Each read of the ledger by `hedge mode show` or `hedge mode set`, the
+  read back after a write included, keeps its mode rows in a file of its own
+  in `~/.local/state/hedge/logs/mode-ledger/`, named by the time the read
+  started. The ledger only grows, so the read that saw the most rows counts,
+  whichever command wrote it last; its age counts from the newest read of
+  that size. Each write removes the reads of its ledger that saw less, and
+  keeps the reads of another ledger. A broken read
+  gives no mode until a person removes it. The ledger guard refuses an agent's write to these reads,
+  as it does for the ledger.
+- The proof and decision commands and the merge hook do not use that read.
+  They still stop, and the merge hook still refuses every merge, until the
+  ledger can be read, because only the ledger shows a proof gap that an
+  agent accepted.
+
 ### Hedge tells you what changed after an update
 
 - When `hedge update` moves the engine, it prints the heading of each
