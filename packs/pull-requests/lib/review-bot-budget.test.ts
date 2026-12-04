@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hubLedger } from "./decision-ledger.ts";
 import { readsOf } from "./proof.ts";
@@ -35,7 +35,11 @@ function reviewBot(pr: Checkout) {
     const printed: string[] = [];
     const print = spyOn(console, "log").mockImplementation((...line: unknown[]) => void printed.push(line.join(" ")));
     try {
-      const round = await reviewRound({ action: "review", repo: repository, pr: 42, minutes: 15, deep: false, request: false }, env, async () => JSON.stringify({ body: pr.githubBody(), head: { sha: head } }), { home: pr.home, ledger: () => hubLedger(pr.home, pr.env) });
+      const gh = async (args: string[]) => {
+        if (args.join(" ") !== `api --hostname github.com repos/${repository}/pulls/42`) throw new Error(`gh: the fake serves ${repository}#42 only, not ${args.join(" ")}`);
+        return JSON.stringify({ body: pr.githubBody(), head: { sha: head } });
+      };
+      const round = await reviewRound({ action: "review", repo: repository, pr: 42, minutes: 15, deep: false, request: false }, env, gh, { home: pr.home, ledger: () => hubLedger(pr.home, pr.env), now: () => pr.clock.now });
       return { round, printed, ran: existsSync(ran) };
     } finally { print.mockRestore(); }
   };
@@ -47,18 +51,26 @@ const reads = async (pr: Checkout, repository = "example/product") => readsOf(pr
 async function panel(pr: Checkout) {
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const numbers = [...(await pr.hedge("show", "--round", "1")).output.matchAll(/^(\d+)\. /gm)].map(([, number]) => number);
+  writeFileSync(join(pr.repository, "responses.md"), numbers.map((number) => `${number}. fixed: the greeting names the member\n`).join(""));
+  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
   return pr.git("rev-parse", "HEAD");
 }
+
+const refusalOf = (round: { reason?: string }) => round.reason ?? "";
+const lastRead = (cap: number, level: string) => `The review budget of ${cap} reads at review level ${level} has one read left, and the review bot never takes it: hedge proof review needs it to read HEAD.`;
 
 test.each([
   ["a failed request", { outcome: "failed", reason: "Resolve is running" }],
   ["a request no answer came for", { outcome: "no-answer" }],
   ["a handler that crashed", undefined],
   ["a review of another commit than the head", { outcome: "reviewed", head: newer }],
-] as const)("%s uses no read, and the review of the head after it uses one", async (_, result) => {
-  const { pr } = await pullRequestAt("medium");
+] as const)("%s uses no read, and a review of a newer head after it uses one", async (_, result) => {
+  const { pr } = await pullRequestAt("high", graded("critical (b)", "high"));
   const bot = reviewBot(pr);
   expect((await bot(result)).round.outcome).not.toBe("reviewed");
+  expect(await reads(pr)).toBe(0);
+  await pr.commit("feature.ts", "greet by name\n");
   expect((await bot("reviewed")).round.outcome).toBe("reviewed");
   expect(await reads(pr)).toBe(1);
 });
@@ -82,6 +94,10 @@ test("a review asked under another case of the repository name counts in the sam
   expect((await bot("reviewed", "Example/Product")).round.outcome).toBe("reviewed");
   const base = await panel(pr);
   expect(await reads(pr, "EXAMPLE/product")).toBe(2);
+  const again = await bot("reviewed");
+  expect([again.round.outcome, again.ran]).toEqual(["reviewed", true]);
+  const markers = (store: string) => existsSync(join(store, "review-bot")) ? readdirSync(join(store, "review-bot")) : [];
+  expect([...markers(pr.pullRequest), ...markers(join(pr.home, ".local/state/hedge/proof/Example/Product/42"))]).toHaveLength(1);
   await pr.commit("feature.ts", "greet by name\n");
   const refused = await pr.hedge("review", "--scope", "final", "--base", base).then(() => "ran", (error: Error) => error.message);
   expect(refused).toStartWith("The review budget of 2 reads at review level low is spent, and no read checks the production changes since");
@@ -98,14 +114,14 @@ test("past the cap a review of a new head asks the bot nothing and is refused wi
   const { round, printed, ran } = await bot("reviewed");
   expect(ran).toBe(false);
   expect(round.outcome).toBe("failed");
-  const reason = "reason" in round ? round.reason : "";
+  const reason = refusalOf(round);
   expect(reason).toStartWith("The review budget of 2 reads at review level low is spent. At review level low no further read runs, --agent and --override alike. Revert each production fix no read checked yet: the gate carries a revert of a PR commit, and no Known issues item stands in for a read.");
   expect(reason).toContain(knownIssues);
   expect(printed).toEqual([reason]);
   expect(await reads(pr)).toBe(2);
 });
 
-test("before the first panel a review is refused when it would take the panel's read", async () => {
+test("the review bot never takes the last read, so the first panel still runs after it", async () => {
   const { pr } = await pullRequestAt("medium");
   const bot = reviewBot(pr);
   await bot("reviewed");
@@ -113,19 +129,42 @@ test("before the first panel a review is refused when it would take the panel's 
   await bot("reviewed");
   await pr.commit("feature.ts", "greet the member\n");
   const { round, ran } = await bot("reviewed");
-  expect(ran).toBe(false);
-  expect("reason" in round ? round.reason : "").toBe("The review budget of 3 reads at review level medium has one read left, and it is the panel's: run hedge proof review before you ask the review bot again.");
+  expect([ran, refusalOf(round)]).toEqual([false, lastRead(3, "medium")]);
   expect(await panel(pr)).toBe(await pr.git("rev-parse", "HEAD"));
   expect(await reads(pr)).toBe(3);
 });
 
-test("an ungraded PR gets one review, so the panel keeps its read once it is graded", async () => {
+test("after the panel at level low, the review bot leaves the final read to hedge proof review", async () => {
+  const { pr, reviewer } = await pullRequestAt("low");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet by name\n");
+  const { round, ran } = await bot(pr);
+  expect([ran, refusalOf(round)]).toEqual([false, lastRead(2, "low")]);
+  reviewer.answer("FINDINGS:\n(none)\nCOVERED: feature.ts\n");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+  async function bot(pr: Checkout) { return reviewBot(pr)("reviewed"); }
+});
+
+test("the first review of a graded PR pins its level, so a regrade before the panel changes neither the cap nor the lenses", async () => {
+  const { pr } = await pullRequestAt("high", graded("critical (b)", "high"));
+  const bot = reviewBot(pr);
+  await bot("reviewed");
+  await pr.commit("feature.ts", "greet by name\n");
+  await bot("reviewed");
+  pr.pullRequestState({ body: graded("non-critical", "low") });
+  expect((await pr.hedge("level")).output).toStartWith("Review level: high (derived: merge-risk grade high, Tier critical, pinned at the PR's first read)");
+  await pr.commit("feature.ts", "greet the member\n");
+  expect((await bot("reviewed")).round.outcome).toBe("reviewed");
+  expect(await reads(pr)).toBe(3);
+});
+
+test("an ungraded PR gets one review", async () => {
   const { pr } = await pullRequestAt("medium", "Adds the greeting.");
   const bot = reviewBot(pr);
   expect((await bot("reviewed")).round.outcome).toBe("reviewed");
   await pr.commit("feature.ts", "greet by name\n");
   const { round, ran } = await bot("reviewed");
   expect(ran).toBe(false);
-  expect("reason" in round ? round.reason : "").toStartWith("Review level: ungraded: ");
-  expect("reason" in round ? round.reason : "").toEndWith("An ungraded PR gets one review bot round, so its panel keeps a read: add the merge-risk callout with its grade and Tier line, then run this command again");
+  expect(refusalOf(round)).toStartWith("Review level: ungraded: ");
+  expect(refusalOf(round)).toEndWith("An ungraded PR gets one review bot round: add the merge-risk callout with its grade and Tier line, then run this command again");
 });

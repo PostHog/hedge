@@ -21,17 +21,19 @@ function bot(script: string) {
   writeFileSync(handler, `const path = Bun.env.HEDGE_REVIEW_RESULT;\nawait Bun.write(${JSON.stringify(seen)}, JSON.stringify({ path, existed: path ? await Bun.file(path).exists() : null }));\n${script}\n`);
   const env = { HEDGE_HANDLERS: JSON.stringify({ "review-bot": handler }), HEDGE_SETTINGS: "{}", PATH: process.env.PATH };
   const asked: string[][] = [];
-  const pull = (head: unknown) => async (args: string[]) => (asked.push(args), JSON.stringify({ body: "", head: { sha: head } }));
+  const pull = (head: unknown) => async (args: string[]) => {
+    asked.push(args);
+    if (args.join(" ") !== "api --hostname github.com repos/acme/widgets/pulls/12") throw new Error(`gh: the fake serves acme/widgets#12 only, not ${args.join(" ")}`);
+    return JSON.stringify({ body: "", head: { sha: head } });
+  };
   const seenBy = () => (existsSync(seen) ? JSON.parse(readFileSync(seen, "utf8")) as { path: string; existed: boolean } : undefined);
-  return { env, pull, asked, seenBy };
+  const home = join(root, "home");
+  return { env, pull, asked, seenBy, home };
 }
 
 const writes = (text: string, exitCode: number) => `await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!, ${JSON.stringify(text)});\nprocess.exit(${exitCode});`;
 
-const ask = (env: Record<string, string | undefined>, gh: Gh) => {
-  const home = temp.make("hedge-review-home-");
-  return reviewRound(request, env, gh, { home, ledger: () => localLedger(home) });
-};
+const ask = (env: Record<string, string | undefined>, gh: Gh, home = temp.make("hedge-review-home-")) => reviewRound(request, env, gh, { home, ledger: () => localLedger(home), now: () => new Date("2026-12-04T12:00:00Z") });
 
 async function quietly<T>(run: () => Promise<T>): Promise<{ value: T; printed: string[] }> {
   const printed: string[] = [];
@@ -43,10 +45,9 @@ async function quietly<T>(run: () => Promise<T>): Promise<{ value: T; printed: s
 test("a review at the head it asked for reports that head as reviewed, and the next round cannot reuse its result", async () => {
   const once = join(temp.make("hedge-review-once-"), "answered");
   const box = bot(`if (!(await Bun.file(${JSON.stringify(once)}).exists())) {\n  await Bun.write(Bun.env.HEDGE_REVIEW_RESULT!, ${JSON.stringify(fixture)});\n  await Bun.write(${JSON.stringify(once)}, "");\n}\nprocess.exit(1);`);
-  const first = await quietly(() => ask(box.env, box.pull(reviewed)));
+  const first = await quietly(() => ask(box.env, box.pull(reviewed), box.home));
   expect(first.value).toEqual({ outcome: "reviewed", asked: reviewed, reviewed, exitCode: 1 });
-  expect(box.asked.some((args) => args.includes("repos/acme/widgets/pulls/12"))).toBe(true);
-  const second = await quietly(() => ask(box.env, box.pull(reviewed)));
+  const second = await quietly(() => ask(box.env, box.pull(reviewed), box.home));
   expect(second.value).toEqual({ outcome: "crashed", asked: reviewed, exitCode: 1 });
 });
 
