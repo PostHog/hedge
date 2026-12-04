@@ -1,14 +1,14 @@
 ---
 title: Build your first feature
 shelf: start
-for: Your first thread, once your hub and node run.
-after: You can start a build with one sentence, and you know how Hedge sizes it, proves it, and what to read in the pull request.
+for: Your first thread, once Hedge is set up on your Mac.
+after: You can start a build with one sentence, and you know how Hedge sizes it, proves it, what to read in the pull request, and how your mode sets what comes to you.
 next: ship-it
 ---
 
 ## One sentence starts a build
 
-Your hub and node are running. Your first thread is open. You type just one sentence. Build a dark mode switch for the settings page. What comes back is a pull request. It's tested, reviewed by a second model, and proven. Plus the few decisions only you can make. You can also skip the word build. Just describe the change. The Everyday preset turns on the Orchestration pack. With it, every change starts the same way.
+Hedge is set up on your Mac. Your first thread is open. You type just one sentence. Build a dark mode switch for the settings page. What comes back is a pull request. It's tested, reviewed by a second model, and proven. Plus the few decisions only you can make. You can also skip the word build. Just describe the change. The Everyday preset turns on the Orchestration pack. With it, every change starts the same way.
 
 ## Hedge sizes the work first
 
@@ -16,7 +16,7 @@ Before any code, the build skill sizes the work. A question just gets an answer.
 
 ## Worth it? Then it starts
 
-Next, the impact check asks one thing. Does the work pay into a goal? The first time, it asks for your goal. Work that pays into it starts now. Work that does not, parks. A park keeps its reason. And the event that brings it back. Such as a date. Or a second report of the same problem. So nothing is lost. And nothing starts just because it was asked for.
+Next, the impact check asks one thing. Does the work pay into a goal? At first, you have no goals set. So what you ask for starts right away. Later, you can add a goals file. Then Hedge pushes back. Work that pays into a goal starts now. Work that does not, parks. A park keeps its reason. And the event that brings it back. Such as a date. Or a second report of the same problem. So nothing is lost. And nothing pulls you off your goals.
 
 ## Open questions come first
 
@@ -24,23 +24,23 @@ Some work has a question the code cannot answer. Maybe a fact outside the reposi
 
 ## Tests first, then the code
 
-Then the work starts on a node. It gets its own copy of the repository. Does the change alter behaviour? Then the agent first writes a test that fails. The dark mode switch does not exist yet. Then it writes the code that makes the test pass. So the proof is part of the change. From the very start. And the next change cannot quietly break it.
+Then the work starts in its own copy of the repository. Does the change alter behaviour? Then the agent first writes a test that fails. The dark mode switch does not exist yet. Then it writes the code that makes the test pass. So the proof is part of the change. From the very start. And the next change cannot quietly break it.
 
 ## A second model reviews it
 
-The agent opens a draft pull request. Then a reviewer reads it. Are Claude and ChatGPT both signed in? That is the default plan. Then a GPT model reviews the code Claude wrote. The reviewer does not share the writer's blind spots. A risky change gets the QA swarm. So does any change you want to ship. That is several reviewers, each with its own lens. The more risk, the more reviewers. Each valid finding is fixed with a test. The loop stops when a review finds no new bug.
+The agent opens a draft pull request. Then a reviewer reads it. Are Claude and ChatGPT both signed in? That is the default plan. Then a GPT model reviews the code Claude wrote. The reviewer does not share the writer's blind spots. Each pull request gets a review level. Low, medium, or high. A bigger or riskier change gets a higher level. That means more reads. And more lenses of the QA swarm. Each lens is a reviewer with its own focus. Each valid finding is fixed with a test. The loop stops when a review finds no new bug.
 
 ## Read the risk, then the proof
 
 The pull request comes back. You read three parts. The risk callout sits at the top. It says how far a mistake could reach. Whether a revert undoes it. And how to switch it off. The testing section says what was run. And what it showed. A change you can see gets screenshots. Is something left? Then known issues says what, and why. In a minute, you know whether it's safe to ship.
 
-## You decide what is yours
+## Your mode decides what is yours
 
-Along the way, small calls come up. One more review round, maybe. Or a proof that could not run. By default, the thread asks you each time. It sends a card you answer in the inbox. Once you trust it, there's one setting. `hedge set pull-requests.autonomy=end`. Then it decides those calls alone. And it shows you one table at the end. Some things still come to you at once. A one-way door. A security finding. A blocked action.
+Along the way, small calls come up. Which review level a pull request gets. Or a proof that could not run. Your mode decides who makes them. Supervised is the default. It asks you before each call. It sends a card you answer in the inbox. And it stops at a draft. Say mode auto, and it makes the routine calls itself. It marks the pull request ready. Then it brings you one merge card. Some things still come to you at once. A one-way door. A security finding. A blocker. Say mode full, and it decides everything. A council of models weighs the hard calls. It stamps, merges, and reports once at the end.
 
-## Two phrases decide how far it goes
+## One word changes where it stops
 
-By default, it stops at a draft pull request. You mark it ready for review yourself. Say full send, and the QA swarm runs. The pull request is marked ready. Once a teammate approves, it merges. Then it watches the rollout. Stamp it uses your team's approval bot instead. When your team has one. The next lesson, Ship it, shows each word.
+So your mode sets where each pull request stops. Supervised stops at a draft. Auto stops at ready, with a merge card. Full merges, and watches the rollout. One word changes that, for one pull request. Full stop keeps it a draft. Say full send, and it goes all the way. Once a teammate approves, it merges. Then it watches the rollout. Stamp it uses your team's approval bot instead. When your team has one. The next lesson, Ship it, shows each word.
 
 ## Go deeper when you need it
 
