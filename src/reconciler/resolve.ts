@@ -640,14 +640,16 @@ function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSourc
       if (links.has(name) || searched.has(name)) continue;
       searched.add(name);
       search ??= searchSkills(sources);
-      if (search.offline.length || search.unsearchable.length) continue;
+      if (search.unreachable.length) continue;
       const found = search.offered.get(name) ?? [];
       if (found.length === 1) links.set(name, { pack, dir: found[0]!, path: name });
       else plan.dropped.push({ pack, item: `skill ${name}`, reason: found.length ? `${caller} needs it, and the skill sources have more than one copy: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`, shown: true });
     }
   }
-  for (const source of [...(search?.offline ?? []), ...(search?.unsearchable ?? [])]) plan.dropped.push({ pack: source, item: "required skills", reason: "its source is unreachable" });
-  for (const source of search?.unsearchable ?? []) plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot search them, so it adds no required skill until it can", shown: true });
+  for (const source of search?.unreachable ?? []) {
+    plan.dropped.push({ pack: source, item: "required skills", reason: "its source is unreachable" });
+    plan.dropped.push({ pack: source, item: `skills of the ${source} source`, reason: "Hedge cannot reach or search them, so it adds no required skill until it can", shown: true });
+  }
 }
 
 function requiredNames(skillFile: string): { names: string[] } | { problem: string } {
@@ -687,12 +689,11 @@ function frontMatter(text: string) {
 
 const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);
 
-type SkillSearch = { offered: Map<string, string[]>; offline: string[]; unsearchable: string[] };
+type SkillSearch = { offered: Map<string, string[]>; unreachable: string[] };
 
 function searchSkills(sources: FetchedSource[]): SkillSearch {
   const offered = new Map<string, string[]>();
-  const offline: string[] = [];
-  const unsearchable: string[] = [];
+  const unreachable: string[] = [];
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || unreleasedSkillFolders.has(entry.name)) continue;
@@ -704,18 +705,18 @@ function searchSkills(sources: FetchedSource[]): SkillSearch {
   };
   for (const source of sources) {
     if ("error" in source) {
-      offline.push(source.ref.name);
+      unreachable.push(source.ref.name);
       continue;
     }
     try {
-      lstatSync(source.dir);
+      statSync(source.dir);
       const root = join(source.dir, "skills");
       if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) walk(root);
     } catch {
-      unsearchable.push(source.ref.name);
+      unreachable.push(source.ref.name);
     }
   }
-  return { offered, offline, unsearchable };
+  return { offered, unreachable };
 }
 
 function skillDir(pack: string, packDir: string, path: string, sources: FetchedSource[]) {

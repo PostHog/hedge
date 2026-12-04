@@ -336,8 +336,24 @@ describe("resolve", () => {
         unlock(kept);
         expect(readlinkSync(join(home, ".agents/skills/code-review"))).toBe(join(kept.dir, "skills/x/code-review"));
         expect(report.findings.map((finding) => finding.say)).toContainEqual(expect.stringContaining("until required skills of kept can be fetched"));
-        expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the kept source: Hedge cannot search them, so it adds no required skill until it can."]);
+        expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the kept source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
       }
+    });
+
+    test("says in doctor that a source it cannot fetch adds no required skill, also on a fresh home", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "never", repo: "owner/never", ref: "v1" }, error: "never fetched; run hedge apply" }]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the never source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
+    });
+
+    test("treats a source checkout whose cache link lost its target as one it cannot search", async () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      const dangling = join(temp.make("cache-"), "gone");
+      symlinkSync(join(temp.make("target-"), "missing"), dangling);
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt, { ref: { name: "gone", repo: "owner/gone", ref: "v1" }, dir: dangling, packs: [] }]);
+      expect(linked(result)["code-review"]).toBeUndefined();
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the gone source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
     });
 
     test.skipIf(process.getuid?.() === 0)("says in doctor that a source it cannot search adds no required skill, also on a fresh home", async () => {
@@ -346,7 +362,7 @@ describe("resolve", () => {
       const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, locked]);
       chmodSync(locked.dir, 0o755);
       expect(linked(result)["code-review"]).toBeUndefined();
-      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the locked source: Hedge cannot search them, so it adds no required skill until it can."]);
+      expect(await doctor(result)).toEqual(["Hedge leaves out the skills of the locked source: Hedge cannot reach or search them, so it adds no required skill until it can."]);
     });
 
     test.skipIf(process.getuid?.() === 0)("names in doctor a SKILL.md Hedge cannot read, and keeps the caller", async () => {
@@ -377,7 +393,7 @@ describe("resolve", () => {
       expect(linked(result)["code-review"]).toBeUndefined();
     });
 
-    test("offers no skill whose SKILL.md is a link, and nothing inside its folder", () => {
+    test("offers no skill whose SKILL.md is a link", () => {
       const matt = skillSource("matt", { "engineering/code-review": undefined });
       const outside = skillSource("outside", { "x/code-review": undefined });
       mkdirSync(join(matt.dir, "skills/loop/code-review"), { recursive: true });
@@ -387,11 +403,16 @@ describe("resolve", () => {
       mkdirSync(join(matt.dir, "skills/held/code-review/in-progress"), { recursive: true });
       writeFileSync(join(matt.dir, "skills/held/code-review/in-progress/definition.md"), "---\nname: code-review\ndescription: A draft.\n---\n");
       symlinkSync("in-progress/definition.md", join(matt.dir, "skills/held/code-review/SKILL.md"));
-      mkdirSync(join(matt.dir, "skills/demo"), { recursive: true });
-      symlinkSync(join(outside.dir, "skills/x/code-review/SKILL.md"), join(matt.dir, "skills/demo/SKILL.md"));
-      writeSkill(join(matt.dir, "skills/demo/examples/retro"));
-      const result = plan(callerProfile("code-review retro"), mac, [engine, agentSkills, matt]);
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
       expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+    });
+
+    test("looks for no skill inside a folder whose SKILL.md is a link", () => {
+      const matt = skillSource("matt", { "x/demo": undefined });
+      rmSync(join(matt.dir, "skills/x/demo/SKILL.md"));
+      symlinkSync("definition.md", join(matt.dir, "skills/x/demo/SKILL.md"));
+      writeSkill(join(matt.dir, "skills/x/demo/examples/retro"));
+      const result = plan(callerProfile("retro"), mac, [engine, agentSkills, matt]);
       expect(linked(result).retro).toBeUndefined();
     });
 
