@@ -2,46 +2,34 @@
 title: Build your first feature
 shelf: start
 for: Your first thread, once Hedge is set up on your Mac.
-after: You can start a build with one sentence, and you know how Hedge sizes it, proves it, what to read in the pull request, and how your mode sets what comes to you.
+after: You know the track every idea takes, how Hedge sizes a small, a medium, and a big idea, and the three sliders over the track: mode, effort, and proof.
 next: ship-it
 ---
 
-## One sentence starts a build
+## Start with /build
 
-Hedge is set up on your Mac. Your first thread is open. You type just one sentence. Build a dark mode switch for the settings page. What comes back is a pull request. It's tested, reviewed by a second model, and proven. Plus the few decisions only you can make. You can also skip the word build. Just describe the change. The Everyday preset turns on the Orchestration pack. With it, every change starts the same way.
+Hedge is set up on your Mac. Your first thread is open. Type `/build`. Then say what you want. Don't type one terse line. Use voice dictation. Talk, the way you would to a teammate. What bugs you, and why. Who it is for. What must not break. Speaking gives far more context than typing. More context means fewer questions later. What comes back is proven work. Plus the few decisions only you can make.
 
-## Hedge sizes the work first
+## The life of an idea
 
-Before any code, the build skill sizes the work. A question just gets an answer. A one-off is one pull request. Up to about four hundred lines. It starts without a plan question. An issue is a stack of pull requests. Up to three of them. You read its plan once, before the code. Anything bigger becomes a map. It gets a conductor and its lanes. The thread says its verdict in one line. So you know right away how big it is.
+First, zoom out. Every idea in Hedge takes the same track. Idea. Size and shape. Build and test. Proof and review. Ship and rollout. Hedge sizes each idea first. A question just gets an answer. A small change is a one-off. A bigger one is an issue. One still in fog is a map. Bigger ideas skip no step. They add preparation, before the code. Let's follow three ideas down the track. All in hog-cafe, an online ordering app.
 
-## Worth it? Then it starts
+## A small idea: one pull request
 
-Next, the impact check asks one thing. Does the work pay into a goal? At first, you have no goals set. So what you ask for starts right away. Later, you can set your goals. Then Hedge pushes back. Work that pays into a goal starts now. Work that does not, parks. A park keeps its reason. And the event that brings it back. Such as a date. Or a second report of the same problem. So nothing is lost. And nothing pulls you off your goals.
+First, a small idea. The tip at checkout rounds the wrong way. The fix is clear. It fits in about four hundred lines. So it's a one-off: one pull request. The work starts in its own copy of the repository. Your checkout stays untouched. A failing test comes first. It shows the bug. Then the code makes it pass. Next, a second model reviews it. Claude writes, and GPT reviews. Other model, other blind spots. Each valid finding gets fixed, with a test. Then the proof. The pull request opens with a risk callout. How far could a mistake reach? Can a revert undo it? Then testing: what ran, and what it showed. Then known issues. Once it merges, Hedge watches the rollout. Zoom out. That was the whole track, once.
 
-## Open questions come first
+## A medium idea: a stack
 
-Some work has a question the code cannot answer. Maybe a fact outside the repository decides the shape. Such as a price, or a limit. Then a research worker reads it first. Is the look still open? Then a prototype comes first. You see it before anyone builds it. Does the change move a boundary between modules? Then an architecture step draws it first. A prototype or an architecture step makes it an issue. So you approve the plan before the code.
+Next, a medium idea. Let customers pick a pickup time. Now questions come before the code. How many orders fit in one slot? That fact lives outside the repository. So a research step reads it first. How should the time picker look? Then a prototype comes first. You click through it before anyone builds it. Do two parts share a data shape? Then a contract step pins it. Now it's an issue. You approve the plan once. Then comes a stack of up to three pull requests. Slots, then the picker, then the email. Each one is built and proven like the small one. Zoom out. Same track, with planning in front.
 
-## Tests first, then the code
+## A big idea in fog: a map
 
-Then the work starts in its own copy of the repository. Does the change alter behaviour? Then the agent first writes a test that fails. The dark mode switch does not exist yet. Then it writes the code that makes the test pass. So the proof is part of the change. From the very start. And the next change cannot quietly break it.
+Now a big one. Orders drop off at checkout. You don't know why. You don't know the fix either. That's fine. Start with just the problem. It already helps. Type `/build`, and say what you see. Hedge makes a map. A map uncovers the fog, slowly. Research lanes find the facts. Where do people drop off? What did others try? Throwaway prototypes show options. Then it shapes the work with you, in rounds. Each round turns fog into decisions. Then one conductor thread fans out lanes. Each lane works in its own copy. Each brings back a proven stack. You talk to the conductor only. Zoom out. Four sizes on one track. A question gets an answer. A one-off gets one pull request. An issue gets a plan and a stack. A map clears the fog first. Later, you can set your goals. Then an impact check asks if new work pays into one.
 
-## A second model reviews it
+## Three sliders over the track
 
-The agent opens a draft pull request. Then a reviewer reads it. Are Claude and ChatGPT both signed in? That is the default plan. Then a GPT model reviews the code Claude wrote. The reviewer does not share the writer's blind spots. Each pull request gets a review level. Low, medium, or high. A bigger or riskier change gets a higher level. That means more reads. And more lenses of the QA swarm. Each lens is a reviewer with its own focus. Each valid finding is fixed with a test. The loop stops when a review finds no new bug.
+Three sliders sit over the track. The first is your mode. You pick it. Supervised is the default. It asks you at each call. And it stops at a draft. Auto makes the routine calls. It marks the pull request ready. Then it brings one merge card. A one-way door, a security finding, or a blocker still comes to you. Full decides everything, with a council of models. It merges, and reports once. A phrase changes one pull request. Draft PR holds it at the draft. Ship it merges once approved. Stamp it only asks your approval bot to stamp. Stamp it, ship it stamps and merges. In every mode, Hedge watches the rollout. The second slider is effort. Hedge picks a review level, or you set it. Low, medium, or high. Higher means more reads, and more lenses. The third slider is proof. Hedge picks it from the change. A behavior change owes a live run. A screen change owes screenshots. After the deploy, it checks again. You don't pick proof by hand.
 
-## Read the risk, then the proof
+## Next: Ship it
 
-The pull request comes back. You read three parts. The risk callout sits at the top. It says how far a mistake could reach. Whether a revert undoes it. And how to switch it off. The testing section says what was run. And what it showed. A change you can see gets screenshots. Is something left? Then known issues says what, and why. In a minute, you know whether it's safe to ship.
-
-## Your mode decides what is yours
-
-Along the way, small calls come up. Which review level a pull request gets. Or a proof that could not run. Your mode decides who makes them. Supervised is the default. It asks you before each call. It sends a card you answer in the inbox. And it stops at a draft. Say mode auto, and it makes the routine calls itself. It marks the pull request ready. Then it brings you one merge card. Some things still come to you at once. A one-way door. A security finding. A blocker. Say mode full, and it decides everything. A council of models weighs the hard calls. It stamps, merges, and reports once at the end.
-
-## One phrase changes where it stops
-
-So your mode sets where each pull request stops. Supervised stops at a draft. Auto stops at ready, with a merge card. Full merges on its own. Once a pull request merges, Hedge watches the rollout. In every mode. One phrase changes the stop, for one pull request. Say draft PR, and it stops before the merge. Say ship it, and it goes all the way. Once a teammate approves, it merges. Stamp it asks your team's approval bot to stamp. When your team has one. It does not merge on its own. Your mode, or ship it, decides that. So say stamp it, ship it. Then the bot stamps, and it merges. The next lesson, Ship it, goes deeper.
-
-## Go deeper when you need it
-
-That is a whole build. From one sentence to a proven pull request. You typed one line. You answered what was yours. And you read one page. The library picks up where this one pointed. The QA swarm. Grilling and prototypes. The map. And impact.
+That's the life of an idea in Hedge. One track. Three ideas. Three sliders. The next lesson, Ship it, follows one pull request to the rollout. Stuck along the way? Type /learn-hedge in any thread.
