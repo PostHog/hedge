@@ -44,38 +44,44 @@ const hourMs = 3_600_000;
 const modeCachePath = (home: string) => join(home, ".local/state/hedge/logs/mode-ledger.json");
 const isModeRow = (value: unknown): value is LedgerEvent => validEvent(value) && value.type === "mode";
 const isWrittenTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-const ageText = (ms: number) => ms < hourMs ? `${Math.floor(ms / 60_000)} minutes` : `${Math.floor(ms / hourMs)} hours`;
+const count = (amount: number, unit: string) => `${amount} ${unit}${amount === 1 ? "" : "s"}`;
+const ageText = (ms: number) => ms < hourMs ? count(Math.floor(ms / 60_000), "minute") : count(Math.floor(ms / hourMs), "hour");
+const sourceOf = (home: string, env: Env) => remoteHub(home, env) ?? "this machine";
 
-async function keepRead(home: string, source: string, events: LedgerEvent[], now: Date) {
+async function savedRead(home: string, source: string) {
+  const saved: unknown = await readFile(modeCachePath(home), "utf8").then(JSON.parse).catch(() => undefined);
+  const { at, events, ...rest } = (saved ?? {}) as { at?: unknown; source?: unknown; events?: unknown };
+  if (rest.source !== source || !isWrittenTime(at) || !Array.isArray(events) || !events.every(isModeRow)) return undefined;
+  return { at, events };
+}
+
+export async function keepModeRead(home: string, env: Env, events: LedgerEvent[], readAt: Date) {
+  const source = sourceOf(home, env);
+  const saved = await savedRead(home, source);
+  if (saved && Date.parse(saved.at) > readAt.getTime()) return;
   const path = modeCachePath(home);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const staged = `${path}.${process.pid}`;
-  await writeFile(staged, JSON.stringify({ at: now.toISOString(), source, events: events.filter(isModeRow) }), { mode: 0o600 });
+  await writeFile(staged, JSON.stringify({ at: readAt.toISOString(), source, events: events.filter(isModeRow) }), { mode: 0o600 });
   await rename(staged, path);
-}
-
-async function lastRead(home: string, source: string, now: Date) {
-  const saved: unknown = await readFile(modeCachePath(home), "utf8").then(JSON.parse).catch(() => undefined);
-  const { at, events, ...kept } = (saved ?? {}) as { at?: unknown; source?: unknown; events?: unknown };
-  if (kept.source !== source || !isWrittenTime(at) || Date.parse(at) > now.getTime() || !Array.isArray(events)) return undefined;
-  return { at, age: now.getTime() - Date.parse(at), events: events.filter(isModeRow) };
 }
 
 export type ShownLedger = { events: LedgerEvent[]; lastRead?: string };
 
-export async function readShownLedger(home: string, env: Env, read: () => Promise<LedgerEvent[]>, now: Date): Promise<ShownLedger> {
+export async function readShownLedger(home: string, env: Env, read: () => Promise<LedgerEvent[]>, clock: () => Date): Promise<ShownLedger> {
   resolvedSettings(env);
-  const source = remoteHub(home, env) ?? "this machine";
+  const readAt = clock();
   let problem: string;
   try {
     const events = await read();
-    await keepRead(home, source, events, now).catch(() => undefined);
+    await keepModeRead(home, env, events, readAt).catch(() => undefined);
     return { events };
   } catch (error) { problem = (error as Error).message; }
-  const kept = await lastRead(home, source, now);
-  if (!kept) throw noMode("the decision ledger", problem);
-  if (kept.age > lastReadLimitHours * hourMs) throw noMode("the decision ledger", `${problem}; this machine's last read of it, of ${kept.at}, is older than ${lastReadLimitHours} hours`);
-  return { events: kept.events, lastRead: `the decision ledger could not be read (${problem}). This is this machine's last read of it, of ${kept.at}, ${ageText(kept.age)} old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.` };
+  const kept = await savedRead(home, sourceOf(home, env));
+  const age = kept && clock().getTime() - Date.parse(kept.at);
+  if (!kept || age === undefined || age < 0) throw noMode("the decision ledger", problem);
+  if (age > lastReadLimitHours * hourMs) throw noMode("the decision ledger", `${problem}; this machine's last read of it, of ${kept.at}, is older than ${lastReadLimitHours} hours`);
+  return { events: kept.events, lastRead: `the decision ledger could not be read (${problem}). This is this machine's last read of it, of ${kept.at}, ${ageText(age)} old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.` };
 }
 
 export type ReadThreads = (thread?: string) => Promise<ShellThread[]>;

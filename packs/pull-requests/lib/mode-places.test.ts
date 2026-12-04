@@ -250,12 +250,15 @@ describe("an unread decision ledger in the merge hook", () => {
 
   test("this machine's last read of a full grant gives show its mode while the ledger is down, and the hook and the commands still stop", async () => {
     const place = await machine({ grants: [grant("full")] });
-    expect(await showReads(place)).toEqual(["full", granted()]);
+    const printed: string[] = [];
+    const show = () => modeCommand(["show", "--repo", product.repository], { home: place.pr.home, cwd: place.pr.repository, env: place.pr.env, print: (text) => printed.push(text), threads: place.threads, threadWords: place.words, now: () => new Date(at) });
+    const shown = "Mode: Full\nfrom: granted 2026-10-25 in thread thread-1\nrepository: example/product\nlabel: mode:full";
+    await show();
+    expect(printed.at(-1)).toBe(shown);
     rmSync(ledgerPath(place.pr.home));
     mkdirSync(ledgerPath(place.pr.home));
-    const printed: string[] = [];
-    await modeCommand(["show", "--repo", product.repository], { home: place.pr.home, cwd: place.pr.repository, env: place.pr.env, print: (text) => printed.push(text), threads: place.threads, threadWords: place.words });
-    expect(printed.join("\n")).toMatch(/^Mode: Full\nfrom: granted 2026-10-25 in thread thread-1\nrepository: example\/product\nlabel: mode:full\nledger: the decision ledger could not be read \(EISDIR[^)]*\)\. This is this machine's last read of it, of \S+, 0 minutes old: a grant since then does not show\. The proof and decision commands and the merge hook still need the ledger itself\.$/);
+    await show();
+    expect(printed.at(-1)).toBe(`${shown}\nledger: the decision ledger could not be read (EISDIR: illegal operation on a directory, read). This is this machine's last read of it, of ${at}, 0 minutes old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.`);
     expect(await hookSays(place)).toBe(unreadText("example/product"));
     expect(await commandsRead(place)).toBe(noLedger);
   });
