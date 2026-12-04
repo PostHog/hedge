@@ -605,7 +605,7 @@ function skillSettings(settings: Array<PackSetting & { pack: string }>, values: 
 }
 
 function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource[], plan: Plan): DesiredFile[] {
-  const links = new Map<string, { pack: string; dir: string; path: string }>();
+  const links = new Map<string, SkillLink>();
   const add = (pack: string, packDir: string, path: string) => {
     const dir = skillDir(pack, packDir, path, sources);
     if (!dir) return plan.dropped.push({ pack, item: `skill ${path}`, reason: "its source is unreachable" });
@@ -617,11 +617,71 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   };
   for (const { manifest, dir } of order) for (const path of manifest.skills ?? []) add(manifest.name, dir, path);
   for (const path of profile.overrides?.skills ?? []) add("profile", profile.dir, path);
+  linkRequiredSkills(links, sources, plan);
   return [...links].flatMap(([name, { dir }]) => [
     { target: `.agents/skills/${name}`, source: dir },
     { target: `.claude/skills/${name}`, source: dir },
     { target: `.gemini/config/skills/${name}`, source: dir },
   ]);
+}
+
+type SkillLink = { pack: string; dir: string; path: string };
+
+function linkRequiredSkills(links: Map<string, SkillLink>, sources: FetchedSource[], plan: Plan) {
+  let offered: Map<string, string[]> | undefined;
+  const outage = sources.some((source) => "error" in source);
+  const unfound = new Set<string>();
+  for (const [caller, { pack, dir }] of links) {
+    const names = requiredNames(join(dir, "SKILL.md"));
+    if (!names) {
+      plan.dropped.push({ pack, item: `metadata.requires of skill ${caller}`, reason: "it is not a space-separated string of skill names", shown: true });
+      continue;
+    }
+    for (const name of names.filter((name) => !links.has(name) && !unfound.has(name))) {
+      const found = (offered ??= offeredSkills(sources)).get(name) ?? [];
+      if (found.length === 1) {
+        links.set(name, { pack, dir: found[0]!, path: name });
+        continue;
+      }
+      unfound.add(name);
+      const reason = found.length ? `${caller} needs it, and more than one skill source has it: ${found.join(", ")}` : `${caller} needs it, and no skill source has it`;
+      plan.dropped.push(outage && !found.length ? { pack, item: `skill ${name}`, reason: "its source is unreachable" } : { pack, item: `skill ${name}`, reason, shown: true });
+    }
+  }
+}
+
+function requiredNames(skillFile: string): string[] | undefined {
+  const front = statSync(skillFile, { throwIfNoEntry: false })?.isFile() ? /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"))?.[1] : undefined;
+  if (!front) return [];
+  let header: { metadata?: { requires?: unknown } } | undefined;
+  try {
+    header = Bun.YAML.parse(front) as typeof header;
+  } catch {
+    return [];
+  }
+  const requires = header?.metadata?.requires;
+  if (requires === undefined || requires === null) return [];
+  return typeof requires === "string" ? requires.split(/\s+/).filter(Boolean) : undefined;
+}
+
+const unreleasedSkillFolders = new Set(["deprecated", "in-progress"]);
+
+function offeredSkills(sources: FetchedSource[]) {
+  const offered = new Map<string, string[]>();
+  const walk = (root: string, dir: string, source: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules" || unreleasedSkillFolders.has(entry.name)) continue;
+      const path = join(dir, entry.name);
+      if (!existsSync(join(path, "SKILL.md"))) walk(root, path, source);
+      else offered.set(entry.name, [...(offered.get(entry.name) ?? []), within(root, relative(root, path), source)]);
+    }
+  };
+  for (const source of sources) {
+    if ("error" in source) continue;
+    const root = join(source.dir, "skills");
+    if (existsSync(root)) walk(root, root, source.ref.name);
+  }
+  return offered;
 }
 
 function skillDir(pack: string, packDir: string, path: string, sources: FetchedSource[]) {

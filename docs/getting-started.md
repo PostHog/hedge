@@ -215,6 +215,11 @@ Run these on the hub, or on a node:
   edited files until you commit or undo them. `hedge refresh` also takes no
   rewritten branch; `hedge update` does.
 
+A skill can need other skills. It lists them in `metadata.requires` in its
+`SKILL.md`, such as `requires: code-review handoff`. Hedge links each one
+from your skill sources, even when no pack names it, and `hedge doctor` names
+one that it cannot find.
+
 ## When setup goes wrong
 
 `hedge triage` collects what the Hedge maintainer needs to fix a setup

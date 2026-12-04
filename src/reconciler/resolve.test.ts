@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
 import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
@@ -190,6 +190,83 @@ describe("resolve", () => {
     const result = plan({}, mac, [engine, { ref: agentSkills.ref, error: "offline" }]);
     expect(result.files.some((item) => item.target.endsWith("writing-voice"))).toBe(false);
     expect(result.dropped).toContainEqual({ pack: "pull-requests", item: "skill agent-skills:communication/writing-voice", reason: "its source is unreachable" });
+  });
+
+  describe("skills a linked skill requires", () => {
+    function skillSource(name: string, skills: Record<string, string | undefined>): AvailableSource {
+      const dir = temp.make(`${name}-`);
+      for (const [path, requires] of Object.entries(skills)) writeSkill(join(dir, "skills", path), requires);
+      return { ref: { name, repo: `owner/${name}`, ref: "v1" }, dir, packs: [] };
+    }
+
+    function writeSkill(dir: string, requires?: string) {
+      mkdirSync(dir, { recursive: true });
+      const front = requires === undefined ? "" : `metadata:\n  requires: ${requires}\n`;
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${dir.split("/").at(-1)}\ndescription: A skill.\n${front}---\n\n# Skill\n`);
+    }
+
+    function callerProfile(requires: string) {
+      const dir = temp.make("profile-");
+      writeSkill(join(dir, "skills/caller"), requires);
+      return { dir, overrides: { skills: ["skills/caller"] } };
+    }
+
+    const linked = (result: Plan) => Object.fromEntries(result.files.filter((item) => "source" in item && item.target.startsWith(".agents/skills/")).map((item) => [item.target.slice(".agents/skills/".length), "source" in item ? item.source : ""]));
+
+    test("links each skill a linked skill requires from any skill source, and what those require in turn", () => {
+      const matt = skillSource("matt", { "engineering/code-review": "handoff", "productivity/handoff": undefined, "engineering/tdd": undefined });
+      const result = plan(callerProfile("code-review"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)).toMatchObject({ "code-review": join(matt.dir, "skills/engineering/code-review"), handoff: join(matt.dir, "skills/productivity/handoff") });
+      expect(linked(result).tdd).toBeUndefined();
+    });
+
+    test("reads names split by any whitespace and stops at a cycle", () => {
+      const matt = skillSource("matt", { "engineering/code-review": "caller retro", "engineering/retro": "code-review" });
+      const result = plan(callerProfile("|\n    code-review\n    retro"), mac, [engine, agentSkills, matt]);
+      expect(Object.keys(linked(result)).sort()).toEqual(["caller", "code-review", "full-stop", "retro", "writing-voice"]);
+    });
+
+    test("keeps a skill a pack or the profile already links in place of a source's copy", () => {
+      const matt = skillSource("matt", { "engineering/full-stop": undefined });
+      const result = plan(callerProfile("full-stop"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["full-stop"]).toBe(join(fixtures, "engine/packs/pull-requests/skills/full-stop"));
+    });
+
+    test("never takes a required skill from a deprecated or in-progress folder", () => {
+      const matt = skillSource("matt", { "engineering/code-review": undefined, "deprecated/code-review": undefined, "in-progress/handoff": undefined });
+      const result = plan(callerProfile("code-review handoff"), mac, [engine, agentSkills, matt]);
+      expect(linked(result)["code-review"]).toBe(join(matt.dir, "skills/engineering/code-review"));
+      expect(linked(result).handoff).toBeUndefined();
+    });
+
+    const doctor = async (result: Plan) => (await check(result, { home: temp.make("home-"), run: async () => 0 })).findings.filter((finding) => finding.id.startsWith("dropped:")).map((finding) => finding.say);
+
+    test("names in doctor a required skill that no source has, or that two sources have, and keeps the caller", async () => {
+      const matt = skillSource("matt", { "engineering/retro": undefined });
+      const other = skillSource("other", { "misc/retro": undefined });
+      const caller = callerProfile("handoff retro");
+      const result = plan(caller, mac, [engine, agentSkills, matt, other]);
+      expect(linked(result).caller).toBe(join(caller.dir, "skills/caller"));
+      expect(linked(result).retro).toBeUndefined();
+      expect(await doctor(result)).toEqual([
+        "Hedge leaves out the skill handoff: caller needs it, and no skill source has it.",
+        `Hedge leaves out the skill retro: caller needs it, and more than one skill source has it: ${join(matt.dir, "skills/engineering/retro")}, ${join(other.dir, "skills/misc/retro")}.`,
+      ]);
+    });
+
+    test("keeps a required skill's link while its source is unreachable", async () => {
+      const home = temp.make("home-");
+      const caller = callerProfile("code-review");
+      const matt = skillSource("matt", { "engineering/code-review": undefined });
+      await apply(plan(caller, mac, [engine, agentSkills, matt]), { home });
+      const report = await apply(plan(caller, mac, [engine, agentSkills, { ref: matt.ref, error: "offline" }]), { home });
+      expect(realpathSync(join(home, ".agents/skills/code-review"))).toBe(realpathSync(join(matt.dir, "skills/engineering/code-review")));
+      expect(report.findings).toContainEqual(expect.objectContaining({ id: "outage", say: expect.stringContaining("skill code-review of profile") }));
+    });
+
+    test("names in doctor a requires value that is not a space-separated string", async () => {
+      expect(await doctor(plan(callerProfile("[code-review]"), mac, [engine, agentSkills]))).toEqual(["Hedge leaves out the metadata.requires of skill caller: it is not a space-separated string of skill names."]);
+    });
   });
 
   test("gives each config key one owner and throws on a clash", () => {
