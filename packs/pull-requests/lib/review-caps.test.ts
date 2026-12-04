@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -107,4 +107,67 @@ test("the first panel runs after review bot rounds spent the budget, and no read
   await pr.commit("feature.ts", "greet after\n");
   reviewer.answer(clean);
   await expect(pr.hedge("review", "--scope", "final", "--base", base)).rejects.toThrow(spent(3, "medium"));
+});
+
+test("the review bot under another spelling of the repository counts the PR's proof reads, and is refused past the cap", async () => {
+  const { pr, reviewer } = await pullRequestAt("medium");
+  const base = await panel(pr);
+  const last = await finalRead(pr, reviewer, base, 1, major("greet 1"));
+  await finalRead(pr, reviewer, last, 2, clean);
+  await expect(pr.reviewBot(1, "Example/Product")).rejects.toThrow(`${spent(3, "medium")}, so the review bot reads this PR no more.`);
+  expect(pr.botRuns()).toBe(0);
+});
+
+test("a review bot run that fails counts for nothing", async () => {
+  const { pr } = await pullRequestAt("low");
+  expect(await pr.reviewBot(5)).toMatchObject({ code: 5, ran: true });
+  for (const step of [1, 2]) {
+    await pr.commit("feature.ts", `greet ${step}\n`);
+    expect(await pr.reviewBot(1)).toMatchObject({ code: 1, ran: true });
+  }
+  await pr.commit("feature.ts", "greet 3\n");
+  await expect(pr.reviewBot(1)).rejects.toThrow(`${spent(2, "low")}, so the review bot reads this PR no more.`);
+  expect(pr.botRuns()).toBe(3);
+});
+
+test("a read that starts while a review bot round holds the last read of the budget is refused", async () => {
+  const { pr, reviewer } = await pullRequestAt("medium");
+  const base = await panel(pr);
+  const last = await finalRead(pr, reviewer, base, 1, major("greet 1"));
+  await pr.commit("feature.ts", "greet 2\n");
+  const [started, release] = ["bot-started", "bot-release"].map((name) => JSON.stringify(join(pr.home, name)));
+  const bot = pr.reviewBot(1, "example/product", `const fs = require("fs"); fs.writeFileSync(${started}, ""); while (!fs.existsSync(${release})) Bun.sleepSync(5);`);
+  while (!existsSync(JSON.parse(started))) await Bun.sleep(5);
+  const read = await pr.hedge("review", "--scope", "final", "--base", last).then(() => "ran", (error: Error) => error.message);
+  writeFileSync(JSON.parse(release), "");
+  expect((await bot).code).toBe(1);
+  expect(read).toContain(spent(3, "medium"));
+});
+
+test("past the budget only a full panel runs as the PR's first panel, never a panel of the fixes", async () => {
+  const { pr } = await pullRequestAt("medium");
+  const read = await pr.git("rev-parse", "HEAD");
+  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), "- major | the greeting drops the name | anchor: greet\n");
+  await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md");
+  await answer(pr, "1");
+  for (const step of [1, 2]) {
+    await pr.commit("feature.ts", `greet ${step}\n`);
+    expect((await pr.reviewBot(1)).ran).toBe(true);
+  }
+  fakeModel(pr, "REVIEWER", clean);
+  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", read)).rejects.toThrow(spent(3, "medium"));
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+});
+
+test("a PR that spent its budget keeps its pinned level for the review bot after its body loses the merge-risk grade", async () => {
+  const { pr, reviewer } = await pullRequestAt("medium");
+  const base = await panel(pr);
+  const last = await finalRead(pr, reviewer, base, 1, major("greet 1"));
+  await finalRead(pr, reviewer, last, 2, clean);
+  await pr.commit("feature.ts", "greet 3\n");
+  pr.pullRequestState({ body: "Greets new members." });
+  await expect(pr.reviewBot(1)).rejects.toThrow(`${spent(3, "medium")}, so the review bot reads this PR no more.`);
+  expect(pr.botRuns()).toBe(0);
 });

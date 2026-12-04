@@ -251,9 +251,9 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     return { code, output: lines.join("\n") };
   };
   const botLog = join(directory, "bot-runs");
-  const reviewBot = async (exitCode: number, repo = "example/product") => {
+  const reviewBot = async (exitCode: number, repo = "example/product", first = "") => {
     const handler = join(directory, "review-bot.ts");
-    writeFileSync(handler, `require("fs").appendFileSync(${JSON.stringify(botLog)}, "ran\\n");\nprocess.exit(${exitCode});\n`);
+    writeFileSync(handler, `${first}\nrequire("fs").appendFileSync(${JSON.stringify(botLog)}, "ran\\n");\nprocess.exit(${exitCode});\n`);
     const lines: string[] = [];
     const before = existsSync(botLog) ? readFileSync(botLog, "utf8").length : 0;
     const code = await reviewBotRead(parseReviewBotArgs("review", ["--repo", repo, "--pr", "42"]), { home, cwd: repository, env: { ...env, HEDGE_HANDLERS: JSON.stringify({ "review-bot": handler }) }, print: (line) => lines.push(line), now: () => clock.now, ssh: hub.ssh, threads: () => t3.threads() });

@@ -15,6 +15,8 @@
 - Panel rounds, final reads, and review bot rounds share one budget. Each
   head that `hedge pr review` reads counts as one read, and once the budget
   is spent it asks the bot nothing and exits 1 with the way out.
+  `hedge pr review` now reads the PR's review level before it asks the
+  bot, so it stops when GitHub or the decision ledger cannot answer.
 
 ### Hedge tells you what changed after an update
 

@@ -23,6 +23,7 @@ function sandbox() {
   writeFileSync(join(bin, "gh"), `#!/bin/sh
 printf '%s\\n' "$*" | tr '\\n' ' ' >> "${log}"
 echo >> "${log}"
+printf '%s\\n' "\${GH_HOST:-}" >> "${log}.host"
 after=$(printf '%s\n' "$@" | sed -n 's/^after=//p')
 id=$(printf '%s\n' "$@" | sed -n 's/^id=//p')
 case "$*" in
@@ -81,7 +82,8 @@ cat "${replies}/$reply.json"
   };
   const packArgs = () => (existsSync(join(root, "pack-args.json")) ? JSON.parse(readFileSync(join(root, "pack-args.json"), "utf8")) : undefined);
   const path = `${bin}:${process.env.PATH}`;
-  return { home, env, path, reply, run, call, refusal, calls, reviewBot, botArgs, packCommands, packArgs };
+  const hosts = () => readFileSync(`${log}.host`, "utf8").trim().split("\n");
+  return { home, env, path, reply, run, call, refusal, calls, hosts, reviewBot, botArgs, packCommands, packArgs };
 }
 
 const user = (login: string) => ({ __typename: "User", login });
@@ -397,23 +399,32 @@ test("an explicit --deep reads the PR only for its head, and a stamp reads no PR
 
 const lowRisk = `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n`;
 
-test("each head the review bot reads counts once in the PR's review budget, and past it review asks the bot nothing and exits 1", () => {
+test("review looks the PR up on github.com, where the review bot reads it, whatever GH_HOST names", () => {
+  const box = sandbox();
+  box.reviewBot(0);
+  box.reply("pull", { body: lowRisk, head: { sha: head1 } });
+  box.env.GH_HOST = "enterprise.example.test";
+  expect(box.run("review", "--repo", "acme/widgets", "--pr", "12").code).toBe(0);
+  expect(box.hosts()).toEqual(["github.com"]);
+});
+
+test("each head the review bot reads counts once in the PR's review budget, and past it review asks the bot nothing, for a head it read before too, and exits 1", () => {
   const box = sandbox();
   box.reviewBot(1);
+  const botArgs = join(box.home, "..", "bot-args.json");
   for (const head of [head1, head1, head2]) {
     box.reply("pull", { body: lowRisk, head: { sha: head } });
     expect(box.run("review", "--repo", "acme/widgets", "--pr", "12").code).toBe(1);
+    expect(existsSync(botArgs)).toBe(true);
+    rmSync(botArgs);
   }
-  const reads = join(box.home, ".local/state/hedge/proof/acme/widgets/12/bot-reads");
-  expect(readdirSync(reads).sort()).toEqual([`${head1}.json`, `${head2}.json`]);
-  rmSync(join(box.home, "..", "bot-args.json"));
-  box.reply("pull", { body: lowRisk, head: { sha: "cccccccccccc3333333333333333333333333333" } });
-  const refused = box.run("review", "--repo", "acme/widgets", "--pr", "12");
-  expect(refused.code).toBe(1);
-  expect(refused.err).toContain("The review budget of 2 reads at review level low is spent, so the review bot reads this PR no more.");
-  expect(existsSync(join(box.home, "..", "bot-args.json"))).toBe(false);
-  box.reply("pull", { body: lowRisk, head: { sha: head2 } });
-  expect(box.run("review", "--repo", "acme/widgets", "--pr", "12").out).toBe("bot says hi");
+  for (const head of ["cccccccccccc3333333333333333333333333333", head2]) {
+    box.reply("pull", { body: lowRisk, head: { sha: head } });
+    const refused = box.run("review", "--repo", "acme/widgets", "--pr", "12");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("The review budget of 2 reads at review level low is spent, so the review bot reads this PR no more.");
+    expect(existsSync(botArgs)).toBe(false);
+  }
 });
 
 test("stamp hands its parsed arguments to the review-bot handler", () => {

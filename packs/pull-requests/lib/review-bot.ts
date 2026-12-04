@@ -1,6 +1,5 @@
 import { bunScript } from "../../../src/runner/bun.ts";
 import { tierOf } from "./decision-ledger.ts";
-import { runGh } from "./gh.ts";
 
 type Env = Record<string, string | undefined>;
 export type ReviewBotAction = "review" | "stamp" | "forecast";
@@ -50,23 +49,16 @@ export const botHandler = (env: Env) => (JSON.parse(env.HEDGE_HANDLERS || "{}") 
 
 export async function askReviewBot(request: ReviewBotRequest, env: Env = Bun.env, body?: string): Promise<number> {
   const handler = botHandler(env);
-  if (handler) return runHandler(handler, handlerArgs(await deepWhenCritical(request, body)), env);
+  if (handler) return runHandler(handler, handlerArgs(deepWhenCritical(request, body)), env);
   const fallback = fallbackText(request.action, env);
   console.log(`${noBot[request.action]} ${fallback.replaceAll("{repo}", request.repo).replaceAll("{pr}", String(request.pr ?? request.branch ?? request.paths))}`);
   return 2;
 }
 
-async function deepWhenCritical(request: ReviewBotRequest, known?: string): Promise<ReviewBotRequest> {
-  if (request.action !== "review" || request.deep || request.pr === undefined) return request;
-  try {
-    const body = known ?? (JSON.parse(await runGh(["api", "--hostname", "github.com", `repos/${request.repo}/pulls/${request.pr}`])) as { body: string | null }).body;
-    if (tierOf(body ?? "") !== "critical") return request;
-    console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
-    return { ...request, deep: true };
-  } catch (error) {
-    console.log(`Could not read the merge-risk Tier, so this asks for a Standard review: ${(error as Error).message}`);
-    return request;
-  }
+function deepWhenCritical(request: ReviewBotRequest, body: string | undefined): ReviewBotRequest {
+  if (request.action !== "review" || request.deep || body === undefined || tierOf(body) !== "critical") return request;
+  console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
+  return { ...request, deep: true };
 }
 
 export async function runHandler(handler: string, args: string[], env: Env): Promise<number> {

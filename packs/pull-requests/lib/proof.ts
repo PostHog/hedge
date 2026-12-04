@@ -134,15 +134,32 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
   return { spent: present.filter(({ spends }) => spends).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
-async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []): Promise<Spent & { botReads: string[] }> {
-  const spent = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
-  const botReads = await botReadsOf(home, identity);
-  return { ...spent, spent: spent.spent + botReads.length, botReads };
+async function reservedReads(reviews: string) {
+  const rounds = await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)));
+  return rounds.filter((round) => round && !round.conflictRead).length;
 }
 
+async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []): Promise<Spent & { botReads: string[]; elsewhere: number }> {
+  const own = join(pullRequestDirectory(home, identity), "reviews");
+  const spent = await reviewsSpent(own, dropping);
+  const seen = new Set([await inodeOf(own)]);
+  let elsewhere = 0;
+  for (const directory of await spellingsOf(home, identity)) {
+    const reviews = join(directory, "reviews");
+    const inode = await inodeOf(reviews);
+    if (inode === undefined || seen.has(inode)) continue;
+    seen.add(inode);
+    elsewhere += await reservedReads(reviews);
+  }
+  const botReads = await botReadsOf(home, identity);
+  return { ...spent, spent: spent.spent + elsewhere + botReads.length, botReads, elsewhere };
+}
+
+const inodeOf = (path: string) => stat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+
 export const readsOf = async (home: string, identity: ProofIdentity) => {
-  const { names, botReads } = await readsSpent(home, identity);
-  return names.length + botReads.length;
+  const { names, botReads, elsewhere } = await readsSpent(home, identity);
+  return names.length + elsewhere + botReads.length;
 };
 
 const botReadName = /^([0-9a-f]{40})\.json$/;
@@ -156,17 +173,18 @@ async function botReadsOf(home: string, identity: ProofIdentity) {
   return [...heads].sort();
 }
 
-export async function requireBotBudget(home: string, head: ProofIdentity, limits: ReadLimits) {
+const botReadFile = (home: string, head: ProofIdentity) => join(pullRequestDirectory(home, head), "bot-reads", `${head.commit}.json`);
+
+export async function reserveBotRead(home: string, head: ProofIdentity, limits: ReadLimits | undefined): Promise<boolean> {
   const { spent, botReads } = await readsSpent(home, head);
-  if (botReads.includes(head.commit) || spent < capOf(limits)) return;
-  throw new Error(`${budgetLead(limits)}, so the review bot reads this PR no more. ${knownIssuesStep}`);
+  if (limits && spent >= capOf(limits)) throw new Error(`${budgetLead(limits)}, so the review bot reads this PR no more. ${knownIssuesStep}`);
+  if (botReads.includes(head.commit)) return false;
+  await mkdir(dirname(botReadFile(home, head)), { recursive: true, mode: 0o700 });
+  await writeFile(botReadFile(home, head), "{}\n", { flag: "wx", mode: 0o600 });
+  return true;
 }
 
-export async function recordBotRead(home: string, head: ProofIdentity, at: Date) {
-  const directory = join(pullRequestDirectory(home, head), "bot-reads");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, `${head.commit}.json`), JSON.stringify({ commit: head.commit, at: at.toISOString() }) + "\n", { flag: "wx", mode: 0o600 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
-}
+export const dropBotRead = (home: string, head: ProofIdentity) => rm(botReadFile(home, head), { force: true });
 
 async function spellingsOf(home: string, identity: ProofIdentity) {
   const [owner, name] = identity.repository.toLowerCase().split("/");
@@ -328,9 +346,10 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     if (round > 1) await requireFinished(reviews, round);
     const first = await opening();
     const opened = round > 1 && scope === "full" && first;
+    const permitted = permitReview(spent >= capOf(permit.limits) && !(first && scope === "full") ? budgetSpent(permit.limits) : undefined, permit.limits);
     if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
-    return permitReview(spent >= capOf(permit.limits) && !first ? budgetSpent(permit.limits) : undefined, permit.limits);
+    return permitted;
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);

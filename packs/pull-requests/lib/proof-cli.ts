@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, recordBotRead, requireBotBudget, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, levelLockDirectory, dropBotRead, reserveBotRead, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, devPr, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewOfCommit, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -86,7 +86,7 @@ The PR's review level, which hedge proof level prints, sets the review budget: 2
 high, whoever set the level. Every read counts, clean reads included, in every phase, and so does each round of the
 review bot, hedge pr review, once for each head it reads; a dropped read and a final read of a merge of the base that
 resolved a conflict count for nothing. The PR's first panel runs even when earlier reads spent the budget. Low: the
-combined panel and one final read of its fixes. High: the loop also ends at the first round that finds no blocker or
+combined panel and one final read of its fixes, or no final read after a bot round before the panel. High: the loop also ends at the first round that finds no blocker or
 major the PR introduced. Past the budget, revert each production commit since the last read, or list each open blocker
 or major under Known issues. One final read still runs at the budget: of a HEAD whose commits since the last read are
 only clean base merges and quiet commits, past what the gate carries, that change files of the PR.`;
@@ -1356,7 +1356,7 @@ const short = (commit: string) => commit.slice(0, 7);
 
 export async function reviewBotRead(request: ReviewBotRequest, context: ProofContext): Promise<number> {
   if (request.pr === undefined || !botHandler(context.env)) return askReviewBot(request, context.env);
-  const run = runIn(context.cwd, context.env);
+  const run = runIn(context.cwd, { ...context.env, GH_HOST: "github.com" });
   let lock: Promise<RoundLock> | undefined;
   const command: CommandContext = { ...context, run, lock: () => lock ??= roundLock(lockOwner(context)), modes: modesOf(context) };
   const pull = readPullRequest({ repository: request.repo, pr: request.pr, commit: "" }, run);
@@ -1364,12 +1364,13 @@ export async function reviewBotRead(request: ReviewBotRequest, context: ProofCon
   const head = { repository: request.repo, pr: request.pr, commit: pull.head };
   const reviews = join(pullRequestDirectory(context.home, head), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
-  await withLevelLock(reviews, head, command, async () => {
+  const reserved = await withLevelLock(reviews, head, command, async () => {
     const level = await levelAt(head, command, pull.body);
-    if (!("ungraded" in level)) await requireBotBudget(context.home, head, limitsOf(level));
+    const graded = "ungraded" in level ? await pinnedLevel(context.home, head) : level;
+    return reserveBotRead(context.home, head, graded && limitsOf(graded));
   });
   const code = await askReviewBot(request, context.env, pull.body);
-  if (code === 0 || code === 1) await recordBotRead(context.home, head, context.now?.() ?? new Date());
+  if (reserved && code !== 0 && code !== 1) await dropBotRead(context.home, head);
   return code;
 }
 
