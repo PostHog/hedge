@@ -59,7 +59,8 @@
   major under `## Known issues`.
 - Every spelling of the repository, such as `--repo Owner/Name` and
   `--repo owner/name`, reads and writes the same review records of a PR,
-  so reads under each spelling count in one budget.
+  so reads under each spelling count in one budget. Reads that an older
+  engine kept under another spelling count in that budget too.
 - Past the cap, only three reads run: the PR's first full panel, a final
   read of a merge of the base that resolved a conflict, and a final read of
   a HEAD whose commits since the last read are only clean base merges and

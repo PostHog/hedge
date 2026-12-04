@@ -146,19 +146,38 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
   return { spent: present.filter(({ spends }) => spends).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
-async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []) {
-  return reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
+async function otherStores(home: string, identity: ProofIdentity) {
+  const own = join(pullRequestDirectory(home, identity), "reviews");
+  const seen = new Set([await inodeOf(own)]);
+  const others: string[] = [];
+  for (const directory of await spellingsOf(home, identity)) {
+    const reviews = join(directory, "reviews");
+    const inode = await inodeOf(reviews);
+    if (inode === undefined || seen.has(inode)) continue;
+    seen.add(inode);
+    others.push(reviews);
+  }
+  return others;
 }
 
-export const readsOf = async (home: string, identity: ProofIdentity) => (await readsSpent(home, identity)).names.length;
+const inodeOf = (path: string) => stat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+
+const reservationsIn = async (reviews: string) => (await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs & { panel?: boolean } | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round !== undefined);
+
+async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []) {
+  const spent = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
+  const elsewhere = (await Promise.all((await otherStores(home, identity)).map(reservationsIn))).flat();
+  return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length, elsewhere: elsewhere.length };
+}
+
+export const readsOf = async (home: string, identity: ProofIdentity) => {
+  const { names, elsewhere } = await readsSpent(home, identity);
+  return names.length + elsewhere;
+};
 
 export async function fullPanelReserved(home: string, identity: ProofIdentity) {
-  const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  for (const name of await reviewNames(reviews)) {
-    const round = await readJson<{ panel?: boolean; scope?: string } | undefined>(join(reviews, name, "round.json"), undefined);
-    if (round?.panel === true && round.scope === "full") return true;
-  }
-  return false;
+  const stores = [join(pullRequestDirectory(home, identity), "reviews"), ...await otherStores(home, identity)];
+  return (await Promise.all(stores.map(reservationsIn))).flat().some((round) => round.panel === true && round.scope === "full");
 }
 
 async function spellingsOf(home: string, identity: ProofIdentity) {
@@ -309,13 +328,15 @@ export async function startReview(home: string, identity: ProofIdentity, request
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
   if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge });
-  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow } });
+  return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, onHistory: request.onHistory, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow } });
 }
 
-type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; opening: () => Promise<boolean>; reserving: Reserving };
+const latestReadOf = (finished: FinishedReview[], onHistory: OnHistory | undefined) => ((onHistory && finished.findLast((review) => onHistory(review.commit))) || finished.at(-1))?.commit;
 
-async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
-  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews), latest: (await finishedReviews(home, identity)).at(-1)?.commit });
+type RoundStart = { scope: string; base?: string; from?: string; forkBase?: string; decision: Decision | undefined; permit: Permit; cleanBaseMerge: CleanBaseMerge; capturedBy: CapturedBy; onHistory?: OnHistory; opening: () => Promise<boolean>; reserving: Reserving };
+
+async function startRound(home: string, identity: ProofIdentity, reviews: string, { scope, base, from, forkBase, decision, permit, cleanBaseMerge, capturedBy, onHistory, opening, reserving: { lockBudget, ...stamping } }: RoundStart): Promise<Reserved> {
+  const snapshot = async () => ({ ...await readsSpent(home, identity), round: await nextRound(reviews), latest: latestReadOf(await finishedReviews(home, identity), onHistory) });
   const permitRound = async ({ round, spent, latest }: Awaited<ReturnType<typeof snapshot>>) => {
     if (round === 1 && scope !== "full") throw new Error("Round 1 is --scope full: it reviews the whole PR diff. Drop --base");
     if (round > 1) await requireFinished(reviews, round);

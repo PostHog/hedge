@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -79,6 +79,31 @@ test("past the cap a round of the fixes is refused with the revert of the commit
   expect(refused).toContain(`${spent(3, "medium")}, and no read checks the production changes since ${base.slice(0, 7)}`);
   expect(refused).toContain(`Revert each commit of the PR since ${base.slice(0, 7)} that changes production code`);
   expect(refused).toContain(knownIssues);
+});
+
+test("past the cap a round of the fixes on a new branch from an earlier read names the revert from that read, not from a read off HEAD's history", async () => {
+  const { pr, reviewer } = await pullRequestAt("medium");
+  await spendTo(pr, reviewer, 3);
+  const earlier = await pr.git("rev-parse", "HEAD~2");
+  await pr.git("reset", "--hard", earlier);
+  await pr.commit("feature.ts", "greet on another branch\n");
+  const refused = await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", earlier).then(() => "ran", (error: Error) => error.message);
+  expect(refused).toContain(`Revert each commit of the PR since ${earlier.slice(0, 7)} that changes production code`);
+});
+
+test("a PR whose records an older engine kept under two spellings of the repository counts the reads of both in one budget", async () => {
+  const { pr } = await pullRequestAt("low");
+  await savedRead(pr, "1", "--scope", "full");
+  const root = join(pr.pullRequest, "../../..");
+  mkdirSync(join(root, "Example", "Product"), { recursive: true });
+  renameSync(pr.pullRequest, join(root, "Example", "Product", "42"));
+  mkdirSync(pr.pullRequest, { recursive: true });
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  await pr.commit("feature.ts", "greet 1\n");
+  await savedRead(pr, "1", "--scope", "full");
+  const read = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.ts", "greet 2\n");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", read)).rejects.toThrow(spent(2, "low"));
 });
 
 test("a level the user set on the level card allows no read past its cap either", async () => {
