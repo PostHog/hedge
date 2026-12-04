@@ -12,7 +12,7 @@ import { ciOf, readComment, readPullRequest, restJson, runIn } from "./pr-ci.ts"
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
-import { combinedLens, parseGuide, lensBrief, lensIdle, lensLog, panelGuideText, panelLines, publishPanel, readPanelGuide, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelGuide, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
+import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
 import { displayLine, recordCaption, recordLines } from "./proof-display.ts";
 import { prodShapeResult, receiptClose, receiptOpen } from "./proof-receipt.ts";
@@ -293,13 +293,13 @@ HEDGE_PROOF_QUOTA_GRACE_MS changes the 5 minutes; 0 stops the run at once. Any o
 of its stderr and runs once more after 30 seconds, so a restarted proxy can load its credentials;
 HEDGE_PROOF_RETRY_DELAY_MS changes the wait.
 
-With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the Brief of the qa-swarm PANEL.md in
-~/.agents/skills/qa-swarm, filled by hedge, and the lens's hunting grounds. A lens runs on the family of its PANEL.md
-lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
+With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
+of the Hedge engine, filled by hedge, and the lens's hunting grounds from the file of the same name. A lens runs on the
+family of its lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
 security row of the model table, at its effort, whoever wrote the PR; HEDGE_PROOF_SECURITY_MODEL replaces its model,
 and without either it runs on the reviewer above. :same or :other picks the family, and moves a Security lane lens
 to that family's reviewer.
---knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that PANEL.md does
+--knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that hedge does
 not list. hedge starts the lenses in the background and returns at once; at most pull-requests.panelSlots reviewers
 run at once on this machine, and the rest wait. Each raw answer is kept in lenses/<name>.md. A lens that ends without
 a FINDINGS block or a COVERED list of every changed file runs once more, and a lens stopped by spent quota does not;
@@ -309,7 +309,7 @@ is done, hedge joins the answers under one heading per lens as the round's findi
 lenses run as one combined lens. Each reviewer runs without the user's settings, hooks, memory, and MCP servers, and
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
 A final read, --scope final, reads every fix from the commit of the first panel round to HEAD with the Correctness
-lens of PANEL.md.
+lens.
 --wait waits up to 9 minutes for the panel of the unfinished round, the latest round, or --round, and prints each
 lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed; 2 when lenses still run, so run
 --wait again; 4 when a lens stopped on spent quota. It restarts a lens whose worker died, and waits while another
@@ -728,8 +728,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
-  const guide = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? await panelGuideText(home) : undefined;
-  const lens = guide && parseGuide(guide.text, guide.path).lenses.get("correctness")?.text;
+  const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelLenses.get("correctness")?.text : undefined;
   const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, answered: historyOf(records) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
@@ -985,7 +984,6 @@ const detachHedge = ({ cwd, env }: CommandContext) => async (args: string[], log
 async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, print, env } = context;
   const author = await authorOf(home, head);
-  const guide = await readPanelGuide(home);
   const knowledge = await knowledgeOf(lists.get("--knowledge") ?? [], context.cwd);
   requireCheckoutOfPull(options, head, context.run);
   const pending = await unfinishedReview(context.home, head, "hedge");
@@ -993,11 +991,11 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const planLevel = planned ? planned.level : level;
   const chosen = planned ? planned.arguments ?? (planned.lenses.some(({ name }) => name === "combined") ? [] : planned.lenses.map(({ name }) => name)) : ((options.get("--scope") ?? "full") === "full" ? levelLenses[level.level] : []);
   const lensArguments = withLenses(chosen, lists.get("--lens") ?? []);
-  const requested = lensArguments.map((argument) => resolveLens(guide, argument, author, knowledge, env));
+  const requested = lensArguments.map((argument) => resolveLens(argument, author, knowledge, env));
   const combined = planned ? planned.lenses.map(({ name }) => name).join() === "combined" : level.level === "low";
   const lenses = combined ? [combinedLens(requested, author)] : requested;
   if (pending) requireSameRequest(pending, options, context.run);
-  const directory = pending ? await rerunPanel(pending, options, head, lenses, guide, context) : await reservePanel(options, head, lenses, guide, context, { level, arguments: lensArguments });
+  const directory = pending ? await rerunPanel(pending, options, head, lenses, context) : await reservePanel(options, head, lenses, context, { level, arguments: lensArguments });
   const round = (await readJson<{ round: number | "final" }>(join(directory, "round.json"), { round: 0 })).round;
   print(JSON.stringify({ round, directory, ...planLevel ? { level: levelValue(planLevel) } : {}, lenses: lenses.map(({ name, family }) => ({ name, family })) }));
   print("The lenses run in the background. Run hedge proof review --wait for the findings, and hedge proof show to see each lens.");
@@ -1006,12 +1004,12 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
 
 const castOf = ({ family, row, security }: Lens, env: Record<string, string | undefined>) => ({ family, row, model: modelLabel("reviewer", row, env, security), ...(security ? { security: true as const } : {}) });
 
-async function reservePanel(options: Map<string, string>, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, context: CommandContext, chosen: Required<Pick<Plan, "level" | "arguments">>) {
+async function reservePanel(options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext, chosen: Required<Pick<Plan, "level" | "arguments">>) {
   const rubric = await readRubric(context.home);
   const reserved = await reserveHedgeReview(options, head, context, chosen.level as GradedLevel, true);
   return roundStep(reserved.directory, context, async () => {
     try {
-      const { plan, briefs } = await panelBriefs(reserved, head, lenses, guide, rubric, context);
+      const { plan, briefs } = await panelBriefs(reserved, head, lenses, rubric, context);
       await stagePanel(reserved.directory, { ...plan, ...chosen }, briefs);
     } catch (error) {
       await rm(reserved.directory, { recursive: true, force: true });
@@ -1032,7 +1030,7 @@ async function startIdleLenses(directory: string, context: CommandContext) {
   return directory;
 }
 
-async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, rubric: string, context: CommandContext) {
+async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], rubric: string, context: CommandContext) {
   const { home, cwd, env, run } = context;
   const from = reserved.from!;
   const pr = pullRequestDetails(head, run);
@@ -1051,10 +1049,10 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
     lenses: lenses.map((lens) => ({ name: lens.name, title: lens.title, ...castOf(lens, env) })),
     changedFiles, from, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory],
   };
-  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(guide, lens, input)])) };
+  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input)])) };
 }
 
-async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], guide: PanelGuide, context: CommandContext) {
+async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext) {
   const { directory, reservation } = pending;
   const plan = await readPlan(directory) ?? await stagedPlan(directory);
   if (!plan) throw new Error(`${directory} is reserved for one reviewer. Run hedge proof review without --lens to retry it`);
@@ -1066,7 +1064,7 @@ async function rerunPanel(pending: { directory: string; reservation: { scope: st
     if (await readPlan(directory)) {
       const casts = new Map(lenses.map((lens) => [lens.name, castOf(lens, context.env)]));
       const from = reservation.from ?? rangeStart(reservation.scope, reservation.base, head, context.run);
-      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, lenses, guide, await readRubric(context.home), context));
+      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, lenses, await readRubric(context.home), context));
     }
     return startIdleLenses(directory, context);
   });
