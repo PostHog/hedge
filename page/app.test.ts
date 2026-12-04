@@ -101,10 +101,316 @@ const copied = async (window: Window) => {
 };
 const t3Prompt = (window: Window, id: string) => new URL((window.document.getElementById(`${id}-t3`) as unknown as HTMLAnchorElement).href).searchParams.get("prompt");
 
-describe("the landing page in a browser", () => {
+describe("the start route in a browser", () => {
+  const route = (hash = "") => visit("start/index.html", { url: `https://hedge.test/hedge-engine/start/${hash}` });
+  const states = (window: Window) =>
+    [...window.document.querySelectorAll("li.step")].map((step) => [step.id, (step as unknown as HTMLElement).hidden ? "hidden" : step.classList.contains("done") ? "done" : "open"]);
+  const press = (window: Window, step: string, label: string) => {
+    const control = [...window.document.querySelectorAll(`#${step} a, #${step} button`)].find((item) => item.textContent!.trim() === label) as unknown as HTMLElement;
+    const box = control.closest("details");
+    if (box) box.open = true;
+    control.click();
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  };
+  const arrive = (window: Window) => window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  const byHand = (window: Window, hash: string) => {
+    window.location.hash = hash;
+    arrive(window);
+  };
+  const skip = (window: Window) => {
+    const link = window.document.querySelector(".skip") as unknown as HTMLElement;
+    let followed = true;
+    link.addEventListener("click", (event) => (followed = !event.defaultPrevented), { once: true });
+    link.click();
+    if (followed) window.location.hash = "#main";
+  };
+  const openOnly = (open: number) => ["download", "prompt", "how-it-works"].map((id, index) => [id, index < open ? "done" : index === open ? "open" : "hidden"]);
+  const holdCopy = (window: Window) => {
+    const held = { finish: () => {} };
+    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (held.finish = resolve));
+    return held;
+  };
+
+  test("the Linux VM link of step 1 opens step 2 with the Linux VM panel open and its summary in focus, and so does an address that names the panel", () => {
+    const window = route();
+    press(window, "download", "Install it there with one line");
+    const panel = (from: Window) => from.document.getElementById("linux") as unknown as HTMLDetailsElement;
+    expect([states(window), panel(window).open, window.document.activeElement?.textContent]).toEqual([openOnly(1), true, "Start on a Linux VM instead"]);
+    const cold = route("#linux");
+    expect([states(cold), panel(cold).open]).toEqual([openOnly(1), true]);
+  });
+
+  test("an address that does not decode opens step 1, and the Linux VM line still copies", async () => {
+    const window = route("#%");
+    expect(states(window)).toEqual(openOnly(0));
+    press(window, "download", "Install it there with one line");
+    press(window, "prompt", "Copy");
+    await Promise.resolve();
+    expect(await window.navigator.clipboard.readText()).toBe(text(window, "by-hand-text"));
+  });
+
+  test("opens on step 1 alone", () => {
+    expect(states(route())).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
+  });
+
+  test("Download and I already have it each open step 2, and step 1 shrinks to its title with a way back", () => {
+    for (const label of ["Download", "I already have it"]) {
+      const window = route();
+      press(window, "download", label);
+      expect([label, window.location.hash, states(window)]).toEqual([label, "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]]]);
+    }
+  });
+
+  const settled = async (window: Window) => {
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  };
+
+  test("Copy prompt, Open in T3 Code, and the Copy of the line by hand each open step 3", async () => {
+    for (const label of ["Copy prompt", "Open in T3 Code", "Copy"]) {
+      const window = route("#prompt");
+      press(window, "prompt", label);
+      await settled(window);
+      expect([label, window.location.hash, states(window)]).toEqual([label, "#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
+    }
+    const window = route("#prompt");
+    press(window, "prompt", "Copy prompt");
+    await settled(window);
+    expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));
+  });
+
+  test("step 2 leads on to step 3 without a copy", () => {
+    const window = route("#prompt");
+    press(window, "prompt", "Watch how Hedge works");
+    expect([window.location.hash, states(window)]).toEqual(["#how-it-works", [["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]]);
+  });
+
+  test("when the browser refuses to copy, step 2 stays open and asks the person to copy the text", async () => {
+    for (const label of ["Copy prompt", "Copy"]) {
+      const window = route("#prompt");
+      window.navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+      press(window, "prompt", label);
+      await settled(window);
+      const button = [...window.document.querySelectorAll("#prompt button")].find((item) => item.textContent === "Select the text and copy it");
+      expect([label, window.location.hash, states(window), button !== undefined]).toEqual([label, "#prompt", [["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
+    }
+  });
+
+  test("a copy that finishes after the person went back to an earlier step leaves that step open", async () => {
+    const window = route("#prompt");
+    let finish = () => {};
+    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
+    press(window, "prompt", "Copy prompt");
+    (window.document.querySelector("#download .step-back") as unknown as HTMLElement).click();
+    finish();
+    await settled(window);
+    const copy = [...window.document.querySelectorAll("#prompt button")].find((item) => item.textContent === "Copied");
+    expect([copy !== undefined, window.location.hash, states(window)]).toEqual([true, "#download", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+  });
+
+  test("a copy that finishes after Back to the bare start address leaves step 1 open", async () => {
+    const window = route();
+    press(window, "download", "I already have it");
+    let finish = () => {};
+    window.navigator.clipboard.writeText = () => new Promise<void>((resolve) => (finish = resolve));
+    press(window, "prompt", "Copy prompt");
+    window.history.back();
+    await settled(window);
+    finish();
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["", [["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]]);
+  });
+
+  test("a copy that finishes after the person went back to step 1 and used the skip link, before either address change arrives, leaves step 1 open", async () => {
+    const window = route("#prompt");
+    const copy = holdCopy(window);
+    press(window, "prompt", "Copy prompt");
+    (window.document.querySelector("#download .step-back") as unknown as HTMLElement).click();
+    skip(window);
+    copy.finish();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    arrive(window);
+    expect([window.location.hash, states(window)]).toEqual(["#download", openOnly(0)]);
+  });
+
+  test("a copy that finishes after Back to step 1 and Forward to step 2 again leaves step 2 open, since the copy began in the visit before", async () => {
+    const window = route();
+    press(window, "download", "I already have it");
+    const copy = holdCopy(window);
+    press(window, "prompt", "Copy prompt");
+    window.history.back();
+    arrive(window);
+    window.history.forward();
+    arrive(window);
+    copy.finish();
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["#prompt", openOnly(1)]);
+  });
+
+  test("the skip link moves to the content and leaves the open step and the address as they are", () => {
+    for (const hash of ["", "#prompt", "#how-it-works"]) {
+      const window = route(hash);
+      const before = window.history.length;
+      skip(window);
+      arrive(window);
+      expect([hash, window.location.hash, window.history.length, window.document.activeElement?.id, states(window)]).toEqual([hash, hash, before, "main", openOnly(hash === "#prompt" ? 1 : hash ? 2 : 0)]);
+    }
+  });
+
+  test("browser Back after the skip link and a step returns to step 1", async () => {
+    const window = route();
+    skip(window);
+    press(window, "download", "I already have it");
+    await settled(window);
+    window.history.back();
+    arrive(window);
+    expect([window.location.hash, states(window)]).toEqual(["", openOnly(0)]);
+  });
+
+  test("after the skip link, Copy prompt still opens step 3", async () => {
+    const window = route("#prompt");
+    skip(window);
+    press(window, "prompt", "Copy prompt");
+    await settled(window);
+    expect([window.location.hash, states(window)]).toEqual(["#how-it-works", openOnly(2)]);
+  });
+
+  test("cold at an address that names no step, then I already have it, then browser Back opens step 1 again and keeps that address", () => {
+    for (const hash of ["#main", "#unknown-step"]) {
+      const window = route(hash);
+      press(window, "download", "I already have it");
+      window.history.back();
+      arrive(window);
+      expect([hash, window.location.hash, states(window)]).toEqual([hash, hash, openOnly(0)]);
+      window.history.forward();
+      arrive(window);
+      expect([hash, window.location.hash, states(window)]).toEqual([hash, "#prompt", openOnly(1)]);
+    }
+  });
+
+  test("the open step follows the address alone, on a cold load, a change by hand, Back, and Forward", () => {
+    const addresses: [string, number][] = [["", 0], ["#download", 0], ["#prompt", 1], ["#how-it-works", 2], ["#main", 0], ["#unknown-step", 0]];
+    const elsewhere = (hash: string) => (hash === "#how-it-works" ? "#prompt" : "#how-it-works");
+    const ways: [string, (hash: string) => Window][] = [
+      ["cold load", (hash) => route(hash)],
+      ["change by hand", (hash) => {
+        const window = route(elsewhere(hash));
+        byHand(window, hash);
+        return window;
+      }],
+      ["Back", (hash) => {
+        const window = route(hash);
+        byHand(window, elsewhere(hash));
+        window.history.back();
+        arrive(window);
+        return window;
+      }],
+      ["Forward", (hash) => {
+        const window = route(elsewhere(hash));
+        byHand(window, hash);
+        window.history.back();
+        arrive(window);
+        window.history.forward();
+        arrive(window);
+        return window;
+      }],
+    ];
+    const seen = ways.flatMap(([way, reach]) => addresses.map(([hash]) => {
+      const window = reach(hash);
+      return [way, hash, window.location.hash, states(window)];
+    }));
+    expect(seen).toEqual(ways.flatMap(([way]) => addresses.map(([hash, open]) => [way, hash, hash, openOnly(open)])));
+  });
+
+  test("the skip link scrolls the start of the content into view and shows the focus cue there", () => {
+    const window = route();
+    const main = window.document.getElementById("main")!;
+    const scrolled: unknown[] = [];
+    main.scrollIntoView = (options?: unknown) => void scrolled.push(options ?? "default");
+    skip(window);
+    const cue = window.getComputedStyle(main);
+    expect([window.document.activeElement?.id, scrolled.length, cue.outlineStyle, cue.outlineWidth]).toEqual(["main", 1, "solid", "3px"]);
+  });
+
+  test("a click with Ctrl, Cmd, Shift or Alt, or the middle button, keeps the browser's own behavior on every step link the page handles", () => {
+    const links: [string, string, string][] = [["", "download", "I already have it"], ["", "download", "Download"], ["#prompt", "download", "Back to this step"], ["#prompt", "prompt", "Watch how Hedge works"]];
+    const modified = [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }];
+    const seen = links.flatMap(([hash, step, label]) =>
+      modified.map((how) => {
+        const window = route(hash);
+        window.addEventListener("click", (event) => event.preventDefault());
+        const control = [...window.document.querySelectorAll(`#${step} a`)].find((item) => item.textContent!.trim() === label)!;
+        control.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, ...how }));
+        arrive(window);
+        return [label, JSON.stringify(how), window.location.hash];
+      }),
+    );
+    expect(seen).toEqual(links.flatMap(([hash, , label]) => modified.map((how) => [label, JSON.stringify(how), hash])));
+  });
+
+  test("a step that opens from a person's action in the page takes focus on its title, and one that opens from the address alone moves no focus", async () => {
+    const focused = (window: Window) => (window.document.activeElement?.matches(".step-title") ? window.document.activeElement.closest("li.step")!.id : "no title");
+    const window = route();
+    expect(focused(window)).toBe("no title");
+    press(window, "download", "I already have it");
+    expect(focused(window)).toBe("prompt");
+    press(window, "prompt", "Copy prompt");
+    await settled(window);
+    expect(focused(window)).toBe("how-it-works");
+    press(window, "prompt", "Back to this step");
+    expect(focused(window)).toBe("prompt");
+    (window.document.activeElement as unknown as HTMLElement).blur();
+    window.history.back();
+    arrive(window);
+    window.history.forward();
+    arrive(window);
+    expect([window.location.hash, focused(window)]).toEqual(["#prompt", "no title"]);
+    expect(focused(route("#how-it-works"))).toBe("no title");
+  });
+
+  test("a step title keeps its own size inside the band", () => {
+    const window = route();
+    const style = window.getComputedStyle(window.document.querySelector("#download .step-title")!);
+    expect([style.marginBottom, style.fontSize]).toEqual(["0px", "20.8px"]);
+  });
+
+  test("a step opens directly from its address, with the steps before it shrunk", () => {
+    expect(states(route("#how-it-works"))).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
+    expect(states(route("#nothing-here"))).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
+  });
+
+  test("going back to an earlier step pauses the lesson of step 3", async () => {
+    const window = route("#how-it-works");
+    const lesson = window.document.querySelector("#how-it-works video") as unknown as HTMLVideoElement;
+    await lesson.play();
+    press(window, "prompt", "Back to this step");
+    expect([states(window), lesson.paused]).toEqual([[["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
+  });
+
+  test("Back to this step opens a done step again and hides the steps after it", () => {
+    const window = route("#how-it-works");
+    press(window, "download", "Back to this step");
+    expect(states(window)).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
+  });
+
+  test("a done step shows only its title and its way back", () => {
+    const window = route("#prompt");
+    const done = window.document.getElementById("download")!;
+    expect(window.getComputedStyle(done.querySelector(".step-body")!).display).toBe("none");
+    expect(window.getComputedStyle(done.querySelector(".step-back")!).display).not.toBe("none");
+    expect(window.getComputedStyle(window.document.querySelector("#prompt .step-back")!).display).toBe("none");
+  });
+});
+
+describe("the packs and the prompt of the start route in a browser", () => {
+  const atPrompt = (files = site) => {
+    const window = visit("start/index.html", { files, url: "https://hedge.test/hedge-engine/start/#prompt" });
+    expect((window.document.getElementById("prompt") as unknown as HTMLElement).hidden).toBe(false);
+    return window;
+  };
   test("a switch rewrites the prompt under the box, its T3 Code link, and the status for a screen reader", () => {
-    const window = visit("index.html");
-    expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, communication, memory", "hub"]);
+    const window = atPrompt();
+    expect([text(window, "start-text").split("\n")[1], line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["Where Hedge runs: this Mac", "pull-requests, orchestration, communication, memory", "hub"]);
     switchOf(window, "communication").click();
     expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, memory", "hub"]);
     expect(t3Prompt(window, "start")).toBe(text(window, "start-text"));
@@ -116,7 +422,7 @@ describe("the landing page in a browser", () => {
   });
 
   test("switching Quality gates off switches Orchestration off, and switching Orchestration on brings Quality gates back", () => {
-    const window = visit("index.html");
+    const window = atPrompt();
     switchOf(window, "pull-requests").click();
     expect(switches(window)).toEqual(["communication", "memory"]);
     expect(line(window, "Packs on the first setup")).toBe("communication, memory");
@@ -130,7 +436,7 @@ describe("the landing page in a browser", () => {
   });
 
   test("Copy prompt puts the prompt that shows on the clipboard and says so on the button", async () => {
-    const window = visit("index.html");
+    const window = atPrompt();
     switchOf(window, "communication").click();
     const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
     button.click();
@@ -139,8 +445,8 @@ describe("the landing page in a browser", () => {
   });
 
   test("an older page whose chooser lacks a switch that the newer script knows still updates its prompt and copies it", async () => {
-    const older = { ...site, "index.html": (site["index.html"] as string).replace(/<input type="checkbox" role="switch" class="switch" name="start:communication"[^>]*>/, "") };
-    const window = visit("index.html", { files: older });
+    const older = { ...site, "start/index.html": (site["start/index.html"] as string).replace(/<input type="checkbox" role="switch" class="switch" name="start:communication"[^>]*>/, "") };
+    const window = atPrompt(older);
     switchOf(window, "orchestration").click();
     expect(line(window, "Packs on the first setup")).toBe("pull-requests, communication, memory");
     const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
@@ -149,7 +455,7 @@ describe("the landing page in a browser", () => {
   });
 
   test("opened from a folder on disk, every link to a route names its index.html, since a folder link opens a file listing there", () => {
-    for (const path of ["index.html", "packs/index.html", "packs/memory/index.html"]) {
+    for (const path of ["index.html", "start/index.html", "packs/index.html", "packs/memory/index.html"]) {
       const window = visit(path, { url: `file:///tmp/site/${path}` });
       const local = [...window.document.querySelectorAll("a")].map((link) => link.getAttribute("href")!).filter((href) => !/^(https?:|#)/.test(href));
       expect([path, local.length > 3, local.filter((href) => !/\/index\.html(#.*)?$/.test(href))]).toEqual([path, true, []]);
@@ -217,16 +523,19 @@ describe("the Packs page in a browser", () => {
     expect([shown(team, "install-empty"), shown(team, "install-full")]).toEqual([true, false]);
   });
 
-  test("a pack that requires Hub through a hidden helper adds hub to the command a visitor copies from the packs page and from its own page, and hedge packs on a named hub without Hub takes that command", async () => {
+  test("a pack that requires Hub through a hidden helper ticks the Hub card and adds hub to the command a visitor copies from the packs page and from its own page, and hedge packs on a named hub without Hub takes that command", async () => {
     const acme: LoadedPack = { dir: "/team/packs/acme", manifest: { schema: 1, name: "acme", summary: "A team pack.", requires: ["helper"] } };
     const helper: LoadedPack = { dir: "/team/packs/helper", manifest: { schema: 1, name: "helper", summary: "A hidden helper.", onSite: false, requires: ["hub"] } };
     const files = await buildSite({ ...withLessons(), audience: "posthog", team: [acme, helper] });
     const picker = visit("packs/index.html", { files });
     input(picker, "#pick-acme").click();
     const expected = "hedge packs --add helper --add hub --add acme";
-    expect([selected(picker), text(picker, "install-count"), command(picker)]).toEqual([["acme"], "3 packs selected", expected]);
+    expect([selected(picker), text(picker, "install-count"), command(picker)]).toEqual([["hub", "acme"], "3 packs selected", expected]);
     const own = visit("packs/acme/index.html", { files });
     expect([command(own), (await copied(own)).match(/^ {3}(hedge packs .*)$/m)?.[1], t3Prompt(own, "install")]).toEqual([expected, expected, text(own, "install-text")]);
+    const where = (window: Window, selector: string) => window.document.querySelector(`${selector} .tag.where`)!.textContent;
+    expect([where(picker, 'li.pack-card:has(#pick-acme)'), where(own, "main")]).toEqual(["Needs an always-on Linux hub", "Needs an always-on Linux hub"]);
+    expect(await copied(own)).toContain("When I turn both down, or no hub is named, leave helper, Hub, and Acme out of every command of this prompt");
     const hub = await namedHubWithTeam([acme, helper]);
     expect((await pushedAnswers(hub.home)).packs).not.toContain("hub");
     expect(await run(hub.hedge, "hedge packs --add helper --add acme")).toBe(2);
@@ -290,11 +599,11 @@ describe("the pack videos in a browser", () => {
     });
     const row = (pack: string, name: string) => [name, true, true, true, true, `/hedge-engine/assets/video/${pack}.mp4`, `/hedge-engine/assets/video/${pack}.jpg`, false, true, true];
     expect(opened).toEqual([
-      row("hub", "Watch · 29 s, the Hub video"),
       row("pull-requests", "Watch · 29 s, the Quality gates video"),
       row("orchestration", "Watch · 30 s, the Orchestration video"),
       row("memory", "Watch · 29 s, the Memory video"),
       row("slack", "Watch · 20 s, the Slack video"),
+      row("hub", "Watch · 29 s, the Hub video"),
     ]);
     expect([dialog(window).open, player.paused, selected(window)]).toEqual([false, true, []]);
   });
