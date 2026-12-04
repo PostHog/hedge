@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerRoot } from "./proof-store.ts";
 import { checkout, cleanFixtures, graded, hubAt, reviewHead, verdict } from "./proof-testing.ts";
+import { idPerName } from "../../../src/testing/repo-id.ts";
 
 afterEach(cleanFixtures);
 
@@ -264,7 +265,7 @@ test("a gate run that fails after a ledger pass at the head refuses the merge, e
   const { pr, head } = await reviewed();
   pr.ci([{ name: "test", bucket: "pass" }]);
   expect((await pr.hedge("gate")).code).toBe(0);
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: idPerName };
   const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
   expect(await merge()).toBeUndefined();
   pr.ci([{ name: "test", bucket: "fail" }]);
@@ -279,7 +280,7 @@ test("a blank workspace name falls back to the host name, so a failure after a p
   const { pr, head } = await reviewed();
   pr.ci([{ name: "test", bucket: "pass" }]);
   expect((await pr.hedge("gate")).code).toBe(0);
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: async () => undefined };
+  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined, repoId: idPerName };
   const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
   expect(await merge()).toBeUndefined();
   pr.ci([{ name: "test", bucket: "fail" }]);

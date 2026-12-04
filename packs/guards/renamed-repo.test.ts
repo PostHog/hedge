@@ -129,6 +129,11 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
     expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toContain("example/product#6");
   });
 
+  test("a hold under another name refuses the merge when GitHub shows no repository under the PR's name", async () => {
+    const gone = github({ "repos/example/product": { status: 404 } });
+    expect(await machine(gone, [pass("example/product"), gap("example/old-name#9")])(enqueue("example/product"))).toContain("GitHub shows no repository example/product");
+  });
+
   test("a merge card is refused when GitHub cannot answer for a name a hold uses", async () => {
     const run = machine(github({ "repos/example/old-name": { status: 502 } }), [pass("example/product"), gap("example/old-name#9"), decide("d-current", "example/product#9", {})]);
     expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toContain("GitHub could not confirm which names belong to example/product (GitHub answered 502 for repos/example/old-name)");
@@ -140,8 +145,7 @@ describe("a hold recorded under one name of a renamed repository holds a merge u
       "repos/example/product/pulls/9": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lowerHead),
       "repos/example/product/pulls?state=open&per_page=2&head=example:layer-1": [{ number: 6 }],
     });
-    const failedLower: LedgerEvent = { type: "gate", repository: "example/old-name", pr: 6, commit: lowerHead, passed: false, machine: "box-2", at: "2026-11-16T09:00:00Z" };
-    const run = machine(stack, [failedLower], { "guards.merge-gate-exempt": "example/product" });
+    const run = machine(stack, [keepOpen("example/old-name#6")], { "guards.merge-gate-exempt": "example/product" });
     expect(await run(enqueue("example/product"))).toBeUndefined();
     expect(await run.card(mergeCardQuestion({ repository: "example/product", pr: 9 }, head))).toBeUndefined();
   });

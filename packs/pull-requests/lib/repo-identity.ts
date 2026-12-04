@@ -44,7 +44,8 @@ export const repoIdThrough = (run: Run): RepoId => async (repository) => {
 async function namesOfRepository(repository: string, names: Set<string>, repoId: RepoId): Promise<Set<string>> {
   if (!names.size) return names;
   const [id, ...ids] = await Promise.all([repository, ...names].map(repoId));
-  return new Set([...names].filter((_, index) => id !== undefined && ids[index] === id));
+  if (id === undefined) throw new Error(`GitHub shows no repository ${repository}`);
+  return new Set([...names].filter((_, index) => ids[index] === id));
 }
 
 function otherNames(decisions: DecisionState[], repository: string, prs: number[]) {
