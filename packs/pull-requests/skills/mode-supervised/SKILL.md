@@ -17,10 +17,12 @@ The strictest mode. You take no decision on your own. You ask the user before ea
 Build the work as `full-stop` says, with these changes:
 
 - Ask at the plan, before the first change.
-- Ask before each review round past the first, each proof gap, each design choice, and each hold or park, and record each answer with `hedge decision record --mark 👤` or `--mark 👍`. `hedge decision record --mark 🤖` and `hedge proof review --agent` refuse in this mode.
+- Ask the **level card** once per pull request, after the draft exists and before the first review read, since the first read pins the level. Ask it even when the derived level fits: only a level the user set covers the reads past the review ceiling without a card. Its question is exactly `Which review level does <owner/repo>#<n> get?`, with the pull request in plain text. Hedge checks that exact text and refuses a Markdown link there, so this card is the exception to a rule that links each pull request in a card question. The options are `low`, `medium`, and `high`. Mark `(Recommended)` the level that step 3 of the PR workflow calls for, such as the level the ticket's `## Intake` names, else the level `hedge proof level` prints. Record the answer with `hedge proof level set <level> --message <id>`. A lane asks no card: once the draft exists, it ends its turn with a report to its conductor that names `<owner/repo>#<n>` and its Intake level, and runs no read until the conductor sends the answer's message id. The lane records it with `--thread <the conductor's thread>` added.
+- Ask no card for a read the level covers. When `hedge proof` refuses a read, do what it prints, and ask any question it prints.
+- Ask before each proof gap, each design choice, and each hold or park, and record each answer with `hedge decision record --mark 👤` or `--mark 👍`. `hedge decision record --mark 🤖`, `hedge proof level set --reason`, and `hedge proof review --agent` refuse in this mode.
 - Keep each pull request a draft. Mark it ready, ask for a stamp, or merge only on the user's word for that pull request.
 
-When the user lets you decide a part, such as "decide the review rounds yourself", ask the mode question as **Start** says, and tell them that mode auto lets you decide every class, not only that part. Until they choose another mode, ask them about that part too. For another mode on a sub task, ask the question for its thread and record it with `--for`, as `hedge mode --help` says.
+When the user lets you decide a part, such as "decide the review level yourself", ask the mode question as **Start** says, and tell them that mode auto lets you decide every class, not only that part. Until they choose another mode, ask them about that part too. For another mode on a sub task, ask the question for its thread and record it with `--for`, as `hedge mode --help` says.
 
 ## Last line
 
