@@ -10,11 +10,13 @@
   after a switch to another hub, it gives no mode. A last line that starts
   with `ledger:` says that the ledger could not be read and how old the
   read is.
-- Each `hedge mode show` and `hedge mode set` that reads the ledger keeps
-  its mode rows in a file of its own in
-  `~/.local/state/hedge/logs/mode-ledger/`, named by the time the read
-  started, and removes the older files. The newest read counts, whichever
-  command wrote it last. A broken newest read gives no mode.
+- Each read of the ledger by `hedge mode show` or `hedge mode set`, the
+  read back after a write included, keeps its mode rows in a file of its own
+  in `~/.local/state/hedge/logs/mode-ledger/`, named by the time the read
+  started. The ledger only grows, so the read that saw the most rows counts,
+  whichever command wrote it last; its age counts from the newest read of
+  that size. Each write removes the reads that saw less. A broken read gives
+  no mode.
 - The proof and decision commands and the merge hook do not use that read.
   They still stop, and the merge hook still refuses every merge, until the
   ledger can be read, because only the ledger shows a proof gap that an
