@@ -54,8 +54,8 @@
   now limits only the judge.
 - No read runs past the cap: `hedge proof review` refuses it with
   `--agent` and with the user's `--override`, in every mode, and also when
-  the user set the level. The refusal names the two ways out: revert the
-  production fixes no read checked, or list each open blocker or major
+  the user set the level. The refusal names the way out: revert the
+  production fixes no read checked, then list each open blocker or major
   under `## Known issues`.
 - Every spelling of the repository, such as `--repo Owner/Name` and
   `--repo owner/name`, reads and writes the same review records of a PR,

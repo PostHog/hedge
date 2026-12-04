@@ -224,7 +224,7 @@ const budgetSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)
 const revertSince = (latest: string) => `Revert each commit of the PR since ${short(latest)} that changes production code, never a merge of the base: the gate carries a revert of a PR commit.`;
 const fixesUnread = (limits: ReadLimits, latest: string): Stop => ({ lead: `${budgetLead(limits)}, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
 
-const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: `Revert each production fix no read checked yet, or list it under "## Known issues". ${knownIssuesStep}` });
+const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: `Revert each production fix no read checked yet: the gate carries a revert of a PR commit, and no Known issues item stands in for a read. ${knownIssuesStep}` });
 
 const capReached = (stop: Stop, limits: ReadLimits) => `${stop.lead} At review level ${limits.level} no further read runs, --agent and --override alike. ${stop.next}`;
 

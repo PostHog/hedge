@@ -75,7 +75,7 @@ test("past the cap a round of the fixes is refused with the revert of the unread
   const next = await spendTo(pr, reviewer, 3);
   const base = next.at(-1)!;
   const refused = await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", base).then(() => "ran", (error: Error) => error.message);
-  expect(refused).toStartWith(`${spent(3, "medium")}. At review level medium ${noFurther}. Revert each production fix no read checked yet, or list it under "## Known issues".`);
+  expect(refused).toStartWith(`${spent(3, "medium")}. At review level medium ${noFurther}. Revert each production fix no read checked yet: the gate carries a revert of a PR commit, and no Known issues item stands in for a read.`);
   expect(refused).toContain(knownIssues);
   expect(refused).not.toContain(base.slice(0, 7));
 });
@@ -124,4 +124,17 @@ test("past the budget at level low the PR's first panel still runs once, under a
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
   await expect(pr.hedge("review", ...respelled)).rejects.toThrow(spent(2, "low"));
+});
+
+test("past the budget at level medium the PR's first panel is refused like any other read", async () => {
+  const { pr } = await pullRequestAt("medium");
+  let base = await pr.git("rev-parse", "HEAD");
+  await savedRead(pr, "1", "--scope", "full");
+  for (const read of [2, 3]) {
+    await pr.commit("feature.ts", `greet ${read}\n`);
+    await savedRead(pr, String(read), "--scope", "fixes", "--base", base);
+    base = await pr.git("rev-parse", "HEAD");
+  }
+  fakeModel(pr, "REVIEWER", clean);
+  await expect(pr.hedge("review")).rejects.toThrow(`${spent(3, "medium")}. At review level medium ${noFurther}.`);
 });

@@ -86,7 +86,7 @@ high, whoever set the level. Every read counts, clean reads included, in every p
 reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base that resolved a conflict count for nothing. Low: the
 combined panel and one final read of its fixes; the PR's first panel runs even when earlier reads spent the budget.
 High: the loop also ends at the first round that finds no blocker or major the PR introduced. Past the budget, revert
-each production fix no read checked, or list each open blocker or major under Known issues. One final read still runs at the budget: of a HEAD whose commits since the last read are
+each production fix no read checked, then list each open blocker or major under Known issues. One final read still runs at the budget: of a HEAD whose commits since the last read are
 only clean base merges and quiet commits, past what the gate carries, that change files of the PR.`;
 
 const earlierHelp = `Every read by one reviewer, a final read included, gets the earlier findings with their answers, each named
