@@ -199,6 +199,22 @@ test("post-budget --scope final reads diff only from the validated --base even w
   expect(prompt).not.toContain("+greet 1");
 });
 
+test("when ordinary post-budget commits restore the latest reviewed file contents, --agent falls back to the panel range instead of blocking on an empty delta", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const next = await spendTo(pr, reviewer, 3);
+  const latest = next[next.indexOf("--base") + 1]!;
+
+  await pr.git("reset", "-q", "--hard", latest);
+  await pr.commit("feature.ts", "greet 3\n");
+  const restored = await pr.commit("feature.ts", "greet 2\n");
+  reviewer.answer("No findings.\n");
+  expect((await pr.hedge("review", "--scope", "final", "--base", latest, "--agent", "Confirm restored tree")).code).toBe(0);
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt).not.toContain("This is a post-budget narrow final read");
+  expect(prompt).toContain(`..${restored}`);
+  expect((await pr.hedge("gate")).output).not.toContain("review: HEAD not reviewed");
+});
+
 test("a medium-level PR without a full-scope panel cannot use a post-budget --lens final read as its required panel", async () => {
   const { pr } = await pullRequestAt("medium", "non-critical", "auto");
   let base = await pr.git("rev-parse", "HEAD");

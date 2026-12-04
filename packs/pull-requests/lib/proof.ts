@@ -296,7 +296,7 @@ export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
 export type ScopeCut = () => Promise<string[]>;
 export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; agentDecides?: () => Promise<boolean>; allowsOverride?: () => Promise<boolean>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean };
-export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true };
+export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true; quietRead?: true };
 type Permit = { limits: ReadLimits; agentDecides?: () => Promise<boolean>; allowsOverride?: () => Promise<boolean>; scopeCut?: ScopeCut };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
@@ -345,12 +345,14 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
       if (overrideMayRead) return " To read it anyway, pass the user's --override";
       return "";
     };
-    const quiet = onlyQuietSince(identity, counted, cleanBaseMerge, quietCommit);
-    const conflictRead = !quiet && onlyQuietSince(identity, counted, baseMerge, quietCommit);
+    const quietMatch = quietSince(identity, counted, cleanBaseMerge, quietCommit);
+    const quiet = coversQuietBase(base, quietMatch, cleanBaseMerge, onHistory);
+    const conflictMatch = !quietMatch ? quietSince(identity, counted, baseMerge, quietCommit) : undefined;
+    const conflictRead = coversQuietBase(base, conflictMatch, baseMerge, onHistory);
     const quietRead = !conflictRead && !decision && quiet;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     if (carried && emptyRange?.(from ?? base)) throw new Error(nothingToRead(from ?? base, carried));
-    const readFrom = (!conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried))) || (quietRead && !carried && !emptyRange?.(base)) ? base : (from ?? base);
+    const readFrom = ((!conflictRead && spent >= cap && (decision !== undefined || (!quiet && !carried))) || (quietRead && !carried)) && !emptyRange?.(base) ? base : (from ?? base);
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
     if (!decision && carried) throw new Error(`${carriedNote}${await retry()}`);
     if (decision?.mark === "🤖" && carried && spent >= cap) throw new Error(`${carriedNote} Past the base budget of ${cap} reads at review level ${permit.limits.level}, --agent runs only on unread production changes.`);
@@ -366,7 +368,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
     await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...quietRead ? { quietRead } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
-    return { round: "final", id: name, directory: join(reviews, name), from: readFrom ?? from, ...pastBudget ? { pastBudget } : {} };
+    return { round: "final", id: name, directory: join(reviews, name), from: readFrom ?? from, ...pastBudget ? { pastBudget } : {}, ...quietRead ? { quietRead } : {} };
   });
 }
 
@@ -521,7 +523,7 @@ export function requireChoice(answer: HeardAnswer, lead: string, [accept, declin
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; pastBudget?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string } & RoundDecision;
+export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; pastBudget?: boolean; quietRead?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
@@ -670,7 +672,7 @@ async function storeFindings(directory: string, identity: ProofIdentity, round: 
   await writeJson(join(directory, "round.json"), { ...await readReservation(directory) ?? reservation, reviewer, capturedBy, ...usage ? { usage } : {} });
 }
 
-export async function respondToReview(home: string, identity: ProofIdentity, round: RoundId, responses: string, limitsNow: () => Promise<ReadLimits>) {
+export async function respondToReview(home: string, identity: ProofIdentity, round: RoundId, responses: string, limitsNow: () => Promise<ReadLimits>, lockBudget: LockBudget = (_, step) => step()) {
   const bytes = await readFile(responses);
   if (!bytes.toString().trim()) throw new Error(`${responses} is empty. Answer each finding: fixed in which commit, or rejected and why`);
   const directory = await roundDirectory(home, identity, round);
@@ -682,17 +684,21 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
   if (past.length) throw new Error(`Round ${round} has ${count} findings; answers numbered past them: ${spans(past)}. Number your answers by this list, which hedge proof show --round ${round} prints too:\n${answerNumbers(findings)}`);
   const missing = unanswered(findings, bytes.toString());
   if (missing.length) throw new Error(`Answer findings ${missing.join(", ")} too: one line each, numbered by the list below, such as "${missing[0]}. fixed in 1a2b3c4: <how>", "${missing[0]}. rejected: <why>", or, at the review budget, "${missing[0]}. known: <why>" for a finding listed under Known issues. Minor and nit findings need no answer; a TESTS item gets a test-only rewrite or delete\n${answerNumbers(findings)}`);
-  if (answeredFindings(findings, bytes.toString()).findings.some(({ answer }) => answer?.verdict === "known")) {
-    const limits = await limitsNow();
-    const cap = capOf(limits);
-    const { spent } = await readsSpent(home, identity);
-    if (spent < cap) throw new Error(`Answer a finding "known" only once the review budget of ${cap} reads at review level ${limits.level} is spent; ${spent} ran. Fix or reject it now`);
-  }
-  const destination = join(directory, "responses.md");
-  const temporary = `${destination}.${crypto.randomUUID()}`;
-  await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-  await rename(temporary, destination);
-  return destination;
+  const limits = answeredFindings(findings, bytes.toString()).findings.some(({ answer }) => answer?.verdict === "known") ? await limitsNow() : undefined;
+  const reviews = join(pullRequestDirectory(home, identity), "reviews");
+  await mkdir(reviews, { recursive: true, mode: 0o700 });
+  return lockBudget(reviews, async () => {
+    if (limits) {
+      const cap = capOf(limits);
+      const { spent } = await readsSpent(home, identity);
+      if (spent < cap) throw new Error(`Answer a finding "known" only once the review budget of ${cap} reads at review level ${limits.level} is spent; ${spent} ran. Fix or reject it now`);
+    }
+    const destination = join(directory, "responses.md");
+    const temporary = `${destination}.${crypto.randomUUID()}`;
+    await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+    await rename(temporary, destination);
+    return destination;
+  });
 }
 
 export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch"] as const;
@@ -1114,8 +1120,11 @@ function reviewedThrough(start: string, reviewed: Set<string>, cleanBaseMerge: C
   return undefined;
 }
 
-const onlyQuietSince = (identity: ProofIdentity, counted: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit) =>
-  reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, unlimited) !== undefined;
+const quietSince = (identity: ProofIdentity, counted: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit) =>
+  reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, unlimited);
+
+const coversQuietBase = (base: string, match: ReturnType<typeof reviewedThrough>, merge: CleanBaseMerge, onHistory: OnHistory | undefined) =>
+  match !== undefined && (base === match.from || (coversReview(base, match.from, merge) && (!onHistory || onHistory(base))));
 
 function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit) {
   const firstPanel = finished.find((review) => review.panel);

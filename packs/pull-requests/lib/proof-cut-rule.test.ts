@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { levelLockDirectory, startReview, type LockBudget } from "./proof.ts";
+import { roundLock, withRoundLock } from "./proof-panel.ts";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, productionMajor, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 
@@ -224,11 +226,108 @@ test("a clean automatic quiet refresh after 31 test-only commits diffs only from
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
   const quietPrompt = reviewer.prompts().at(-1)!;
   expect(quietPrompt).toContain(`Review the change ${base}..`);
+  expect(quietPrompt).not.toContain("every fix since the panel");
   expect(quietPrompt).not.toContain("+greet 3");
   const afterQuiet = await pr.git("rev-parse", "HEAD");
 
   await pr.commit("feature.ts", "greet 5\n");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", afterQuiet, "--agent", "read after quiet refresh")).rejects.toThrow(cutRule);
+});
+
+test("an automatic quiet refresh on a branch returned to an earlier reviewed commit cannot bypass the cut brake when --base names a side-branch review", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.ts", "greet\n");
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const branchPoint = await runPanel(pr);
+  let side = branchPoint;
+  for (const read of [1, 2, 3]) side = await readWithBlocker(pr, read, side);
+
+  await pr.git("reset", "-q", "--hard", branchPoint);
+  const quiet = await spawnAsync(["sh", "-ec", `for i in $(seq 31); do echo "test(\\"greets $i\\", () => {});" > feature.test.ts; git add feature.test.ts; git commit -qm "Test $i"; done`], { cwd: pr.repository, env: pr.env });
+  expect(quiet.exitCode).toBe(0);
+
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", side)).rejects.toThrow(cutRule);
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", branchPoint)).code).toBe(0);
+  const round = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/final-4/round.json"), "utf8"));
+  expect(round.quietRead).toBe(true);
+  expect(round.from).toBe(branchPoint);
+});
+
+test("respond takes the budget lock so a concurrent answer change cannot slip past the cut brake while a reservation awaits pin verification", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.ts", "greet\n");
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  let base = await runPanel(pr);
+  base = await readWithBlocker(pr, 1, base);
+  base = await readWithBlocker(pr, 2, base);
+  base = await readWithBlocker(pr, 3, base, "rejected: not a defect");
+  const head = await pr.commit("feature.ts", "greet 4\n");
+
+  const identity = { repository: "example/product", pr: 42, commit: head };
+  const fixedFile = join(pr.repository, "responses-fixed.md");
+  writeFileSync(fixedFile, "1. fixed: actually a defect\n");
+  const lock = await roundLock({ pid: process.pid, now: () => pr.clock.now, startTime: async () => "Sun Oct 25 11:00:00 2026" });
+  const levelDir = levelLockDirectory(pr.home, identity);
+  mkdirSync(levelDir, { recursive: true });
+  const holdBudget: LockBudget = (reviews, step) => withRoundLock(reviews, lock, () => withRoundLock(levelDir, lock, step));
+
+  let respondError = "";
+  const reserved = await startReview(pr.home, identity, {
+    scope: "final",
+    base,
+    from: base,
+    limits: { level: "high" },
+    pin: { level: "high", source: "body" },
+    pinNow: async () => {
+      respondError = await pr.hedge("respond", "--round", "final-3", "responses-fixed.md").then(() => "", (error: Error) => error.message);
+      return { level: "high", source: "body" };
+    },
+    lockBudget: holdBudget,
+    now: () => pr.clock.now,
+  });
+  expect(reserved.id).toBe("final-4");
+  expect(respondError).toContain("holds its lock");
+  expect(readFileSync(join(pr.pullRequest, "reviews/final-3/responses.md"), "utf8")).toContain("rejected: not a defect");
+});
+
+test("changing an answer to fixed between weighing and reserving rejects the reservation so the cut brake runs anew", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.ts", "greet\n");
+  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  let base = await runPanel(pr);
+  base = await readWithBlocker(pr, 1, base);
+  base = await readWithBlocker(pr, 2, base);
+  base = await readWithBlocker(pr, 3, base, "rejected: not a defect");
+  const head = await pr.commit("feature.ts", "greet 4\n");
+
+  const identity = { repository: "example/product", pr: 42, commit: head };
+  const fixedFile = join(pr.repository, "responses-fixed.md");
+  writeFileSync(fixedFile, "1. fixed: actually a defect\n");
+  const lock = await roundLock({ pid: process.pid, now: () => pr.clock.now, startTime: async () => "Sun Oct 25 11:00:00 2026" });
+  const levelDir = levelLockDirectory(pr.home, identity);
+  mkdirSync(levelDir, { recursive: true });
+  const holdBudget: LockBudget = (reviews, step) => withRoundLock(reviews, lock, () => withRoundLock(levelDir, lock, step));
+
+  let calls = 0;
+  await expect(startReview(pr.home, identity, {
+    scope: "final",
+    base,
+    from: base,
+    limits: { level: "high" },
+    pin: { level: "high", source: "body" },
+    lockBudget: async (reviews, step) => {
+      if (++calls === 2) expect((await pr.hedge("respond", "--round", "final-3", "responses-fixed.md")).code).toBe(0);
+      return holdBudget(reviews, step);
+    },
+    now: () => pr.clock.now,
+  })).rejects.toThrow("The reviews changed while this one weighed the budget");
+  expect(calls).toBe(2);
 });
 
 test("legacy final reads stored under two case spellings of the repository count together in the three-failing-reads cut brake", async () => {

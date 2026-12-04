@@ -395,7 +395,7 @@ each answer against HEAD.`,
       const { print, home, cwd } = context;
       if (files.length !== 1) throw usageError("respond", "Pass one responses file");
       const head = identity();
-      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf(await gradedLevel(head, context))));
+      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf(await gradedLevel(head, context)), (reviews, step) => withLevelLock(reviews, head, context, step)));
       return 0;
     },
   },
@@ -669,7 +669,7 @@ needs the hub; a round whose decision is recorded finishes without it.`,
   },
 };
 
-type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string; pastBudget?: boolean };
+type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string; pastBudget?: boolean; quietRead?: boolean };
 
 async function runReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, run } = context;
@@ -678,7 +678,7 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   const pending = await unfinishedReview(home, head, "hedge");
   if (pending) requireSameRequest(pending, options, run);
   const reserved: SingleRound = pending
-    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase, pastBudget: pending.reservation.pastBudget }
+    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase, pastBudget: pending.reservation.pastBudget, quietRead: pending.reservation.quietRead }
     : await reserveHedgeReview(options, head, context, level);
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
@@ -729,7 +729,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
   const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelLenses.get("correctness")?.text : undefined;
-  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, deltaOnly: Boolean(reserved.pastBudget && from === reserved.base), answered: historyOf(records) });
+  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, deltaOnly: Boolean((reserved.pastBudget || reserved.quietRead) && from === reserved.base), answered: historyOf(records) });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
   if (!answer.ok) {
