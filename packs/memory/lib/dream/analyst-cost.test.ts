@@ -90,13 +90,13 @@ test("a Dream Codex run writes no session where the session map is off", async (
   expect(await sessions(unmapped)).toEqual([]);
 });
 
-test("a Dream Codex run keeps its own route where the Codex config is not Hedge's unedited route, or where CODEX_HOME names another Codex home", async () => {
+test("a Dream Codex run keeps its own route where the Codex config is not Hedge's unedited route, or where CODEX_HOME names any Codex home", async () => {
   const edited = { model_provider: "hedge-proxy", model_providers: { "hedge-proxy": { ...codexProviderTable, base_url: "https://gateway.example.com/v1" } } };
-  const cases = [{ codex: { model_provider: "openai" } }, { codex: edited }, { codex: hedgeRoute, codexHome: temp.make("hedge-dream-cost-codex-home-") }];
+  const cases = [{ codex: { model_provider: "openai" } }, { codex: edited }, { codex: hedgeRoute, codexHome: () => temp.make("hedge-dream-cost-codex-home-") }, { codex: hedgeRoute, codexHome: (home: string) => join(home, ".codex") }];
   for (const { codex, codexHome } of cases) {
     const home = machine({ codex });
     const answered = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
-    const env = codexHome ? { ...answered.env, CODEX_HOME: codexHome } : answered.env;
+    const env = codexHome ? { ...answered.env, CODEX_HOME: codexHome(home) } : answered.env;
     expect(await modelAsk(lookup, home, env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
     const config = configOf(answered.argv());
     expect([codex, "model_provider" in config || "model_providers" in config]).toEqual([codex, false]);

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { mapsSessions, recordSession, sessionPlace } from "../../../base/lib/cost-log.ts";
 import { cliRow, leanClaude, type ModelRow } from "../../../base/lib/models.ts";
 import { codexProvider, codexProviderTable } from "../../../../src/adapters/provider-config/proxy-route.ts";
@@ -127,10 +127,8 @@ const configFlags = (key: string, value: unknown): string[] => value !== null &&
   ? Object.entries(value).flatMap(([field, inner]) => configFlags(`${key}.${field}`, inner))
   : ["-c", `${key}=${JSON.stringify(value)}`];
 
-const ownCodexHome = (home: string, env: Env) => Boolean(env.CODEX_HOME) && resolve(env.CODEX_HOME!) !== join(home, ".codex");
-
 async function codexProxyRoute(home: string, env: Env) {
-  return !ownCodexHome(home, env) && await wholeRoute.codex(home) ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)] : [];
+  return !env.CODEX_HOME && await wholeRoute.codex(home) ? [...configFlags("model_provider", codexProvider), ...configFlags(`model_providers.${codexProvider}`, codexProviderTable)] : [];
 }
 
 const codexToolsOff = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
