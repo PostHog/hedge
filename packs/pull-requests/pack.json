@@ -101,7 +101,7 @@
     },
     {
       "key": "pull-requests.reviewCeiling",
-      "question": "How many times may the judge fail on a pull request, a failure on the PR description's shape alone not counted, before hedge proof gate runs it no more? Review reads have a fixed cap for each review level: 2 at low, 3 at medium, and 4 at high.",
+      "question": "How many times may the judge fail on a pull request, a failure on the PR description's shape alone not counted, before hedge proof gate runs it no more? Review reads have a base cap for each review level (3 at low, 4 at medium, and 5 at high), plus up to 2 narrow --scope final --agent reads in mode auto or full.",
       "type": "number",
       "default": 3,
       "ask": "never"

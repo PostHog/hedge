@@ -852,3 +852,38 @@ test("a judge command over a review row of another T3 provider does not claim to
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(judge.prompts().at(-1)).toContain("You judge it in a fresh session, apart from the session that wrote it");
 });
+
+test("the judge prompt stays byte-identical when no known answer exists, and instructs review and quality to respect accurately listed non-blocking known majors once present", async () => {
+  const pr = await checkout();
+  const body = `Greets new members.\n\n## Known issues\n\n- major: feature.txt:1 the greeting names no member\n\n## Decisions\n\nNo load-bearing decisions.\n`;
+  pr.pullRequestState({ body: `${graded("non-critical", "low")}\n\n${body}` });
+  const panel = await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "REVIEWER", "FINDINGS:\n- feature.txt:1 | major | Correctness | the greeting names no member | name the member | anchor: greet\nCOVERED: feature.txt\n");
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  writeFileSync(join(pr.repository, "responses.md"), "1. rejected: fixture greets without a name.\n");
+  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const baselinePrompt = judge.prompts().at(-1)!;
+  expect(baselinePrompt).toContain(`An answer "known" holds once the review budget is spent: the gate holds a blocker the PR lists as a known issue, and the user's merge word accepts a major. A blocker or major that a fix since the panel brought in is reverted, never known. An answer "known" needs an item under Known issues in the PR description that names the finding's file:line.`);
+  expect(baselinePrompt).not.toContain("accurately lists that specific finding");
+
+  const second = await pr.commit("feature.txt", "greet member\n");
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  await pr.commit("feature.txt", "greet every member\n");
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n");
+  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
+
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const prompt = judge.prompts().at(-1)!;
+  expect(prompt).toContain(`Do not rate a non-blocking major high when an earlier review already raised it, the author answered it "known" after the review budget was spent, and the PR body accurately lists that specific finding under "## Known issues" at its file:line`);
+  expect(prompt).toContain(`fail if the finding is a blocker, unlisted, or not accurately described by its Known issues item.`);
+  expect(prompt).not.toContain("reverted, never known");
+});

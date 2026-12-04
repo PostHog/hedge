@@ -10,7 +10,7 @@ const decideAtEnd = (pr: Checkout) => inMode(pr, "auto");
 
 const oneWayDoor = () => graded("critical", "medium").replace("**Rollback cost:** low ✅", "**Rollback cost:** high ⚠️\n- one-way door: the stored senders change shape");
 
-for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a round the agent asks for with --agent runs on its own reason, no model weighs it, and no round runs past the budget`, async () => {
+for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a round the agent asks for with --agent runs on its own reason, no model weighs it, and no fixes round runs past the base budget`, async () => {
   const pr = await checkout();
   inMode(pr, mode);
   pr.pullRequestState({ body: graded("non-critical", "medium") });
@@ -18,19 +18,19 @@ for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a round the
   let reviewed = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
   await finishRound(pr, "1");
-  for (const round of [2, 3]) {
+  for (const round of [2, 3, 4]) {
     const head = await pr.commit("feature.txt", `fix ${round}\n`);
-    expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, ...(round > 2 ? ["--agent", "The last fix changed the greeting."] : []))).code).toBe(0);
+    expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, ...(round === 3 ? ["--agent", "The last fix changed the greeting."] : []))).code).toBe(0);
     await finishRound(pr, String(round));
     reviewed = head;
   }
-  await pr.commit("feature.txt", "fix 4\n");
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "The last fix changed the greeting.")).rejects.toThrow("At review level medium no further read runs, --agent and --override alike");
+  await pr.commit("feature.txt", "fix 5\n");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "The last fix changed the greeting.")).rejects.toThrow("Past the base budget of 4 reads at review level medium, --agent runs only narrow --scope final reads");
 
   expect(existsSync(join(pr.home, "claude-calls"))).toBe(false);
   expect((await pr.decide("list", "--class", "review")).output.match(/🤖 /g)).toHaveLength(1);
   await pr.hedge("gate");
-  expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 3 rounds |");
+  expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 4 rounds |");
 });
 
 test("hedge proof review and review-start refuse --council as an unknown option", async () => {
