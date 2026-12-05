@@ -142,7 +142,7 @@ test("on a Mac, runs no launcher that is a link or sits in a linked folder, and 
   }
 });
 
-test("on a Mac, a ~/.t3/bin that is a file, or a ~/.t3 Hedge cannot read, stops t3 with the open-the-app line, and a home reached through a link pins its real T3 home", async () => {
+test("on a Mac, a ~/.t3/bin that is a file, or a ~/.t3 Hedge cannot read, stops t3 with the open-the-app line, and a HOME that is a link stops it with the real-path line", async () => {
   const home = temp.make("home-");
   mkdirSync(join(home, ".t3"), { mode: 0o755 });
   writeFileSync(join(home, ".t3/bin"), "", { mode: 0o644 });
@@ -161,8 +161,8 @@ test("on a Mac, a ~/.t3/bin that is a file, or a ~/.t3 Hedge cannot read, stops 
   standInT3(join(real, ".t3/bin/t3"));
   const alias = join(temp.make("alias-"), "home");
   symlinkSync(real, alias);
-  expect((await localMachine({ os: "darwin", home: alias, env: { HOME: alias, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"])).code).toBe(0);
-  expect(readFileSync(join(real, ".t3/userdata/cli-homes"), "utf8")).toBe(`${join(realpathSync(real), ".t3")}\n`);
+  expect(await localMachine({ os: "darwin", home: alias, env: { HOME: alias, PATH: "/usr/bin:/bin" } }).exec(["t3", "--version"])).toMatchObject({ code: 127, output: "Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>.\n" });
+  expect(existsSync(join(real, ".t3/userdata/cli-homes"))).toBe(false);
 });
 
 test("on Linux, the machine runs t3 from PATH with the T3 home and dev server it has, and reads that T3 home", async () => {

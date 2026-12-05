@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ConfigEntry, ModelRow, Owned, PackJob, Plan, T3ProjectScript } from "../../pack/types.ts";
 import { apply, check } from "../../reconciler/apply.ts";
@@ -1608,27 +1608,23 @@ describe("T3 on a Mac", () => {
     expect(refusals(report)).toEqual([]);
   });
 
-  test("hands the T3 Code app an absolute project folder when HOME is a relative path", async () => {
-    const home = homeWithCode();
-    appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
-    const before = process.cwd();
-    process.chdir(join(home, ".."));
-    try {
-      await apply(plan("darwin", [], [job("~/code")]), { home: basename(home), adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
-    } finally {
-      process.chdir(before);
-    }
-    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${realpathSync(home)}/code`]);
-  });
-
-  test("on a Mac, follows a link in HOME before a .. after it, as setup and triage do", async () => {
+  test("on a Mac, adds no project and names HOME when HOME is relative or goes back up through a link", async () => {
     const home = homeWithCode();
     appLauncherFor(join(home, ".t3"), appCli(temp.make("app-")));
     mkdirSync(join(home, "deep"));
     const elsewhere = temp.make("elsewhere-");
     symlinkSync(join(home, "deep"), join(elsewhere, "link"));
-    await apply(plan("darwin", [], [job("~/code")]), { home: join(elsewhere, "link") + "/..", adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
-    expect(calledIn(join(home, ".t3/userdata"))).toEqual([`project add ${realpathSync(home)}/code`]);
+    const before = process.cwd();
+    process.chdir(join(home, ".."));
+    try {
+      for (const given of [basename(home), `${join(elsewhere, "link")}/..`]) {
+        const report = await apply(plan("darwin", [], [job("~/code")]), { home: given, adapters: [adapterWith(realRunner({ PATH: "/usr/bin:/bin" }))] });
+        expect(report.findings).toEqual([{ id: "t3:home", pack: "engine", say: "Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>.", repair: "human" }]);
+      }
+    } finally {
+      process.chdir(before);
+    }
+    expect(existsSync(join(home, ".t3/userdata/cli-calls"))).toBe(false);
   });
 
   test("keeps a launcher written for another T3 home, and a T3 home and dev server the session leaks, on this home's T3 Code", async () => {

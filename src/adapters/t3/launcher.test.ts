@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { tempDirs } from "../../testing/git.ts";
 import { t3Command, thisAccount, type Account, type Entry } from "./launcher.ts";
 
@@ -63,11 +63,20 @@ function seenAs(euid: number, changes: Record<string, Partial<Entry>>): Account 
 const claimedBy = (uid: number, path: string) => seenAs(me, { [path]: { uid } });
 
 describe("the T3 Code app's launcher on a Mac", () => {
-  test("runs ~/.t3/bin/t3 by the home's real path, from /, with T3CODE_HOME pinned to that home and no dev server", async () => {
+  test("runs ~/.t3/bin/t3 from /, with T3CODE_HOME pinned to the home and no dev server, also when HOME ends in a slash", async () => {
     const home = homeWithLauncher();
-    const alias = join(temp.make("alias-"), "home");
-    symlinkSync(home, alias);
-    expect(await runT3(alias)).toEqual({ code: 0, ran: `ran --version with T3CODE_HOME=${home}/.t3 dev server none in /`, said: "" });
+    const ran = `ran --version with T3CODE_HOME=${home}/.t3 dev server none in /`;
+    expect([await runT3(home), await runT3(`${home}/`)]).toEqual([{ code: 0, ran, said: "" }, { code: 0, ran, said: "" }]);
+  });
+
+  test("refuses a HOME that is relative, is a link, or goes back up through a link, and runs nothing", async () => {
+    const home = homeWithLauncher();
+    mkdirSync(join(home, "deep"), { mode: 0o755 });
+    const elsewhere = temp.make("alias-");
+    symlinkSync(home, join(elsewhere, "home"));
+    symlinkSync(join(home, "deep"), join(elsewhere, "deep"));
+    const alias = refused("Hedge runs no ~/.t3/bin/t3, because HOME is not the real path of your home folder. Set HOME to that path, such as /Users/<you>.");
+    expect([await runT3(relative(process.cwd(), home)), await runT3(join(elsewhere, "home")), await runT3(`${join(elsewhere, "deep")}/..`)]).toEqual([alias, alias, alias]);
   });
 
   test("runs it below a root-owned sticky folder that every account can write, such as /tmp", async () => {
