@@ -211,13 +211,13 @@ test("with the MCP gateway and without hub HTTPS the agent forwards only the gat
   expect(printed.at(-1)).toBe("Hub tunnel: forwards 127.0.0.1:3317 to my-hub from login.");
 });
 
-const notNeeded = "Hub tunnel: not needed. Neither the MCP gateway nor own-account balancing uses this Mac's tunnel, and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
+const notNeeded = "Hub tunnel: not needed. The MCP gateway is off and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
 
 test("without the MCP gateway or hub HTTPS the doctor fails while Hedge's agent is still there, and install takes it away", async () => {
   const { deps, home } = mac();
   await hubTunnel("install", deps);
   const off = { gateway: false, httpsHost: undefined };
-  await expect(hubTunnel("doctor", mac({ home, loaded: true, ...off }).deps)).rejects.toThrow("The hub tunnel should go. Neither the MCP gateway nor own-account balancing uses this Mac's tunnel, and hub.httpsHost is empty, so this Mac forwards nothing to the hub. Run hedge hub-tunnel install to remove it.");
+  await expect(hubTunnel("doctor", mac({ home, loaded: true, ...off }).deps)).rejects.toThrow("The hub tunnel should go. The MCP gateway is off and hub.httpsHost is empty, so this Mac forwards nothing to the hub. Run hedge hub-tunnel install to remove it.");
   const removing = mac({ home, loaded: true, ...off });
   expect(await hubTunnel("install", removing.deps)).toBe(0);
   expect(existsSync(agent(home))).toBe(false);

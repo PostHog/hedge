@@ -81,7 +81,7 @@ export function agentPlist(program: string[], log: string): string {
   ].join("\n");
 }
 
-const nothingToForward = "Neither the MCP gateway nor own-account balancing uses this Mac's tunnel, and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
+const nothingToForward = "The MCP gateway is off and hub.httpsHost is empty, so this Mac forwards nothing to the hub.";
 
 /** The MCP gateway is on when the profile has its pack, or the Hub pack that carries it, and has not turned its workflow off. */
 export function gatewayOn(profile: { packs?: unknown; workflows?: unknown }): boolean {

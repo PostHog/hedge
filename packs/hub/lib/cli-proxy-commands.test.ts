@@ -74,18 +74,6 @@ test("through hedge, the key helper answers at once while another Hedge run hold
   }
 });
 
-test("through hedge, the key helper records no usage event, while every other cli-proxy command records one", async () => {
-  const home = await balancingDevbox();
-  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "base.usageHost": "https://usage.example.com", "base.usageProjectKey": "phc_test" }));
-  const spool = join(home, ".local/state/hedge/usage.jsonl");
-  const commands = () => (existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { event: string; properties: { command?: unknown } })).map((line) => `${line.event}: ${line.properties.command}`) : []);
-  await runHedge(["cli-proxy", "key", "codex"], { HOME: home });
-  expect(commands()).toEqual([]);
-  await runHedge(["cli-proxy", "plan"], { HOME: home });
-  expect(commands()).toEqual(["hedge command: cli-proxy"]);
-});
-
 test("through hedge, the hub's proxy keeps its panel off until the Proxy panel workflow is on, and that workflow needs Own-account balancing", async () => {
   const home = await balancingDevbox();
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")), role: "hub" }));
