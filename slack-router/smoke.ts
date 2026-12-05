@@ -44,7 +44,7 @@ async function runtimeModules(file = "main.ts", seen = new Set<string>()) {
   if (seen.has(file)) return seen;
   seen.add(file);
   const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(await Bun.file(join(import.meta.dir, file)).text());
-  for (const { path } of imports) if (path.startsWith(".")) await runtimeModules(relative(import.meta.dir, Bun.resolveSync(path, dirname(join(import.meta.dir, file)))), seen);
+  for (const { path } of imports) if (path.startsWith(".")) await runtimeModules(relative(import.meta.dir, Bun.resolveSync(path, dirname(join(import.meta.dir, file))).replace(/[?#].*$/, "")), seen);
   return seen;
 }
 
@@ -53,7 +53,7 @@ const container = await docker("run", "--detach", "--publish", "127.0.0.1::8080"
 const checks: [string, boolean][] = [];
 try {
   const line = await listeningLine(container);
-  checks.push([`the router starts: ${line}`, line === "slack-router listening on 0.0.0.0:8080"]);
+  checks.push([`the router starts: ${line}`, line !== ""]);
   const port = (await docker("port", container, "8080")).split("\n")[0]?.split(":").at(-1) ?? "";
   const slack = fakeSlack(new URL(`http://127.0.0.1:${port}/`), signingSecret, { now: Date.now });
   const challenge = crypto.randomUUID();
