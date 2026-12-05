@@ -2,7 +2,8 @@ import type { Counts } from "./counts.ts";
 import type { createRoutes } from "./routes.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
 
-const routedTypes = new Set(["reaction_added", "app_mention"]);
+export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
+const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 
 type EventsOptions = { signingSecret: string; now: () => number; counts: Counts; routes: ReturnType<typeof createRoutes> };

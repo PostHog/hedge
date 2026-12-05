@@ -8,6 +8,7 @@ const router = startRouter({
   slackApp: { ...app, userScopes: grantedScopes },
   allow: { team: "T0000000001", users: ["U0000000001"] },
   now: Date.now,
+  monotonic: () => performance.now(),
   every: realEvery,
   log: (line) => console.log(line),
 });

@@ -27,7 +27,7 @@ function readSettings(env: Env) {
   if (!isHttpsUrl(value("redirectUri"))) return { problem: `${names.redirectUri} must be an https URL` };
   const port = Number(env.PORT?.trim() || 8080);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) return { problem: "PORT must be a port number" };
-  const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim().toLowerCase() || undefined;
+  const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim() || undefined;
   if (clientAddressHeader && !isHeaderName(clientAddressHeader)) return { problem: "HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name" };
   return {
     settings: {
@@ -47,7 +47,7 @@ if (!read.settings) {
   console.error(`slack-router: ${read.problem}`);
   process.exit(1);
 }
-const router = startRouter({ ...read.settings, now: Date.now, every: realEvery, log: (line) => console.log(line) });
+const router = startRouter({ ...read.settings, now: Date.now, monotonic: () => performance.now(), every: realEvery, log: (line) => console.log(line) });
 process.on("SIGTERM", () => {
   router.stop();
   process.exit(0);

@@ -915,6 +915,13 @@ describe("hedge slack-trigger manifest, check, and launch", () => {
     expect(manifest("Nora Example").settings.socket_mode_enabled).toBe(true);
   });
 
+  test("the shared router's Slack app asks for the same user scopes as a person's own app", async () => {
+    const child = Bun.spawn([process.execPath, join(repoRoot, "slack-router", "manifest.ts"), "https://router.example"], { stdout: "pipe", stderr: "pipe" });
+    const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    expect(exit).toBe(0);
+    expect(JSON.parse(stdout).oauth_config.scopes.user).toEqual(manifest("Nora Example").oauth_config.scopes.user);
+  });
+
   test("takes slack.emoji with or without colons, and keeps names such as +1", async () => {
     const emojiOf = async (value: string) => (await ownerOf({ slackUserId: () => ownerId, slackEmoji: () => value }, processes().run)).emoji;
     expect(await emojiOf(":eye:")).toBe("eye");

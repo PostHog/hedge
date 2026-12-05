@@ -1,0 +1,31 @@
+import { slackEvents } from "./events.ts";
+
+const userScopes = ["channels:history", "channels:read", "groups:history", "groups:read", "im:history", "mpim:history", "reactions:read", "reactions:write", "chat:write", "users:read"];
+
+function slackAppManifest(routerUrl: string) {
+  const input = routerUrl.trim();
+  const base = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/?$/i.test(input) ? URL.parse(input) : null;
+  if (base?.protocol !== "https:") throw new Error("the router URL must be an https origin, such as https://router.example, with a DNS name and an optional port");
+  return {
+    display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
+    features: { bot_user: { display_name: "Hedge", always_online: false } },
+    oauth_config: {
+      redirect_urls: [`${base.origin}/slack/oauth/callback`],
+      scopes: { bot: ["app_mentions:read"], user: userScopes },
+    },
+    settings: {
+      event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: slackEvents.bot, user_events: slackEvents.user },
+      interactivity: { is_enabled: false },
+      org_deploy_enabled: false,
+      socket_mode_enabled: false,
+      token_rotation_enabled: false,
+    },
+  };
+}
+
+try {
+  console.log(JSON.stringify(slackAppManifest(process.argv[2] ?? ""), null, 2));
+} catch (error) {
+  console.error(`usage: bun manifest.ts https://<router host>: ${(error as Error).message}`);
+  process.exit(1);
+}
