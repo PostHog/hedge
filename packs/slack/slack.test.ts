@@ -54,17 +54,26 @@ function processes(answers: (argv: string[], input?: string) => { code: number; 
   return { calls, run };
 }
 
-async function boxBelowTheFloor() {
-  const t3 = await t3Server();
+async function boxWithT3() {
+  let next = 0;
+  let freeGigabytes = 50;
+  let loseLaunchAnswer = false;
+  const t3 = await startT3Stub({
+    shell: { projects: [], threads: [] },
+    environmentId: "env-here",
+    rpc: (tag) => (tag === "projects.ensureScratch" ? { projectId: "scratch" } : tag === "orchestration.launchThread" ? { threadId: `thread-${++next}` } : undefined),
+    loseAnswer: (tag) => tag === "orchestration.launchThread" && loseLaunchAnswer,
+  });
+  stops.push(() => t3.stop());
   const answers: string[] = [];
   const receive = async (input: string) => {
-    const deps = commandDeps(temp.make("box-home-"), { threads: t3Threads(models, { home: t3.home }), freeBytes: gigabytes(3), readStdin: async () => input });
+    const deps = commandDeps(temp.make("box-home-"), { threads: t3Threads(models, { home: t3.home }), freeBytes: () => freeGigabytes * 1024 ** 3, readStdin: async () => input });
     const code = await slackTrigger(["launch"], deps);
     answers.push(deps.printed.at(-1)!);
     return { code, stdout: `${deps.printed.at(-1)}\n`, stderr: "" };
   };
-  const launched = () => t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { commandId: string }).commandId);
-  return { receive, answers, launched };
+  const set = (gigabytes: number, losesAnswer: boolean) => void ([freeGigabytes, loseLaunchAnswer] = [gigabytes, losesAnswer]);
+  return { receive, answers, set, threads: () => t3.threads.map((thread) => thread.id) };
 }
 
 function slackStub(thread: Message[]) {
@@ -920,46 +929,50 @@ describe("a launch that fails", () => {
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day.", "Started <https://app.t3.codes/threads/env-box-8/thread-on-box|Slack: why?> on box-8."]);
   });
 
-  test("on a box, a retry after a lost box answer checks the box's room again, even when an earlier try said it reached T3", async () => {
-    const box = await boxBelowTheFloor();
-    const lostOrTimedOut = [
-      { code: 1, stdout: `${JSON.stringify({ failed: "T3 did not answer", reachedT3: true })}\n`, stderr: "" },
-      { code: 255, stdout: "", stderr: "Connection to box-8 closed by remote host.\n" },
-    ];
+  test("on a box, a retry after a lost box answer checks the box's room again, even when an earlier try reached T3", async () => {
+    const box = await boxWithT3();
     const { deps, later } = rig([]);
+    let attempt = 0;
     deps.launch = launchOnBox("/opt/fleet-engine/hedge", async (argv, input) => {
       if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-8 env-box-8\n", stderr: "" };
-      return lostOrTimedOut.shift() ?? (await box.receive(input!));
+      if (++attempt === 2) return { code: 255, stdout: "", stderr: "Connection to box-8 closed by remote host.\n" };
+      return box.receive(input!);
     });
+    box.set(50, true);
     await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
     later(60_000);
     await retryPending(deps);
+    box.set(3, false);
     later(60_000);
     await retryPending(deps);
-    expect(box.answers).toEqual([expect.stringContaining("below the 25G floor")]);
-    expect(box.launched()).toEqual([]);
+    expect(box.answers).toEqual([expect.stringContaining('"reachedT3":true'), expect.stringContaining("below the 25G floor")]);
+    expect(box.threads()).toEqual(["thread-1"]);
   });
 
-  test("on a box, a launch an older hub sent before it stopped checks the new box's room on the retry, and replays once the box says it reached T3", async () => {
-    const box = await boxBelowTheFloor();
-    const transport = [
-      (input: string) => box.receive(input),
-      async () => ({ code: 1, stdout: `${JSON.stringify({ failed: "T3 did not answer", reachedT3: true })}\n`, stderr: "" }),
-      (input: string) => box.receive(input),
-    ];
+  test("on a box, a launch an older hub sent before it stopped checks the new box's room on the retry, and replays once the box reached T3", async () => {
+    const box = await boxWithT3();
     const { deps, later } = rig([]);
     mkdirSync(dirname(deps.statePath), { recursive: true });
     writeFileSync(deps.statePath, readFileSync(join(import.meta.dir, "fixtures/box-launch-at-call-before-dispatch-field.json")));
     deps.launch = launchOnBox("/opt/fleet-engine/hedge", async (argv, input) => {
       if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-9 env-box-9\n", stderr: "" };
-      return transport.shift()!(input!);
+      return box.receive(input!);
     });
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (const [gigabytes, losesAnswer] of [[3, false], [50, true], [3, false]] as const) {
+      box.set(gigabytes, losesAnswer);
       later(60_000);
       await retryPending(deps);
     }
-    expect(box.answers).toEqual([expect.stringContaining("below the 25G floor"), JSON.stringify({ threadId: "thread-1", url: "https://app.t3.codes/threads/env-here/thread-1" })]);
-    expect(box.launched()).toEqual(["b833f4bc-7057-4f66-816b-4feb20850732"]);
+    expect(box.answers).toEqual([expect.stringContaining("below the 25G floor"), expect.stringContaining('"reachedT3":true'), JSON.stringify({ threadId: "thread-1", url: "https://app.t3.codes/threads/env-here/thread-1" })]);
+    expect(box.threads()).toEqual(["thread-1"]);
+  });
+
+  test("a broken pending entry in the saved state leaves the rest of it as it was", async () => {
+    const { deps, titles } = rig([]);
+    mkdirSync(dirname(deps.statePath), { recursive: true });
+    writeFileSync(deps.statePath, JSON.stringify({ handled: { "C1:1.1": 1_700_000_000_000 }, pending: { "C9:9.9": null }, followed: {} }));
+    await handleTrigger({ kind: "message", channel: "C1", ts: "1.1" }, deps);
+    expect(titles).toEqual([]);
   });
 
   test("a launch an older hub sent before it stopped, which never gets an answer, gives up as one T3 may have started", async () => {
