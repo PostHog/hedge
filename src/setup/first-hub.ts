@@ -4,11 +4,12 @@ import type { KnownMachine } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 import { hubUpdateLimitMs, overSsh } from "./devbox.ts";
 import { userBus } from "./preflight.ts";
+import { repoName } from "./done.ts";
 import { yesNo } from "./questions.ts";
 import { quote } from "../hub/ssh.ts";
 import type { Terminal } from "./terminal.ts";
 
-type HubState = { hub: string } | { none: { branch: string } } | { unknown: string };
+type HubState = { hub: string } | { none: { branch: string; repo: string; devboxes: string[] } } | { unknown: string };
 
 type FirstHubContext = { terminal: Pick<Terminal, "print">; machine: Machine; here: KnownMachine; host: string; branch?: string };
 
@@ -42,13 +43,16 @@ async function publishedState(dir: string, runner: Machine): Promise<HubState> {
   if (tracked.remote !== "origin") throw new ProfileError(`${dir} tracks ${tracked.branch} on ${tracked.remote}, but your other machines take the profile from origin, so Hedge cannot tell which hub they read.`);
   const prefix = await git(["rev-parse", "--show-prefix"]);
   if (!prefix.ok || prefix.output.trim()) throw new ProfileError(`${dir} is not the top folder of its Git repository, but your other machines read the profile at the top, so Hedge cannot tell which hub they read.`);
-  const fetched = await runner.exec(["git", "-C", dir, "fetch", "-q", "--prune", "origin"], { timeoutMs: profileFetchLimitMs });
-  if (fetched.code !== 0) throw new ProfileError(`${dir}: git fetch failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${quote(dir)} fetch to see why.`);
+  const repo = await git(["config", "--get", "remote.origin.url"]);
+  if (!repo.ok || !repo.output) throw new ProfileError(`${dir} has no address for origin, so Hedge cannot tell which hub your other machines read.`);
+  const fetched = await runner.exec(["git", "-C", dir, "fetch", "-q", "--no-tags", "origin", `refs/heads/${tracked.branch}`], { timeoutMs: profileFetchLimitMs });
+  if (fetched.code !== 0) throw new ProfileError(`${dir}: git fetch of ${tracked.branch} failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${quote(dir)} fetch to see why.`);
   for (const name of [profileFileName, legacyProfileFileName]) {
-    const file = await git(["show", `@{upstream}:${name}`]);
+    const file = await git(["show", `FETCH_HEAD:${name}`]);
     if (!file.ok) continue;
-    const named = hubHolder(publishedProfile(file.output, dir, name));
-    return named ? { hub: named } : { none: { branch: tracked.branch } };
+    const published = publishedProfile(file.output, dir, name);
+    const named = hubHolder(published);
+    return named ? { hub: named } : { none: { branch: tracked.branch, repo: repoName(repo.output), devboxes: published.devboxes ?? [] } };
   }
   throw new ProfileError(`${dir}: origin holds no ${profileFileName} on ${tracked.branch}, so Hedge cannot tell which hub it names.`);
 }
@@ -97,9 +101,10 @@ export async function placeFirstHub(context: FirstHubContext) {
   if ("hub" in state && state.hub === host) return await applyOnHub(context);
   if ("hub" in state) return terminal.print(`· ${state.hub} is your hub already, so Hedge places no hub on ${host}. Run hedge update on this machine to take it.`), 0;
   if ("unknown" in state) return terminal.print(`${hubUnknown}: ${state.unknown}`), terminal.print(`✗ Hedge placed no hub on ${host}. Fix that, then run ${placeAgain(host)}.`), 1;
-  const { branch } = state.none;
+  const { branch, repo, devboxes } = state.none;
+  if (!devboxes.includes(host)) return terminal.print(`✗ Your profile on origin does not list ${host} among your machines, so Hedge placed no hub there. Add it with hedge machine add ${host}, then run ${placeAgain(host)}.`), 1;
   if (asked !== undefined && asked !== branch) return terminal.print(`✗ Your profile now tracks the ${branch} branch, not ${asked}, the branch you answered for, so Hedge placed no hub on ${host}. To place it on ${branch}, run ${placeAgain(host)}.`), 1;
-  const placed = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)} --branch ${quote(branch)}`], { timeoutMs: hubUpdateLimitMs });
+  const placed = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)} --branch ${quote(branch)} --repo ${quote(repo)}`], { timeoutMs: hubUpdateLimitMs });
   if (placed.code === 2 && placed.output.includes(olderHubHere)) return terminal.print(`✗ ${host} runs an older Hedge, which can replace a hub that another machine placed, so Hedge placed no hub there. Run hedge update on ${host}, after you point your profile at a newer engine if it pins an older one, then run ${placeAgain(host)}.`), 1;
   const said = placed.output.trimEnd();
   if (said) terminal.print(said);

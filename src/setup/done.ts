@@ -195,3 +195,5 @@ function joinTimes(times: string[]) {
 export function repoName(url: string) {
   return url.replace(/^.*github\.com[:/]/, "").replace(/\.git$/, "");
 }
+
+export const sameRepo = (one: string, other: string) => repoName(one).toLowerCase() === repoName(other).toLowerCase();

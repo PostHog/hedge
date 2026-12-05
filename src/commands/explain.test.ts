@@ -148,7 +148,7 @@ describe("hedge explain hub", () => {
     expect(output.split("\n").slice(0, 3)).toEqual(["Hedge · as you add your second machine", "", "One of your machines is the hub"]);
     expect(output.split("\n").filter((line) => /[├└]─ /.test(line)).map((line) => line.replace(/^.*─ /, ""))).toEqual(["The hub", "Nodes"]);
     expect(flat(output)).toContain("a mac cannot be the hub yet.");
-    expect(output.split("\n")).toContain("hedge hub here, on that machine.");
+    expect(output.split("\n")).toContain("hedge hub place <ssh name> here, or hedge hub here");
     expect(output).toEndWith("How the hub works\nhttps://posthog.github.io/hedge/packs/hub/");
     expect(Math.max(...output.split("\n").map((line) => line.length))).toBeLessThanOrEqual(50);
     expect((await hub([], { tty: true })).output).toContain("\u001b[33mOne of your machines is the hub\u001b[0m");

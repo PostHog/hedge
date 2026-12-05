@@ -111,11 +111,10 @@ export const defaultGit = (dir: string): GitRunner => async (args) => {
 };
 
 export async function trackedBranch(git: GitRunner): Promise<{ remote: string; branch: string } | undefined> {
-  const head = await git(["symbolic-ref", "-q", "HEAD"]);
-  if (!head.ok) return undefined;
-  const upstream = await git(["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", head.output.trim()]);
-  const [remote, ref] = upstream.output.trim().split(" ");
-  return upstream.ok && remote && ref?.startsWith("refs/heads/") ? { remote, branch: ref.slice("refs/heads/".length) } : undefined;
+  const branches = await git(["for-each-ref", "--format=%(HEAD)%00%(upstream:remotename)%00%(upstream:remoteref)%00", "refs/heads/"]);
+  const current = branches.ok ? branches.output.split("\n").find((line) => line.startsWith("*")) : undefined;
+  const [, remote, ref] = current?.split("\0") ?? [];
+  return remote && ref?.startsWith("refs/heads/") ? { remote, branch: ref.slice("refs/heads/".length) } : undefined;
 }
 
 export async function rebaseNonProfileChanges(dir: string, remoteRef?: string, git: GitRunner = defaultGit(dir)) {

@@ -125,7 +125,7 @@ async function addWhileFetchStalls(home: string, interactive: boolean) {
   return { code: await adding, beforeDeadline, output: io.output(), prompts: io.prompts };
 }
 
-const fetchFailed = (dir: string) => `${cannotTell}: ${dir}: git fetch failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${dir} fetch to see why.`;
+const fetchFailed = (dir: string) => `${cannotTell}: ${dir}: git fetch of main failed or took more than a minute, so Hedge cannot tell which hub origin names. Run git -C ${dir} fetch to see why.`;
 
 describe("hedge machine add in a Hedge without a hub", () => {
   test("the first add explains the hub, asks whether the added machine is the hub, and once the add is done runs the real hedge hub here there, which publishes the hub", async () => {
@@ -170,19 +170,25 @@ describe("hedge machine add in a Hedge without a hub", () => {
     expect(late.output).toEndWith(added);
   });
 
-  test("a closed-input add whose profile remote goes away, holds no object, or lists devboxes that are not SSH hosts says Hedge cannot tell whether a hub is named, never that none is", async () => {
+  test("a closed-input add whose profile remote goes away says Hedge cannot tell whether a hub is named, never that none is", async () => {
     const gone = await hedgeWithoutHub();
     const away = await add(gone, "node-2", [], { interactive: false, duringAdd: async () => renameSync(githubRepo(gone, "nora/nora-hedge"), `${githubRepo(gone, "nora/nora-hedge")}.away`) });
     expect(away.code).toBe(0);
     expect(away.output).toEndWith(fetchFailed(await profileDir(gone)));
+  });
 
-    for (const published of [() => "null\n", (answers: Record<string, unknown>) => ({ ...answers, devboxes: "node-2" }), (answers: Record<string, unknown>) => ({ ...answers, devboxes: ["node-2", 7] })]) {
-      const broken = await hedgeWithoutHub();
-      const result = await add(broken, "node-2", [], { interactive: false, duringAdd: () => publishProfile(broken, published) });
-      expect(result.code).toBe(0);
-      expect(result.output).toEndWith(`${added}\n${cannotTell}: ${await profileDir(broken)}: the hedge.json on origin is not a profile Hedge can read, so Hedge cannot tell which hub it names.`);
-      expect(result.output).not.toContain("No hub is named yet");
-    }
+  const unreadable: Array<[string, (answers: Record<string, unknown>) => Record<string, unknown> | string]> = [
+    ["holds no object", () => "null\n"],
+    ["lists devboxes as a string", (answers) => ({ ...answers, devboxes: "node-2" })],
+    ["lists a devbox that is not an SSH host", (answers) => ({ ...answers, devboxes: ["node-2", 7] })],
+  ];
+
+  test.each(unreadable)("a closed-input add whose profile on origin %s says Hedge cannot tell whether a hub is named, never that none is", async (_, published) => {
+    const broken = await hedgeWithoutHub();
+    const result = await add(broken, "node-2", [], { interactive: false, duringAdd: () => publishProfile(broken, published) });
+    expect(result.code).toBe(0);
+    expect(result.output).toEndWith(`${added}\n${cannotTell}: ${await profileDir(broken)}: the hedge.json on origin is not a profile Hedge can read, so Hedge cannot tell which hub it names.`);
+    expect(result.output).not.toContain("No hub is named yet");
   });
 
   test("a closed-input add stops a stalled fetch of the profile remote at one minute and says Hedge cannot tell whether a hub is named", async () => {
@@ -311,7 +317,17 @@ describe("hedge machine add in a Hedge without a hub", () => {
     const repo = githubRepo(home, "nora/nora-hedge");
     const result = await add(home, "node-2", [], { interactive: false, duringAdd: async () => void (await spawnGit(home, "--git-dir", repo, "update-ref", "-d", "refs/heads/main")) });
     expect(result.code).toBe(0);
-    expect(result.output).toEndWith(`${added}\n${cannotTell}: ${await profileDir(home)}: origin holds no hedge.json on main, so Hedge cannot tell which hub it names.`);
+    expect(result.output).toEndWith(`${added}\n${fetchFailed(await profileDir(home))}`);
+  });
+
+  test("the hub check leaves local tags alone, even with fetch.pruneTags on", async () => {
+    const home = await hedgeWithoutHub();
+    const dir = await profileDir(home);
+    await spawnGit(dir, "tag", "kept-here");
+    await spawnGit(dir, "config", "fetch.pruneTags", "true");
+    const result = await add(home, "node-2", [], { interactive: false });
+    expect(result.output).toEndWith(noHubOnMain);
+    expect(await spawnGit(dir, "tag", "--list")).toBe("kept-here");
   });
 
   test("a profile in a folder below the top of its Git repository makes Hedge unsure, since the added machine reads the profile at the top", async () => {
@@ -375,6 +391,40 @@ describe("hedge hub place", () => {
     const exec = box.machine.exec;
     box.machine.exec = async (command, options) => command[0] === "ssh" && command.at(-1)?.includes(" hedge apply") ? { code: 1, output: "✗ Something stopped the apply.\n", stdout: "" } : exec(command, options);
     expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "\n▶ Make node-2 your hub\n· node-2 is your hub already, so Hedge applies your profile there, in case an earlier placement stopped before its apply.\n✗ Something stopped the apply.\n✗ hedge apply on node-2 exited with 1. Fix what it says above, then run hedge hub place node-2 here." });
+  });
+
+  test("refuses a machine that another machine took out of the profile on origin, though this checkout still lists it", async () => {
+    const home = await hedgeWithoutHub();
+    const box = realNode(home);
+    expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
+    await publishProfile(home, (answers) => ({ ...answers, devboxes: [] }));
+    expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "\n▶ Make node-2 your hub\n✗ Your profile on origin does not list node-2 among your machines, so Hedge placed no hub there. Add it with hedge machine add node-2, then run hedge hub place node-2 here." });
+    expect((await pushedAnswers(home)).hub).toBeUndefined();
+  });
+
+  test("an added machine whose profile checkout now holds another profile refuses, and that profile gets no hub", async () => {
+    const home = await hedgeWithoutHub();
+    const box = realNode(home);
+    expect((await hedge(home, ["machine", "add", "node-2"], box, ["n"])).code).toBe(0);
+    const other = githubRepo(home, "nora/other-hedge");
+    await spawnGit(home, "clone", "-q", "--bare", githubRepo(home, "nora/nora-hedge"), other);
+    const nodeProfile = join(boxHome(home, "node-2"), ".local/share/hedge/profile");
+    await spawnGit(nodeProfile, "remote", "set-url", "origin", "https://github.com/nora/other-hedge");
+    const placed = await hedge(home, ["hub", "place", "node-2"], box);
+    expect(placed.code).toBe(1);
+    expect(placed.output).toContain(`holds the profile nora/other-hedge, not nora/nora-hedge, so hedge hub here would name the hub in another profile. Nothing changed.`);
+    expect(JSON.parse(await spawnGit(home, "--git-dir", other, "show", "main:hedge.json")).hub).toBeUndefined();
+    expect((await pushedAnswers(home)).hub).toBeUndefined();
+  });
+
+  test("refuses a machine whose add stopped before it was done", async () => {
+    const home = await hedgeWithoutHub();
+    expect((await add(home, "node-2", ["n"])).code).toBe(0);
+    const saved = (await loadMachine(home))!;
+    await saveMachine(home, { ...saved, setup: { ...saved.setup, done: (saved.setup?.done ?? []).filter((id) => id !== "devbox:node-2:link") } });
+    const { box, placed } = machineThatPlaces(home, async () => 0);
+    expect(await hedge(home, ["hub", "place", "node-2"], box)).toMatchObject({ code: 1, output: "✗ node-2 is not added yet. Run hedge machine add node-2 to finish adding it." });
+    expect(placed).toEqual([]);
   });
 
   test("refuses a machine that is not added yet, and places nothing", async () => {

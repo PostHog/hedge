@@ -139,9 +139,9 @@ yet, and offer the nearest step that works:
      the hub takes the hub. Leave these steps to them.
    - **Yes.** Run `hedge hub place <ssh host>` here. It checks again that
      no hub is named, then runs `hedge hub here` on the new machine, which
-     refuses when the profile names a hub already, when the new machine's
-     profile tracks another branch than this one, or when the new machine
-     runs a Hedge too old to check that. When it prints
+     refuses when the profile names a hub already, when the new machine
+     holds another profile or tracks another branch than this one, or when
+     the new machine runs a Hedge too old to check that. When it prints
      `· <ssh host> is your hub now` or `is your hub already`, run
      `hedge update` here, so this machine takes the new profile and leaves
      the hub's jobs to the hub. When it prints a line that starts with `✗`,
@@ -165,7 +165,8 @@ person that a Mac hub is not supported yet. Say that the hub cannot move
 later. Ask the SSH name that the other machines reach this machine by, such
 as `my-hub`, with the same rule as the host in step 2. Run
 `hedge hub here <ssh name>`, then `hedge hub status`: it prints this machine
-as the hub. Then run `hedge update` on each machine already added.
+as the hub. Tell the person that their other machines take the hub at
+their next `hedge update`.
 
 To take a machine out again, run `hedge machine remove <ssh host>` on the
 hub. Ask the person before you run it.

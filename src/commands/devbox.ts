@@ -99,9 +99,9 @@ function stopped(terminal: Terminal, host: string) {
   return 130;
 }
 
-const notAddedYet = (host: string) => `${host} is not added yet. Run hedge machine add ${host} to finish adding it.`;
+export const notAddedYet = (host: string) => `${host} is not added yet. Run hedge machine add ${host} to finish adding it.`;
 
-function unfinishedAdds(machineFile: MachineFile) {
+export function unfinishedAdds(machineFile: MachineFile) {
   const done = machineFile.setup?.done ?? [];
   const hosts = new Set(done.flatMap((id) => stepHost(id) ?? []));
   return [...hosts].filter((host) => !done.includes(linkId(host)));

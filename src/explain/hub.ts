@@ -17,7 +17,7 @@ export function hubExplainer(): Explainer {
     ticks: [
       "The hub runs what runs once, such as the Slack listener and the MCP gateway, so nothing runs twice.",
       "Pick a machine that stays on: while the hub sleeps, its jobs wait. A Mac cannot be the hub yet.",
-      "The hub stays where you place it. Place it with `hedge hub here`, on that machine.",
+      "The hub stays where you place it. Place it with `hedge hub place <ssh name>` here, or `hedge hub here` on that machine.",
     ],
     link: { label: "How the hub works", url: "https://posthog.github.io/hedge/packs/hub/" },
   };
