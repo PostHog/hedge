@@ -149,7 +149,7 @@ export function testClock(start: number) {
 
 type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; userScopes?: string[]; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, userScopes = grantedScopes, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000 } }: TestRouterSettings = {}) {
+export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, userScopes = grantedScopes, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 } }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");

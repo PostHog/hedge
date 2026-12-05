@@ -76,6 +76,7 @@ describe("the limit per source", () => {
     expect(await statuses(3, async () => hub(one, from(`198.51.100.${Math.floor(Math.random() * 250)}`)))).toEqual([404, 404, 404]);
     expect((await hub(one, from("198.51.100.251"))).status).toBe(429);
     expect((await hub(one, from("203.0.113.1"))).status).toBe(404);
+    expect((await callback(one, from("198.51.100.252"))).status).toBe(400);
   });
 
   test("the hourly counts name the refused requests, never their source", async () => {

@@ -47,11 +47,11 @@ The router checks the allowlist again on every reconnect: a hub whose person is 
 | `HEDGE_ROUTER_CREDENTIAL_KEY` | The key that signs hub credentials, 32 characters or more; a new key makes every hub run setup again | yes |
 | `HEDGE_ROUTER_ALLOWED_TEAM` | The Slack workspace id whose people may sign in | no |
 | `HEDGE_ROUTER_ALLOWED_USERS` | The Slack user ids that may sign in, comma-separated | no |
-| `HEDGE_ROUTER_CLIENT_ADDRESS_HEADER` | Optional. The header in which the host's proxy appends the caller's address, such as `X-Forwarded-For`. The router takes its last entry. Without it, the router uses the connection's address. | no |
+| `HEDGE_ROUTER_CLIENT_ADDRESS_HEADER` | Optional. The header in which the host's proxy appends the caller's address, such as `X-Forwarded-For`. The router takes its last entry, and refuses to start on a value that is not a header name. Without it, the router uses the connection's address. | no |
 
 Run one replica: routes, buffers and registrations live in its memory. The image runs as user `bun` (uid 1000). The host must keep query strings out of its logs, since the Slack callback carries the sign-in code.
 
-The router limits requests per source: 60 a minute to `/hub` and 20 a minute to `/slack/oauth/callback`, then 429 with `Retry-After: 60`. Behind a proxy, set `HEDGE_ROUTER_CLIENT_ADDRESS_HEADER` to the header that proxy appends the caller's address to, and let only that proxy reach the router's port: set `HOST=127.0.0.1` when the proxy runs on the same machine, and publish a container's port to the proxy only. Many hubs behind one NAT address share its limit, so after a restart some of them reconnect a minute later.
+The router limits requests per source: 60 a minute to `/hub` and 20 a minute to `/slack/oauth/callback`, then 429 with `Retry-After: 60`. Behind a proxy, set `HEDGE_ROUTER_CLIENT_ADDRESS_HEADER` to the header that proxy appends the caller's address to, and let only that proxy reach the router's port: set `HOST=127.0.0.1` when the proxy runs on the same machine, and publish a container's port to the proxy only. Many hubs behind one NAT address share its limit, so after a restart some of them reconnect a minute later. The router counts 10,000 sources a minute; past that, every new source in that minute shares one limit per path.
 
 The router sends a WebSocket ping on every hub socket every 30 seconds, so a proxy that cuts idle connections after a minute or more keeps them open. Bun closes a socket that answers nothing for 120 seconds. A restart or a deploy drops every socket and every buffered event; a hub reconnects with jittered backoff.
 

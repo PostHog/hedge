@@ -1,8 +1,8 @@
 const windowMs = 60_000;
 
 export type LimitedPath = "hub" | "callback";
-export type LimitPerMinute = Record<LimitedPath, number>;
-export const defaultLimitPerMinute: LimitPerMinute = { hub: 60, callback: 20 };
+export type LimitPerMinute = Record<LimitedPath | "sources", number>;
+export const defaultLimitPerMinute: LimitPerMinute = { hub: 60, callback: 20, sources: 10_000 };
 
 export function createSourceLimit(now: () => number, limitPerMinute: LimitPerMinute) {
   let windowStart = Math.floor(now() / windowMs);
@@ -10,11 +10,12 @@ export function createSourceLimit(now: () => number, limitPerMinute: LimitPerMin
   return {
     allows(path: LimitedPath, source: string) {
       const window = Math.floor(now() / windowMs);
-      if (window !== windowStart) {
+      if (window > windowStart) {
         windowStart = window;
         seen = new Map();
       }
-      const key = `${path} ${source}`;
+      const own = `${path} ${source}`;
+      const key = seen.has(own) || seen.size < limitPerMinute.sources ? own : `${path} *`;
       const count = (seen.get(key) ?? 0) + 1;
       seen.set(key, count);
       return count <= limitPerMinute[path];

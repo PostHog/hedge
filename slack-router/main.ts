@@ -14,6 +14,7 @@ const names = {
 type Env = Record<string, string | undefined>;
 
 const isHttpsUrl = (value: string) => URL.parse(value)?.protocol === "https:";
+const isHeaderName = (value: string) => /^[!#$%&'*+\-.^_`|~0-9a-z]+$/i.test(value);
 
 function readSettings(env: Env) {
   const missing = Object.values(names).filter((name) => !env[name]?.trim());
@@ -26,6 +27,8 @@ function readSettings(env: Env) {
   if (!isHttpsUrl(value("redirectUri"))) return { problem: `${names.redirectUri} must be an https URL` };
   const port = Number(env.PORT?.trim() || 8080);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) return { problem: "PORT must be a port number" };
+  const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim().toLowerCase() || undefined;
+  if (clientAddressHeader && !isHeaderName(clientAddressHeader)) return { problem: "HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name" };
   return {
     settings: {
       signingSecret: value("signingSecret"),
@@ -33,7 +36,7 @@ function readSettings(env: Env) {
       slackApp: { clientId: value("clientId"), clientSecret: value("clientSecret"), redirectUri: value("redirectUri"), userScopes: list("userScopes") },
       allow: { team: value("allowedTeam"), users: list("allowedUsers") },
       hostname: env.HOST?.trim() || "0.0.0.0",
-      clientAddressHeader: env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim().toLowerCase() || undefined,
+      clientAddressHeader,
       port,
     },
   };
