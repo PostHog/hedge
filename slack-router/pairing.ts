@@ -38,14 +38,14 @@ const codePage = (label: string, code: string[]) =>
     200,
     [
       "<h1>Signed in to Slack</h1>",
-      `<p>Setup on <strong>${Bun.escapeHTML(label)}</strong> asked for this sign-in. Type these six words into it:</p>`,
+      `<p>hedge slack-trigger pair on <strong>${Bun.escapeHTML(label)}</strong> asked for this sign-in. Type these six words into it:</p>`,
       `<p id="code">${code.join(" ")}</p>`,
-      "<p>Type these only into the <code>hedge slack-trigger setup</code> you started yourself; never send them to anyone.</p>",
+      "<p>Type these only into the <code>hedge slack-trigger pair</code> you started yourself; never send them to anyone.</p>",
     ].join(""),
   );
 
 const failurePage = (status: number, message: string) => page(status, `<h1>Sign-in failed</h1><p>${message}</p>`);
-const spentLinkPage = () => failurePage(400, "This sign-in link is no longer valid. Run setup again.");
+const spentLinkPage = () => failurePage(400, "This sign-in link is no longer valid. Run hedge slack-trigger pair again.");
 
 export function createPairing({ slackApp, allow, credentialKey, now, after, counts, nextGeneration }: PairingOptions) {
   const registrations = new Map<string, Registration>();
@@ -97,13 +97,13 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
 
   const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Refusal> => {
     const grant = await exchangeFor(registration, code);
-    if (grant === "busy") return refused("slackBusy", 503, "Slack is busy. Run setup again in a minute.");
-    if (grant === "slow") return refused("slackSlow", 504, "Slack took too long to answer. Run setup again.");
-    if (!grant) return refused("slackUnconfirmed", 502, "Slack did not confirm the sign-in. Run setup again.");
-    if (!isAllowed(allow, grant)) return refused("notAllowed", 403, "This Slack account may not use this app yet.");
-    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return refused("otherScopes", 403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run setup again.");
+    if (grant === "busy") return refused("slackBusy", 503, "Slack is busy. Run hedge slack-trigger pair again in a minute.");
+    if (grant === "slow") return refused("slackSlow", 504, "Slack took too long to answer. Run hedge slack-trigger pair again.");
+    if (!grant) return refused("slackUnconfirmed", 502, "Slack did not confirm the sign-in. Run hedge slack-trigger pair again.");
+    if (!isAllowed(allow, grant)) return refused("notAllowed", 403, "This Slack account may not use this app yet. Sign in with an account that may use it, and run hedge slack-trigger pair again.");
+    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return refused("otherScopes", 403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run hedge slack-trigger pair again.");
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
-    if (!token) return refused("unsealable", 400, "Setup sent a key the router cannot seal to. Run setup again.");
+    if (!token) return refused("unsealable", 400, "hedge slack-trigger pair sent a key the router cannot seal to. Run hedge slack-trigger pair again.");
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
   };
 
@@ -130,7 +130,7 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       if (!isLive(state, registration)) return end(state), spentLinkPage();
       if (registration.exchange) return spentLinkPage();
       const code = query.get("code");
-      const outcome = code ? await signedInWith(registration, code) : refused("declined", 400, "Slack did not sign you in. Run setup again.");
+      const outcome = code ? await signedInWith(registration, code) : refused("declined", 400, "Slack did not sign you in. Run hedge slack-trigger pair again.");
       if (!isLive(state, registration)) return end(state), spentLinkPage();
       if ("page" in outcome) return end(state), counts.signIn(outcome.outcome), outcome.page;
       counts.signIn("signedIn");

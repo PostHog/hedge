@@ -65,6 +65,13 @@ export default {
       ask: "never",
       question: "Which nodes start the threads that Slack asks for, as SSH names separated by spaces, such as devbox-1 devbox-2? Hedge takes them in turn. Leave it empty to start them on the hub, or on a box while Boxes is on.",
     });
+    hedge.setting({
+      key: "slack.router",
+      type: "string",
+      optional: true,
+      ask: "never",
+      question: "Which https:// address does the shared Hedge Slack app's router have? hedge slack-trigger pair pairs this hub with it.",
+    });
     const threads = hedge.workflow({
       id: "slack-thread",
       name: "Start a thread from Slack",
@@ -137,7 +144,7 @@ export default {
     });
     hedge.command("slack-trigger", {
       summary: "Set up or check your Slack app",
-      subcommands: ["manifest", "setup", "check", "launch"],
+      subcommands: ["manifest", "setup", "pair", "check", "launch"],
       run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji)),
     });
     hedge.service({
