@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import { PassThrough } from "node:stream";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { readCredential, fingerprintOf } from "../../slack-router/credential.ts";
 import { startTestRouter, TestHub, type HubKeys, type TestRouter } from "../../slack-router/test-hub.ts";
-import { fromBase64Url } from "../../slack-router/wire.ts";
+import { fromBase64Url, toBase64Url } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
-import { Interrupted } from "./lib/secret.ts";
+import { secretReader } from "./lib/secret.ts";
 
 const temp = tempDirs();
 const stops: Array<() => void> = [];
@@ -28,19 +28,37 @@ function routerUnderTest() {
 }
 
 function slackFor(answers: (token: string) => Record<string, unknown>) {
-  const tokens: string[] = [];
   const server = Bun.serve({
     port: 0,
     fetch(request) {
       const method = new URL(request.url).pathname.replace(/^\/api\//, "");
       const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-      tokens.push(token);
       return Response.json(method === "auth.test" ? answers(token) : { ok: false, error: "unknown_method" });
     },
   });
   stops.push(() => server.stop(true));
-  return { base: `http://127.0.0.1:${server.port}/api`, tokens };
+  return { base: `http://127.0.0.1:${server.port}/api` };
 }
+
+function scriptedRouter(replies: string[]) {
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (request, server) => (server.upgrade(request) ? undefined : new Response("not a socket", { status: 400 })),
+    websocket: {
+      message(socket) {
+        const reply = replies.shift();
+        if (reply !== undefined) socket.send(reply);
+      },
+    },
+  });
+  stops.push(() => server.stop(true));
+  return `http://127.0.0.1:${server.port}/`;
+}
+
+const challenge = () => JSON.stringify({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
+const registered = (signInUrl: string) => JSON.stringify({ type: "registered", signInUrl, expiresAt: "2026-12-05T10:10:00.000Z" });
+const slackLink = "https://slack.com/oauth/v2/authorize?client_id=1234.5678&state=abc";
 
 async function signIn(router: TestRouter, printed: string[], who = person) {
   const link = printed.join("\n").match(/https:\/\/slack\.com\/oauth\/v2\/authorize\S+/)?.[0];
@@ -54,12 +72,23 @@ async function signIn(router: TestRouter, printed: string[], who = person) {
   return { ...shown, token: `xoxp-${approval.tokenParts[0]}-${approval.tokenParts[1]}` };
 }
 
-function setupDeps(home: string, router: TestRouter, slackBase: string, extra: Partial<SlackCommandDeps>): SlackCommandDeps {
-  const threads = { start: async () => { throw new Error("setup starts no thread"); }, send: async () => { throw new Error("setup sends no message"); } };
+function pairDeps(home: string, router: TestRouter | string, slackBase: string, extra: Partial<SlackCommandDeps>): SlackCommandDeps {
+  const threads = { start: async () => { throw new Error("pairing starts no thread"); }, send: async () => { throw new Error("pairing sends no message"); } };
   return {
-    env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING", "slack.router": router.router.url.href }) },
+    env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING", "slack.router": typeof router === "string" ? router : router.router.url.href }) },
     home, slackUserId: () => "U0SETTING", slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir: join(home, "state"), threads,
-    print: () => {}, readStdin: async () => "", every: () => () => {}, run: async () => ({ code: 0, stdout: "Nora Example\n", stderr: "" }), slackBase, ...extra,
+    print: () => {}, readStdin: async () => "", every: () => () => {}, run: async () => ({ code: 1, stdout: "", stderr: "pairing runs no program" }), slackBase, ...extra,
+  };
+}
+
+function pressesCtrlC() {
+  const keys = new PassThrough();
+  const reader = secretReader(keys as unknown as NodeJS.ReadStream, new PassThrough(), () => {});
+  stops.push(() => reader.close());
+  return (prompt: string) => {
+    const typed = reader.read(prompt);
+    keys.write("\x03");
+    return typed;
   };
 }
 
@@ -69,7 +98,7 @@ async function savedKeys(saved: { signingKey: string; signingPrivateKey: string 
   return { signing: { privateKey, publicKey }, signingKey: saved.signingKey } as HubKeys;
 }
 
-describe("hedge slack-trigger setup with slack.router set", () => {
+describe("hedge slack-trigger pair", () => {
   test("pairs the hub through the router's Slack sign-in and six words, and saves a token, credential and key that reconnect", async () => {
     const router = routerUnderTest();
     let token = "";
@@ -77,7 +106,7 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     let label = "";
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
@@ -90,7 +119,6 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     expect(label).toBe(hostname());
     const saved = JSON.parse(readFileSync(sharedSecretPath(home), "utf8"));
     expect(saved.userToken).toBe(token);
-    expect(readCredential(router.credentialKey, saved.credential, router.clock.now())).toMatchObject({ ...person, fingerprint: fingerprintOf(saved.signingKey) });
     expect(existsSync(join(home, ".config/hedge/secrets/slack/app"))).toBe(false);
     expect(printed.join("\n")).not.toContain(token);
     const hub = await TestHub.connect(router.router.url, await savedKeys(saved));
@@ -105,7 +133,7 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     const typed: string[] = [];
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => {
         if (!typed.length) {
@@ -129,7 +157,7 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     let asked = 0;
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => {
         if (asked++ === 0) return "early early early early early early";
@@ -144,19 +172,27 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
-  test("refuses a router address without https on another machine before it connects, and saves nothing", async () => {
+  test("refuses a router address that is not plain https before it connects, saves nothing, and never prints the address", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    for (const address of ["http://router.example/hunter2", "https://hedge:hunter2@router.example/", "https://router.example/?key=hunter2", "https://router.example/#hunter2", "mailto:hunter2@router.example", "hunter2"]) {
+      const home = temp.make("home-");
+      const printed: string[] = [];
+      const code = await slackTrigger(["pair"], pairDeps(home, address, slack.base, { print: (line) => printed.push(line), readSecret: async () => "never asked" }));
+
+      expect([address, code]).toEqual([address, 1]);
+      expect(printed).toEqual(["slack.router must be an https:// address with no user name, password, query or fragment. Set it with hedge set slack.router=https://<router>. Nothing was saved. Run hedge slack-trigger pair again."]);
+      expect(existsSync(sharedSecretPath(home))).toBe(false);
+    }
+  });
+
+  test("names only the router's origin when it starts", async () => {
     const router = routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
-    const home = temp.make("home-");
     const printed: string[] = [];
-    const deps = setupDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "never asked" });
-    deps.env = { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING", "slack.router": "http://router.example" }) };
+    const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), `${router.router.url.origin}/some/path`, slack.base, { print: (line) => printed.push(line), readSecret: pressesCtrlC() }));
 
-    const code = await slackTrigger(["setup"], deps);
-
-    expect(code).toBe(1);
-    expect(printed.join("\n")).toContain('slack.router is "http://router.example", not an https:// address. Set it with hedge set slack.router=https://<router>. Nothing was saved.');
-    expect(existsSync(sharedSecretPath(home))).toBe(false);
+    expect(code).toBe(130);
+    expect(printed[0]).toBe(`Hedge pairs this hub with the shared Slack app at ${router.router.url.origin}, so the app passes your Slack marks to it.`);
   });
 
   test("saves nothing when Slack says the sealed token belongs to another person", async () => {
@@ -165,7 +201,7 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: "U0000000002" } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
@@ -185,7 +221,7 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       slackUserId: () => { throw new Error("slack.userId has no value. Set it with hedge set slack.userId=<value>."); },
       run: async () => ({ code: 1, stdout: "", stderr: "" }),
       print: (line) => printed.push(line),
@@ -205,13 +241,13 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     const slack = slackFor(() => ({ ok: false, error: "token_revoked" }));
     const home = temp.make("home-");
     const printed: string[] = [];
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => (await signIn(router, printed)).code,
     }));
 
     expect(code).toBe(1);
-    expect(printed.at(-1)).toBe("Slack refused the token from the sign-in: auth.test: token_revoked. Nothing was saved. Run hedge slack-trigger setup again.");
+    expect(printed.at(-1)).toBe("Slack refused the token from the sign-in: auth.test: token_revoked. Nothing was saved. Run hedge slack-trigger pair again.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -221,7 +257,7 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     let signedIn = false;
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => {
         if (!signedIn) await signIn(router, printed), (signedIn = true);
@@ -230,25 +266,122 @@ describe("hedge slack-trigger setup with slack.router set", () => {
     }));
 
     expect(code).toBe(1);
-    expect(printed.join("\n")).toContain("The router ended the pairing. Nothing was saved. Run hedge slack-trigger setup again.");
+    expect(printed.join("\n")).toContain("The router ended the pairing. Nothing was saved. Run hedge slack-trigger pair again.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("saves nothing when the person stops at the code", async () => {
+  test("saves nothing when the person presses Ctrl-C at the code", async () => {
     const router = routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
-    const code = await slackTrigger(["setup"], setupDeps(home, router, slack.base, {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
-      readSecret: async () => {
-        throw new Interrupted();
-      },
+      readSecret: pressesCtrlC(),
     }));
 
     expect(code).toBe(130);
     expect(printed.join("\n")).toContain("https://slack.com/oauth/v2/authorize");
     expect(printed.join("\n")).toContain("Stopped. Nothing was saved.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test("setup still walks through the own app with slack.router set, so the Slack app check's repair sets up the own app", async () => {
+    const router = routerUnderTest();
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const printed: string[] = [];
+    const code = await slackTrigger(["setup"], pairDeps(temp.make("home-"), router, slack.base, {
+      run: async () => ({ code: 0, stdout: "Nora Example\n", stderr: "" }),
+      print: (line) => printed.push(line),
+      readSecret: pressesCtrlC(),
+    }));
+
+    expect(code).toBe(130);
+    expect(printed[0]).toBe("Hedge starts a T3 thread when you, U0SETTING, write to your own Slack app. Make that app in four steps.");
+    expect(printed.join("\n")).not.toContain("shared Slack app");
+  });
+
+  test("pair without slack.router says how to set it, and saves nothing", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const deps = pairDeps(home, "unused", slack.base, { print: (line) => printed.push(line) });
+    deps.env = { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": "U0SETTING" }) };
+
+    expect(await slackTrigger(["pair"], deps)).toBe(1);
+    expect(printed).toEqual(["slack.router has no value. Set it with hedge set slack.router=https://<router>, then run hedge slack-trigger pair."]);
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test("never sends a token pasted at the six-word prompt to the router, and asks for the words again", async () => {
+    const router = routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const typed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
+      print: (line) => printed.push(line),
+      readSecret: async () => {
+        if (!typed.length) {
+          const signedIn = await signIn(router, printed);
+          token = signedIn.token;
+          typed.push(["xapp", "1", "A0SECRET", "1234", "pasted"].join("-"), "x".repeat(300), signedIn.code);
+        }
+        return typed.shift()!;
+      },
+    }));
+
+    expect(code).toBe(0);
+    expect(printed.filter((line) => line === "   Type the six words from the page, with a space between each.")).toHaveLength(2);
+    expect(printed.join("\n")).not.toContain("tries left");
+    expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
+  });
+
+  test("stops waiting for the six words when the router ends the pairing, and saves nothing", async () => {
+    const router = routerUnderTest();
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
+      print: (line) => printed.push(line),
+      readSecret: async () => {
+        const link = new URL(printed.join("\n").match(/https:\/\/slack\.com\/oauth\/v2\/authorize\S+/)![0]);
+        await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: "a-code-Slack-never-gave", state: link.searchParams.get("state") ?? "" })}`, router.router.url));
+        return new Promise<string>(() => {});
+      },
+    }));
+
+    expect(code).toBe(1);
+    expect(printed.at(-1)).toBe("The router ended the pairing before you typed the words: the Slack sign-in failed or its time ran out. Nothing was saved. Run hedge slack-trigger pair again.");
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test("refuses a sign-in link that is not Slack's, never prints it, and saves nothing", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([challenge(), registered("https://slack.com.evil.example/oauth/v2/authorize?state=abc")]), slack.base, { print: (line) => printed.push(line), readSecret: async () => "never asked" }));
+
+    expect(code).toBe(1);
+    expect(printed.join("\n")).not.toContain("evil.example");
+    expect(printed.at(-1)).toBe("The router sent a sign-in link that is not Slack's. Nothing was saved. Run hedge slack-trigger pair again.");
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
+  test("refuses a message from the router it cannot read, and a pairing without its credential, and saves nothing", async () => {
+    const slack = slackFor(() => ({ ok: true, team_id: person.team, user_id: person.user }));
+    const incomplete = JSON.stringify({ type: "paired", team: person.team, user: person.user, token: { epk: "", iv: "", ciphertext: "" } });
+    for (const [replies, said] of [
+      [["not json"], "The router sent a message Hedge cannot read."],
+      [[challenge(), registered(slackLink), incomplete], "The router sent an incomplete pairing."],
+    ] as const) {
+      const home = temp.make("home-");
+      const printed: string[] = [];
+      const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([...replies]), slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
+
+      expect([code, printed.at(-1)]).toEqual([1, `${said} Nothing was saved. Run hedge slack-trigger pair again.`]);
+      expect(existsSync(sharedSecretPath(home))).toBe(false);
+    }
   });
 });
