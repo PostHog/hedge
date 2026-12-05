@@ -655,9 +655,9 @@ describe("the Own-account balancing workflow", () => {
       }
       return home;
     };
-    const macApply = async (home: string, proxy: "down" | readonly string[], on = true, adopt: string[] = []) => {
+    const macApply = async (home: string, proxy: "down" | readonly string[], on = true, adopt: string[] = []) => applyOnMac(home, proxy, plan(on ? { ...balancing, ...besideHub } : { packs: ["hub"], ...besideHub }, laptop), adopt);
+    const applyOnMac = async (home: string, proxy: "down" | readonly string[], resolved: Plan, adopt: string[] = []) => {
       const { machine } = macProxy(home, proxy);
-      const resolved = plan(on ? { ...balancing, ...besideHub } : { packs: ["hub"], ...besideHub }, laptop);
       const shaped: Plan = { ...resolved, config: resolved.config.filter((entry) => entry.pack === "hub"), checks: resolved.checks.filter((item) => item.pack === "hub"), steps: [], jobs: [], human: [], files: [] };
       const launcher = ["/bin/sh", join(resolved.engineRoot ?? "", "hedge"), "cli-proxy", "check"];
       const run = async (command: string[]) => {
@@ -702,6 +702,30 @@ describe("the Own-account balancing workflow", () => {
       const off = await macApply(home, "down", false);
       expect(off.claude).toEqual({});
       expect(off.codex).toEqual({});
+    });
+
+    test("turning balancing off, or leaving the hub's side, takes the whole route off at the next apply while an unrelated pack source cannot be fetched", async () => {
+      const unreachable = { ref: { name: "team", repo: "example/team-packs", ref: "main" }, error: "could not fetch" };
+      const offline = (profile: Partial<Profile>) => resolveEngine([...sources, unreachable], { settings: answers, ...profile, packs: ["hub", "team"] }, laptop);
+      for (const profile of [{ ...besideHub }, { ...balancing, hub: "hub-1", devboxes: ["hub-1", "laptop"] }]) {
+        const home = macHome(true);
+        await macApply(home, ["claude-sonnet-5-5", "gpt-6.1-sol"]);
+        const resolved = offline(profile);
+        expect(resolved.packs).toContainEqual({ name: "team", source: "", ref: "", available: false, reason: "not found; unreachable sources: team" });
+        const off = await applyOnMac(home, "down", resolved);
+        expect(off.report.findings.map((finding) => finding.id)).toContain("config:outage");
+        expect(off.claude).toEqual({});
+        expect(off.codex).toEqual({});
+      }
+    });
+
+    test("while the Hub pack itself cannot be fetched, the route it brought stays as it was", async () => {
+      const home = macHome(true);
+      await macApply(home, ["claude-sonnet-5-5", "gpt-6.1-sol"]);
+      const hubOut = { ...plan({ packs: [], ...besideHub }, laptop), packs: [{ name: "hub", source: "", ref: "", available: false, reason: "not found; unreachable sources: team" }] };
+      const kept = await applyOnMac(home, "down", hubOut);
+      expect(kept.claude).toEqual(routedClaude);
+      expect(kept.codex).toEqual(routedCodex);
     });
 
     test("a base URL of the person's own keeps the check failing with the adopt command it names, and that command puts the route in place", async () => {
