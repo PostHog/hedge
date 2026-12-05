@@ -1337,21 +1337,6 @@ describe("the shared source in shadow", () => {
 });
 
 describe("a mark whose connection to the router ends while Slack checks it", () => {
-  test("starts nothing and records nothing, so the hub that takes over can start it", async () => {
-    const { source, slack, launched, pending, admit } = await rig([{ user: "U0OTHER", ts: "500.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }] }]);
-    const ended = new AbortController();
-    const release = slack.stall("reactions.get");
-    const admitting = source.admit(reaction(ownerId, "t3code", "500.1"), ended.signal);
-    await slack.until(() => slack.method("reactions.get").length === 1);
-    ended.abort();
-    release();
-
-    await expect(admitting).rejects.toThrow();
-    expect([launched(), pending()]).toEqual([[], []]);
-    expect(await admit(reaction(ownerId, "t3code", "500.1"))).toBe("accepted");
-    expect(launched()).toHaveLength(1);
-  });
-
   test("in shadow, logs nothing and records nothing, so the hub that takes over logs it once", async () => {
     const slack = startSlackStub([{ user: "U0OTHER", ts: "500.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [ownerId] }] }], ownerId, undefined, "xoxp-test-u0owner");
     stops.push(slack.stop);

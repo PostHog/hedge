@@ -37,7 +37,6 @@ export type TriggerDeps = {
   capture?: Capture;
   share?: Share;
   paired?: Paired;
-  holds?: () => boolean;
 };
 
 export function triggerOf(event: Record<string, any>, owner: Owner): Trigger | undefined {
@@ -179,7 +178,6 @@ function keepHandled(state: State, key: string, now: number) {
 
 export async function retryPending(deps: TriggerDeps): Promise<void> {
   for (const key of Object.keys(readState(deps.statePath).pending)) {
-    if (deps.holds?.() === false) return;
     const entry = readState(deps.statePath).pending[key];
     if (!entry || inFlight.has(key) || inFlight.has(`capture:${key}`)) continue;
     const { trigger, since } = entry;

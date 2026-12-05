@@ -20,11 +20,10 @@ export async function sharedSource({ botId, ...deps }: TriggerDeps & { botId: st
   const trigger: TriggerDeps = { ...deps, paired, owner: sourceOwner(deps.owner, paired, !!deps.capture) };
   return {
     trigger,
-    async admit(event: Record<string, unknown>, ended?: AbortSignal): Promise<Admission> {
+    async admit(event: Record<string, unknown>): Promise<Admission> {
       const found = markOf(event, trigger.owner, paired, trigger.now());
       if (!found) return { outcome: "ignored" };
       const shown = await confirmed(found, trigger.owner, paired, trigger.slack);
-      ended?.throwIfAborted();
       if (!shown) return { outcome: "rejected" };
       const marked = { ...shown, ...found };
       if (!admitTrigger(marked, trigger)) return { outcome: "duplicate" };

@@ -396,181 +396,21 @@ async function scriptedPairing(home: string, router: string) {
 }
 
 describe("the hub's connection to the router, on", () => {
-  test("a reaction Slack confirms starts a thread through the shared app's token, and the own app's copy of it starts nothing", async () => {
+  test("connects to nothing and says that this version takes the shared app's marks only in shadow", async () => {
     const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    const saved = await pairHome(home, router, slack.base, person);
+    await pairHome(home, router, slack.base, person);
     const log = watchedLog();
     const { deps, stop, launched } = listenDeps(home, router, slack.base, log, { sharedSource: "on" } as Partial<SlackCommandDeps>);
     const running = listen(deps);
-    await log.until(connected);
     await log.until((lines) => lines.some((line) => line.endsWith(" connected")));
-
-    slack.send({ type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: "1700000000.000200" });
-    await router.slack.send(reaction("100.1"));
-    await log.until((lines) => lines.some((line) => line.includes("started")));
-    await slack.until(() => slack.method("chat.postEphemeral").length === 1);
     stop.abort();
     await running;
 
-    expect(launched).toHaveLength(1);
-    expect(launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
-    expect(slack.method("chat.postEphemeral")[0]!.token).toBe(`Bearer ${saved.userToken}`);
-    expect(slack.method("reactions.get").every((call) => call.token === `Bearer ${saved.userToken}`)).toBe(true);
-  });
-
-  async function failedLaunch(home: string, router: ReturnType<typeof rig>["router"], slackBase: string, marks = ["100.1"]) {
-    const log = watchedLog();
-    const { deps, stop } = listenDeps(home, router, slackBase, log, { sharedSource: "on", threads: { start: async () => Promise.reject(new Error("T3 does not answer")), send: async () => true } } as Partial<SlackCommandDeps>);
-    const running = listen(deps);
-    await log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    for (const ts of marks) await router.slack.send(reaction(ts));
-    await log.until((lines) => lines.filter((line) => line.includes("launch failed")).length === marks.length);
-    stop.abort();
-    await running;
-  }
-
-  function restarted(home: string, router: ReturnType<typeof rig>["router"], slackBase: string) {
-    const log = watchedLog();
-    const minutes: Array<() => void> = [];
-    const run = listenDeps(home, router, slackBase, log, { sharedSource: "on", every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) } as Partial<SlackCommandDeps>);
-    return { ...run, log, minutes, running: listen(run.deps) };
-  }
-
-  test("after a restart, the minute tick starts a mark whose launch failed before, with no new event from the router", async () => {
-    const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
-    const home = temp.make("home-");
-    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    await pairHome(home, router, slack.base, person);
-    await failedLaunch(home, router, slack.base);
-
-    const again = restarted(home, router, slack.base);
-    await again.log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    again.minutes[0]!();
-    await again.log.until((lines) => lines.some((line) => line.includes("started")));
-    again.stop.abort();
-    await again.running;
-
-    expect(again.launched).toHaveLength(1);
-    expect(again.launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
-  });
-
-  test("a retry that is checking with Slack when another pairing takes over finishes, and the pass starts no later mark", async () => {
-    const { router, slack } = rig([
-      { user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] },
-      { user: person.user, ts: "100.2", text: "search is slow", reactions: [{ name: "t3code", users: [person.user] }] },
-    ]);
-    const home = temp.make("home-");
-    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    await pairHome(home, router, slack.base, person);
-    await failedLaunch(home, router, slack.base, ["100.1", "100.2"]);
-
-    const again = restarted(home, router, slack.base);
-    await again.log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    const checked = slack.method("reactions.get").length;
-    const release = slack.stall("reactions.get");
-    again.minutes[0]!();
-    await slack.until(() => slack.method("reactions.get").length === checked + 1);
-    const other = await pairHome(temp.make("home-"), router, slack.base, person);
-    const hub = await TestHub.connect(new URL(other.router), await savedKeys(other));
-    expect(await hub.reconnect(other.credential)).toEqual({ type: "ready" });
-    await again.log.until((lines) => lines.some((line) => line.includes("another pairing")));
-    release();
-    await again.log.until((lines) => lines.some((line) => line.includes("started")));
-    again.minutes[0]!();
-    again.stop.abort();
-    await again.running;
-    await hub.close();
-
-    expect(again.launched).toHaveLength(1);
-    expect(again.launched[0]).toMatchObject({ title: "Slack: checkout is broken" });
-    expect(slack.method("reactions.get").slice(checked).map((call) => call.args.timestamp)).not.toContain("100.2");
-  });
-
-  test("retries no mark through the shared app while the router has not accepted this hub", async () => {
-    const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
-    const home = temp.make("home-");
-    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    await pairHome(home, router, slack.base, person);
-    await failedLaunch(home, router, slack.base);
-    const silent = scripted(() => {});
-    const saved = JSON.parse((await secretStore(home, "slack").read("shared"))!);
-    await secretStore(home, "slack").write("shared", JSON.stringify({ ...saved, router: silent.router }));
-
-    const again = restarted(home, router, slack.base);
-    await again.log.until((lines) => lines.some((line) => line.endsWith(" connected")));
-    await silent.until(() => silent.heard.length === 1);
-    const checked = slack.method("reactions.get").length;
-    again.minutes[0]!();
-    again.stop.abort();
-    await again.running;
-
-    expect(again.launched).toEqual([]);
-    expect(slack.method("reactions.get")).toHaveLength(checked);
-  });
-
-  test("releases the box of a pending launch that a shared retry drops", async () => {
-    const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
-    const home = temp.make("home-");
-    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    await pairHome(home, router, slack.base, person);
-    const settings = (user: string) => ({ HEDGE_SETTINGS: JSON.stringify({ "slack.userId": user, "slack.sharedBotId": sharedBot, "base.startFloorGigabytes": 0, "hub.boxTemplate": "box" }), HEDGE_ENGINE_DIR: "/opt/fleet-engine" });
-    const ran: string[][] = [];
-    const run = async (argv: string[]) => {
-      ran.push(argv);
-      if (argv.join(" ") === "git config --get user.name") return { code: 0, stdout: "Nora Example\n", stderr: "" };
-      if (argv.join(" ") === "/opt/fleet-engine/hedge box spawn") return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
-      return { code: 1, stdout: "", stderr: "the box does not answer" };
-    };
-    const first = watchedLog();
-    const failing = listenDeps(home, router, slack.base, first, { sharedSource: "on", env: settings(person.user), run } as Partial<SlackCommandDeps>);
-    const running = listen(failing.deps);
-    await first.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    await router.slack.send(reaction("100.1"));
-    await first.until((lines) => lines.some((line) => line.includes("launch failed")));
-    failing.stop.abort();
-    await running;
-    expect(ran).toContainEqual(["/opt/fleet-engine/hedge", "box", "spawn"]);
-
-    const other = { team: person.team, user: "U0000000002" };
-    const otherSlack = startSlackStub([], other.user, undefined, undefined, other.team);
-    stops.push(otherSlack.stop);
-    await pairHome(home, router, otherSlack.base, other);
-    const log = watchedLog();
-    const minutes: Array<() => void> = [];
-    const again = listenDeps(home, router, otherSlack.base, log, { sharedSource: "on", env: settings(other.user), slackUserId: () => other.user, run, every: (work, ms) => (ms === 60_000 && minutes.push(work), () => {}) } as Partial<SlackCommandDeps>);
-    const runningAgain = listen(again.deps);
-    await log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    minutes[0]!();
-    await log.until((lines) => lines.some((line) => line.includes("paired with another Slack person since")));
-    again.stop.abort();
-    await runningAgain;
-
-    expect(ran.filter((argv) => argv.includes("release"))).toEqual([["/opt/fleet-engine/hedge", "box", "release", "box-1"]]);
-  });
-
-  test("once another pairing takes over, the minute tick retries no mark through the shared app", async () => {
-    const { router, slack } = rig([{ user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }]);
-    const home = temp.make("home-");
-    await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    await pairHome(home, router, slack.base, person);
-    await failedLaunch(home, router, slack.base);
-
-    const again = restarted(home, router, slack.base);
-    await again.log.until((lines) => connected(lines) && lines.some((line) => line.endsWith(" connected")));
-    const other = await pairHome(temp.make("home-"), router, slack.base, person);
-    const hub = await TestHub.connect(new URL(other.router), await savedKeys(other));
-    expect(await hub.reconnect(other.credential)).toEqual({ type: "ready" });
-    await again.log.until((lines) => lines.some((line) => line.includes("another pairing")));
-    const checked = slack.method("reactions.get").length;
-    again.minutes[0]!();
-    again.stop.abort();
-    await again.running;
-    await hub.close();
-
-    expect(again.launched).toEqual([]);
-    expect(slack.method("reactions.get")).toHaveLength(checked);
+    expect(log.lines.map((line) => line.replace(/^\S+ /, ""))).toContain("slack.sharedSource is on, but this Hedge version connects to it only in shadow: set slack.sharedSource=shadow to try it, so the shared Slack app passes no marks to this hub");
+    expect(log.lines.some(connectedLine)).toBe(false);
+    expect(launched).toEqual([]);
   });
 });
 
@@ -585,7 +425,6 @@ describe("the hub's connection to a router that misbehaves", () => {
       pairing: { router, team: person.team, credential: "a-credential", signingKey: toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey)), signingPrivateKey: toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey)) },
       admit: async (event) => void admitted.push(event),
       renew: async () => true,
-      routed: () => {},
       log: log.print, now: () => 0, every: (work) => (checks.push(work), () => {}), sleep: async () => {}, stop: stop.signal, ...extra,
     };
     return { deps, stop, log, checks, admitted };
