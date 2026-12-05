@@ -694,7 +694,7 @@ describe("the Own-account balancing workflow", () => {
       expect((await said(routedHome(true), ["gpt-6.1-sol"])).code).toBe(4);
       expect(await said(routedHome(true), "refuses")).toEqual({ code: 1, line: `Claude Code on this Mac uses only the hub's model proxy and stops: The proxy at ${proxyUrl} refuses this machine's key (HTTP 401). Fetch the hub's current key over SSH with: ${fetchKey}` });
       const gateway = { ...routedClaude, env: { ...routedClaude.env, ANTHROPIC_BASE_URL: "https://gateway.example.com" } };
-      expect(await said(routedHome(true, gateway), ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: its settings in ~/.claude/settings.json name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ~/.claude/settings.json to let Hedge set the route." });
+      expect(await said(routedHome(true, gateway), ["claude-sonnet-5-5"])).toEqual({ code: 1, line: "Claude Code on this Mac uses only the hub's model proxy and stops: its settings in ~/.claude/settings.json name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt .claude/settings.json to let Hedge set the route." });
       expect((await said(macHome(true), ["gpt-6.1-sol"], "codex")).line).toContain("its settings in ~/.codex/config.toml name another route");
       expect(await said(routedHome(true), ["claude-sonnet-5-5"])).toEqual({ code: 0, line: `Claude Code on this Mac reaches the hub's model proxy at ${proxyUrl}.` });
     });

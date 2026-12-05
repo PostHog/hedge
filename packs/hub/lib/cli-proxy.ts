@@ -548,7 +548,7 @@ const macRouted = {
   codex: async (home: string) => readableCodex(home).then((read) => read?.config.model_provider === codexProvider && Bun.deepEquals(read.providers?.[codexProvider], macCodexProviderTable)),
 };
 const settingsFile = { claude: "~/.claude/settings.json", codex: "~/.codex/config.toml" };
-const macElsewhere = (agent: Agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent]} to let Hedge set the route.`;
+const macElsewhere = (agent: Agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent].slice(2)} to let Hedge set the route.`;
 
 async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promise<number> {
   const name = agentNames[agent];
