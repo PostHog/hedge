@@ -53,6 +53,7 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 const outOfOrder = "The router answered out of order.";
 const answerMs = 30_000;
 const signInMs = 10 * 60_000;
+const longestSignInMs = 60 * 60_000;
 const silence = () => new Promise<void>((resolve) => setTimeout(resolve, answerMs).unref());
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const connectionClosed = "The connection to the router closed before the pairing finished.";
@@ -150,7 +151,7 @@ export async function pairWithRouter({ router, label, say, readCode }: PairDeps)
     const link = slackSignIn(registered.signInUrl);
     const expires = new Date(registered.expiresAt);
     if (!link || Number.isNaN(expires.getTime())) throw new PairingEnded("The router sent a sign-in link that is not Slack's.");
-    const deadline = Date.now() + Math.max(signInMs, expires.getTime() - Date.now());
+    const deadline = Date.now() + Math.min(longestSignInMs, Math.max(signInMs, expires.getTime() - Date.now()));
     say(`1. Open this link and sign in to Slack as yourself before ${expires.toISOString()}: ${link.href}`);
     say(`2. The page shows ${label} and six words. Type the words here.`);
     for (;;) {

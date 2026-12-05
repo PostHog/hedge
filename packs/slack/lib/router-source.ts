@@ -71,7 +71,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       });
   };
   const onEvent = async (frame: Record<string, unknown>) => {
-    if (!isText(frame.id) || !isRecord(frame.event)) return drop("the router sent an event Hedge cannot read");
+    if (!isText(frame.id) || !isText(frame.team) || !isRecord(frame.event)) return drop("the router sent an event Hedge cannot read");
     if (frame.team === pairing.team) await deps.admit(frame.event, ended.signal);
     send({ type: "ack", id: frame.id });
   };

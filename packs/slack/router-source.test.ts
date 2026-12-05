@@ -206,19 +206,13 @@ describe("the hub's connection to the router, in shadow", () => {
     expect(clock.held).toEqual([]);
   });
 
-  function agedPairing(router: ReturnType<typeof rig>["router"], saved: Awaited<ReturnType<typeof pairHome>>) {
-    const claims = JSON.parse(Buffer.from(saved.credential.split(".")[0]!, "base64url").toString("utf8"));
-    const aging = issueCredential(router.credentialKey, credentialClaims({ team: claims.team, user: claims.user, fingerprint: claims.fingerprint, generation: claims.generation }, router.clock.now() - 61 * 24 * 60 * 60_000));
-    return `${JSON.stringify({ ...saved, credential: aging }, null, 2)}\n`;
-  }
-
   test("saves the credential the router renews beside the pairing, leaves the pairing as it is, and the router accepts the renewed credential", async () => {
     const { router, slack } = rig([]);
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
     const saved = await pairHome(home, router, slack.base, person);
-    const aged = agedPairing(router, saved);
-    await secretStore(home, "slack").write("shared", aged);
+    const pairing = await secretStore(home, "slack").read("shared");
+    router.clock.time += 61 * 24 * 60 * 60_000;
     const log = watchedLog();
     const { deps, stop } = listenDeps(home, router, slack.base, log);
     const running = listen(deps);
@@ -226,9 +220,9 @@ describe("the hub's connection to the router, in shadow", () => {
     stop.abort();
     await running;
 
-    expect(await secretStore(home, "slack").read("shared")).toBe(aged);
+    expect(await secretStore(home, "slack").read("shared")).toBe(pairing);
     const renewal = JSON.parse((await secretStore(home, "slack").read("shared.renewal"))!);
-    expect(renewal.credential).not.toBe(JSON.parse(aged).credential);
+    expect(renewal.credential).not.toBe(saved.credential);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
     expect(await hub.reconnect(renewal.credential)).toEqual({ type: "ready" });
     await hub.close();
@@ -238,7 +232,8 @@ describe("the hub's connection to the router, in shadow", () => {
     const { router, slack } = rig([]);
     const home = temp.make("home-");
     await secretStore(home, "slack").write("app", JSON.stringify(ownApp));
-    await secretStore(home, "slack").write("shared", agedPairing(router, await pairHome(home, router, slack.base, person)));
+    await pairHome(home, router, slack.base, person);
+    router.clock.time += 61 * 24 * 60 * 60_000;
     const log = watchedLog();
     const first = listenDeps(home, router, slack.base, log);
     const running = listen(first.deps);
@@ -469,6 +464,22 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect(await following).toBe("stopped");
     expect(admitted).toEqual([]);
     expect(router.heard.map((frame) => frame.type)).toEqual(["hello", "proof", "ack"]);
+  });
+
+  test("drops an event that names no Slack team without acking it", async () => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof" && router.opened() === 1) [{ type: "ready" }, { type: "event", id: "Ev1", event: reaction("100.1").event }].forEach(send);
+    });
+    const { deps, stop, log, admitted } = await followDeps(router.router);
+    const following = followRouter(deps);
+    await router.until(() => router.opened() === 2);
+    stop.abort();
+    await following;
+
+    expect(admitted).toEqual([]);
+    expect(router.heard.filter((frame) => frame.type === "ack")).toEqual([]);
+    expect(log.lines).toContain("shared Slack app: the router sent an event Hedge cannot read; connecting again");
   });
 
   test("connects again when the router stays quiet for two minutes, and not before", async () => {

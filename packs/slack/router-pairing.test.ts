@@ -614,6 +614,25 @@ describe("hedge slack-trigger pair", () => {
     expect([await pairing, printed.at(-1)]).toEqual([1, "The sign-in's time ran out. Nothing was saved. Run hedge slack-trigger pair again."]);
   });
 
+  test("asks for the words for at most an hour when the sign-in's expiry is far past this machine's clock", async () => {
+    const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
+    let atPrompt = () => {};
+    const prompted = new Promise<void>((resolve) => (atPrompt = resolve));
+    jest.useFakeTimers();
+    stops.push(() => jest.useRealTimers());
+    let exit: number | undefined;
+    const router = scriptedRouter([challenge(), JSON.stringify({ type: "registered", signInUrl: slackLink, expiresAt: new Date(Date.now() + 61 * 24 * 3_600_000).toISOString() })]);
+    const printed: string[] = [];
+    const pairing = slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: () => (atPrompt(), new Promise<string>(() => {})) })).then((code) => (exit = code));
+    await prompted;
+    jest.advanceTimersByTime(3_599_000);
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    expect(exit).toBeUndefined();
+    jest.advanceTimersByTime(1_000);
+
+    expect([await pairing, printed.at(-1)]).toEqual([1, "The sign-in's time ran out. Nothing was saved. Run hedge slack-trigger pair again."]);
+  });
+
   test("keeps one deadline across prompts, so words that are not the six words add no time", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const answers: Array<(text: string) => void> = [];
@@ -649,7 +668,7 @@ describe("hedge slack-trigger pair", () => {
     expect([code, printed.at(-1), heard]).toEqual([1, "The router answered out of order. Nothing was saved. Run hedge slack-trigger pair again.", []]);
   });
 
-  test("ends the prompt when the sign-in's time runs out, even when the connection dropped without a word", async () => {
+  test("ends the prompt when the sign-in's time runs out, even when the router goes silent without closing the connection", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const printed: string[] = [];
