@@ -12,7 +12,7 @@ export type FirstHub = { name: string; here: boolean };
 
 export type FirstHubContext = { terminal: Terminal; machine: Machine; host: string; here: KnownMachine; placeHere(name: string): Promise<number>; applyHere(): Promise<number> };
 
-export const whoAmI = "id -un; hostname; cat /etc/machine-id 2>/dev/null";
+export const whoAmI = "id -un; hostname; cat /etc/machine-id 2>/dev/null; true";
 
 export const noHubYet = "· No hub is named yet. hedge explain hub says what the hub is, and hedge hub here places it.";
 
@@ -22,11 +22,12 @@ export async function namedHub(machine: KnownMachine) {
   const savedRole = machine.role === "hub" ? (machine.name ?? "this machine") : undefined;
   if (machine.profileDir === undefined) return savedRole;
   const published = hubHolder(await publishedProfile(machine.profileDir));
-  return published ?? (hubHolder(await loadProfile(machine.profileDir)) === undefined ? savedRole : undefined);
+  return published || (hubHolder(await loadProfile(machine.profileDir)) ? undefined : savedRole);
 }
 
-export async function enrolledMachines(machine: KnownMachine) {
-  return machine.profileDir === undefined ? [] : ((await publishedProfile(machine.profileDir)).devboxes ?? []);
+export async function takenNames(machine: KnownMachine, host: string) {
+  const listed = machine.profileDir === undefined ? [] : [...((await publishedProfile(machine.profileDir)).devboxes ?? []), ...((await loadProfile(machine.profileDir)).devboxes ?? [])];
+  return [...new Set([host, ...listed])].filter((name) => name !== machine.name || name === host);
 }
 
 async function publishedProfile(dir: string) {
@@ -38,9 +39,17 @@ async function publishedProfile(dir: string) {
   if (!(await git(["fetch", "-q"])).ok) throw new ProfileError(`${dir}: could not fetch its remote, so Hedge cannot tell which hub it names. Run git -C ${quote(dir)} fetch to see why, then try again.`);
   for (const name of [profileFileName, legacyProfileFileName]) {
     const file = await git(["show", `@{upstream}:${name}`]);
-    if (file.ok) return profileFrom(JSON.parse(file.output), dir);
+    if (file.ok) return profileFrom(parsed(file.output, `${dir}: the ${name} on its remote is not valid JSON, so Hedge cannot tell which hub it names.`), dir);
   }
   throw new ProfileError(`${dir}: its remote holds no ${profileFileName}, so Hedge cannot tell which hub it names.`);
+}
+
+function parsed(text: string, failure: string): Record<string, unknown> {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ProfileError(failure);
+  }
 }
 
 const lastLine = (output: string) => output.trim().split("\n").at(-1) ?? "";
@@ -63,7 +72,7 @@ export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine) {
 }
 
 export async function askFirstHub(terminal: Terminal, host: string, here: KnownMachine, color: boolean): Promise<FirstHub | undefined> {
-  const taken = [host, ...(await enrolledMachines(here))];
+  const taken = await takenNames(here, host);
   const mac = here.os === "darwin";
   const [{ hubExplainer }, { explainerText }] = await Promise.all([import("../explain/hub.ts"), import("../explain/text.ts")]);
   terminal.print(explainerText(hubExplainer(), color));
@@ -93,6 +102,7 @@ export async function placeFirstHub(hub: FirstHub, context: FirstHubContext) {
   terminal.print("");
   const already = await namedHub(context.here);
   if (already) return terminal.print(`· ${already} is your hub already, so Hedge places no other hub.`), 0;
+  if (hub.here && (await takenNames(context.here, host)).includes(hub.name)) return terminal.print(`✗ ${hub.name} is the name of another machine in your profile now, so Hedge does not place the hub. Run hedge machine add ${host} again and pick another name.`), 1;
   if (hub.here && !(await reachesHere(hub.name, context))) return 1;
   terminal.print(`▶ Make ${hub.name} your hub`);
   const code = hub.here ? await context.placeHere(hub.name) : await placeThere(hub.name, context);
@@ -102,7 +112,7 @@ export async function placeFirstHub(hub: FirstHub, context: FirstHubContext) {
   const other = hub.here ? host : "this machine";
   if (published === hub.name) terminal.print(`· Your profile names ${hub.name} the hub now. Fix what it says above, then run hedge apply on ${where}, and hedge update on ${other}.`);
   else if (published) terminal.print(`· ${published} is your hub now, so Hedge places no other hub.`);
-  else terminal.print(`✗ ${hub.name} is not your hub yet. Fix what it says above, then run hedge hub here ${hub.name} on ${where}.`);
+  else terminal.print(`✗ ${hub.name} is not your hub yet. Fix what it says above, then run hedge hub here ${hub.name} on ${where}, and hedge update on ${other}.`);
   return 1;
 }
 
