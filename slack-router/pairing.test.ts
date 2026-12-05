@@ -153,10 +153,13 @@ describe("the Slack callback", () => {
     expect(one.slackApi.exchanged).toEqual([]);
   });
 
-  test("a callback after ten minutes, before the sweep, gets an error page and no exchange with Slack", async () => {
+  test("a callback after ten minutes, before the sweep, gets an error page, ends the registration, and never reaches Slack", async () => {
     const one = router();
-    const { state } = await registeredHub(one);
+    const { hub, state } = await registeredHub(one);
     one.clock.time += 10 * 60_000;
+    expect((await signIn(one, state)).page.status).toBe(400);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    one.clock.time -= 60_000;
     expect((await signIn(one, state)).page.status).toBe(400);
     expect(one.slackApi.exchanged).toEqual([]);
   });
