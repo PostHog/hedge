@@ -31,7 +31,7 @@ describe("the Slack app manifest", () => {
     expect(JSON.parse(stdout).settings.event_subscriptions.request_url).toBe("https://router.example/slack/events");
   });
 
-  test.each([[[]], [["http://router.example"]], [["https://router.example/?a=1"]], [["https://router.example/#a"]], [["https://example.org/router"]], [["router.example"]], [["https://user:password@router.example"]], [["https://user@router.example"]], [["https://router.example/prefix/.."]], [["https://router.example/."]], [["https://router.example\\.."]], [["https://router.example\\prefix"]]])("refuses %p and says how to call it", async (args) => {
+  test.each([[[]], [["http://router.example"]], [["https://router.example/?a=1"]], [["https://router.example/#a"]], [["https://example.org/router"]], [["router.example"]], [["https://user:password@router.example"]], [["https://user@router.example"]], [["https://router.example/prefix/.."]], [["https://router.example/."]], [["https://router.example\\.."]], [["https://router.example\\prefix"]], [["https://router.example:8\n443"]], [["https://router.example:8\t443"]], [["https://router.example:8\r443"]], [["https://router\t.example"]], [["https://router.example\u3002test"]], [["https://router%2eexample"]], [["https://router example"]], [["https://[::1]"]]])("refuses %p and says how to call it", async (args) => {
     const { exit, stdout, stderr } = await run(...args);
     expect([exit, stdout]).toEqual([1, ""]);
     expect(stderr).toStartWith("usage: bun manifest.ts https://<router host>");
