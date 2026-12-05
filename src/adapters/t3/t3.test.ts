@@ -1705,7 +1705,8 @@ describe("T3 on a Mac", () => {
   test("on Linux, hands T3 a relative project folder as the profile writes it, with its leading space", async () => {
     const home = homeWithCode();
     const host = temp.make("host-");
-    writeFileSync(join(host, "t3"), ['#!/bin/sh', '[ "$1 $2" != "project add" ] || [ -d "$(printf %s "$3" | sed "s/^ *//")" ] || exit 1', `printf '%s\\n' "$3" >> '${join(host, "added")}'`, ""].join("\n"), { mode: 0o755 });
+    mkdirSync(join(home, " code"));
+    writeFileSync(join(host, "t3"), ['#!/bin/sh', '[ "$1 $2" != "project add" ] || [ -d "$3" ] || exit 1', `printf '%s\\n' "$3" >> '${join(host, "added")}'`, ""].join("\n"), { mode: 0o755 });
     const before = process.cwd();
     process.chdir(home);
     try {

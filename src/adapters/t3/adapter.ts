@@ -98,7 +98,7 @@ function scriptProjects(plan: Plan, home: string): Wanted[] {
 const anchored = (plan: Plan, home: string, path: string) => plan.os !== "darwin" || isAbsolute(expandHome(home, path).trimStart());
 
 function unanchoredProjects(plan: Plan, home: string): Finding[] {
-  const paths = new Set([...taskProjects(plan), ...scriptProjects(plan, home)].map((item) => item.path).filter((path) => !anchored(plan, home, path)));
+  const paths = new Set(taskProjects(plan).map((item) => item.path).filter((path) => !anchored(plan, home, path)));
   return [...paths].map((path) => finding(`project:${path}`, `On a Mac, Hedge adds a T3 project only from an absolute path or one under ~/, and ${path} is neither, so Hedge does not add it.`, "human"));
 }
 
