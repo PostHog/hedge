@@ -65,15 +65,11 @@ test("waitLock takes the lock once its holder lets go before the limit", async (
 
 test("waitLock shortens its last pause to the limit, so a lock let go just before it is still taken", async () => {
   const path = join(temp.make("hedge-lock-"), "held.lock");
-  let holder: Held | undefined = tryLock(path)!;
-  let at = 0;
-  const now = () => {
-    if (at >= 4_990) { holder?.release(); holder = undefined; }
-    return at;
-  };
-  const taken = await waitLock(path, async (ms) => { at += ms; }, 5_000, 30, now);
+  const holder = tryLock(path)!;
+  const clock = fakeClock((now) => { if (now >= 4_990) holder.release(); });
+  const taken = await waitLock(path, clock.sleep, 5_000, 30, clock.now);
   expect(taken).toBeDefined();
-  expect(at).toBeLessThanOrEqual(5_000);
+  expect(clock.at()).toBe(5_000);
   taken!.release();
 });
 

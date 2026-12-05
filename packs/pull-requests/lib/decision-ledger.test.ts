@@ -343,9 +343,9 @@ test("a record fails unless its decision is in the ledger when it re-reads it", 
   await owing(pr, "prod-shape");
   hubAt(pr, "drops appends");
   inMode(pr, "auto");
-  await expect(agent(pr, "prod-shape")).rejects.toThrow("Not recorded: the hub hedge-hub ended the append without saying it synced the events");
+  await expect(agent(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
   pr.chooseGap("prod-shape", "No sandbox");
-  await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: the hub hedge-hub ended the append without saying it synced the events");
+  await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
 });
 
 test("a review override the hub wrote, but whose acknowledgement SSH lost, keeps its round", async () => {
@@ -430,7 +430,7 @@ test("a review-start whose decision the hub drops keeps its round, and the same 
   await pr.commit("feature.txt", "new\n");
   const hub = hubAt(pr, "drops appends");
   pr.choose("Run one more round");
-  await expect(pr.hedge(...overrideStart)).rejects.toThrow("Not recorded: the hub hedge-hub ended the append without saying it synced the events");
+  await expect(pr.hedge(...overrideStart)).rejects.toThrow("is not in the decision ledger when Hedge reads it back. Run the same command again");
   const decision = roundDecision(pr);
 
   hub.state.hub = "up";
@@ -919,7 +919,7 @@ test("a reversal fails unless it is in the ledger when Hedge reads it back", asy
 
   state.hub = "drops appends";
   pr.say("Also wrong");
-  await expect(pr.decide("reverse", ids[1]!, "--words", `2026-10-25 "Also wrong"`, "--thread", "thread-1")).rejects.toThrow("Not recorded: the hub hedge-hub ended the append without saying it synced the events");
+  await expect(pr.decide("reverse", ids[1]!, "--words", `2026-10-25 "Also wrong"`, "--thread", "thread-1")).rejects.toThrow("Not recorded: the event is not in the decision ledger when Hedge reads it back");
   expect((await pr.decide("list", "--live")).output).toContain(ids[1]);
 
   state.hub = "up";

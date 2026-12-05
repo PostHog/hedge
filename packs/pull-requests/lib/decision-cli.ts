@@ -390,7 +390,7 @@ async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Le
   if (decision.voided) throw new Error(`Decision ${id} is already voided: ${decision.voided.reason}`);
   refuseKeptOwed(decision);
   const voidedAt = at(context);
-  await appendHeard(ledger, { type: "void", id, reason, at: voidedAt });
+  await reachHub(() => ledger.append({ type: "void", id, reason, at: voidedAt }));
   context.print(decisionLine({ ...decision, voided: { reason, at: voidedAt } }));
   return 0;
 }
