@@ -838,28 +838,40 @@ describe("a launch that fails", () => {
     expect(titles).toEqual(["Slack: task 1.1", "Slack: task 2.2"]);
   });
 
-  test("never takes another message as the owner's task: it finds the exact reply in a long thread, or starts nothing", async () => {
-    const parent = { user: "U0OTHER", ts: "1.0", thread_ts: "1.0", text: "delete everything" };
-    const reply = { user: ownerId, ts: "1.9", thread_ts: "1.0", text: "find the bug :t3code:" };
-    const run = async (exact: boolean) => {
+  test("never takes another message as the owner's task: it finds the exact reply past the first 1,000 messages of a thread, or starts nothing", async () => {
+    const parent = { user: "U0OTHER", ts: "1000.000000", text: "delete everything" };
+    const chatter = Array.from({ length: 1200 }, (_, index) => ({ user: "U0OTHER", ts: `1000.${String(index + 1).padStart(6, "0")}`, text: `chatter ${index + 1}` }));
+    const reply = { user: ownerId, ts: "1000.001500", text: "find the bug :t3code:" };
+    const run = async (deletedMidway: boolean) => {
       const { deps, titles } = rig([{ threadId: "T1", where: "this machine" }]);
       const prompts: string[] = [];
       const launch = deps.launch;
       deps.launch = (request) => (prompts.push(request.prompt), launch(request));
+      let messages = [parent, ...chatter, reply].map((message) => ({ ...message, thread_ts: parent.ts }));
       deps.slack = async (method, args) => {
-        if (method === "conversations.replies" && args.limit === "1" && args.oldest) return { messages: exact ? [reply] : [] };
-        if (method === "conversations.replies" && args.limit === "1") return { messages: [{ ...reply }] };
-        if (method === "conversations.replies") return { messages: [parent] };
         if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/p1" };
-        return {};
+        if (method !== "conversations.replies") return {};
+        if (args.channel !== "C1") throw new Error("conversations.replies: channel_not_found");
+        const one = messages.find((message) => message.ts === args.ts && message.ts !== parent.ts);
+        if (one) {
+          if (deletedMidway) messages = messages.filter((message) => message.ts !== reply.ts);
+          return { messages: [one] };
+        }
+        if (args.ts !== parent.ts) throw new Error("conversations.replies: thread_not_found");
+        const after = (ts: string) => args.oldest === undefined || (args.inclusive === "true" ? Number(ts) >= Number(args.oldest) : Number(ts) > Number(args.oldest));
+        const before = (ts: string) => args.latest === undefined || (args.inclusive === "true" ? Number(ts) <= Number(args.latest) : Number(ts) < Number(args.latest));
+        const found = [messages[0]!, ...messages.slice(1).filter((message) => after(message.ts) && before(message.ts))];
+        const from = Number(args.cursor ?? 0);
+        const to = from + Number(args.limit ?? 1000);
+        return { messages: found.slice(from, to), has_more: to < found.length, response_metadata: { next_cursor: to < found.length ? String(to) : "" } };
       };
-      await handleTrigger({ kind: "message", channel: "C1", ts: "1.9" }, deps);
+      await handleTrigger({ kind: "message", channel: "C1", ts: reply.ts }, deps);
       return { titles, prompts, state: JSON.parse(readFileSync(deps.statePath, "utf8")) };
     };
-    const found = await run(true);
+    const found = await run(false);
     expect(found.titles).toEqual(["Slack: find the bug"]);
     expect(found.prompts[0]).toContain("It is your task:\n\n> find the bug :t3code:");
-    const missing = await run(false);
+    const missing = await run(true);
     expect(missing.titles).toEqual([]);
     expect(missing.state.pending).toEqual({});
   });

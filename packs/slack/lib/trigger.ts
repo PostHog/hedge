@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Claim, Launch } from "./launch.ts";
+import { ackEmoji, confirmed, seenOf, withoutSkinTone, type Mark, type Paired } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 
-const ackEmoji = "eyes";
 const day = 86_400_000;
 const retryFor = day;
 const keepFor = 31 * day;
@@ -14,7 +15,7 @@ const wisprLookAfter = 30 * 60_000;
 export const followMinutes = 10;
 
 export type Owner = { name: string; slackUserId: string; emoji: string; captureEmoji?: string };
-export type Trigger = { kind: "message" | "reaction" | "capture"; channel: string; ts: string };
+export type Trigger = { kind: "message" | "reaction" | "capture"; channel: string; ts: string; mark?: Mark; seen?: string };
 type Message = { user?: string; text?: string; ts: string; thread_ts?: string; files?: Array<{ id?: string; title?: string; filetype?: string; permalink?: string }> };
 export type Captured = { path: string; title: string; url: string; updated: boolean; text?: string; wispr?: string };
 export type Capture = (input: { source: string; material: string; canvases: string[]; startedAt: string }) => Promise<Captured>;
@@ -22,7 +23,7 @@ export type Route = { host: string; id: string; title: string; message: string }
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
 type Pending = { trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; reachedT3?: true };
-type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[] };
+type Followed = { channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy?: string };
 type WisprLook = "plan" | "keep" | "drop";
 type State = { handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; next?: number };
 export type Started = { threadId: string; url?: string; where: string };
@@ -35,9 +36,8 @@ export type TriggerDeps = {
   launch: Launch;
   capture?: Capture;
   share?: Share;
+  paired?: Paired;
 };
-
-const withoutSkinTone = (reaction: string) => reaction.split("::")[0];
 
 export function triggerOf(event: Record<string, any>, owner: Owner): Trigger | undefined {
   if (event.user !== owner.slackUserId) return undefined;
@@ -60,19 +60,35 @@ export function isIncident(message: Message, owner: Owner): boolean {
 
 const inFlight = new Set<string>();
 
+const sameOwner = (one: Mark, other: { team: string; user: string }) => one.team === other.team && one.user === other.user;
+
+const keyOf = (trigger: Trigger) => (trigger.mark ? `${trigger.channel}:${trigger.ts}:${trigger.kind}` : `${trigger.channel}:${trigger.ts}`);
+
+export function admitTrigger(trigger: Trigger, deps: TriggerDeps): boolean {
+  const key = keyOf(trigger);
+  return updateState(deps.statePath, (state) => {
+    const held = state.pending[key];
+    const fresher = held?.trigger.mark && trigger.mark && sameOwner(held.trigger.mark, trigger.mark) && Number(trigger.mark.at) >= Number(held.trigger.mark.at);
+    if (held && fresher && (!held.reachedT3 || held.trigger.seen === trigger.seen)) held.trigger = trigger;
+    if (held || state.handled[key] || Object.values(state.followed).some((entry) => entry.marks?.includes(key))) return false;
+    state.pending[key] = { trigger, since: deps.now(), commandId: randomUUID() };
+    return true;
+  });
+}
+
 export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promise<void> {
-  const key = `${trigger.channel}:${trigger.ts}`;
+  const key = keyOf(trigger);
   if (trigger.kind === "capture") {
     const capture = deps.capture;
     if (!capture || inFlight.has(`capture:${key}`)) return;
     inFlight.add(`capture:${key}`);
-    let answer: { thread?: string; text: string };
+    let answer: { thread?: string; text: string } | undefined;
     try {
       answer = await saveToContext(trigger, key, capture, deps);
     } finally {
       inFlight.delete(`capture:${key}`);
     }
-    await reply(trigger, key, answer.thread, deps, answer.text);
+    if (answer) await reply(trigger, key, answer.thread, deps, answer.text);
     return;
   }
   if (readState(deps.statePath).handled[key] || inFlight.has(key)) return;
@@ -81,6 +97,7 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
     const pending = updateState(deps.statePath, (state) => (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));
     const outcome: Outcome = await start(trigger, key, pending, deps).catch((error: Error): Outcome => ({ failed: error.message }));
     if ("gone" in outcome) {
+      if (trigger.mark) return deps.log(`${key}: ${outcome.gone}, so it waits for the next check of the mark`);
       await forget(key, deps);
       return deps.log(`${key}: ${outcome.gone}`);
     }
@@ -90,7 +107,7 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
         const entry = state.pending[key];
         if (!entry) return false;
         if (outcome.claim) entry.claim = outcome.claim;
-        else delete entry.claim;
+        else if (outcome.answered) delete entry.claim;
         if (outcome.reachedT3) entry.reachedT3 = true;
         if (entry.told) return false;
         entry.told = true;
@@ -115,34 +132,75 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
 }
 
 export async function retryPending(deps: TriggerDeps): Promise<void> {
-  for (const [key, { trigger, since }] of Object.entries(readState(deps.statePath).pending)) {
-    if (deps.now() - since <= retryFor) {
+  for (const key of Object.keys(readState(deps.statePath).pending)) {
+    const entry = readState(deps.statePath).pending[key];
+    if (!entry || inFlight.has(key) || inFlight.has(`capture:${key}`)) continue;
+    const { trigger, since, reachedT3 } = entry;
+    if (deps.now() - since > retryFor) {
+      await forget(key, deps, !!(trigger.mark && reachedT3));
+      deps.log(`${key}: gave up after a day without a confirmed start`);
+      continue;
+    }
+    if (!trigger.mark) {
+      if (!deps.paired) await handleTrigger(trigger, deps);
+      continue;
+    }
+    if (!deps.paired) continue;
+    if (sameOwner(trigger.mark, deps.paired)) {
       await handleTrigger(trigger, deps);
       continue;
     }
     await forget(key, deps);
-    deps.log(`${key}: gave up after a day of failed launches`);
+    deps.log(`${key}: the hub paired with another Slack person since`);
   }
 }
 
-async function forget(key: string, deps: TriggerDeps) {
+async function markGone(trigger: Trigger, deps: TriggerDeps): Promise<string | undefined> {
+  const { mark } = trigger;
+  if (!mark) return undefined;
+  if (!deps.paired) return "the hub is not paired with the shared Slack app";
+  try {
+    const shown = await confirmed({ ...trigger, mark }, deps.owner, deps.paired, deps.slack);
+    if (shown?.kind !== trigger.kind) return "the owner's mark is gone";
+    return trigger.kind !== "capture" && shown.seen !== trigger.seen ? "the message changed after the owner marked it" : undefined;
+  } catch (error) {
+    return `could not check the owner's mark: ${(error as Error).message}`;
+  }
+}
+
+function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Trigger): boolean {
+  return updateState(deps.statePath, (state) => {
+    const entry = state.pending[key];
+    if (!entry) return false;
+    if (launching && entry.trigger.seen !== launching.seen) return false;
+    if (sent) entry.reachedT3 = true;
+    else delete entry.reachedT3;
+    return true;
+  });
+}
+
+async function forget(key: string, deps: TriggerDeps, keepAsHandled = false) {
   const claim = updateState(deps.statePath, (state) => {
     const held = state.pending[key]?.claim;
     delete state.pending[key];
+    if (keepAsHandled) state.handled[key] = deps.now();
     return held;
   });
   if (claim) await deps.launch.release?.(claim).catch((error) => deps.log(`${key}: could not release ${claim.box}: ${error}`));
 }
 
-type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true } | { gone: string };
+type Outcome = { started: Started; name: string; thread?: string; incident: boolean } | { failed: string; thread?: string; claim?: Claim; reachedT3?: true; answered?: true } | { gone: string };
 
 async function start(trigger: Trigger, key: string, { commandId, claim, reachedT3 }: Pending, deps: TriggerDeps): Promise<Outcome> {
+  const waiting = await markGone(trigger, deps);
+  if (waiting) return { gone: waiting };
   const first = (await deps.slack("conversations.replies", { channel: trigger.channel, ts: trigger.ts, limit: "1" })).messages?.[0] as Message | undefined;
   if (!first) return { gone: "message not found" };
   const threadTs = first.thread_ts ?? first.ts;
   const messages = await readMessages(deps.slack, trigger.channel, threadTs);
   const message = messages.find((candidate) => candidate.ts === trigger.ts) ?? (await exactMessage(deps.slack, trigger, threadTs));
   if (!message) return { gone: "message not found in its thread" };
+  if (trigger.mark && seenOf(message.text) !== trigger.seen) return { gone: "the message changed after the owner marked it" };
   if (trigger.kind === "message" && message.user !== deps.owner.slackUserId) return { gone: "the message is not the owner's" };
   const thread = message.thread_ts;
   const [context, permalink] = await Promise.all([
@@ -151,12 +209,18 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   ]);
   const name = title(message.text ?? "", deps.owner.emoji);
   const incident = isIncident(message, deps.owner);
+  const gone = await markGone(trigger, deps);
+  if (gone) return { gone };
+  if (trigger.mark && !markSent(key, deps, true, trigger)) return { gone: "the owner marked a newer revision of the message" };
   const launched = await deps.launch({ title: name, prompt: prompt(deps.owner, trigger, message.text ?? "", permalink, context), commandId, claim, replay: reachedT3, ...(incident ? { modelRole: incidentRole } : {}) });
-  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3 } : { started: launched, name, thread, incident };
+  if (trigger.mark && "failed" in launched && !launched.reachedT3 && !reachedT3) markSent(key, deps, false);
+  return "failed" in launched ? { failed: launched.failed, thread, claim: launched.claim, reachedT3: launched.reachedT3, answered: true } : { started: launched, name, thread, incident };
 }
 
-async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; text: string }> {
+async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; text: string } | undefined> {
   const emoji = deps.owner.captureEmoji!;
+  const gone = await markGone(trigger, deps);
+  if (gone) return void deps.log(`${key}: ${gone}, so it waits for the next check of the mark`);
   const react = (method: "reactions.add" | "reactions.remove", name: string) =>
     deps.slack(method, { channel: trigger.channel, timestamp: trigger.ts, name }).catch((error) => deps.log(`${key}: ${method} :${name}: failed: ${error}`));
   updateState(deps.statePath, (state) => void (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));
@@ -167,8 +231,7 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
     if (!first) throw new Error("the message is gone");
     thread = first.thread_ts;
     const threadTs = first.thread_ts ?? first.ts;
-    const saved = await captureThread(trigger.channel, threadTs, capture, deps, "plan");
-    updateState(deps.statePath, (state) => void delete state.pending[key]);
+    const saved = await captureThread(trigger.channel, threadTs, capture, deps, "plan", trigger);
     await react("reactions.remove", ackEmoji);
     await react("reactions.remove", emoji);
     const wispr = saved.wispr === "pending" ? " Its Wispr notes are not ready yet, so it looks again in 30 minutes." : hasWispr(saved) ? " It includes the meeting's Wispr notes." : "";
@@ -176,7 +239,7 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
     return { thread, text: `:${emoji}: ${saved.updated ? "Updated" : "Added"} <${saved.url}|${slackText(saved.title)}> in your context library (\`${slackText(saved.path)}\`). It updates as the thread gets replies.${wispr}${shared ? `\n${shared}` : ""}` };
   } catch (error) {
     deps.log(`${key}: capture failed: ${(error as Error).message}`);
-    updateState(deps.statePath, (state) => void delete state.pending[key]);
+    updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark?.at === trigger.mark?.at && delete state.pending[key]));
     await react("reactions.remove", ackEmoji);
     return { thread, text: `:${emoji}: Could not save this to your context library: ${slackText((error as Error).message)}. React again to retry.` };
   }
@@ -208,7 +271,7 @@ export function shareLine(shared: Shared): string {
   return `${names.length ? `Sent the context to ${names.length} open ${names.length === 1 ? "thread" : "threads"}: ${names.join(", ")}.` : "No open thread needed it."}${failed}`;
 }
 
-async function captureThread(channel: string, threadTs: string, capture: Capture, deps: TriggerDeps, wisprLook: WisprLook): Promise<Captured> {
+async function captureThread(channel: string, threadTs: string, capture: Capture, deps: TriggerDeps, wisprLook: WisprLook, from?: Trigger): Promise<Captured> {
   const key = `${channel}:${threadTs}`;
   if (inFlight.has(`note:${key}`)) throw new Error("its note is already updating");
   inFlight.add(`note:${key}`);
@@ -227,7 +290,10 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
     updateState(deps.statePath, (state) => {
       const was = state.followed[key];
       const wisprLookAt = saved.wispr !== "pending" || wisprLook === "drop" ? undefined : wisprLook === "plan" ? deps.now() + wisprLookAfter : was?.wisprLookAt;
-      state.followed[key] = { channel, threadTs, latestTs, failures: 0, ...(wisprLookAt ? { wisprLookAt } : {}), ...(was?.shared ? { shared: was.shared } : {}) };
+      const marks = [...(was?.marks ?? []), ...(from?.mark ? [keyOf(from)] : [])];
+      const markedBy = from ? from.mark?.user : was?.markedBy;
+      if (from) delete state.pending[keyOf(from)];
+      state.followed[key] = { channel, threadTs, latestTs, failures: 0, ...(wisprLookAt ? { wisprLookAt } : {}), ...(was?.shared ? { shared: was.shared } : {}), ...(marks.length ? { marks } : {}), ...(markedBy ? { markedBy } : {}) };
     });
     return saved;
   } finally {
@@ -242,8 +308,14 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
   if (!capture || syncing) return;
   syncing = true;
   try {
-    for (const [key, { channel, threadTs, latestTs, wisprLookAt }] of Object.entries(readState(deps.statePath).followed)) {
+    for (const [key, inspected] of Object.entries(readState(deps.statePath).followed)) {
+      const { channel, threadTs, latestTs, wisprLookAt, markedBy } = inspected;
       if (inFlight.has(`note:${key}`)) continue;
+      if (markedBy && markedBy !== deps.owner.slackUserId) {
+        const stopped = updateState(deps.statePath, (state) => isDeepStrictEqual(state.followed[key], inspected) && delete state.followed[key]);
+        if (stopped) deps.log(`${key}: stopped following the saved thread: the hub paired with another Slack person since`);
+        continue;
+      }
       if (wisprLookAt && deps.now() >= wisprLookAt) {
         await lookAgainForWispr(channel, threadTs, capture, deps);
         continue;
@@ -302,7 +374,7 @@ async function tellWispr(channel: string, threadTs: string, saved: Captured, dep
 }
 
 async function exactMessage(slack: SlackApi, trigger: Trigger, threadTs: string): Promise<Message | undefined> {
-  const page = await slack("conversations.replies", { channel: trigger.channel, ts: threadTs, oldest: trigger.ts, latest: trigger.ts, inclusive: "true", limit: "1" });
+  const page = await slack("conversations.replies", { channel: trigger.channel, ts: threadTs, oldest: trigger.ts, latest: trigger.ts, inclusive: "true", limit: "2" });
   return (page.messages as Message[] | undefined)?.find((candidate) => candidate.ts === trigger.ts);
 }
 
