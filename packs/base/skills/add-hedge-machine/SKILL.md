@@ -110,8 +110,9 @@ yet, and offer the nearest step that works:
    `Left for you on <ssh host>:`, give the person each line and its
    command. When they are done, run `hedge apply` on that machine.
 6. **Explain the hub and ask which machine it is**, only when the add
-   prints `· No hub is named yet.` The add prints it only when the
-   profile's remote names no hub and the new machine is not this machine.
+   prints `· No hub is named yet.` The add prints it last, once the
+   machine is added, only when the profile's remote names no hub and the
+   new machine is not this machine.
    A Hedge with one machine needs no hub, so the person may not know the
    word. When the add does not print that line, skip this step: show no
    explainer and ask no hub question.
@@ -136,27 +137,38 @@ yet, and offer the nearest step that works:
 
    - **Place the hub** on the machine the person picked.
      - **This machine.** First check that the new machine reaches this
-       machine under its SSH name: `ssh -o BatchMode=yes <ssh host>
-       'ssh -o BatchMode=yes <ssh name> hostname'` prints what `hostname`
-       prints here. When it fails or prints another name, tell the person
-       what it printed, ask them to point `<ssh name>` at this machine in
-       `~/.ssh/config` on the new machine, and place nothing until the check
-       passes. Then run `hedge hub here <ssh name>` here, and then
-       `ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge update'`,
-       so the new machine takes the hub now.
-     - **The new machine.** Run this, then run `hedge apply` here, so this
-       machine leaves the hub's jobs to the new machine:
+       machine and account under its SSH name. This prints two lines:
+
+       ```sh
+       ssh -o BatchMode=yes <ssh host> 'ssh -o BatchMode=yes <ssh name> "id -un; cat /etc/machine-id 2>/dev/null || hostname"'
+       ```
+
+       They must match what `id -un; cat /etc/machine-id 2>/dev/null ||
+       hostname` prints here. When the check fails or prints other lines,
+       tell the person what it printed, ask them to point `<ssh name>` at
+       this machine and account in `~/.ssh/config` on the new machine, and
+       place nothing until the check passes. Then run
+       `hedge hub here <ssh name>` here, and then this, so the new machine
+       takes the hub now:
+
+       ```sh
+       ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; hedge update'
+       ```
+
+     - **The new machine.** Run this, then run `hedge update` here, so this
+       machine takes the new profile and leaves the hub's jobs to the new
+       machine:
 
        ```sh
        ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; hedge hub here <ssh host>'
        ```
 
-   When the placement fails, tell the person what it printed, then run the
-   same add again in the background. It passes each step that is done. When
-   it prints `· No hub is named yet.` again, no hub is placed: help the
-   person fix what the placement printed, then ask again. When it does not,
-   the profile's remote names a hub: run `hedge apply` on the machine that
-   `hedge hub status` names there, and place no other hub.
+   When a command fails, tell the person what it printed. When
+   `hedge hub here` failed, help them do what it says, then run the same
+   `hedge hub here` again: it checks the profile's remote itself, and it
+   names a hub that is placed already. Never place the hub on the other
+   machine to recover. When a `hedge update` failed, the hub is placed:
+   help the person fix what it printed, then run that `hedge update` again.
 7. **Check.** Run `hedge doctor` on the new machine. It names nothing to
    fix. Ask the person to check that the machine shows in T3 Code's
    **Settings → Environments**. When it is missing, pair it as step 10 of

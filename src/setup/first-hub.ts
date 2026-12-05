@@ -1,38 +1,59 @@
-import { hostname } from "node:os";
-import { profileFileName } from "../legacy.ts";
+import { legacyProfileFileName, profileFileName } from "../legacy.ts";
 import { defaultGit, hubHolder, loadProfile, ProfileError, profileFrom, pullProfile, validHost } from "../profile/profile.ts";
 import type { KnownMachine } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 import { hubUpdateLimitMs, overSsh } from "./devbox.ts";
 import { userBus } from "./preflight.ts";
 import { askUntil, chooseFrom, yesNo } from "./questions.ts";
-import { onHub, quote } from "../hub/ssh.ts";
+import { quote } from "../hub/ssh.ts";
 import type { Terminal } from "./terminal.ts";
 
 export type FirstHub = { name: string; here: boolean };
 
 export type FirstHubContext = { terminal: Terminal; machine: Machine; host: string; here: KnownMachine; placeHere(name: string): Promise<number>; applyHere(): Promise<number> };
 
+export const whoAmI = "id -un; cat /etc/machine-id 2>/dev/null || hostname";
+
 export const noHubYet = "· No hub is named yet. hedge explain hub says what the hub is, and hedge hub here places it.";
 
 export async function namedHub(machine: KnownMachine) {
-  if (machine.role === "hub") return machine.name ?? "this machine";
-  if (machine.profileDir === undefined) return undefined;
+  if (machine.profileDir === undefined) return machine.role === "hub" ? (machine.name ?? "this machine") : undefined;
   return hubHolder(await publishedProfile(machine.profileDir));
 }
 
 async function publishedProfile(dir: string) {
   const git = defaultGit(dir);
   if (!(await git(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) return loadProfile(dir);
-  const fetched = await git(["fetch", "-q"]);
-  if (!fetched.ok) throw new ProfileError(`${dir}: could not read what its remote holds. ${lastLine(fetched.output)}`);
-  const file = await git(["show", `@{upstream}:${profileFileName}`]);
-  if (file.ok) return profileFrom(JSON.parse(file.output), dir);
-  await pullProfile(dir);
-  return loadProfile(dir);
+  if (!(await git(["fetch", "-q"])).ok) throw new ProfileError(`${dir}: could not fetch its remote, so Hedge cannot tell which hub it names. Run git -C ${quote(dir)} fetch to see why, then try again.`);
+  for (const name of [profileFileName, legacyProfileFileName]) {
+    const file = await git(["show", `@{upstream}:${name}`]);
+    if (file.ok) return profileFrom(JSON.parse(file.output), dir);
+  }
+  throw new ProfileError(`${dir}: its remote holds no ${profileFileName}, so Hedge cannot tell which hub it names.`);
 }
 
 const lastLine = (output: string) => output.trim().split("\n").at(-1) ?? "";
+
+export async function refuseUnpublishedHub(machine: KnownMachine, host: string) {
+  const dir = machine.profileDir;
+  if (dir === undefined) return;
+  const published = await namedHub(machine).catch((error: unknown) => {
+    if (error instanceof ProfileError) return null;
+    throw error;
+  });
+  const local = hubHolder(await loadProfile(dir));
+  if (published === null || !local || local === published) return;
+  throw new ProfileError(`${dir} names ${local} the hub in a commit that its remote lacks, so hedge machine add stops before it pushes that commit. See it with git -C ${quote(dir)} log @{upstream}..HEAD; to drop it, run git -C ${quote(dir)} reset --keep @{upstream}. Then place the hub with hedge hub here, or run hedge machine add ${host} again. Nothing changed.`);
+}
+
+export async function sayWhenNoHub(terminal: Terminal, here: KnownMachine) {
+  try {
+    if (!(await namedHub(here))) terminal.print(noHubYet);
+  } catch (error) {
+    if (!(error instanceof ProfileError)) throw error;
+    terminal.print(`· ${error.message}`);
+  }
+}
 
 export async function askFirstHub(terminal: Terminal, host: string, here: KnownMachine, color: boolean): Promise<FirstHub | undefined> {
   const mac = here.os === "darwin";
@@ -72,18 +93,18 @@ export async function placeFirstHub(hub: FirstHub, context: FirstHubContext) {
   const where = hub.here ? "this machine" : hub.name;
   if (published === hub.name) terminal.print(`· Your profile names ${hub.name} the hub now. Fix what it says above, then run hedge apply on ${where}.`);
   else if (published) terminal.print(`· ${published} is your hub now, so Hedge places no other hub.`);
-  else terminal.print(`✗ ${hub.name} is not your hub yet. Fix what it says above, then run ${hub.here ? `hedge machine add ${host} again` : `hedge hub here ${hub.name} on ${hub.name}`}.`);
+  else terminal.print(`✗ ${hub.name} is not your hub yet. Fix what it says above, then run hedge hub here ${hub.name} on ${where}.`);
   return 1;
 }
 
 async function reachesHere(name: string, context: FirstHubContext) {
   const { terminal, host } = context;
-  const route = await overSsh(context.machine, host).exec(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", name, "hostname"], { timeoutMs: 30_000 });
-  const reached = route.stdout.trim();
-  if (route.code === 0 && reached === hostname()) return true;
+  const here = await context.machine.exec(["sh", "-c", whoAmI]);
+  const route = await overSsh(context.machine, host).exec(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", name, whoAmI], { timeoutMs: 30_000 });
+  if (here.code === 0 && route.code === 0 && route.stdout.trim() === here.stdout.trim()) return true;
   const fix = `then run hedge machine add ${host} again. Hedge does not place the hub until then.`;
   if (route.code !== 0) terminal.print(`✗ ${host} cannot reach this machine as ${name} over SSH: ${lastLine(route.output) || `ssh exited with ${route.code}`}. Make ssh ${name} work on ${host}, ${fix}`);
-  else terminal.print(`✗ On ${host}, ${name} reaches ${reached || "a machine without a name"}, not this machine, ${hostname()}. Point ${name} at this machine on ${host}, ${fix}`);
+  else terminal.print(`✗ On ${host}, ${name} reaches another machine or account, not ${here.stdout.trim().split("\n")[0] || "you"} on this machine. Point ${name} at this machine and account on ${host}, ${fix}`);
   return false;
 }
 
@@ -98,8 +119,8 @@ async function leaveHubJobs(name: string, context: FirstHubContext) {
 
 async function updateNode({ terminal, machine, host }: FirstHubContext) {
   terminal.print(`▶ ${host} takes the hub with hedge update there`);
-  const updated = await machine.exec(onHub(host, ["update"]), { timeoutMs: hubUpdateLimitMs });
+  const updated = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge update`], { timeoutMs: hubUpdateLimitMs });
   if (updated.code === 0) return terminal.print(`✓ ${host} took the hub: its hub jobs and credentials point at this machine now.`), 0;
-  terminal.print(`· ${host} could not update: ${lastLine(updated.output) || `it exited with ${updated.code}`}. Run hedge update there; it takes the hub then.`);
-  return 0;
+  terminal.print(`✗ This machine is your hub, but ${host} could not take it: ${lastLine(updated.output) || `it exited with ${updated.code}`}. Fix that, then run hedge update on ${host}.`);
+  return 1;
 }
