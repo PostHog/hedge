@@ -27,47 +27,109 @@ function teamSource(coder: { interactive?: true } = {}, manifest: typeof teamPac
   return async (ref) => ({ ref, dir, packs: await loadPacks(dir) });
 }
 
+const everyScopeHedgeNeeds = ["admin:public_key", "admin:ssh_signing_key", "read:org", "repo", "workflow"];
+
+const scopesEveryLoginGets = ["gist", "read:org", "repo"];
+
+type GitHubToken = { scopes: string[]; from: "keyring" | "GH_TOKEN" };
+
+const ghResult = (code: number, output: string) => ({ code, output, stdout: output });
+
+const askedScopes = (command: string[]) => (command.includes("--scopes") ? command[command.indexOf("--scopes") + 1]!.split(",") : []);
+
+const tokenStatus = (token: GitHubToken) => [`  ✓ Logged in to github.com account nora (${token.from})`, "  - Active account: true", "  - Git operations protocol: https", `  - Token scopes: ${[...token.scopes].sort().map((scope) => `'${scope}'`).join(", ")}`];
+
+const staleAccountStatus = ["  X Failed to log in to github.com account old-nora (keyring)", "  - Active account: false", "  - The token in keyring is invalid."];
+
+function onGitHub(box: ReturnType<typeof fakeMachine>, account: { token?: GitHubToken; staleAccount?: true; pollsToSignIn?: number } = {}) {
+  let token = account.token;
+  let gitCredentials = false;
+  let signingIn: { scopes: string[]; pollsLeft: number; finish: (code: number) => void } | undefined;
+  const status = (activeOnly: boolean) => {
+    if (!token) return ghResult(1, "You are not logged into any GitHub hosts. To log in, run: gh auth login\n");
+    const stale = account.staleAccount && !activeOnly;
+    return ghResult(stale ? 1 : 0, ["github.com", ...tokenStatus(token), ...(stale ? ["", ...staleAccountStatus] : []), ""].join("\n"));
+  };
+  const signIn = (scopes: string[]) => {
+    token = { scopes, from: "keyring" };
+    signingIn?.finish(0);
+    signingIn = undefined;
+  };
+  const machine: Machine = {
+    ...box.machine,
+    async exec(command, run) {
+      if (command.join(" ") === "gh auth setup-git") return token ? ((gitCredentials = true), ghResult(0, "")) : status(true);
+      if (command.slice(0, 3).join(" ") === "gh auth status") return status(command.includes("--active"));
+      return box.machine.exec(command, run);
+    },
+    start(command) {
+      const [tool, group, action] = command;
+      if (tool !== "gh" || group !== "auth") return box.machine.start(command);
+      if (token?.from === "GH_TOKEN") return { stop: () => {}, exited: Promise.resolve(1) };
+      if (action === "refresh" && !token) return { stop: () => {}, exited: Promise.resolve(1) };
+      const kept = action === "refresh" ? token!.scopes : scopesEveryLoginGets;
+      let finish = (_code: number) => {};
+      const exited = new Promise<number>((resolve) => (finish = resolve));
+      signingIn = { scopes: [...new Set([...kept, ...askedScopes(command)])], pollsLeft: account.pollsToSignIn ?? 0, finish };
+      return { stop: () => finish(143), exited };
+    },
+    async sleep(ms) {
+      await box.machine.sleep(ms);
+      if (signingIn && --signingIn.pollsLeft <= 0) signIn(signingIn.scopes);
+    },
+  };
+  return { ...box, machine, grantedScopes: () => (token ? [...token.scopes].sort() : []), hasGitCredentials: () => gitCredentials };
+}
+
+function behindGitCredentials(github: { hasGitCredentials(): boolean }, fetch: (ref: SourceRef) => Promise<FetchedSource>) {
+  return async (ref: SourceRef): Promise<FetchedSource> => (github.hasGitCredentials() ? fetch(ref) : { ref, error: "fatal: could not read Username for 'https://github.com': terminal prompts disabled" });
+}
+
 describe("hedge setup sign-ins", () => {
-  test("GitHub opens the device page, polls every 2 s with no key press, and asks for all five scopes", async () => {
+  test("GitHub opens the device page, polls every 2 s with no key press, and leaves a token with all five scopes", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, { github: 3 });
-    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box);
+    const github = onGitHub(fakeMachine(home), { pollsToSignIn: 3 });
+    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github);
     expect(result.code).toBe(0);
-    expect(box.starts[0]).toEqual(["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--scopes", "repo,read:org,admin:public_key,admin:ssh_signing_key,workflow"]);
-    expect(box.opened).toEqual(["https://github.com/login/device"]);
-    expect(box.sleeps).toEqual([2000, 2000, 2000]);
+    expect(github.grantedScopes()).toEqual(expect.arrayContaining(everyScopeHedgeNeeds));
+    expect(github.opened).toEqual(["https://github.com/login/device"]);
+    expect(github.sleeps).toEqual([2000, 2000, 2000]);
     expect(result.prompts).toEqual(["Press ↵ to keep them, or e to change them: ", "  Go ahead? (Y/n, or type another name for your profile repo) "]);
     expect(result.output).toContain("  Waiting for you. Nothing to press here: setup notices when you are done.");
     expect(result.output).toContain("  ✓ Sign in to GitHub: done");
+    expect(machineFile(home).setup.done).toContain("github");
   });
 
-  test("GitHub refreshes a sign-in that lacks scopes, and a run without a person only lists it", async () => {
-    const narrow = { scopes: "  - Token scopes: 'gist', 'read:org', 'repo'" };
+  test("GitHub refreshes a sign-in that lacks scopes and keeps the scopes it had, and a run without a person only lists it", async () => {
+    const narrow: GitHubToken = { scopes: ["gist", "project", "read:org", "repo"], from: "keyring" };
     const first = temp.make("home-");
-    const listed = fakeMachine(first, {}, narrow);
+    const listed = onGitHub(fakeMachine(first), { token: narrow });
     const unattended = await hedgeSetup(first, ["--non-interactive"], [], listed);
     expect(unattended.code).toBe(2);
     expect(unattended.output).toContain("  Sign in to GitHub: do it once in a terminal, then run hedge setup again");
-    expect(listed.starts).toEqual([]);
+    expect(listed.grantedScopes()).toEqual(narrow.scopes);
 
     const home = temp.make("home-");
-    const box = fakeMachine(home, {}, narrow);
-    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box)).code).toBe(0);
-    expect(box.starts[0]).toEqual(["gh", "auth", "refresh", "--hostname", "github.com", "--scopes", "repo,read:org,admin:public_key,admin:ssh_signing_key,workflow"]);
+    const github = onGitHub(fakeMachine(home), { token: narrow });
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github)).code).toBe(0);
+    expect(github.grantedScopes()).toEqual([...everyScopeHedgeNeeds, "gist", "project"].sort());
   });
 
-  test("GitHub refreshes a sign-in made before Hedge asked for the workflow scope", async () => {
+  test("GitHub refreshes a sign-in made before Hedge asked for the workflow scope, and keeps the scopes it had", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, {}, { scopes: "  - Token scopes: 'admin:public_key', 'admin:ssh_signing_key', 'gist', 'read:org', 'repo'" });
-    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box)).code).toBe(0);
-    expect(box.starts[0]).toEqual(["gh", "auth", "refresh", "--hostname", "github.com", "--scopes", "repo,read:org,admin:public_key,admin:ssh_signing_key,workflow"]);
+    const beforeWorkflow = ["admin:public_key", "admin:ssh_signing_key", "project", "read:org", "repo"];
+    const github = onGitHub(fakeMachine(home), { token: { scopes: beforeWorkflow, from: "keyring" } });
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github)).code).toBe(0);
+    expect(github.grantedScopes()).toEqual([...beforeWorkflow, "workflow"].sort());
   });
 
   test("a GH_TOKEN that lacks only the workflow scope passes the GitHub step, since gh cannot refresh it", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, {}, { scopes: "  ✓ Logged in to github.com account nora (GH_TOKEN)\n  - Token scopes: 'admin:public_key', 'admin:ssh_signing_key', 'read:org', 'repo'" });
-    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], box)).code).toBe(0);
-    expect(box.starts.filter((command) => command[0] === "gh")).toEqual([]);
+    const fromEnvironment = ["admin:public_key", "admin:ssh_signing_key", "read:org", "repo"];
+    const github = onGitHub(fakeMachine(home), { token: { scopes: fromEnvironment, from: "GH_TOKEN" } });
+    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Sign in to GitHub: already done");
     expect(machineFile(home).setup.done).toContain("github");
   });
 
@@ -184,13 +246,22 @@ describe("hedge setup sign-ins", () => {
     expect(result.output).toContain("  ✓ Sign in to Claude: already done");
   });
 
-  test("GitHub sets up Git's credentials before a team pack is fetched, and checks the active account", async () => {
+  test("GitHub sets up Git's credentials before a team pack is fetched", async () => {
     const home = temp.make("home-");
-    const box = fakeMachine(home, {}, { org: true });
-    expect((await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, teamSource())).code).toBe(0);
-    const lines = box.calls.map((call) => call.command.join(" "));
-    expect(lines).toContain("gh auth status --active --hostname github.com");
-    expect(lines.indexOf("gh auth setup-git")).toBeLessThan(lines.findIndex((line) => line.startsWith("gh api user/memberships")));
+    const github = onGitHub(fakeMachine(home, {}, { org: true }), { token: { scopes: everyScopeHedgeNeeds, from: "keyring" } });
+    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], github, behindGitCredentials(github, teamSource()));
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ You are in the PostHog org, so the Posthog pack is ticked");
+    expect(savedAnswers(home).packs).toContain("posthog");
+  });
+
+  test("GitHub checks only the active account, so a stale second account starts no sign-in", async () => {
+    const home = temp.make("home-");
+    const github = onGitHub(fakeMachine(home), { token: { scopes: everyScopeHedgeNeeds, from: "keyring" }, staleAccount: true });
+    const result = await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""], github);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("  ✓ Sign in to GitHub: already done");
+    expect(result.output).not.toContain("▶ Sign in to GitHub");
   });
 
   test("a rerun fetches a team pack whose cache is gone, and --remove takes a team pack before it is found", async () => {
@@ -199,10 +270,9 @@ describe("hedge setup sign-ins", () => {
     const stopped = await hedgeSetup(home, ["--plan", "claude"], [], fakeMachine(home, {}, { org: true }), fetch);
     expect(stopped.code).toBe(130);
     expect(machineFile(home).setup.done).toContain("github");
-    const fetched: string[] = [];
-    const resumed = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), async (ref) => (fetched.push(ref.name), fetch(ref)));
+    const resumed = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), fetch);
     expect(resumed.code).toBe(0);
-    expect(fetched).toEqual(["posthog"]);
+    expect(savedAnswers(home).packs).toContain("posthog");
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
 
     const removed = temp.make("home-");
