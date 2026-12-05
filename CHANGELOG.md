@@ -7,9 +7,9 @@
 - When a pack ships a command with the name of an engine command, such as
   `doctor` or `machine`, Hedge leaves out only that command. This is true for
   a file in `commands/` and for a command in `pack.ts`.
-- `triage`, `refresh`, `import-fleet`, `retire-fleet` and `help` are engine
-  commands too. Before, a pack command with one of these names loaded but
-  never ran.
+- `triage`, `refresh`, `import-fleet`, `retire-fleet`, `help` and `--help`
+  are engine commands too. Before, a pack command with one of these names
+  loaded but never ran.
 - `hedge doctor` and `hedge apply` show a note that names the command and the
   pack. `hedge <name>` runs the engine's command.
 - The other commands and items of the pack stay on. Your profile resolves

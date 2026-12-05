@@ -848,25 +848,30 @@ describe("resolve", () => {
   });
 
   describe("a pack command named like an engine command", () => {
-    const routedByTheEngine = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help"];
+    const routedByTheEngine = ["setup", "apply", "doctor", "update", "packs", "settings", "set", "devbox", "machine", "hub", "run", "credential", "triage", "refresh", "import-fleet", "retire-fleet", "help", "--help"];
     const filePack = (name: string) => withPack({ schema: 1, name: "rival", summary: "Rival.", files: [{ target: ".rival", path: "rival.txt" }] }, { [`commands/${name}.ts`]: "export {};\n", "commands/tool.ts": "export {};\n", "rival.txt": "kept\n" });
-    const codePack = async (name: string) => {
+    const codePack = async (pack: string, name: string, file: boolean) => {
       const dir = temp.make("source-");
-      mkdirSync(join(dir, "packs/coded/commands"), { recursive: true });
-      writeFileSync(join(dir, "packs/coded/pack.ts"), `export default { sdk: 1, name: "coded", summary: "Coded.", register(hedge) { hedge.command(${JSON.stringify(name)}, { summary: "Clash.", run: async () => 0 }); hedge.command("helper", { summary: "Help.", run: async () => 0 }); } };\n`);
-      writeFileSync(join(dir, "packs/coded/commands", `${name}.ts`), "export {};\n");
-      return { ref: { name: "coded", repo: dir, ref: "v1" }, dir, packs: await loadPacks(dir) } satisfies AvailableSource;
+      mkdirSync(join(dir, "packs", pack, "commands"), { recursive: true });
+      writeFileSync(join(dir, "packs", pack, "pack.ts"), `export default { sdk: 1, name: ${JSON.stringify(pack)}, summary: "Coded.", register(hedge) { hedge.command(${JSON.stringify(name)}, { summary: "Clash.", run: async () => 0 }); hedge.command(${JSON.stringify(`${pack}-helper`)}, { summary: "Help.", run: async () => 0 }); } };\n`);
+      if (file) writeFileSync(join(dir, "packs", pack, "commands", `${name}.ts`), "export {};\n");
+      return { ref: { name: pack, repo: dir, ref: "v1" }, dir, packs: await loadPacks(dir) } satisfies AvailableSource;
     };
     const note = (pack: string, name: string) => `Hedge leaves out the command ${name}: the ${pack} pack ships it, but hedge ${name} is a command of the engine.`;
 
     test.each(routedByTheEngine)("skips %s from commands/ and from pack.ts, notes each pack once in doctor, and keeps the rest of each pack", async (name) => {
       const files = filePack(name);
-      const code = await codePack(name);
-      const result = plan({ packs: ["rival", "coded"] }, mac, [engine, files, code]);
-      expect(result.commands).toEqual({ helper: { pack: "coded", path: join(code.dir, "packs/coded/pack.ts") }, tool: { pack: "rival", path: join(files.dir, "packs/rival/commands/tool.ts") } });
+      const code = await codePack("coded", name, false);
+      const both = await codePack("both", name, true);
+      const result = plan({ packs: ["rival", "coded", "both"] }, mac, [engine, files, code, both]);
+      expect(result.commands).toEqual({
+        "both-helper": { pack: "both", path: join(both.dir, "packs/both/pack.ts") },
+        "coded-helper": { pack: "coded", path: join(code.dir, "packs/coded/pack.ts") },
+        tool: { pack: "rival", path: join(files.dir, "packs/rival/commands/tool.ts") },
+      });
       expect(result.files.map((item) => item.target)).toContain(".rival");
       const says = (await check(result, { home: temp.make("home-") })).findings.map((finding) => finding.say).filter((say) => say.includes(`command ${name}:`));
-      expect(says).toEqual([note("rival", name), note("coded", name)]);
+      expect(says).toEqual([note("rival", name), note("coded", name), note("both", name)]);
     });
   });
 
