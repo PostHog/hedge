@@ -82,3 +82,15 @@ test("a lean Claude call keeps loopback in the proxy exceptions when the user's 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a lean Claude call keeps loopback in the proxy exceptions when the user's settings give one that is not text", () => {
+  const root = mkdtempSync(join(tmpdir(), "lean-claude-proxy-"));
+  try {
+    mkdirSync(join(root, ".claude"));
+    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ env: { NO_PROXY: false, no_proxy: 3 } }));
+    const { env } = leanClaude(["claude", "-p"], root, {}, root);
+    expect([env.NO_PROXY, env.no_proxy]).toEqual(["false,127.0.0.1,localhost", "3,127.0.0.1,localhost"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
