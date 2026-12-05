@@ -229,7 +229,7 @@ async function devbox(command: string, args: string[], options: CliOptions) {
   if (asksAddress(args)) return await printAddress({ terminal, machine });
   const { plan } = await loadPlan(options, undefined, { fetch: false });
   try {
-    const asksHub = (options.terminal ? options.interactive === true : Boolean(process.stdin.isTTY)) ? { color: colorTerminal(options), applyHere: async () => (plan.machine.profileDir ? await applyProfile(plan.machine.profileDir, options) : 0) } : undefined;
+    const asksHub = (options.terminal ? options.interactive === true : Boolean(process.stdin.isTTY)) ? { color: colorTerminal(options) } : undefined;
     return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command, ...(asksHub ? { asksHub } : {}) });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;

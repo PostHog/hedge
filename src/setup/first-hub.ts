@@ -8,7 +8,7 @@ import { yesNo } from "./questions.ts";
 import { quote } from "../hub/ssh.ts";
 import type { Terminal } from "./terminal.ts";
 
-export type FirstHubContext = { terminal: Terminal; machine: Machine; host: string; here: KnownMachine; applyHere(): Promise<number> };
+export type FirstHubContext = { terminal: Terminal; machine: Machine; host: string };
 
 export const noHubYet = "· No hub is named yet. hedge explain hub says what the hub is, and hedge hub here places it.";
 
@@ -68,45 +68,13 @@ export async function askFirstHub(terminal: Terminal, host: string, color: boole
   return undefined;
 }
 
-export async function placeFirstHub(context: FirstHubContext) {
-  const { terminal, host } = context;
+export async function placeFirstHub({ terminal, machine, host }: FirstHubContext) {
   terminal.print("");
-  const already = await namedHub(context.here, context.machine);
-  if (already) return terminal.print(`· ${already} is your hub already, so Hedge places no other hub.`), 0;
   terminal.print(`▶ Make ${host} your hub`);
-  const placed = await overSsh(context.machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)}`], { timeoutMs: hubUpdateLimitMs });
-  if (placed.output.trim()) terminal.print(placed.output.trimEnd());
-  if (placed.code === 0) return await leaveHubJobs(context);
-  const published = await namedHub(context.here, context.machine);
-  if (published === host) terminal.print(`· Your profile names ${host} the hub now. Fix what it says above, then run hedge apply on ${host}, and hedge update on this machine.`);
-  else if (published) terminal.print(`· ${published} is your hub now, so Hedge places no other hub.`);
-  else terminal.print(`✗ ${host} is not your hub yet${placed.output.trim() ? "" : `: hedge hub here exited with ${placed.code}`}. Fix what it says above, then run hedge hub here ${host} on ${host}, and hedge update on this machine.`);
+  const placed = await overSsh(machine, host).exec(["sh", "-c", `${userBus} hedge hub here ${quote(host)}`], { timeoutMs: hubUpdateLimitMs });
+  const said = placed.output.trim();
+  if (said) terminal.print(placed.output.trimEnd());
+  if (placed.code === 0) return terminal.print(`· ${host} is your hub now. Run hedge update on this machine, so it leaves the hub's jobs to ${host}.`), 0;
+  terminal.print(`✗ hedge hub here on ${host} exited with ${placed.code}. ${said ? "Follow what it says above" : `Run hedge hub here ${host} on ${host}`}, then hedge update on this machine.`);
   return 1;
-}
-
-async function leaveHubJobs(context: FirstHubContext) {
-  const { terminal, host } = context;
-  terminal.print(`▶ Apply your profile here, so this machine leaves the hub's jobs to ${host}`);
-  let code = 1;
-  try {
-    code = (await pulled(context)) ? await context.applyHere() : 1;
-  } finally {
-    if (code !== 0) terminal.print(`· ${host} is your hub now. Once the failure is fixed, run hedge update on this machine.`);
-  }
-  return code;
-}
-
-async function pulled(context: FirstHubContext) {
-  const dir = context.here.profileDir;
-  if (dir === undefined) return true;
-  const git = defaultGit(dir);
-  if (!(await git(["rev-parse", "--abbrev-ref", "@{upstream}"])).ok) return true;
-  if ((await context.machine.exec(["git", "-C", dir, "fetch", "-q"], { timeoutMs: profileFetchLimitMs })).code !== 0) {
-    context.terminal.print(`✗ Hedge could not fetch the remote of ${dir} within a minute. Run git -C ${quote(dir)} fetch to see why.`);
-    return false;
-  }
-  if ((await git(["rebase", "-q", "--no-autostash", "@{upstream}"])).ok) return true;
-  await git(["rebase", "--abort"]);
-  context.terminal.print(`✗ Hedge could not put the changes in ${dir} on top of the hub's commit. Run git -C ${quote(dir)} pull --rebase to see why.`);
-  return false;
 }

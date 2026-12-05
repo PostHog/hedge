@@ -10,7 +10,7 @@ import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
-export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string; asksHub?: { color: boolean; applyHere(): Promise<number> } };
+export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string; asksHub?: { color: boolean } };
 
 const usage = (typed: string) => `usage: hedge ${typed}, hedge ${typed} add <ssh host>, hedge ${typed} remove <ssh host>, or hedge ${typed} address`;
 
@@ -75,7 +75,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
-    if (firstHub && context.asksHub) return await placeFirstHub({ terminal, machine: context.machine, host, here: context.plan.machine, applyHere: context.asksHub.applyHere });
+    if (firstHub && context.asksHub) return await placeFirstHub({ terminal, machine: context.machine, host });
     if (!context.asksHub && context.plan.machine.name !== host) await sayWhenNoHub(terminal, context.plan.machine, context.machine);
     return 0;
   } catch (error) {
