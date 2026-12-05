@@ -2,9 +2,6 @@
   "name": "hedge",
   "private": true,
   "type": "module",
-  "workspaces": [
-    "slack-router"
-  ],
   "scripts": {
     "test": "bun test --parallel",
     "typecheck": "tsc --noEmit"

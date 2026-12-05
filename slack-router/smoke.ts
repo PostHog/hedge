@@ -1,4 +1,5 @@
-import { slackSignature } from "./fake-slack.ts";
+import { join } from "node:path";
+import { fakeSlack } from "./fake-slack.ts";
 
 const image = process.argv[2];
 if (!image) {
@@ -39,11 +40,12 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-async function postEvent(base: URL, body: string, signed: boolean) {
-  const timestamp = Math.floor(Date.now() / 1000);
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (signed) Object.assign(headers, { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) });
-  return fetch(new URL("/slack/events", base), { method: "POST", headers, body });
+async function runtimeModules(file = "main.ts", seen = new Set<string>()) {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(await Bun.file(join(import.meta.dir, file)).text());
+  for (const { path } of imports) if (path.startsWith("./")) await runtimeModules(path.slice(2), seen);
+  return seen;
 }
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
@@ -53,12 +55,18 @@ try {
   const line = await listeningLine(container);
   checks.push([`the router starts: ${line}`, line === "slack-router listening on 0.0.0.0:8080"]);
   const port = (await docker("port", container, "8080")).split("\n")[0]?.split(":").at(-1) ?? "";
-  const base = new URL(`http://127.0.0.1:${port}/`);
+  const slack = fakeSlack(new URL(`http://127.0.0.1:${port}/`), signingSecret, { now: Date.now });
   const challenge = crypto.randomUUID();
-  const verified = await postEvent(base, JSON.stringify({ type: "url_verification", challenge }), true);
+  const verification = JSON.stringify({ type: "url_verification", challenge });
+  const verified = await slack.signedPost(verification);
   checks.push([`a signed url_verification gets its challenge back: ${verified.status}`, verified.status === 200 && (await verified.json()).challenge === challenge]);
-  const unsigned = await postEvent(base, JSON.stringify({ type: "url_verification", challenge }), false);
+  const unsigned = await slack.post(verification, {});
   checks.push([`an unsigned request gets 401: ${unsigned.status}`, unsigned.status === 401]);
+  const shipped = (await docker("exec", container, "find", "/app", "-type", "f")).split("\n").map((path) => path.replace(/^\/app\//, "")).sort();
+  const expected = [...(await runtimeModules())].sort();
+  checks.push([`the image holds only the start command and the modules it imports: ${shipped.join(" ")}`, JSON.stringify(shipped) === JSON.stringify(expected)]);
+  const uid = (await docker("exec", container, "cat", "/proc/1/status")).match(/^Uid:\s+(\d+)/m)?.[1];
+  checks.push([`the router's process runs as uid 1000: ${uid}`, uid === "1000"]);
   await docker("stop", "--time", "10", container);
   const exit = await docker("inspect", "--format", "{{.State.ExitCode}}", container);
   checks.push([`SIGTERM stops it with exit 0: ${exit}`, exit === "0"]);
@@ -66,4 +74,4 @@ try {
   await docker("rm", "--force", container).catch(() => undefined);
 }
 for (const [check, passed] of checks) console.log(`${passed ? "ok" : "FAILED"}: ${check}`);
-process.exit(checks.length === 4 && checks.every(([, passed]) => passed) ? 0 : 1);
+process.exit(checks.every(([, passed]) => passed) ? 0 : 1);

@@ -7,18 +7,10 @@ export const defaultLimitPerMinute: LimitPerMinute = { hub: 60, callback: 20, so
 type Counted = Record<LimitedPath, number>;
 const nothingCounted = (): Counted => ({ hub: 0, callback: 0 });
 
-export function createSourceLimit(now: () => number, limitPerMinute: LimitPerMinute) {
-  let last = now();
-  let elapsed = 0;
-  let windowStart = 0;
+export function createSourceLimit(monotonic: () => number, limitPerMinute: LimitPerMinute) {
+  let windowStart = Math.floor(monotonic() / windowMs);
   let seen = new Map<string, Counted>();
   let overflow = nothingCounted();
-  const currentWindow = () => {
-    const current = now();
-    elapsed += Math.max(0, current - last);
-    last = current;
-    return Math.floor(elapsed / windowMs);
-  };
   const countedFor = (source: string) => {
     const known = seen.get(source);
     if (known) return known;
@@ -29,7 +21,7 @@ export function createSourceLimit(now: () => number, limitPerMinute: LimitPerMin
   };
   return {
     allows(path: LimitedPath, source: string) {
-      const window = currentWindow();
+      const window = Math.floor(monotonic() / windowMs);
       if (window !== windowStart) {
         windowStart = window;
         seen = new Map();

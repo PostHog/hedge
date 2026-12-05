@@ -47,7 +47,7 @@ if (!read.settings) {
   console.error(`slack-router: ${read.problem}`);
   process.exit(1);
 }
-const router = startRouter({ ...read.settings, now: Date.now, every: realEvery, log: (line) => console.log(line) });
+const router = startRouter({ ...read.settings, now: Date.now, monotonic: () => performance.now(), every: realEvery, log: (line) => console.log(line) });
 process.on("SIGTERM", () => {
   router.stop();
   process.exit(0);
