@@ -16,7 +16,7 @@ type SignedIn = { team: string; user: string; token: SealedToken; code: string[]
 type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; linkUsed: boolean; exchange?: AbortController; signedIn?: SignedIn };
 type Grant = { team: string; user: string; token: string };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
-type After = (ms: number, run: () => void) => () => void;
+type After = (ms: number, run: () => void) => unknown;
 type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; nextGeneration: () => number };
 
 const isSameScopeSet = (granted: string, wanted: string[]) => {
@@ -88,11 +88,8 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, next
   const exchangeFor = async (registration: Registration, code: string) => {
     const controller = new AbortController();
     registration.exchange = controller;
-    const stopTimer = after(exchangeTimeoutMs, () => controller.abort());
-    const grant = await exchange(code, controller.signal).catch(() => (controller.signal.aborted ? "slow" : undefined));
-    stopTimer();
-    registration.exchange = undefined;
-    return grant;
+    after(exchangeTimeoutMs, () => controller.abort());
+    return exchange(code, controller.signal).catch(() => (controller.signal.aborted ? "slow" : undefined));
   };
 
   const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Response> => {

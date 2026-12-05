@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Window } from "happy-dom";
+import { startFakeSlackApi } from "./fake-slack.ts";
 import { connectPairedHub, openSealedToken, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 import { toBase64Url } from "./wire.ts";
 
@@ -246,6 +250,58 @@ describe("the Slack callback", () => {
   });
 });
 
+describe("a router in its own process", () => {
+  test("holds no plaintext user token once the callback returned, and logs none", async () => {
+    const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
+    const slackApi = startFakeSlackApi(app);
+    const folder = await mkdtemp(join(tmpdir(), "slack-router-heap-"));
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "test-router-process.ts"), JSON.stringify({ ...app, apiBase: slackApi.apiBase.href })], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const lines = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+    let buffered = "";
+    const nextLine = async (): Promise<string> => {
+      while (!buffered.includes("\n")) {
+        const { value, done } = await lines.read();
+        if (done) throw new Error("the router process ended");
+        buffered += value;
+      }
+      const [line = "", ...rest] = buffered.split("\n");
+      buffered = rest.join("\n");
+      return line;
+    };
+    const heapOf = async (name: string) => {
+      const path = join(folder, name);
+      child.stdin.write(`${path}\n`);
+      await child.stdin.flush();
+      expect(await nextLine()).toBe("written");
+      return readFile(path, "utf8");
+    };
+    try {
+      const url = new URL(await nextLine());
+      const hub = await TestHub.connect(url);
+      const label = `label-${crypto.randomUUID()}`;
+      const registered = await hub.register(label);
+      if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+      const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
+      const approval = slackApi.approve(person.team, person.user);
+      const shown = await readPage(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, url))).text());
+      const token = () => ["xoxp", ...approval.tokenParts].join("-");
+      const heap = await heapOf("after-callback.heapsnapshot");
+      expect(heap.includes(label)).toBe(true);
+      expect(heap.includes(token())).toBe(false);
+      hub.typeCode(shown.code);
+      expect(openSealedToken(hub.keys, (await hub.nextOf("paired")).token)).toBe(token());
+      child.stdin.write("stop\n");
+      await child.stdin.flush();
+      expect(await child.exited).toBe(0);
+      expect(buffered + (await new Response(child.stderr).text())).not.toContain(approval.tokenParts[0]);
+    } finally {
+      child.kill();
+      slackApi.stop();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the exchange with Slack", () => {
   test("an exchange that takes eight seconds is cancelled, gets an error page, and ends the registration", async () => {
     const one = router();
@@ -311,6 +367,29 @@ describe("the exchange with Slack", () => {
     expect(page.status).toBe(403);
     expect((await readPage(await page.text())).code).toBe("");
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+  });
+
+  test("a grant that swaps a scope the app asks for for another is refused", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    const approval = one.slackApi.approve(person.team, person.user, ["reactions:read", "files:read"]);
+    expect((await callback(one, { code: approval.code, state })).status).toBe(403);
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+  });
+
+  test("a registration that the sweep ends during its exchange cancels the exchange", async () => {
+    const one = router();
+    const { hub, state } = await registeredHub(one);
+    one.clock.advance(10 * 60_000 - 1_000);
+    const held = one.slackApi.holdNext();
+    const approval = one.slackApi.approve(person.team, person.user);
+    const pending = callback(one, { code: approval.code, state });
+    await held.exchangeArrived;
+    one.clock.advance(1_000);
+    await held.exchangeAborted;
+    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
+    expect((await pending).status).toBe(400);
+    held.release();
   });
 
   test("a grant without every scope the app asks for is refused", async () => {
