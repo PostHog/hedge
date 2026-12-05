@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -76,13 +76,14 @@ test.each([["low", "auto", "non-critical", 3], ["medium", "full", "non-critical"
   const { pr, reviewer } = await pullRequestAt(level, tier, mode);
   const ceiling = cap + 2;
   const atCeiling = await spendTo(pr, reviewer, ceiling, cap);
+  pr.ci([{ name: "test", bucket: "fail" }]);
 
   const refused = await pr.hedge(...atCeiling, "--agent", "one too many").then(() => "ran", (error: Error) => error.message);
   expect(refused).toContain(ceilingSpent(ceiling, cap, level));
   expect(refused).toContain(knownIssues);
   expect(refused).toContain(noRecreate);
   if (mode === "full") {
-    expect(refused).toContain("No further read runs in mode full.");
+    expect(refused).toContain("Mode full has 2 of 2 confirmation reads left");
     await expect(pr.hedge(...atCeiling, "--override", override)).rejects.toThrow("In mode full the user is not asked about review rounds");
   } else {
     expect(refused).toContain("Do not ask the user for another round.");
@@ -292,4 +293,96 @@ test("past the budget at level medium the PR's first panel is refused without --
   }
   fakeModel(pr, "REVIEWER", clean);
   await expect(pr.hedge("review")).rejects.toThrow(spent(4, "medium"));
+});
+
+const confirmationsLeft = (left: number) => `Mode full has ${left} of 2 confirmation reads left`;
+const confirmationsSpent = "No further read runs in mode full: its 2 confirmation reads are spent.";
+const afterConfirmations = "After them, revert the unread commit, or list the finding under Known issues.";
+const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
+
+async function atFullCeiling(mode: "auto" | "full" = "full") {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", mode);
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const next = await spendTo(pr, reviewer, 5, 3);
+  reviewer.answer(clean);
+  return { pr, reviewer, base: next.at(-1)! };
+}
+
+async function confirm(pr: Checkout, base: string, read: string) {
+  const ran = await pr.hedge("review", "--scope", "final", "--base", base, "--agent", `confirm ${read}`);
+  expect(ran.code).toBe(0);
+  const head = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.ts", `greet ${read}\n`);
+  return head;
+}
+
+test("in mode full at the ceiling, when the gate fails only because HEAD is not reviewed, 2 confirmation reads of the delta run and the 3rd is refused", async () => {
+  const { pr, reviewer, base } = await atFullCeiling();
+  const gate = await pr.hedge("gate").then((run) => run, (error: Error) => ({ code: 1, output: error.message }));
+  expect(gate.output).toContain("review: HEAD not reviewed");
+
+  const first = await confirm(pr, base, "confirmed 1");
+  expect(reviewer.prompts().at(-1)).toContain("This is a post-budget narrow final read: the diff holds only the fixes since the latest reviewed commit.");
+  expect(reviewer.prompts().at(-1)).toContain(`Review the change ${base}..${first}`);
+  const second = await confirm(pr, first, "confirmed 2");
+
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", second, "--agent", "confirm 3"));
+  expect(refused).toContain(ceilingSpent(5, 3, "low"));
+  expect(refused).toContain(confirmationsSpent);
+  expect(refused).toContain(afterConfirmations);
+});
+
+test("in mode full a confirmation read that was dropped unanswered still counts, so a new HEAD does not refill the allowance", async () => {
+  const { pr, reviewer, base } = await atFullCeiling();
+  const answering = pr.env.HEDGE_PROOF_REVIEWER;
+  pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo 'the reviewer stopped' >&2; exit 1";
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm 1"))).toContain("gave no findings");
+  pr.env.HEDGE_PROOF_REVIEWER = answering;
+  reviewer.answer(clean);
+  await pr.commit("feature.ts", "greet on a new head\n");
+  const second = await confirm(pr, base, "confirmed 2");
+  expect(readdirSync(join(pr.pullRequest, "reviews", "dropped")).map((entry) => /^final-\d+/.exec(entry)![0])).toEqual(["final-5"]);
+
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", second, "--agent", "confirm 3"));
+  expect(refused).toContain(confirmationsSpent);
+});
+
+test.each(["auto", "supervised"] as const)("in mode %s at the ceiling, a HEAD the gate holds only as unread still gets no read past the ceiling", async (mode) => {
+  const { pr, base } = await atFullCeiling("auto");
+  inMode(pr, mode);
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", base, ...mode === "auto" ? ["--agent", "confirm"] : []));
+  expect(refused).toContain(ceilingSpent(5, 3, "low"));
+  expect(refused).toContain(`Question: "Run one more review round? example/product#42:`);
+  expect(refused).not.toContain("confirmation read");
+});
+
+test.each([
+  ["an open blocker under Known issues", (pr: Checkout) => pr.pullRequestState({ body: `${graded("non-critical", "low")}\n## Known issues\n\n- blocker: feature.ts:1 the greeting drops the name\n` })],
+  ["an owed proof", (pr: Checkout) => pr.hedge("require", "--kinds", "live-run")],
+  ["red CI", (pr: Checkout) => pr.ci([{ name: "test", bucket: "fail" }])],
+] as const)("in mode full at the ceiling, a gate that also fails on %s gets no confirmation read", async (_, failToo) => {
+  const { pr, base } = await atFullCeiling();
+  await failToo(pr);
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm"));
+  expect(refused).toContain(ceilingSpent(5, 3, "low"));
+  expect(refused).toContain(confirmationsLeft(2));
+  expect(refused).toContain(afterConfirmations);
+});
+
+test("in mode full at the ceiling, no --scope fixes or --scope full panel runs as a confirmation read", async () => {
+  const { pr, base } = await atFullCeiling();
+  for (const scope of [["--scope", "fixes", "--base", base], ["--scope", "full"]]) {
+    const refused = await refusal(pr.hedge("review", "--lens", "correctness", ...scope, "--agent", "confirm"));
+    expect(refused).toContain(ceilingSpent(5, 3, "low"));
+    expect(refused).toContain(confirmationsLeft(2));
+  }
+});
+
+test("in mode full at the ceiling, a HEAD that does not descend from the latest reviewed commit gets no confirmation read", async () => {
+  const { pr, base } = await atFullCeiling();
+  await pr.git("reset", "-q", "--hard", `${base}~1`);
+  await pr.commit("feature.ts", "greet off the reviewed history\n");
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm"));
+  expect(refused).toContain(ceilingSpent(5, 3, "low"));
+  expect(refused).toContain(confirmationsLeft(2));
 });

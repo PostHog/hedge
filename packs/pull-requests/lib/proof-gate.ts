@@ -90,6 +90,14 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   return { ...gate, seenGaps, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: read.body, timeline: readTimeline(head, read, run), held }, now?.() ?? new Date()) };
 }
 
+export async function onlyHeadUnread(head: ProofIdentity, { home, env, run, now, ssh }: GateContext) {
+  const checked = await proofGate(home, head, {
+    cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run), ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
+    pushedHead: pushedHeadOf(head, run), openBotFindings: botFindingsOf(head, run), ledger: hubLedger(home, env, ssh), now: now?.(),
+  });
+  return checked.onlyUnread;
+}
+
 const verdictOf = (code: number, reason: string, covered: string) =>
   code === 0 ? `gate: pass (${covered})`
     : code === ciRunningCode ? `gate: pending (exit ${code}): ${reason}. Run the gate again with --wait <minutes>, such as --wait 10, to wait for CI to finish`

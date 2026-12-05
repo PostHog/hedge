@@ -24,7 +24,7 @@ import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
-import { finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, levelCardChoice, levelDecisionOf, levelLenses, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
@@ -55,6 +55,11 @@ reads and writes the PR's one set of review records; a dropped read and a final 
 Past the base budget, in mode auto or full (hedge mode show), --agent with your reason runs up to 2 narrow --scope final
 reads (a hard agent ceiling of 5 at low, 6 at medium, and 7 at high), for example to check fixes from a review bot, StampHog,
 the judge, or a proof failure; --agent never runs another --scope full or --scope fixes panel past the base budget.
+At the agent ceiling, mode full alone runs up to 2 confirmation reads in all: --scope final --agent reads of a new HEAD
+that descends from the latest reviewed commit, each of the delta since that read, and only while hedge proof gate fails
+on nothing but "HEAD not reviewed" (pending CI aside). A dropped confirmation read still counts. After them, revert the
+unread commit, or list the finding under Known issues. This amends the agent ceiling for this one case, since the user
+asked mode full to work on its own; the review levels and their budgets stay as they are.
 Below the base budget, --agent also runs a read hedge would not start alone: a round with --scope full after round 1, or a
 final read of a HEAD the gate already carries. After three final reads in a row that each find a blocker or major the PR
 introduced, non-override reads wait for a scope decision that cuts the failing mechanism, whose question ends with the last of
@@ -1129,7 +1134,7 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; allowsOverride: () => Promise<boolean>; scopeCut: ScopeCut; decision?: Decision }> {
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; allowsOverride: () => Promise<boolean>; confirmable: () => Promise<boolean>; scopeCut: ScopeCut; decision?: Decision }> {
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
   const exactHumanCut = /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut(?:\s+\(recommended\))?"?$/i;
@@ -1138,7 +1143,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
     const agentCuts = await mode() !== "supervised";
     return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && (recorded.mark === "🤖" ? agentCuts && exactAgentCut.test(recorded.answer.trim()) : exactHumanCut.test(recorded.answer.trim())) && covers(recorded, head)).map(({ question }) => question);
   };
-  const rest = { agentDecides: () => mode().then((known) => known !== "supervised"), allowsOverride: () => mode().then((known) => known !== "full"), scopeCut };
+  const rest = { agentDecides: () => mode().then((known) => known !== "supervised"), allowsOverride: () => mode().then((known) => known !== "full"), confirmable: async () => await mode() === "full" && onlyHeadUnread(head, context), scopeCut };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");

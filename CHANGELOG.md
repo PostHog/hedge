@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Mode full confirms its last fixes with up to 2 more reads
+
+- At the agent ceiling, a thread in mode full may run up to 2 confirmation
+  reads in all: `hedge proof review --scope final --agent` of a new HEAD that
+  descends from the latest reviewed commit, each of the fixes since that read.
+  They run only while `hedge proof gate` fails on nothing but "HEAD not
+  reviewed", with pending CI allowed.
+- A dropped confirmation read still counts, so a new HEAD does not refill
+  them. The three-failing-reads cut still applies, and no full or fixes
+  panel runs past the ceiling.
+- After them, revert the unread commit, or list the finding under Known
+  issues. Modes auto and supervised, the review levels, the merge gate, and
+  the decision ledger do not change.
+
 ### get.sh installs Hedge on every Mac
 
 - The macOS stop and its preview switch are gone. On a Mac,
