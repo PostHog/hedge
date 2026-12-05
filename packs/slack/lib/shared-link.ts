@@ -3,7 +3,7 @@ import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import type { Launch, LaunchRequest } from "./launch.ts";
-import { isCredentialFor } from "./router-client.ts";
+import { isCredentialFor, routerAddress } from "./router-client.ts";
 import { followRouter, type RouterPairing } from "./router-source.ts";
 import { shadowSource, sharedSource } from "./shared.ts";
 import { slackApi, type Sleep } from "./slack.ts";
@@ -35,7 +35,7 @@ async function usablePairing(text: string): Promise<Pairing | undefined> {
     const saved: unknown = JSON.parse(text);
     if (!isRecord(saved) || !fields.every((field) => typeof saved[field] === "string" && saved[field])) return undefined;
     const pairing = saved as Pairing;
-    new URL("/hub", pairing.router);
+    if (!routerAddress(pairing.router)) return undefined;
     await crypto.subtle.importKey("pkcs8", fromBase64Url(pairing.signingPrivateKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
     return pairing;
   } catch {
@@ -74,7 +74,7 @@ export async function sharedLink(deps: SharedLinkDeps) {
   };
   const lost = new AbortController();
   let routed = false;
-  const launch: Launch = Object.assign((request: LaunchRequest) => (lost.signal.aborted ? Promise.reject(new Error("the shared Slack app no longer passes marks to this hub")) : trigger.launch(request)), { release: trigger.launch.release });
+  const launch: Launch = Object.assign((request: LaunchRequest) => (lost.signal.aborted ? Promise.resolve({ failed: "the shared Slack app no longer passes marks to this hub" }) : trigger.launch(request)), { release: trigger.launch.release });
   const shadow = once(() => shadowSource({ botId, owner: trigger.owner, slack, log, now: trigger.now, statePath: join(deps.stateDir, "slack-shadow.json"), captures: false }));
   const live = once(() => sharedSource({ ...trigger, slack, botId, launch }));
   const admit = async (event: Record<string, unknown>, signal: AbortSignal) => {

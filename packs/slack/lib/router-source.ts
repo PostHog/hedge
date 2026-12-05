@@ -17,6 +17,7 @@ export type RouterEnd = "stopped" | "re-pair" | "superseded";
 
 const quietLimitMs = 120_000;
 const queueLimit = 1_000;
+const queueBytesLimit = 16 * 1024 * 1024;
 const firstRetryMs = 1_000;
 const lastRetryMs = 5 * 60_000;
 const terminal = { "re-pair": "the router no longer accepts this hub's pairing", superseded: "another pairing of your Slack account took over" } as const;
@@ -43,8 +44,10 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let challenged = false;
   let proved = false;
   let heard = now();
+  let readyAt: number | undefined;
   let busySince: number | undefined;
   let waiting = 0;
+  let waitingBytes = 0;
   let queue = Promise.resolve();
   const send = (frame: HubToRouter) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame));
   const end = () => {
@@ -57,9 +60,11 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     end();
   };
   let settle = () => {};
-  const inOrder = (work: () => Promise<void>) => {
+  const inOrder = (work: () => Promise<void>, bytes = 0) => {
     if (waiting >= queueLimit) return drop(`more than ${queueLimit} marks wait for their check`);
+    if (waitingBytes + bytes > queueBytesLimit) return drop("the marks that wait for their check hold more than 16 MiB");
     waiting += 1;
+    waitingBytes += bytes;
     queue = queue
       .then(async () => {
         if (ended.signal.aborted) return;
@@ -69,6 +74,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       .catch((error) => drop(`${(error as Error).message}`))
       .finally(() => {
         waiting -= 1;
+        waitingBytes -= bytes;
         busySince = undefined;
         settle();
       });
@@ -84,6 +90,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const stalled = () => busySince !== undefined && now() - busySince >= quietLimitMs;
   const watch = () => {
+    if (readyAt !== undefined && now() - readyAt >= 30_000 && !ended.signal.aborted) session.healthy = true;
     if (stalled()) drop("a mark's check took more than 2 minutes");
     else if (now() - heard >= quietLimitMs) drop("the router stopped answering");
     settle();
@@ -98,7 +105,8 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey });
   socket.onmessage = (message) => {
     heard = now();
-    const frame = readFrame(String(message.data));
+    const text = String(message.data);
+    const frame = readFrame(text);
     if (!frame) return drop("the router sent a message Hedge cannot read");
     if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), deps.lost(), end());
     if (frame.type === "challenge" && !challenged && isText(frame.nonce)) {
@@ -109,8 +117,8 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
         proved = true;
       });
     }
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = session.healthy = true), deps.routed(true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
-    if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame));
+    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), deps.routed(true), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`));
+    if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), text.length);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame));
     drop("the router answered out of order");
   };
