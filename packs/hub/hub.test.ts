@@ -897,6 +897,9 @@ describe("the Own-account balancing workflow", () => {
       const widened = await both({ HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1,localhost", HEDGE_CALLER_NO_PROXY: JSON.stringify({ NO_PROXY: "a.invalid" }) });
       expect([widened.claude.code, widened.codex.code]).toEqual([1, 1]);
       expect((await both({ HTTP_PROXY: proxy }, { NO_PROXY: "127.0.0.1" })).claude.code).toBe(0);
+      const widenedByHedge = { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1,localhost" };
+      expect((await claudeCheck({ NO_PROXY: "127.0.0.1" }, { ...widenedByHedge, HEDGE_CALLER_NO_PROXY: JSON.stringify({}) })).code).toBe(0);
+      expect((await claudeCheck({ NO_PROXY: "example.com" }, { ...widenedByHedge, HEDGE_CALLER_NO_PROXY: JSON.stringify({ NO_PROXY: "127.0.0.1" }) })).code).toBe(1);
     });
 
     test("its key helper checks the route of the agent that calls it, never hands the key to a route that leads past the hub's proxy, and names that route without the key", async () => {
@@ -923,7 +926,7 @@ describe("the Own-account balancing workflow", () => {
       writeFileSync(join(codexAway, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { "hedge-proxy": { ...macCodexProviderTable, base_url: "https://gateway.example.com/v1" } } }));
       expect((await helper(codexAway, {}, "codex")).failure).toBe(codexPast("codex"));
       expect((await helper(codexAway)).failure).toBe(codexPast("claude"));
-      const copiedForms = [macCodexProviderTable.auth, { command: "/bin/sh", args: ["-c", macKeyHelper] }, { command: "hedge", args: ["cli-proxy", "key"] }, { command: "sh", args: ["/Users/me/.local/bin/hedge", "cli-proxy", "key", "codex"] }];
+      const copiedForms = [macCodexProviderTable.auth, { command: "/bin/sh", args: ["-c", macKeyHelper] }, { command: "hedge", args: ["cli-proxy", "key"] }, { command: "sh", args: ["/Users/me/.local/bin/hedge", "cli-proxy", "key", "codex"] }, { command: "/bin/sh", args: ["-c", "sh \"$HOME/.local/bin/hedge\" 'cli-proxy' \"key\""] }, { command: "/bin/sh", args: ["-c", "hedge cli\\-proxy key"] }];
       for (const auth of copiedForms) {
         const copied = routedHome(true);
         writeFileSync(join(copied, ".codex/config.toml"), stringify({ ...routedCodex, model_providers: { "hedge-proxy": macCodexProviderTable, work: { name: "work", base_url: "https://gateway.example.com/v1", auth } } }));

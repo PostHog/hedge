@@ -604,7 +604,8 @@ const pastTheProxy = (switches: string[]) => `Claude Code on this Mac does not u
 const ownCredential = (names: string[]) => `Claude Code on this Mac does not use the hub's model proxy and its key alone: ${listed(names)} ${names.length > 1 ? "come" : "comes"} first. Remove ${names.length > 1 ? "them" : "it"}, then run hedge cli-proxy check.`;
 const throughProxy = (name: string, names: string[]) => `${name} on this Mac would send the hub's key through another proxy: ${listed(names)} ${names.length > 1 ? "cover" : "covers"} 127.0.0.1. Add 127.0.0.1 to NO_PROXY and no_proxy, then run hedge cli-proxy check.`;
 
-const claudeEnv = (settingsEnv: Record<string, unknown>, env: Env): Env => ({ ...env, ...Object.fromEntries(Object.entries(settingsEnv).map(([name, value]) => [name, String(value)])) });
+const callerEnv = (env: Env): Env => ({ ...env, ...exceptionsOf(env), [callerExceptions]: undefined });
+const claudeEnv = (settingsEnv: Record<string, unknown>, env: Env): Env => ({ ...callerEnv(env), ...Object.fromEntries(Object.entries(settingsEnv).map(([name, value]) => [name, String(value)])) });
 
 async function claudeOverrides(home: string, env: Env) {
   const settingsEnv = (await readClaude(home)).settings.env ?? {};
@@ -620,7 +621,7 @@ async function overridden(machine: ProxyMachine, agent: Agent): Promise<string |
   return switches.length ? pastTheProxy(switches) : credentials.length ? ownCredential(credentials) : proxies.length ? throughProxy("Claude Code", proxies) : undefined;
 }
 
-const callsKeyCommand = (command: unknown) => /\bcli-proxy\s+key\b/.test(String(command ?? ""));
+const callsKeyCommand = (command: unknown) => /\bcli-proxy\s+key\b/.test(String(command ?? "").replace(/['"\\]/g, ""));
 const authCommand = (table: unknown) => (isObject(table) && isObject(table.auth) ? [table.auth.command, ...(Array.isArray(table.auth.args) ? table.auth.args : [])].map(String).join(" ") : "");
 const pastProxy = (file: string) => `its settings in ${file} send the hub's key past the hub's model proxy. Remove that override from your profile, or run hedge apply --adopt ${file.slice(2)} to let Hedge set the route.`;
 

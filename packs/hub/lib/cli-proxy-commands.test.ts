@@ -176,7 +176,12 @@ async function macMember() {
   const preload = join(home, "as-a-mac.ts");
   writeFileSync(preload, `Object.defineProperty(process, "platform", { value: "darwin" });
 const real = globalThis.fetch;
-globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => (new URL(String(input)).origin === "http://127.0.0.1:8317" ? Response.json({ data: [{ id: "claude-sonnet-5-5" }] }) : real(input, init))) as typeof fetch;
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(String(input));
+  if (url.origin !== "http://127.0.0.1:8317") return real(input, init);
+  const accepted = url.pathname === "/v1/models" && new Headers(init?.headers).get("authorization") === "Bearer ${key}";
+  return accepted ? Response.json({ data: [{ id: "claude-sonnet-5-5" }] }) : new Response("refused", { status: 401 });
+}) as typeof fetch;
 `);
   const env = { HOME: home, BUN_OPTIONS: `--preload ${preload}`, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", HEDGE_SETTINGS: JSON.stringify({ "hub.proxyAccounts": 2 }) };
   return { home, key, env };
