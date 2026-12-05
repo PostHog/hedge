@@ -129,7 +129,7 @@ async function versionLines(context: TriageContext, profile: Profile | undefined
     ["Git", ["git", "--version"]],
     ["OS", os],
   ];
-  const found = await Promise.all([["Engine", await engineVersion(context)] as const, ["T3 Code", await t3Version(context)] as const, ...tools.map(async ([label, command]) => [label, await firstLine(context, command)] as const)]);
+  const found = await Promise.all([["Engine", await engineVersion(context)] as const, t3Version(context).then((version) => ["T3 Code", version] as const), ...tools.map(async ([label, command]) => [label, await firstLine(context, command)] as const)]);
   const lines = found.map(([label, value]) => `- ${label}: ${value ?? "not found"}`);
   const osLine = lines.pop()!;
   return [

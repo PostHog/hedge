@@ -88,19 +88,16 @@ without the session's `T3CODE_HOME` and `VITE_DEV_SERVER_URL`, and with
 `HOME` set, so a read of `~/.t3/userdata` finds this home.
 
 Hedge runs `~/.t3/bin/t3` only as the app writes it: a file, not a link, in
-the folders `~/.t3` and `~/.t3/bin`, which are not links either. No other
-account may change it. The file and each folder from `~/.t3/bin` up to `/`
-must belong to the person or to root. No other account may write the file,
-or a folder that is not sticky, such as `/tmp`. On a Mac, no ACL may let
-another account write any of them. The check trusts the volume and the
-system's own tools, as Hedge's own files in the home must. Without a
-`~/.t3/bin/t3`, setup's first
-step stops and says to open the T3 Code app once. For a link, it names the
-link; when another account can change a part of the path, it names that
-part. `hedge apply` and `hedge triage` show the same line. Either way,
-Hedge runs no `t3`. Linux runs the `t3` on `PATH`, as before.
+the folders `~/.t3` and `~/.t3/bin`, which are not links either. It runs the
+launcher by the real path of the home, with `T3CODE_HOME` set to that home's
+`~/.t3`. Hedge does not check who owns these files or who may write them: an
+account that can change them can change every file in the home. Without a
+`~/.t3/bin/t3`, setup's first step stops and says to open the T3 Code app
+once. For a link, it names the link. `hedge apply` and `hedge triage` show
+the same line. Either way, Hedge runs no `t3`. Linux runs the `t3` on `PATH`,
+as before.
 
-**Code.** `t3Command`, `appLauncherState`, and `trustedAppLauncher` in
+**Code.** `t3Command` and `appLauncherState` in
 `src/adapters/t3/launcher.ts`, `localMachine` in `src/setup/commands.ts`,
 and `t3ServerOn` in `src/adapters/t3/session.ts`.
 

@@ -1641,10 +1641,7 @@ describe("T3 on a Mac", () => {
     expect(report.findings).toContainEqual(cannotAdd("T3 Code's t3 command is not in ~/.t3/bin. Open the T3 Code app once, so it writes its t3 command there."));
   });
 
-  const changeable = (path: string) => `Hedge does not run ~/.t3/bin/t3, because another account can change ${path}. Make it yours and writable only by you.`;
   const unsafeLaunchers: [string, (home: string, other: string) => void, (home: string) => string][] = [
-    ["sits in a folder any account can write", (home) => chmodSync(join(home, ".t3/bin"), 0o777), (home) => changeable(realpathSync(join(home, ".t3/bin")))],
-    ["another account's group can change", (home) => chmodSync(join(home, ".t3/bin/t3"), 0o775), (home) => changeable(realpathSync(join(home, ".t3/bin/t3")))],
     [
       "is a link to another home's launcher",
       (home, other) => {

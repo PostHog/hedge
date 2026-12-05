@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -71,17 +71,6 @@ describe("hedge setup questions", () => {
     const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
     expect(result.code).toBe(1);
     expect(result.output).toContain("T3 Code's t3 command is not in ~/.t3/bin.");
-  });
-
-  test("on a Mac, an app launcher in ~/.t3/bin that another account can change stops setup and names what that account can change", async () => {
-    const home = temp.make("home-");
-    mkdirSync(join(home, ".t3/bin"), { recursive: true, mode: 0o755 });
-    writeFileSync(join(home, ".t3/bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
-    chmodSync(join(home, ".t3/bin"), 0o777);
-    const result = await hedgeSetup(home, [], ["", "", ""], fakeMachine(home), undefined, 0, "darwin");
-    expect(result.code).toBe(1);
-    expect(result.output).not.toContain("Sign in to GitHub");
-    expect(result.output).toContain(`Hedge does not run ~/.t3/bin/t3, because another account can change ${realpathSync(join(home, ".t3/bin"))}. Make it yours and writable only by you, then run hedge setup again.`);
   });
 
   test("on Linux, a missing t3 still points to get.sh", async () => {
