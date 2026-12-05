@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { wholeDiff } from "./proof-range.ts";
 
@@ -158,6 +158,15 @@ const plainEntry = (line: string) => {
   return modes !== null && modes[1] !== "160000" && modes[2] !== "160000";
 };
 
+function everyLensRead(directory: string, whole: string) {
+  const plan = join(directory, "panel.json");
+  if (!existsSync(plan)) return !existsSync(join(directory, "lenses"));
+  const { lenses } = JSON.parse(readFileSync(plan, "utf8")) as { lenses?: { name?: unknown }[] };
+  const block = `<diff>\n${whole}\n</diff>`;
+  const heldAlone = (prompt: string) => prompt.split("<diff>\n").length === 2 && prompt.includes(block);
+  return Array.isArray(lenses) && lenses.length > 0 && lenses.every(({ name }) => typeof name === "string" && /^[a-z0-9-]+$/.test(name) && heldAlone(readFileSync(join(directory, "lenses", `${name}.prompt.md`), "utf8")));
+}
+
 export function samePatchIn(run: Run): SamePatch {
   const git = (...args: string[]) => run(["env", "GIT_NO_LAZY_FETCH=1", "git", ...args]);
   const seen = new Map<ReviewedRead, boolean>();
@@ -169,9 +178,7 @@ export function samePatchIn(run: Run): SamePatch {
     if (!from || !directory) return false;
     try {
       const whole = wholeDiff((command) => run(["env", "GIT_NO_LAZY_FETCH=1", ...command]), from, commit);
-      const lenses = join(directory, "lenses");
-      const prompts = existsSync(lenses) ? readdirSync(lenses).filter((name) => name.endsWith(".prompt.md")) : [];
-      return readFileSync(join(directory, "diff.patch"), "utf8") === whole && prompts.every((name) => readFileSync(join(lenses, name), "utf8").includes(`<diff>\n${whole}\n</diff>`));
+      return readFileSync(join(directory, "diff.patch"), "utf8") === whole && everyLensRead(directory, whole);
     } catch { return false; }
   };
   const coveredFrom = (reads: ReviewedRead[], latest: string) => {
