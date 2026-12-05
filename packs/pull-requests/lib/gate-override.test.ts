@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { gateReasons, mergeCardQuestion } from "./decision-ledger.ts";
 import type { ShellThread, TurnItem } from "../../base/lib/t3/index.ts";
@@ -402,6 +402,14 @@ test("a read of HEAD that has not finished withholds the mark", async () => {
   const { pr, head } = await pastReads(5);
   cpSync(stagedRead(pr, head), join(pr.pullRequest, "reviews/final-5"), { recursive: true });
   await refusedAfterGate(pr, head, "override: a read of HEAD has not finished");
+});
+
+test("a review store under another spelling of the repository that appears while the gate runs withholds the mark", async () => {
+  const { pr, head } = await pastReads(5);
+  const other = join(pr.home, ".local/state/hedge/proof/Example/product/42/reviews/final-9");
+  const staged = stagedRead(pr, head);
+  pr.whileGithubReadsPull(`echo 'mkdir -p "${dirname(other)}" && cp -r "${staged}" "${other}"' > "$(dirname "$0")/while-reading"`);
+  await refusedAfterGate(pr, head, "override: a read started or finished while the gate ran");
 });
 
 test("a read that starts while the gate runs withholds the mark", async () => {

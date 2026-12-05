@@ -188,7 +188,7 @@ export async function overrideReads(home: string, identity: ProofIdentity) {
       && finished.some((review) => review.panel && review.scope === "full" && onHistory(review.commit))
       && finished.filter((review) => !review.conflictRead).length >= finalCeilingOf(limits),
     unsettled: async () => before.some((read) => read.commit === identity.commit && !read.finished) ? "override: a read of HEAD has not finished"
-      : JSON.stringify(await readsState(reviews)) !== JSON.stringify(before) ? "override: a read started or finished while the gate ran: run the gate again" : undefined,
+      : JSON.stringify(await readsState(reviews)) !== JSON.stringify(before) || (await otherStores(home, identity)).length > 0 ? "override: a read started or finished while the gate ran: run the gate again" : undefined,
   };
 }
 
