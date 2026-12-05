@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Claim, Launch } from "./launch.ts";
-import { confirmedKind, withoutSkinTone, type Mark, type Paired } from "./marker.ts";
+import { exactMessage, withoutSkinTone, type Mark } from "./marker.ts";
 import type { SlackApi } from "./slack.ts";
 
 const ackEmoji = "eyes";
@@ -36,8 +36,8 @@ export type TriggerDeps = {
   launch: Launch;
   capture?: Capture;
   share?: Share;
-  paired?: Paired;
 };
+export type Recheck = (trigger: Trigger) => Promise<{ go: true } | { wait: string } | { drop: string }>;
 
 export function triggerOf(event: Record<string, any>, owner: Owner): Trigger | undefined {
   if (event.user !== owner.slackUserId) return undefined;
@@ -125,36 +125,20 @@ export async function handleTrigger(trigger: Trigger, deps: TriggerDeps): Promis
   }
 }
 
-export async function retryPending(deps: TriggerDeps): Promise<void> {
-  for (const [key, { trigger, since, reachedT3 }] of Object.entries(readState(deps.statePath).pending)) {
-    if (inFlight.has(key) || inFlight.has(`capture:${key}`) || (trigger.mark && !deps.paired)) continue;
+export async function retryPending(deps: TriggerDeps, recheck?: Recheck): Promise<void> {
+  for (const [key, { trigger, since }] of Object.entries(readState(deps.statePath).pending)) {
+    if (inFlight.has(key) || inFlight.has(`capture:${key}`) || (trigger.mark && !recheck)) continue;
     if (deps.now() - since > retryFor) {
       await forget(key, deps);
       deps.log(`${key}: gave up after a day of failed launches`);
       continue;
     }
-    const stale = trigger.mark ? await staleMark(trigger, reachedT3, deps) : undefined;
-    if (stale === "unknown") continue;
-    if (stale) {
+    const verdict = trigger.mark && recheck ? await recheck(trigger) : { go: true as const };
+    if ("wait" in verdict) deps.log(`${key}: ${verdict.wait}`);
+    else if ("drop" in verdict) {
       await forget(key, deps);
-      deps.log(`${key}: ${stale}`);
-      continue;
-    }
-    await handleTrigger(trigger, deps);
-  }
-}
-
-async function staleMark(trigger: Trigger, reachedT3: true | undefined, deps: TriggerDeps): Promise<string | undefined> {
-  const mark = trigger.mark!;
-  const paired = deps.paired!;
-  if (mark.team !== paired.team || mark.user !== paired.user) return "the hub paired with another Slack person since";
-  if (reachedT3) return undefined;
-  try {
-    const kind = await confirmedKind({ channel: trigger.channel, ts: trigger.ts, mark }, deps.owner, paired, deps.slack);
-    return kind === trigger.kind ? undefined : "the owner's mark is gone";
-  } catch (error) {
-    deps.log(`${keyOf(trigger)}: could not check the owner's mark: ${(error as Error).message}`);
-    return "unknown";
+      deps.log(`${key}: ${verdict.drop}`);
+    } else await handleTrigger(trigger, deps);
   }
 }
 
@@ -174,7 +158,7 @@ async function start(trigger: Trigger, key: string, { commandId, claim, reachedT
   if (!first) return { gone: "message not found" };
   const threadTs = first.thread_ts ?? first.ts;
   const messages = await readMessages(deps.slack, trigger.channel, threadTs);
-  const message = messages.find((candidate) => candidate.ts === trigger.ts) ?? (await exactMessage(deps.slack, trigger, threadTs));
+  const message = messages.find((candidate) => candidate.ts === trigger.ts) ?? (await exactMessage<Message>(deps.slack, trigger.channel, threadTs, trigger.ts));
   if (!message) return { gone: "message not found in its thread" };
   if (trigger.kind === "message" && message.user !== deps.owner.slackUserId) return { gone: "the message is not the owner's" };
   const thread = message.thread_ts;
@@ -200,8 +184,7 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
     if (!first) throw new Error("the message is gone");
     thread = first.thread_ts;
     const threadTs = first.thread_ts ?? first.ts;
-    const saved = await captureThread(trigger.channel, threadTs, capture, deps, "plan", trigger.mark ? key : undefined);
-    updateState(deps.statePath, (state) => void delete state.pending[key]);
+    const saved = await captureThread(trigger.channel, threadTs, capture, deps, "plan", key);
     await react("reactions.remove", ackEmoji);
     await react("reactions.remove", emoji);
     const wispr = saved.wispr === "pending" ? " Its Wispr notes are not ready yet, so it looks again in 30 minutes." : hasWispr(saved) ? " It includes the meeting's Wispr notes." : "";
@@ -241,7 +224,7 @@ export function shareLine(shared: Shared): string {
   return `${names.length ? `Sent the context to ${names.length} open ${names.length === 1 ? "thread" : "threads"}: ${names.join(", ")}.` : "No open thread needed it."}${failed}`;
 }
 
-async function captureThread(channel: string, threadTs: string, capture: Capture, deps: TriggerDeps, wisprLook: WisprLook, mark?: string): Promise<Captured> {
+async function captureThread(channel: string, threadTs: string, capture: Capture, deps: TriggerDeps, wisprLook: WisprLook, captureKey?: string): Promise<Captured> {
   const key = `${channel}:${threadTs}`;
   if (inFlight.has(`note:${key}`)) throw new Error("its note is already updating");
   inFlight.add(`note:${key}`);
@@ -260,7 +243,8 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
     updateState(deps.statePath, (state) => {
       const was = state.followed[key];
       const wisprLookAt = saved.wispr !== "pending" || wisprLook === "drop" ? undefined : wisprLook === "plan" ? deps.now() + wisprLookAfter : was?.wisprLookAt;
-      const marks = [...new Set([...(was?.marks ?? []), ...(mark ? [mark] : [])])];
+      const marks = [...new Set([...(was?.marks ?? []), ...(captureKey ? [captureKey] : [])])];
+      if (captureKey) delete state.pending[captureKey];
       state.followed[key] = { channel, threadTs, latestTs, failures: 0, ...(wisprLookAt ? { wisprLookAt } : {}), ...(was?.shared ? { shared: was.shared } : {}), ...(marks.length ? { marks } : {}) };
     });
     return saved;
@@ -333,11 +317,6 @@ async function tellWispr(channel: string, threadTs: string, saved: Captured, dep
   const shared = await shareSaved(channel, threadTs, saved, deps);
   await deps.slack("chat.postEphemeral", { channel, user: deps.owner.slackUserId, thread_ts: threadTs, text: `:${deps.owner.captureEmoji}: Added the meeting's Wispr notes to <${saved.url}|${slackText(saved.title)}>.${shared ? `\n${shared}` : ""}` })
     .catch((error) => deps.log(`${channel}:${threadTs}: ephemeral reply failed: ${error}`));
-}
-
-async function exactMessage(slack: SlackApi, trigger: Trigger, threadTs: string): Promise<Message | undefined> {
-  const page = await slack("conversations.replies", { channel: trigger.channel, ts: threadTs, oldest: trigger.ts, latest: trigger.ts, inclusive: "true", limit: "1" });
-  return (page.messages as Message[] | undefined)?.find((candidate) => candidate.ts === trigger.ts);
 }
 
 function reply(trigger: Trigger, key: string, thread: string | undefined, deps: TriggerDeps, text: string) {

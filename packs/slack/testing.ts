@@ -30,7 +30,9 @@ export function startSlackStub(thread: Message[], ownerId: string, appTokens?: S
         return Response.json({ ok: true, type: "message", channel: args.channel, message: { type: "message", ...message, thread_ts: thread[0]!.ts, ...(reactions.length ? { reactions } : {}) } });
       }
       if (method === "conversations.replies") {
-        const found = thread.filter((message) => args.limit === "1" ? message.ts === args.ts : true).map((message) => ({ ...message, thread_ts: thread[0]!.ts }));
+        if (!thread.some((message) => message.ts === args.ts)) return Response.json({ ok: false, error: "thread_not_found" });
+        const inWindow = (message: Message) => (!args.oldest || Number(message.ts) >= Number(args.oldest)) && (!args.latest || Number(message.ts) <= Number(args.latest));
+        const found = (args.latest ? thread.filter(inWindow) : thread).slice(0, args.limit === "1" ? 1 : undefined).map((message) => ({ ...message, thread_ts: thread[0]!.ts }));
         return Response.json({ ok: true, messages: found });
       }
       if (method === "chat.getPermalink") return Response.json({ ok: true, permalink: `https://example.slack.com/archives/${args.channel}/p${args.message_ts}` });
