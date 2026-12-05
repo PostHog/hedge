@@ -5,7 +5,7 @@ export const proxyUrl = "http://127.0.0.1:8317";
 export const keyHelper = 'cat "$HOME/.config/hedge/cli-proxy.key"';
 export const codexProvider = "hedge-proxy";
 export const haikuModel = "claude-haiku-5-5";
-export const macKeyHelper = 'sh "$HOME/.local/share/hedge/engine/hedge" cli-proxy key';
+export const macKeyHelper = 'sh "$HOME/.local/bin/hedge" cli-proxy key';
 const providerTable = (helper: string) => ({ name: "Hedge CLI proxy", base_url: `${proxyUrl}/v1`, wire_api: "responses", auth: { command: "/bin/sh", args: ["-c", helper] } });
 export const codexProviderTable = providerTable(keyHelper);
 export const macCodexProviderTable = providerTable(macKeyHelper);

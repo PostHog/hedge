@@ -380,8 +380,8 @@ and Hedge does not wrap it in a unit.
     it, without the key. Each agent then stops with that line. The Mac's own
     checks, `cli-proxy-mac` and `cli-proxy-mac-codex`, say the same in
     `hedge doctor`. The hub never dials a Mac, so a Mac fetches its key
-    itself: `ssh <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' |
-    hedge cli-proxy connect`, which the hub's `hedge cli-proxy doctor`
+    itself: `ssh -o ForwardAgent=no -o ClearAllForwardings=yes <hub>
+    'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`, which the hub's `hedge cli-proxy doctor`
     prints for each Mac member. `hedge cli-proxy disconnect` refuses on such
     a Mac: only turning the workflow off takes the route away. `wholeRoutes`
     counts a route part as gone only when no entry for its key is left, so

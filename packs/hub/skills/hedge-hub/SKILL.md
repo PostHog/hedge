@@ -240,7 +240,7 @@ the person's own subscriptions, never for someone else's.
   `hedge doctor` on the Mac says the same through its checks
   `cli-proxy-mac` and `cli-proxy-mac-codex`. The hub never dials a Mac, so
   the Mac fetches its key itself: run
-  `ssh <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`
+  `ssh -o ForwardAgent=no -o ClearAllForwardings=yes <hub> 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`
   on the Mac. `hedge cli-proxy doctor` on the hub prints that line for each
   Mac member, and `hedge cli-proxy check` on the Mac prints it with the hub's
   name. `hedge cli-proxy disconnect` refuses on such a Mac; only turning

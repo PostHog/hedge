@@ -533,21 +533,30 @@ const applyWaits = (name: string) => `hedge apply keeps ${name} on its own sign-
 const applyKeeps = (name: string) => `${name} has Hedge's whole proxy route, so the check passes and hedge apply keeps it on the proxy until it answers.`;
 export const wholeRoute = {
   claude: async (home: string) => readClaude(home).then(({ settings }) => settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === keyHelper).catch(() => false),
-  codex: async (home: string) => readableCodex(home).then((read) => read?.config.model_provider === codexProvider && read.untouched),
+  codex: async (home: string) => readableCodex(home).then((read) => (read?.config.model_provider === codexProvider && read.untouched ? read.providers![codexProvider] : undefined)),
 };
 
-const fetchKey = (hub: string) => `ssh ${hub} ${quote('cat "$HOME/.config/hedge/cli-proxy.key"')} | hedge cli-proxy connect`;
+const fetchKey = (hub: string) => `ssh -o ForwardAgent=no -o ClearAllForwardings=yes ${hub} ${quote('cat "$HOME/.config/hedge/cli-proxy.key"')} | hedge cli-proxy connect`;
 const macNoKey = (hub: string) => `This Mac has no proxy key from the hub yet. Fetch it over SSH with: ${fetchKey(hub)}`;
 const macSilent = (hub: string) => `Nothing answers at ${proxyUrl}, where this Mac's hub tunnel forwards the hub's model proxy. Run hedge hub-tunnel doctor here, and hedge cli-proxy doctor on ${hub}.`;
 const macOnly = (name: string, reason: string) => `${name} on this Mac uses only the hub's model proxy and stops: ${reason}`;
+const macRefused = (hub: string, refusal: string) => `${refusal} Fetch the hub's current key over SSH with: ${fetchKey(hub)}`;
+const macReason = (hub: string, reason: string) => (reason === silent ? macSilent(hub) : reason.includes("refuses this machine's key") ? macRefused(hub, reason) : reason);
 const keyWaitMs = 3000;
+const macRouted = {
+  claude: async (home: string) => readClaude(home).then(({ settings }) => settings.env?.ANTHROPIC_BASE_URL === proxyUrl && settings.apiKeyHelper === macKeyHelper).catch(() => false),
+  codex: async (home: string) => readableCodex(home).then((read) => read?.config.model_provider === codexProvider && Bun.deepEquals(read.providers?.[codexProvider], macCodexProviderTable)),
+};
+const settingsFile = { claude: "~/.claude/settings.json", codex: "~/.codex/config.toml" };
+const macElsewhere = (agent: Agent) => `its settings in ${settingsFile[agent]} name another route, which Hedge keeps because you set it. Remove that override from your profile, or run hedge apply --adopt ${settingsFile[agent]} to let Hedge set the route.`;
 
 async function macCheck(machine: ProxyMachine, agent: Agent, hub: string): Promise<number> {
   const name = agentNames[agent];
+  if (!(await macRouted[agent](machine.home))) return machine.print(macOnly(name, macElsewhere(agent))), 1;
   const key = await savedKey(machine.home);
   const models = key ? await listModels(machine.fetch, key) : macNoKey(hub);
   const found = agent === "claude" ? unserved(models, "claude") : await codexUnserved(machine.home, models);
-  const reason = found === silent ? macSilent(hub) : found;
+  const reason = found && macReason(hub, found);
   if (!reason) return machine.print(`${name} on this Mac reaches the hub's model proxy at ${proxyUrl}.`), 0;
   machine.print(macOnly(name, reason));
   return !key || reason === missingModel[agent] ? waitsForPerson : 1;
@@ -558,7 +567,7 @@ async function key(machine: ProxyMachine): Promise<number> {
   const saved = await savedKey(machine.home);
   if (!saved) throw new Error(hub ? macOnly("Claude Code or Codex", macNoKey(hub)) : `This machine has no proxy key at ${keyPath(machine.home)}. On the hub, hedge cli-proxy doctor prints the connect command.`);
   const models = await listModels(machine.fetch, saved, keyWaitMs);
-  if (typeof models === "string") throw new Error(hub ? macOnly("Claude Code or Codex", models === silent ? macSilent(hub) : models) : `${models} Run hedge cli-proxy check here to see why.`);
+  if (typeof models === "string") throw new Error(hub ? macOnly("Claude Code or Codex", macReason(hub, models)) : `${models} Run hedge cli-proxy check here to see why.`);
   machine.print(saved);
   return 0;
 }
@@ -600,7 +609,7 @@ async function connect(machine: ProxyMachine): Promise<void> {
   await mkdir(dirname(keyPath(machine.home)), { recursive: true, mode: 0o700 });
   await writePrivateFile(keyPath(machine.home), `${key}\n`);
   const agents = agentNames[machine.plan ?? "claude"];
-  if (machine.macHub) return machine.print(`Saved the proxy key. ${agents} on this Mac reach the hub's model proxy at ${proxyUrl} again. Restart open ${agents} sessions that stopped.`);
+  if (machine.macHub) return machine.print(`Saved the proxy key. This Mac sends ${agents} to the hub's model proxy at ${proxyUrl}. Restart open ${agents} sessions that stopped.`);
   machine.print(`Saved the proxy key. Run hedge apply now: it sends ${agents} to your own-account proxy at ${proxyUrl}, or says why it cannot yet. Then restart open ${agents} sessions.`);
 }
 
@@ -620,7 +629,7 @@ async function plan(machine: ProxyMachine, paths: Layout): Promise<void> {
   if (machine.macHub) {
     const agents = agentNames[machine.plan ?? "claude"];
     const held = (await savedKey(machine.home)) ? "This Mac has a proxy key." : `This Mac has no proxy key yet. Fetch it over SSH with: ${fetchKey(machine.macHub)}`;
-    return machine.print(`CLI proxy plan (no changes): ${agents} on this Mac use only the hub's model proxy at ${proxyUrl}, through the hub tunnel to ${machine.macHub}, and stop while it does not answer. ${held}`);
+    return machine.print(`CLI proxy plan (no changes): this Mac sends ${agents} only to the hub's model proxy at ${proxyUrl}, through the hub tunnel to ${machine.macHub}, with no fallback while it does not answer. ${held}`);
   }
   if (readRole(machine.home) !== "hub") {
     const key = await savedKey(machine.home);

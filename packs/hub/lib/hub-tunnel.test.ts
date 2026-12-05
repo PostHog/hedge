@@ -281,9 +281,13 @@ test("while own-account balancing is on, a Mac node forwards the model proxy por
   expect(node.printed.at(-1)).toBe("Hub tunnel: forwards 127.0.0.1:3317 and 127.0.0.1:8317 and 127.0.0.1:60002 to hub-1 over SSH from login.");
   expect(await hubTunnel("doctor", mac({ home: node.home, loaded: true, node: "hub-1", coder: undefined, proxy: true }).deps)).toBe(0);
   await expect(hubTunnel("doctor", mac({ home: node.home, loaded: true, node: "hub-1", coder: undefined }).deps)).rejects.toThrow("Run hedge hub-tunnel install");
-  const kept = mac({ proxy: true });
+  const kept = mac();
   expect(await hubTunnel("install", kept.deps)).toBe(0);
-  expect(forwards(kept.launchd.running)).toEqual([3317, 8317, 60002]);
+  expect(forwards(kept.launchd.running)).toEqual([3317, 60002]);
+  const member = mac({ home: kept.home, loaded: true, node: "hub-1", proxy: true });
+  member.launchd.running = kept.launchd.running;
+  expect(await hubTunnel("install", member.deps)).toBe(0);
+  expect(forwards(member.launchd.running)).toEqual([3317, 8317, 60002]);
   const coderNode = mac({ home: kept.home, loaded: true, node: "hub-1", proxy: true });
   expect(await hubTunnel("doctor", coderNode.deps)).toBe(0);
   expect(coderNode.printed[0]).toContain("this Mac keeps its Coder tunnel");
@@ -395,6 +399,15 @@ test("a relay port outside 1024 to 65535 is refused before Hedge writes or loads
     await expect(hubTunnel("install", deps)).rejects.toThrow("hub.relayPort must be a port from 1024 to 65535");
     expect([existsSync(agent(home)), launchd.changes]).toEqual([false, []]);
   }
+});
+
+test("while balancing is on, a relay port on the model proxy's port 8317 is refused before Hedge writes or loads an agent, and is fine with balancing off", async () => {
+  const taken = mac({ relayPort: 8317, node: "hub-1", proxy: true });
+  await expect(hubTunnel("install", taken.deps)).rejects.toThrow("while Own-account balancing is on, hub.relayPort cannot be 8317: the proxy uses it.");
+  expect([existsSync(agent(taken.home)), taken.launchd.changes]).toEqual([false, []]);
+  const free = mac({ relayPort: 8317, node: "hub-1" });
+  expect(await hubTunnel("install", free.deps)).toBe(0);
+  expect(programOf(free.launchd.running)).toEqual(sshArgs([3317, 8317], "hub-1"));
 });
 
 test("an SSH alias the profile accepts, such as _lab-hub or me@hub-1.example.com, is the destination ssh gets", async () => {

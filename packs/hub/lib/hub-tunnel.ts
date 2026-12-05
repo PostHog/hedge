@@ -92,7 +92,7 @@ export function gatewayOn(profile: { packs?: unknown; workflows?: unknown }): bo
 
 /** The hub ports this Mac forwards: the MCP gateway's while it is on, the model proxy's while own-account balancing is on, and the relay while hub HTTPS sends the browser through it. */
 function forwardedPorts(mac: MacTunnel): number[] {
-  return [...(mac.gateway ? [gatewayPort] : []), ...(mac.proxy ? [proxyPort] : []), ...(mac.httpsHost ? [relayPortOf(mac.relayPort)] : [])];
+  return [...(mac.gateway ? [gatewayPort] : []), ...(mac.proxy ? [proxyPort] : []), ...(mac.httpsHost ? [relayPortOf(mac.relayPort, mac.proxy)] : [])];
 }
 
 export async function hubTunnel(mode: MacTunnelMode, mac: MacTunnel): Promise<number> {

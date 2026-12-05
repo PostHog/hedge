@@ -225,7 +225,7 @@ test("the doctor tells each Mac member to fetch the key from the hub over SSH it
   const doctor = hubMachine({ home, macMembers: { hub: "hub-1", names: ["laptop"] } });
   expect(await cliProxy("doctor", doctor.machine)).toBe(0);
   const lines = doctor.printed.join("\n");
-  expect(lines).toContain(`Connect laptop: on that Mac, run ssh hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`);
+  expect(lines).toContain(`Connect laptop: on that Mac, run ssh -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`);
   expect(lines).not.toContain("ssh laptop");
   expect(lines).not.toContain(clientKey);
 });

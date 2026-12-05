@@ -343,7 +343,7 @@
     {
       "provider": "claude",
       "key": "apiKeyHelper",
-      "value": "sh \"$HOME/.local/share/hedge/engine/hedge\" cli-proxy key",
+      "value": "sh \"$HOME/.local/bin/hedge\" cli-proxy key",
       "roles": [
         "mac"
       ],
@@ -393,7 +393,7 @@
           "command": "/bin/sh",
           "args": [
             "-c",
-            "sh \"$HOME/.local/share/hedge/engine/hedge\" cli-proxy key"
+            "sh \"$HOME/.local/bin/hedge\" cli-proxy key"
           ]
         }
       },
@@ -920,11 +920,12 @@
     {
       "id": "hub-tunnel-proxy",
       "run": [
-        "hedge",
-        "hub-tunnel",
-        "doctor"
+        "sh",
+        "-c",
+        "exit 4"
       ],
       "say": "Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge apply.",
+      "todo": "Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge apply.",
       "roles": [
         "mac"
       ],
@@ -1009,6 +1010,7 @@
       "connect",
       "disconnect",
       "check",
+      "key",
       "remove",
       "left"
     ],
